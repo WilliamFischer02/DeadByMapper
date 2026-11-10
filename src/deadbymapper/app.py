@@ -69,6 +69,12 @@ log = logging.getLogger(__name__)
 TEST_MAP_ID = "test_realm.test_arena"
 DETECTION_ALIVE_NS = 15_000_000_000  # a screen observation this recent = automatic detection is working
 IDLE_AFTER_NS = 20_000_000_000  # menus are recorded at full rate this long before thinning out
+# The optical-flow yaw may NOT refine the turn scale live yet (review 3, 2026-11-10): its gain is learned
+# as flow-per-count / LEARNED deg-per-count, so live it always reports a turn scale of ~1.0 - it cannot
+# see an error in the learned rate, yet it narrows the turn-scale belief to ~4 %. An over-confident turn
+# rate is what produced false LOCKED before. Switch on only with a false-LOCKED bench row that has the
+# flow gain armed and the turn rate biased (docs/LOCALIZATION.md); the benches run without it today.
+FLOW_TURN_SCALE_ENABLED = False
 MOVE_HOLD_NS = 1_000_000_000  # a movement key held this long is walking, not typing in a menu
 MOVE_STALE_NS = 120_000_000_000  # a hold with no report for this long: its release was not seen
 MOVING_RECENT_NS = 30_000_000_000  # walked this recently = a trial is being played, whatever the screen says
@@ -238,7 +244,10 @@ class App:
         self.bus.subscribe(MapAmbiguous, self._on_ambiguous)
 
         if record or settings.record_sessions:
-            self.recorder = SessionRecorder(notes=f"mode={mode}", meta=self._session_meta())
+            # Recorded on purpose: learn mode may add picture and sound to it, but never thins or deletes it.
+            self.recorder = SessionRecorder(
+                notes=f"mode={mode}", meta={**self._session_meta(), "explicit_record": True}
+            )
             self.recorder.attach(self.bus)
         # Digest worker + knowledge view. It only works on its own in live mode; demo/replay just
         # show what is known.
@@ -320,14 +329,17 @@ class App:
         else:
             self.localizer.set_turn_rate(None)
             self.turn_rate_source = "placeholder"
-        # The optical flow's yaw can refine the turn scale during a trial - once learn mode has
-        # measured its gain against a settled turn rate. None until then (flow yaw is ignored).
-        try:
-            from .learning.learners.mouse_yaw import learned_flow_gain
+        # The optical flow's yaw could refine the turn scale during a trial - see FLOW_TURN_SCALE_ENABLED
+        # for why it is ignored for now (None = flow yaw is not used for the turn scale).
+        gain = None
+        if FLOW_TURN_SCALE_ENABLED:
+            try:
+                from .learning.learners.mouse_yaw import learned_flow_gain
 
-            self.localizer.set_flow_gain(learned_flow_gain(self.knowledge, gs))
-        except Exception:
-            log.debug("no learned flow gain", exc_info=True)
+                gain = learned_flow_gain(self.knowledge, gs)
+            except Exception:
+                log.debug("no learned flow gain", exc_info=True)
+        self.localizer.set_flow_gain(gain)
         dpc = self.localizer.dpc
         self._calibration = CalibrationView(
             source=self.turn_rate_source,
@@ -607,6 +619,8 @@ class App:
                 self.capture.mailbox,  # type: ignore[attr-defined]
                 fps=self.settings.learn.video_fps,
                 max_width=self.settings.learn.video_width,
+                # a session the player asked for with --record keeps its whole menu trail
+                idle_keep_segments=5 if self._learn_owns_recorder else None,
                 # Only the game's own sound is ever stored: if Windows falls back to device loopback
                 # (every app's audio), the recorder refuses the blocks (docs/FAIR_PLAY.md).
                 audio_allowed=lambda audio=self.audio: bool(getattr(audio, "game_only", False)),

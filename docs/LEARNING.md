@@ -45,7 +45,13 @@ knowledge/ledger.json, metrics.json                                 provenance +
   - measured before this (2026-11-10): a game left in the main menu for 13 h with learn mode on wrote
     2.1 GB (1.9 GB of 1 fps video, 170 MB of ticks). The same night now leaves about 15 MB while it
     runs and nothing afterwards.
-- An empty file named `keep` in a session folder protects it from both pruning and tidying.
+- An empty file named `keep` in a session folder protects it from both pruning and tidying; kept
+  sessions do not count against the budget either.
+- A session whose `events.jsonl` is still open for writing (`digest.being_written`) is being recorded
+  by some process - this app, another instance, a tool - and is never digested, pruned or tidied. No
+  lock file: the recorder holds the file for the whole session and a dead process lets go of it.
+- A session started with `--record` carries `explicit_record` in its meta. Learn mode may add picture
+  and sound to it, but never thins its events, trims its menu trail or tidies it away.
 - **Evidence** is the durable form of what a session taught us: timestamps, numbers, short labels,
   2-3 s audio snippets around a labelled cue. Never names, never full frames.
 - **Knowledge** is rebuilt from all evidence every time. So an improved algorithm re-learns from

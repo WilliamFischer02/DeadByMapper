@@ -15,8 +15,10 @@ re-extracted exactly when a learner got better (version bump) and its media stil
 
 from __future__ import annotations
 
+import json
 import logging
 import shutil
+import sys
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -69,6 +71,49 @@ def _kept(session_dir: Path) -> bool:
     return (session_dir / KEEP_MARKER).exists()
 
 
+def _explicit_record(session_dir: Path) -> bool:
+    """Recorded on purpose (``--record``), even if learn mode added picture and sound to it."""
+    try:
+        meta = json.loads((session_dir / "meta.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(meta, dict) and bool(meta.get("explicit_record"))
+
+
+def being_written(session_dir: Path) -> bool:
+    """Some process still has this session's ``events.jsonl`` open for writing: it is being recorded
+    right now - by this app, by another instance, or by a tool. Such a session is never digested,
+    pruned or discarded (a digest of a half-written session would mark it as learned for good). The
+    recorder opens the file once and holds it until the session ends, and a process that dies lets go
+    of it, so this needs no lock file and survives crashes. Windows only (the app is)."""
+    if sys.platform != "win32":
+        return False
+    import ctypes
+    from ctypes import wintypes
+
+    path = session_dir / "events.jsonl"
+    if not path.exists():
+        return False
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    create = kernel32.CreateFileW
+    create.restype = wintypes.HANDLE
+    create.argtypes = [
+        wintypes.LPCWSTR,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.HANDLE,
+    ]
+    # GENERIC_READ, sharing with other readers only: refused exactly when a writer holds the file.
+    handle = create(str(path), 0x80000000, 0x00000001, None, 3, 0, None)
+    if handle is None or handle == wintypes.HANDLE(-1).value:
+        return ctypes.get_last_error() == 32  # ERROR_SHARING_VIOLATION
+    kernel32.CloseHandle(handle)
+    return False
+
+
 def _is_current(prev: dict[str, Any] | None, ln: Learner) -> bool:
     """Evidence written by this learner version - or by a NEWER one: an older build that shares the
     knowledge folder (a dev checkout next to the installed app) must never re-extract downwards, or the
@@ -105,7 +150,7 @@ def pending_sessions(
     for d in sorted(p for p in root.iterdir() if p.is_dir()):
         if not (d / "events.jsonl").exists():
             continue
-        if needs_digest(d, store, learners):
+        if needs_digest(d, store, learners) and not being_written(d):
             out.append(d)
     return out
 
@@ -274,7 +319,9 @@ def prune_media(
     learners = learners if learners is not None else default_learners()
     root = root or recordings_dir()
     budget = int(keep_gb * 1e9)
-    total = media_bytes(root)
+    # Kept sessions are the player's own business: they neither count against the budget nor are pruned.
+    sessions = sorted(p for p in root.iterdir() if p.is_dir() and not _kept(p))
+    total = sum(p.stat().st_size for d in sessions for p in d.glob("*") if p.suffix in MEDIA_SUFFIXES)
     pruned: list[str] = []
     if total <= budget:
         return pruned
@@ -291,11 +338,10 @@ def prune_media(
             ledger["sessions"][d.name]["media"] = False
         return freed
 
-    sessions = sorted(p for p in root.iterdir() if p.is_dir() and not _kept(p))
     for d in sessions:
         if total <= budget:
             break
-        if d.name in protect or not _has_media(d) or needs_digest(d, store, learners):
+        if d.name in protect or not _has_media(d) or needs_digest(d, store, learners) or being_written(d):
             continue  # never delete media a learner has not seen yet
         total -= drop(d)
     # A zero budget means "keep no digested media", not "delete what was never learned from".
@@ -303,7 +349,7 @@ def prune_media(
     for d in sessions:
         if total <= ceiling:
             break
-        if d.name in protect or d.name in pruned or not _has_media(d):
+        if d.name in protect or d.name in pruned or not _has_media(d) or being_written(d):
             continue
         log.warning("raw media over the hard ceiling: dropping undigested session %s", d.name)
         total -= drop(d)
@@ -361,8 +407,9 @@ def empty_sessions(
 ) -> list[EmptySession]:
     """Fully digested LEARN sessions in which nothing was played: no trial on the screen timeline, none
     in the recorded match states, no mark, no manual label, next to no key presses. Typically the game
-    sat in a menu while learn mode was on. Sessions being recorded (``protect``), not digested yet,
-    recorded on purpose with ``--record`` (no ``learn`` flag), or holding a ``keep`` file never qualify."""
+    sat in a menu while learn mode was on. Sessions being recorded (``protect``, or any session whose
+    event file a process still writes), not digested yet, recorded on purpose with ``--record`` (no
+    ``learn`` flag, or ``explicit_record`` in the meta), or holding a ``keep`` file never qualify."""
     learners = learners if learners is not None else default_learners()
     root = root or recordings_dir()
     ledger = store.ledger()["sessions"]
@@ -371,7 +418,9 @@ def empty_sessions(
         entry = ledger.get(d.name)
         if d.name in protect or _kept(d) or entry is None or not entry.get("learn"):
             continue
-        if not (d / "events.jsonl").exists() or needs_digest(d, store, learners):
+        if _explicit_record(d):
+            continue  # --record with learn mode on: still recorded on purpose
+        if not (d / "events.jsonl").exists() or needs_digest(d, store, learners) or being_written(d):
             continue
         if _played(d, store) is not False:
             continue

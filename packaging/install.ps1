@@ -42,8 +42,18 @@ if (-not $NoWarmup) {
     # Demo mode only - it never looks at the game.
     Write-Host "==> warm-up launch (offscreen demo)" -ForegroundColor Cyan
     $warm = Join-Path $env:TEMP "DeadByMapper-warmup"
-    $p = Start-Process -FilePath $Exe -ArgumentList "--demo", "--screenshot", "`"$warm`"", "--screenshot-delay", "0.5" `
-        -PassThru -NoNewWindow -RedirectStandardOutput "$warm.out.txt" -RedirectStandardError "$warm.err.txt"
+    # The warm-up gets a throw-away user folder: it must never write the player's settings, log or
+    # knowledge. It renders on an invisible 800x600 screen and once saved that screen's top-right
+    # corner as the minimap position (2026-11-10).
+    $warmUser = "$warm.user"
+    $oldUserDir = $env:DBM_USER_DIR
+    $env:DBM_USER_DIR = $warmUser
+    try {
+        $p = Start-Process -FilePath $Exe -ArgumentList "--demo", "--screenshot", "`"$warm`"", "--screenshot-delay", "0.5" `
+            -PassThru -NoNewWindow -RedirectStandardOutput "$warm.out.txt" -RedirectStandardError "$warm.err.txt"
+    } finally {
+        $env:DBM_USER_DIR = $oldUserDir
+    }
     $null = $p.Handle
     if (-not $p.WaitForExit(90000)) {
         Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
@@ -53,6 +63,7 @@ if (-not $NoWarmup) {
     } else {
         Remove-Item -Recurse -Force $warm, "$warm.out.txt", "$warm.err.txt" -ErrorAction SilentlyContinue
     }
+    Remove-Item -Recurse -Force $warmUser -ErrorAction SilentlyContinue
 }
 Write-Host "Installed. Double-click DeadByMapper on your Desktop." -ForegroundColor Green
 $global:LASTEXITCODE = 0  # robocopy leaves 1..7 (= success) behind; don't leak it to callers

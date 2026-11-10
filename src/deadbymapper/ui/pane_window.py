@@ -2,7 +2,8 @@
 
     overlay (default)  frameless, always on top, never takes focus (WindowDoesNotAcceptFocus +
                        WS_EX_NOACTIVATE), click-through (WindowTransparentForInput + WS_EX_TRANSPARENT),
-                       fixed size, no taskbar button (Tool). Position = settings.ui.pane_x/y.
+                       fixed size, no taskbar button (Tool). Position = settings.ui.pane_x/y, or the
+                       top-right corner of the primary screen while the player has not moved it.
     window             a normal top-level window with a title bar: NOT on top, NOT click-through,
                        resizable (the pane scales its chrome, the map fills the rest), in the taskbar.
                        Geometry = settings.ui.window_x/y/w/h, kept apart from the overlay's.
@@ -12,6 +13,11 @@ taskbar button and WS_EX_TOOLWINDOW), so a switch is hide -> flags + geometry ->
 thread, and the Win32 guard in ``overlay_window`` re-asserts the extended styles after every show.
 The pane is shown without activation in BOTH modes (``_q_showWithoutActivating``): a pane window
 appearing as a trial loads must never pull focus away from the game.
+
+Only a geometry the PLAYER chose is remembered. The spot the controller itself applied (the default or
+a restored one) is never written back: a run on another screen - the installer's warm-up renders on
+Qt's invisible 800x600 screen - once saved that screen's top-right corner as if the player had put
+the pane there, which on a real display is left of centre.
 """
 
 from __future__ import annotations
@@ -29,6 +35,9 @@ OVERLAY_MARGIN_Y = 72
 WINDOW_MIN = (320, 380)
 WINDOW_MAX = (1520, 1808)  # 4x the pane: a whole second monitor's height at most
 GRIP = (48, 24)  # this much of the window's top-left must be on a screen to keep a saved spot
+# The default overlay spot of Qt's 800 px wide offscreen screen. Builds before 2026-11-10 could save it
+# from a warm-up run; a saved spot equal to it means "never placed" (on that screen it IS the default).
+STALE_OFFSCREEN_SPOT = (800 - PANE_W - OVERLAY_MARGIN_X, OVERLAY_MARGIN_Y)
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,6 +90,8 @@ def restore_rect(window_mode: str, ui: Any, screens: list[Rect]) -> Rect:
         x, y, w, h = ui.pane_x, ui.pane_y, PANE_W, PANE_H
     if x is None or y is None:
         return default_rect(window_mode, primary)
+    if window_mode != "window" and (int(x), int(y)) == STALE_OFFSCREEN_SPOT:
+        return default_rect(window_mode, primary)
     grip = Rect(int(x), int(y), GRIP[0], GRIP[1])
     if not any(grip.intersects(s) for s in screens):
         return default_rect(window_mode, primary)
@@ -112,6 +123,7 @@ class PaneWindowController:
         self._screens = screens or self._qt_screens
         self._mode: str | None = None
         self._applying = False
+        self._applied: Rect | None = None  # what the controller put there itself: not the player's choice
         # Shown without activation in both modes: appearing must never steal focus from the game.
         pane.setProperty("_q_showWithoutActivating", True)
         bridge.paneChanged.connect(self.sync)
@@ -159,6 +171,7 @@ class PaneWindowController:
                 pane.setMinimumSize(QSize(PANE_W, PANE_H))
                 pane.setMaximumSize(QSize(PANE_W, PANE_H))
             pane.setGeometry(r.x, r.y, r.w, r.h)
+            self._applied = r
             self._mode = mode
             if bool(self.bridge.property("paneVisible")):
                 pane.show()
@@ -178,7 +191,11 @@ class PaneWindowController:
         if self._applying or self._mode is None or not self.pane.isVisible():
             return
         g = self.pane.geometry()
-        if remember_rect(self._mode, self.ui, Rect(g.x(), g.y(), g.width(), g.height())):
+        r = Rect(g.x(), g.y(), g.width(), g.height())
+        if r == self._applied:
+            return  # still where the controller put it (a show or a screen change fires these signals too)
+        self._applied = None  # the player moved or resized it: from here on every geometry is theirs
+        if remember_rect(self._mode, self.ui, r):
             self.bridge.request_save()
 
 

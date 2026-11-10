@@ -50,8 +50,16 @@ $SmokeDir = Join-Path $Root "packaging\build"
 New-Item -ItemType Directory -Force -Path $SmokeDir | Out-Null
 $SmokeOut = Join-Path $SmokeDir "smoke-stdout.txt"
 $SmokeErr = Join-Path $SmokeDir "smoke-stderr.txt"
-$p = Start-Process -FilePath $Exe -ArgumentList "--demo", "--headless", "$SmokeSeconds" -PassThru -NoNewWindow `
-    -RedirectStandardOutput $SmokeOut -RedirectStandardError $SmokeErr
+# A throw-away user folder: the smoke test must not write into the player's settings, log or knowledge.
+$SmokeUser = Join-Path $SmokeDir "smoke-user"
+$oldUserDir = $env:DBM_USER_DIR
+$env:DBM_USER_DIR = $SmokeUser
+try {
+    $p = Start-Process -FilePath $Exe -ArgumentList "--demo", "--headless", "$SmokeSeconds" -PassThru -NoNewWindow `
+        -RedirectStandardOutput $SmokeOut -RedirectStandardError $SmokeErr
+} finally {
+    $env:DBM_USER_DIR = $oldUserDir
+}
 $null = $p.Handle  # cache the handle, otherwise ExitCode can read back as $null after exit
 if (-not $p.WaitForExit($SmokeTimeoutSeconds * 1000)) {
     Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
@@ -65,6 +73,8 @@ if ($p.ExitCode -ne 0 -or $stdout -notmatch "mode=demo" -or $stderr -cmatch "Tra
     Write-Host $stderr -ForegroundColor Yellow
     throw "frozen app smoke test failed (exit $($p.ExitCode)); output in $SmokeOut / $SmokeErr"
 }
+
+Remove-Item -Recurse -Force $SmokeUser -ErrorAction SilentlyContinue
 
 $files = Get-ChildItem $Dist -Recurse -File
 $mb = [math]::Round(($files | Measure-Object Length -Sum).Sum / 1MB, 1)

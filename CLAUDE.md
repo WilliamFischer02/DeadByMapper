@@ -168,6 +168,13 @@ quit, tell me the folder name." Recordings land in `%LOCALAPPDATA%\DeadByMapper\
 - Background shells started with `uv run python -m deadbymapper ...` keep running across the
   session: note the code they loaded. An instance older than the quit-request feature
   (`e908a7c`) can only be stopped with TaskStop.
+- Anything that launches the app for a check (installer warm-up, build smoke test, QA renders) must set
+  `DBM_USER_DIR` to a throw-away folder: an offscreen run once saved the top-right of Qt's 800x600
+  screen as the user's minimap position. Never edit the user's `settings.json` while the app runs (it
+  rewrites the file from memory) - wait until the dashboard is closed (`scratchpad/lead/fix_pane_spot.py`
+  shows the safe pattern).
+- The optical-flow yaw is NOT armed for the turn scale (`app.FLOW_TURN_SCALE_ENABLED`): its gain is
+  circular with the learned turn rate. Do not switch it on without the bench row in docs/LOCALIZATION.md.
 - Quit only through `bridge.requestQuit()`: the minimap window answers a close by hiding, and Qt
   cancels `QGuiApplication.quit()` when a visible window vetoes its close - the app would live on
   with no window. The dashboard's X, `--screenshot` and the exit-request file all use that path.

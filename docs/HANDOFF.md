@@ -15,6 +15,45 @@ what's next, what we need from the user. Details go in DECISIONS.md, ROADMAP.md 
 
 ---
 
+## 2026-11-10 (late afternoon) - Review 3 + minimap position - PASS WITH FIXES, fixes in code, exe NOT rebuilt yet
+**State:** ruff clean; the learn / digest / app / UI / input / replay test files pass (full suite and benches NOT
+re-run: the user was in a learn session from 15:55). **The installed exe is the 14:42 build: it has the menu fix
+but none of the fixes below.** Rebuild + install when the user is done playing (needs the app closed, ~5 min).
+
+**Fair-play review 3 (`d3b7be0..HEAD`): PASS WITH FIXES - no fair-play violation.** F7 goes through the same gate,
+is never a mark, the tripwire pins the whole key set; the new key subscription stores nothing; the deletion code
+stays inside session folders. Findings and what was done:
+- **FIX-1 (done):** the optical-flow yaw gain is circular with the learned turn rate -> false confidence in the
+  turn scale, no bench row. `app.FLOW_TURN_SCALE_ENABLED = False`; how to re-enable is in docs/LOCALIZATION.md.
+  **The installed exe still arms it** - a LOCKED on a real map is not to be trusted until the rebuild.
+- **FIX-2 (done):** `--record` with learn mode on could be tidied away / trimmed. `explicit_record` in the meta;
+  such sessions keep every event and segment and are never tidied.
+- **FIX-3 (OPEN):** false-LOCKED rows never run - docs/LOCALIZATION.md:304-305 (two 15 % rows), :313 (closure fixes
+  on the whole-trial table), :342 (`bench_learning.py`). Run when the user is not playing; do not close M5 before.
+- **NOTE 1 (done):** `digest.being_written` - a session whose event file a process still writes is never digested,
+  pruned or tidied (covers the start-up race, `--record`, a second instance, `tools/learn.py` next to a live app).
+- **NOTE 2 (done):** kept sessions no longer count against the media budget.
+- **NOTE 3 (open, accepted for this user):** a classifier that says MENU for > 5 min during a trial while the player
+  does not walk loses those segments; a gamepad trial that every detector misses would look empty (the "played"
+  fallback counts keyboard reports).
+
+**Minimap position bug (user report: "in the middle of the screen, slightly above and left of center - I need it
+... over the top right corner"):** the installer's warm-up launch (offscreen, 800x600) saved that screen's top-right
+(396, 72) into the user's real settings. Fixed: only a geometry the player chose is saved
+(`ui/pane_window.py`), the stale value counts as never placed, warm-up and smoke test use a throw-away user folder
+(`packaging/install.ps1`, `build.ps1`). For the running install: a background waiter clears the stale value when the
+app closes (`scratchpad/lead/fix_pane_spot.py`); the user was told how to drag the pane meanwhile.
+**If `settings.json` still has `pane_x: 396, pane_y: 72` next session, set both to null while the app is closed.**
+
+**Next (in order):** 1. rebuild + install (app closed). 2. FIX-3 benches. 3. look at the user's new sessions
+(`2026-11-10_155540` onward): sizes first, then detections and position. 4. anchor the unplaced overlay to the game
+window's top-right rather than the primary screen; a single-instance lock; an atomic install (copy to a new folder,
+then rename) so an install can never collide with a launch.
+
+**Needs from the user:** to say when they are done playing, so the update can be installed; feedback on the pane.
+
+---
+
 ## 2026-11-10 (afternoon) - ML hygiene - Learn mode keeps trials, not menus (the user asked for a clutter check)
 **State:** 506 tests passing, 2 skipped (full suite on the final recorder code; only the learn / settings / app
 files were re-run after the 10 GB default, because the user was in the game by then); ruff clean; exe rebuilt and

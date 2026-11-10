@@ -74,7 +74,7 @@ class MediaRecorder(Service):
         fourcc: str = "mp4v",
         audio_queue_blocks: int = 4000,
         idle_fps: float = 1.0,
-        idle_keep_segments: int = 5,
+        idle_keep_segments: int | None = 5,
         audio_allowed: Callable[[], bool] | None = None,
         mask: tuple[tuple[float, float, float, float], ...] = (),
         min_free_gb: float = 5.0,
@@ -97,7 +97,8 @@ class MediaRecorder(Service):
         self.idle = False
         # ...and of that trail only the newest whole segments: the minutes before a trial loads are
         # what a missed load-in is diagnosed from; hours of main menu are worth nothing.
-        self.idle_keep_segments = max(0, int(idle_keep_segments))
+        # None = keep the whole trail (a session recorded on purpose).
+        self.idle_keep_segments = None if idle_keep_segments is None else max(0, int(idle_keep_segments))
         self.idle_segments_dropped = 0
         self.max_width = int(max_width)
         self.segment_ns = s_to_ns(segment_s)
@@ -281,8 +282,11 @@ class MediaRecorder(Service):
         """Delete idle-only segments beyond the newest ``idle_keep_segments`` and take their lines out of
         the index, so the index always describes what is on disk. Never touches a segment that holds a
         full-rate frame. Runs on the thread that owns the video state (segment roll, or stop)."""
+        keep = self.idle_keep_segments
+        if keep is None:
+            return
         dropped: set[int] = set()
-        while len(self._idle_segs) > self.idle_keep_segments:
+        while len(self._idle_segs) > keep:
             seg = self._idle_segs.popleft()
             try:
                 (self.dir / f"frames_{seg:03d}.mp4").unlink(missing_ok=True)

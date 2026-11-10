@@ -213,6 +213,14 @@ once (one vectorised sin/cos per moving tick) and a 1-D posterior (prior = the l
 - **Optical-flow yaw rate** (`MotionObserved.yaw_rate_dps`) only with a calibrated gain
   (`Localizer(flow_yaw_gain=...)`): the mouse-yaw learner measured flow/closure 0.73 on real data, so
   uncalibrated flow would bias k by ~27 %. Without a gain flow is ignored.
+  **The live app does not arm the gain (`app.FLOW_TURN_SCALE_ENABLED = False`, review 3, 2026-11-10):**
+  the learned gain is flow-per-count divided by the LEARNED deg-per-count, so live
+  `k_flow = (flow / gain) / (counts x learned dpc)` is ~1.0 whatever the learned rate's error is - it
+  carries no information about that error, yet adds a likelihood with a 4 % floor. With a settled rate
+  of +-6.9 % that is false confidence in k, the cause of false LOCKED before. To switch it on: make the
+  flow's systematic floor at least the learned rate's `rel_sigma`
+  (`hypot(FLOW_SIGMA_FRAC / sqrt(n), FLOW_SYS_FRAC, dpc_rel_sigma)`), add a `bench_global` row with the
+  gain armed and the turn rate biased 7 %, and a test asserting 0 false LOCKED. No bench sets a gain today.
 - Consumers: the grid bank (slice weights), the particles (re-weighted by their own k whenever new
   evidence arrives), the grid hand-over (k of the seeding slice), and `Localizer.turn_scale()` (k,
   sigma, closures, flow samples - for the learner / calibration view; on outline maps it is the

@@ -213,6 +213,40 @@ def test_walking_keeps_the_recorder_at_full_rate_whatever_the_screen_says(monkey
         app.stop()
 
 
+def test_the_flow_yaw_does_not_touch_the_turn_scale_until_it_is_benched(monkeypatch):
+    """Review 3: the flow gain is learned against the LEARNED turn rate, so live it can only ever confirm
+    that rate (turn scale ~1.0) while narrowing the belief - the over-confidence that caused false
+    LOCKED. Off until a false-LOCKED bench row covers it; the switch is the only thing in the way."""
+    from deadbymapper.learning.learners import mouse_yaw
+
+    monkeypatch.setattr(mouse_yaw, "learned_flow_gain", lambda store, gs: 0.8)
+    monkeypatch.setattr(app_mod.App, "_build_live", _fake_live)
+    app = App("live", Settings())
+    assert app_mod.FLOW_TURN_SCALE_ENABLED is False
+    assert app.localizer.turn.flow_gain is None
+    monkeypatch.setattr(app_mod, "FLOW_TURN_SCALE_ENABLED", True)
+    app._apply_turn_rate()
+    assert app.localizer.turn.flow_gain == 0.8
+
+
+def test_a_session_recorded_on_purpose_is_never_thinned_by_learn_mode(monkeypatch):
+    """--record with learn mode on: picture and sound are added, but the session stays the player's own -
+    every event, the whole menu trail, and a mark in its meta that keeps the tidy away from it."""
+    import json
+
+    monkeypatch.setattr(app_mod.App, "_build_live", _fake_live)
+    app = App("live", Settings(), learn=True, record=True)
+    app.start()
+    try:
+        assert app.recorder is not None and app.media is not None
+        meta = json.loads((app.recorder.dir / "meta.json").read_text(encoding="utf-8"))
+        assert meta["explicit_record"] is True and meta["learn"] is True
+        assert app.recorder.idle is None  # events are not thinned
+        assert app.media.idle_keep_segments is None  # no menu segment is ever dropped
+    finally:
+        app.stop()
+
+
 def _model() -> tuple[MatchModel, EventBus]:
     bus = EventBus(synchronous=True)
     model = MatchModel(MapRegistry.load(), ManualClock())

@@ -363,6 +363,57 @@ def _wait(qapp, bridge, cond, timeout: float = 3.0) -> bool:
     return False
 
 
+def test_a_spot_saved_by_an_offscreen_warm_up_means_never_placed():
+    """Builds before 2026-11-10 could save the top-right corner of Qt's invisible 800 px screen from the
+    installer's warm-up run. On a real display that is left of centre: treat it as "never placed"."""
+    from deadbymapper.config.settings import UiSettings
+    from deadbymapper.ui.pane_window import PANE_H, PANE_W, STALE_OFFSCREEN_SPOT, Rect, restore_rect
+
+    assert STALE_OFFSCREEN_SPOT == (396, 72)
+    ui = UiSettings()
+    ui.pane_x, ui.pane_y = STALE_OFFSCREEN_SPOT
+    real = [Rect(0, 0, 1920, 1040)]
+    assert restore_rect("overlay", ui, real) == Rect(1920 - PANE_W - 24, 72, PANE_W, PANE_H)  # top-right
+    ui.pane_x = 397  # one pixel off: somebody put it there
+    assert restore_rect("overlay", ui, real) == Rect(397, 72, PANE_W, PANE_H)
+    ui.window_x, ui.window_y = STALE_OFFSCREEN_SPOT  # window mode has its own geometry: untouched
+    assert restore_rect("window", ui, real).x == 396
+
+
+@pytest.mark.gui
+def test_only_a_spot_the_player_chose_is_remembered(qt, live):
+    """Showing the pane where the app itself put it must not save that spot as the player's choice (the
+    warm-up run did exactly that, on another screen). A drag is remembered, and from then on so is a
+    drag back to the very same place."""
+    from deadbymapper.config.settings import load_settings
+    from deadbymapper.ui.bridge import AppBridge
+    from deadbymapper.ui.pane_window import install_pane_window
+
+    bridge = AppBridge(live)
+    engine, warnings = _load(bridge)
+    ctl = install_pane_window(qt, bridge, live.settings.ui)
+    pane = _window(qt, PANE)
+    bridge.setPaneMode("on")
+    _pump(qt, bridge, 5)
+    assert pane.isVisible()
+    start = (pane.x(), pane.y())
+    pane.setWidth(pane.width())  # the window system reports its geometry again: still the app's spot
+    _pump(qt, bridge, 2)
+    bridge.flush()
+    saved = load_settings().ui
+    assert (saved.pane_x, saved.pane_y) == (None, None) and saved.pane_mode == "on"
+    pane.setPosition(start[0] - 120, start[1] + 40)  # the player drags it
+    _pump(qt, bridge, 2)
+    bridge.flush()
+    saved = load_settings().ui
+    assert (saved.pane_x, saved.pane_y) == (start[0] - 120, start[1] + 40)
+    pane.setPosition(*start)  # ... and back: now that is a choice too
+    _pump(qt, bridge, 2)
+    assert (live.settings.ui.pane_x, live.settings.ui.pane_y) == start
+    assert warnings == []
+    del ctl, engine
+
+
 @pytest.mark.gui
 def test_pane_mode_on_off_auto_drives_the_pane_and_persists(qt, live):
     from deadbymapper.config.settings import load_settings

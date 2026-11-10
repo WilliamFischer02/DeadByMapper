@@ -509,7 +509,9 @@ def test_a_session_in_which_nothing_was_played_is_removed_once_it_was_looked_at(
     typed = make_session(root, "i_menu_typed_a_little", trial=False)
     _add_events(typed, [KeyEvent(ts_ns=i, vk=0x57, down=True) for i in range(20)])
     on_purpose = make_session(root, "j_record_only", media=False, trial=False)  # --record: no learn flag
-    for d in (played, menu, kept, walked, marked, labelled, recording, typed, on_purpose):
+    with_learn = make_session(root, "k_record_with_learn_on", trial=False)  # --record while learn mode was on
+    (with_learn / "meta.json").write_text(json.dumps({"learn": True, "explicit_record": True}), encoding="utf-8")
+    for d in (played, menu, kept, walked, marked, labelled, recording, typed, on_purpose, with_learn):
         assert dg.digest_session(d, store, learners).ok
 
     found = dg.empty_sessions(store, learners, root, protect=("h_menu_being_recorded",))
@@ -519,7 +521,7 @@ def test_a_session_in_which_nothing_was_played_is_removed_once_it_was_looked_at(
     gone = dg.discard_empty_sessions(store, learners, root, protect=("h_menu_being_recorded",))
     assert [s.session for s in gone] == ["b_menu", "i_menu_typed_a_little"]
     assert not menu.exists() and not typed.exists()
-    for d in (played, undigested, kept, walked, marked, labelled, recording, on_purpose):
+    for d in (played, undigested, kept, walked, marked, labelled, recording, on_purpose, with_learn):
         assert (d / "events.jsonl").exists(), d.name
     entry = store.ledger()["sessions"]["b_menu"]
     assert entry["media"] is False and entry["discarded"] == "nothing was played"
@@ -572,3 +574,47 @@ def test_the_digest_worker_tidies_after_a_digest_and_once_at_start(tmp_path):
     svc.active_session = None
     assert svc.step() is True and (trial / "events.jsonl").exists() and list(trial.glob("*.mp4"))
     assert svc.view().media_gb >= 0.0
+
+
+def test_kept_sessions_do_not_count_against_the_budget(tmp_path):
+    """A session the player keeps must not push the others out: without this, kept media above twice the
+    budget would have dropped every other session's media - learned from or not."""
+    root = tmp_path / "rec"
+    store = KnowledgeStore(tmp_path / "know")
+    ln = CountingLearner()
+    a, b, c = (make_session(root, n) for n in "abc")
+    (a / dg.KEEP_MARKER).write_text("", encoding="utf-8")
+    for d in (a, b, c):
+        dg.digest_session(d, store, [ln])
+    one = dg.media_bytes(root) / 3
+    assert dg.prune_media(store, keep_gb=one * 2.2 / 1e9, learners=[ln], root=root) == []  # b + c fit
+    assert dg.prune_media(store, keep_gb=one * 1.2 / 1e9, learners=[ln], root=root) == ["b"]  # only the oldest goes
+    assert list(a.glob("*.mp4")) and list(c.glob("*.mp4"))
+
+
+@pytest.mark.windows_only
+def test_a_session_that_is_still_being_written_is_left_alone(tmp_path):
+    """Whoever records it - this app before it has named its active session, another instance, a tool:
+    a session whose event file is still open for writing is not digested, pruned or tidied. A digest of
+    a half-written session would mark it as learned for good."""
+    root = tmp_path / "rec"
+    store = KnowledgeStore(tmp_path / "know")
+    learners = [TimelineStub(), SessionsLearner()]
+    live = make_session(root, "a_live", trial=False)
+    done = make_session(root, "b_done", trial=False)
+    writer = (live / "events.jsonl").open("a", encoding="utf-8")  # the recorder holds it like this
+    try:
+        assert dg.being_written(live) and not dg.being_written(done)
+        assert [d.name for d in dg.pending_sessions(store, learners, root)] == ["b_done"]
+        dg.digest_session(live, store, learners)  # as if an earlier build had digested it too early
+        dg.digest_session(done, store, learners)
+        assert [s.session for s in dg.empty_sessions(store, learners, root)] == ["b_done"]
+        assert dg.prune_media(store, keep_gb=0.0, learners=learners, root=root) == ["b_done"]
+        assert list(live.glob("*.mp4"))
+        with (live / "events.jsonl").open(encoding="utf-8") as reader:  # reading it is never in the way
+            assert reader.readline()
+            assert dg.being_written(live)
+    finally:
+        writer.close()
+    assert not dg.being_written(live)
+    assert [s.session for s in dg.discard_empty_sessions(store, learners, root)] == ["a_live", "b_done"]
