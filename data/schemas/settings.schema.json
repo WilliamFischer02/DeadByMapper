@@ -193,6 +193,64 @@
           "title": "Pane Size",
           "type": "integer"
         },
+        "pane_mode": {
+          "default": "auto",
+          "title": "Pane Mode",
+          "type": "string"
+        },
+        "pane_window": {
+          "default": "overlay",
+          "title": "Pane Window",
+          "type": "string"
+        },
+        "window_x": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Window X"
+        },
+        "window_y": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Window Y"
+        },
+        "window_w": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Window W"
+        },
+        "window_h": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Window H"
+        },
         "pane_opacity": {
           "default": 0.8,
           "title": "Pane Opacity",

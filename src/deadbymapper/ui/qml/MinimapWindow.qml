@@ -5,19 +5,32 @@ import "components"
 // The in-trial pane. Glance budget: < 1 s to answer "where am I / where's the next gen / how close
 // is the killer". One number (gens left), one line of guidance, zero dialogs. Never takes focus.
 //
-// See-through "glass": the frame (header, footer, side rails) is `paneBase` at bridge.paneOpacity,
-// the map viewport is lighter still (x paneViewportK), so the game picture shows through. Markers
-// and text are always fully opaque. Flat alpha only: no blur, no acrylic (docs/UI_DESIGN.md).
+// Two forms (settings.ui.pane_window; flags + geometry live in ui/pane_window.py):
+//   overlay - see-through "glass": the frame (header, footer, side rails) is `paneBase` at
+//             bridge.paneOpacity, the map viewport lighter still (x paneViewportK), so the game picture
+//             shows through. Markers and text are always fully opaque. Flat alpha: no blur, no acrylic.
+//   window  - a normal, resizable window (another monitor): solid, square corners, and the chrome
+//             scales by `k` (quarter steps, text re-laid out at the new size - never a bitmap zoom)
+//             while the map fills the rest.
 Window {
     id: pane
     width: theme.paneW
     height: theme.paneH
-    x: Screen.width - width - 24
-    y: 72
-    color: "transparent"
+    color: windowed ? theme.paneBase : "transparent"
     title: "DeadByMapper - Minimap"
+    // Initial flags only (no bindings): ui/pane_window.py owns them from here on.
     flags: Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus
-           | (bridge.clickThrough ? Qt.WindowTransparentForInput : 0)
+           | Qt.WindowTransparentForInput
+
+    // Closing the WINDOW hides it until the next trial (bridge.dismissPane), never quits the app.
+    onClosing: function (close) {
+        close.accepted = false
+        bridge.dismissPane()
+    }
+
+    readonly property bool windowed: bridge.paneWindow === "window"
+    readonly property real k: windowed ? Math.max(1, Math.min(3, Math.floor(Math.min(width / theme.paneW, height / theme.paneH) * 4) / 4)) : 1
+    function u(v) { return Math.round(v * k) }
 
     readonly property var pl: bridge.player
     readonly property var hud: bridge.hud
@@ -25,26 +38,39 @@ Window {
     readonly property string st: pl.status || "no_map"
     readonly property bool loading: bridge.mode === "loading"
     readonly property bool review: bridge.mode === "review"
+    readonly property bool idle: bridge.mode === "idle"
     readonly property string outcome: hud.outcome || ""
     readonly property bool over: review || outcome !== ""
     readonly property bool gates: hud.gatesPowered === true && !over
-    readonly property bool busy: loading || (!over && (st === "no_fix" || st === "searching" || st === "converging" || st === "lost"))
+    readonly property bool busy: loading || (!over && !idle && (st === "no_fix" || st === "searching" || st === "converging" || st === "lost"))
+    // an exit gate the player saw or touched this trial, placed on what the pane draws
+    readonly property bool rememberedGate: {
+        var d = bridge.discovered
+        if (!d || d.frame === "none") return false
+        var items = d.items || []
+        for (var i = 0; i < items.length; ++i)
+            if (items[i].kind === "exit_gate") return true
+        return false
+    }
 
-    // glass
+    // glass (window mode is solid: there is no game behind a window on another monitor)
+    readonly property real glass: windowed ? 1.0 : bridge.paneOpacity
     readonly property color base: theme.paneBase
-    readonly property color frameFill: Qt.rgba(base.r, base.g, base.b, bridge.paneOpacity)
-    readonly property color viewFill: Qt.rgba(base.r, base.g, base.b, bridge.paneOpacity * theme.paneViewportK)
+    readonly property color frameFill: Qt.rgba(base.r, base.g, base.b, glass)
+    readonly property color viewFill: Qt.rgba(base.r, base.g, base.b, windowed ? 1.0 : glass * theme.paneViewportK)
+    readonly property int corner: windowed ? 0 : theme.radius
     // viewport rectangle (4 px grid, so edges land on whole device pixels at 100-200 %)
-    readonly property int vx: 8
-    readonly property int vy: 64
-    readonly property int vw: width - 16
-    readonly property int vh: height - 36 - vy
+    readonly property int vx: u(8)
+    readonly property int vy: u(64)
+    readonly property int vw: width - 2 * vx
+    readonly property int vh: height - u(36) - vy
 
     function statusText() {
         if (loading) return "LOADING"
         if (outcome === "escaped") return "ESCAPED"
         if (outcome === "dead") return "DIED"
         if (review) return "TRIAL OVER"
+        if (idle) return "NOT IN A TRIAL"
         switch (st) {
         case "locked": return "LOCKED"
         case "converging": return "LOCATING"
@@ -60,11 +86,13 @@ Window {
         if (outcome === "escaped") return "You escaped — this was your route"
         if (outcome === "dead") return "You died — this was your route"
         if (review) return "Trial over — this was your route"
+        if (idle) return "Shown by hand — the trial appears here by itself"
         // A distance is only ever stated for a calibrated heartbeat model; otherwise "near" is the truth.
         var near = terror.calibrated === false ? "Heartbeat — the killer is near"
                                                : "Heartbeat — killer within " + Math.round(terror.outer) + " m"
         if (terror.active && terror.chase) return terror.calibrated === false ? "Chase" : "Chase — killer inside " + Math.round(terror.outer) + " m"
-        if (gates) return "Exit gates powered — get to a gate"
+        if (gates) return rememberedGate ? "Exit gates powered — head to the gate you found"
+                                         : "Exit gates powered — get to a gate"
         if (!bridge.map.id) return terror.active ? near : "Reading the map name — it shows as the trial starts"
         if (bridge.map.status === "stub")
             return terror.active && terror.tier >= 2 ? near : "No layout data for this map yet — breadcrumb only"
@@ -84,61 +112,62 @@ Window {
         // ---- glass: frame at paneOpacity around a lighter viewport (abutting, never overlapping)
         Rectangle {
             x: 0; y: 0; width: pane.width; height: pane.vy
-            topLeftRadius: theme.radius; topRightRadius: theme.radius
+            topLeftRadius: pane.corner; topRightRadius: pane.corner
             color: pane.frameFill
         }
         Rectangle {
             x: 0; y: pane.vy + pane.vh; width: pane.width; height: pane.height - y
-            bottomLeftRadius: theme.radius; bottomRightRadius: theme.radius
+            bottomLeftRadius: pane.corner; bottomRightRadius: pane.corner
             color: pane.frameFill
         }
         Rectangle { x: 0; y: pane.vy; width: pane.vx; height: pane.vh; color: pane.frameFill }
         Rectangle { x: pane.vx + pane.vw; y: pane.vy; width: pane.width - x; height: pane.vh; color: pane.frameFill }
         Rectangle { x: pane.vx; y: pane.vy; width: pane.vw; height: pane.vh; color: pane.viewFill }
-        // hairline border; turns gate blue once the exit gates are powered
+        // hairline border; turns gate blue once the exit gates are powered (a window has its own frame)
         Rectangle {
+            visible: !pane.windowed || pane.gates
             anchors.fill: parent
-            radius: theme.radius
+            radius: pane.corner
             color: "transparent"
             border.color: pane.gates ? theme.gateEdge : theme.hairline
-            border.width: 1
+            border.width: pane.windowed ? 2 : 1
         }
 
         // Every box sits on the 4 px grid, so at 125/150/175 % edges still land on whole device pixels.
         Item {
             id: header
-            anchors { left: parent.left; right: parent.right; top: parent.top; leftMargin: 16; rightMargin: 16; topMargin: 12 }
-            height: 40
+            anchors { left: parent.left; right: parent.right; top: parent.top; leftMargin: pane.u(16); rightMargin: pane.u(16); topMargin: pane.u(12) }
+            height: pane.u(40)
 
             Text {
                 id: mapName
                 y: 0
-                width: header.width - 88
-                height: 18
+                width: header.width - counter.width - pane.u(16)
+                height: pane.u(18)
                 verticalAlignment: Text.AlignVCenter
                 elide: Text.ElideRight
                 text: (bridge.map.name || (pane.loading ? "Loading into trial" : "Map unknown")).toUpperCase()
                 color: theme.text
                 font.family: theme.font
-                font.pixelSize: 12
+                font.pixelSize: pane.u(12)
                 font.weight: Font.DemiBold
-                font.letterSpacing: 1.1
+                font.letterSpacing: 1.1 * pane.k
             }
             // learn mode: one tiny dot while picture + sound are being recorded
             Rectangle {
                 visible: bridge.learn.recording === true
-                x: Math.min(mapName.contentWidth, mapName.width) + 8
-                y: 6
-                width: 6; height: 6; radius: 3
+                x: Math.min(mapName.contentWidth, mapName.width) + pane.u(8)
+                y: pane.u(6)
+                width: pane.u(6); height: width; radius: width / 2
                 color: theme.rec
             }
             Rectangle {
                 id: pip
-                x: 0; y: 26
-                width: 8; height: 8; radius: 4
+                x: 0; y: pane.u(26)
+                width: pane.u(8); height: width; radius: width / 2
                 color: (pane.st === "locked" && !pane.loading) || pane.outcome === "escaped" ? theme.player : "transparent"
                 border.color: (pane.st === "locked" && !pane.loading) || pane.outcome === "escaped" ? theme.player : theme.textDim
-                border.width: 1.5
+                border.width: 1.5 * pane.k
                 SequentialAnimation on opacity {
                     running: pane.busy
                     loops: Animation.Infinite
@@ -149,25 +178,25 @@ Window {
             }
             Text {
                 id: statusWord
-                x: 16; y: 22
-                height: 16
+                x: pane.u(16); y: pane.u(22)
+                height: pane.u(16)
                 verticalAlignment: Text.AlignVCenter
                 text: pane.statusText()
                 color: theme.textDim
                 font.family: theme.font
-                font.pixelSize: 11
-                font.letterSpacing: 0.8
+                font.pixelSize: pane.u(11)
+                font.letterSpacing: 0.8 * pane.k
             }
             // survivors: 4 pips, a hollow ring per survivor lost. Only once someone is lost (calm).
             Row {
                 visible: (pane.hud.survivorsLost || 0) > 0 && !pane.loading
-                x: Math.ceil(statusWord.x + statusWord.contentWidth) + 12
-                y: 27
-                spacing: 4
+                x: Math.ceil(statusWord.x + statusWord.contentWidth) + pane.u(12)
+                y: pane.u(27)
+                spacing: pane.u(4)
                 Repeater {
                     model: 4
                     Rectangle {
-                        width: 6; height: 6; radius: 3
+                        width: pane.u(6); height: width; radius: width / 2
                         readonly property bool lost: index >= 4 - (pane.hud.survivorsLost || 0)
                         color: lost ? "transparent" : theme.textDim
                         border.color: lost ? theme.textMute : theme.textDim
@@ -176,9 +205,11 @@ Window {
                 }
             }
             GenCounter {
+                id: counter
                 anchors.right: parent.right
-                y: 4
-                visible: !pane.loading
+                y: pane.u(4)
+                k: pane.k
+                visible: !pane.loading && !pane.idle
                 count: pane.hud.gensRemaining === undefined ? -1 : pane.hud.gensRemaining
                 confirmed: pane.hud.gensConfirmed !== false
                 gates: pane.gates
@@ -191,8 +222,9 @@ Window {
 
         // heartbeat tier without a dot: 3 segments under the header (hidden while silent)
         TerrorMeter {
-            x: 16; y: 56
-            width: pane.width - 32
+            x: pane.u(16); y: pane.u(56)
+            width: pane.width - 2 * pane.u(16)
+            height: pane.u(4)
             active: pane.terror.active === true && !pane.over && !pane.loading
             tier: pane.terror.tier || 0
             chase: pane.terror.chase === true
@@ -204,18 +236,21 @@ Window {
             id: canvas
             objectName: "mapCanvas"
             x: pane.vx; y: pane.vy; width: pane.vw; height: pane.vh
+            k: pane.k
+            glass: pane.glass
             opacity: pane.loading ? 0.6 : 1.0
         }
 
         Text {
             id: footer
-            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; leftMargin: 16; rightMargin: 16; bottomMargin: 10 }
-            height: 16
+            objectName: "paneHint"
+            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; leftMargin: pane.u(16); rightMargin: pane.u(16); bottomMargin: pane.u(10) }
+            height: pane.u(16)
             verticalAlignment: Text.AlignVCenter
             text: pane.hint()
             color: pane.gates ? theme.gate : theme.textDim
             font.family: theme.font
-            font.pixelSize: 11
+            font.pixelSize: pane.u(11)
             font.weight: pane.gates ? Font.DemiBold : Font.Normal
             elide: Text.ElideRight
         }

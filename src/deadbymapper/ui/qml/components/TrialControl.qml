@@ -1,15 +1,16 @@
 import QtQuick
 
-// Manual trial start/stop - the Game link card's primary action until automatic match detection
-// ships (M3), and the override afterwards.
-//   idle      -> PRIMARY "Start trial" (filled, the brightest thing on the card)
-//   in trial  -> SECONDARY "Stop trial" (outlined), caption says how the trial began:
+// Manual trial start/stop - a FALLBACK: trials are detected from the screen by themselves. So in live
+// mode the button is outlined (never the brightest thing on the card) and its caption says so.
+//   idle      -> "Start trial", caption FALLBACK (the demo keeps it primary: it is the demo's restart)
+//   in trial  -> "Stop trial", caption says how the trial began:
 //                MANUAL (you pressed Start) or DETECTED (the app saw the match start).
 // Laid out like a form field (label / control / caption) so it lines up with MapPicker.
 Column {
     id: ctl
     readonly property bool inTrial: bridge.hud.inTrial === true
     readonly property bool manual: bridge.hud.trialManual === true
+    readonly property bool filled: !ctl.inTrial && bridge.isDemo
     spacing: 4
 
     Text {
@@ -26,13 +27,13 @@ Column {
         id: btn
         // Fixed width: the button does not jump when its label flips between Start and Stop.
         width: 112; height: 32; radius: theme.radiusSmall
-        color: ctl.inTrial ? (ma.containsMouse ? theme.surfaceHover : "transparent")
-                           : (ma.pressed ? theme.pressed : ma.containsMouse ? theme.white : theme.player)
-        border.color: btn.activeFocus ? theme.focusRing : ctl.inTrial ? theme.hairlineStrong : "transparent"
+        color: ctl.filled ? (ma.pressed ? theme.pressed : ma.containsMouse ? theme.white : theme.player)
+                          : (ma.containsMouse ? theme.surfaceHover : "transparent")
+        border.color: btn.activeFocus ? theme.focusRing : ctl.filled ? "transparent" : theme.hairlineStrong
         border.width: btn.activeFocus ? 2 : 1
         activeFocusOnTab: true
         Accessible.role: Accessible.Button
-        Accessible.name: ctl.inTrial ? "Stop trial" : "Start trial"
+        Accessible.name: ctl.inTrial ? "Stop trial" : "Start trial by hand"
         Keys.onSpacePressed: ctl.inTrial ? bridge.stopTrial() : bridge.startTrial()
         Keys.onReturnPressed: ctl.inTrial ? bridge.stopTrial() : bridge.startTrial()
         Behavior on color { ColorAnimation { duration: 150 } }
@@ -41,7 +42,7 @@ Column {
             horizontalAlignment: Text.AlignHCenter
             verticalAlignment: Text.AlignVCenter
             text: ctl.inTrial ? "Stop trial" : "Start trial"
-            color: ctl.inTrial ? theme.text : theme.onLight
+            color: ctl.filled ? theme.onLight : theme.text
             font.family: theme.font
             font.pixelSize: 13
             font.weight: Font.DemiBold
@@ -57,7 +58,7 @@ Column {
     Text {
         height: 16
         verticalAlignment: Text.AlignVCenter
-        text: !ctl.inTrial ? "" : ctl.manual ? "MANUAL" : "DETECTED"
+        text: ctl.inTrial ? (ctl.manual ? "MANUAL" : "DETECTED") : bridge.isDemo ? "" : "FALLBACK"
         color: ctl.manual ? theme.textDim : theme.textMute
         font.family: theme.font
         font.pixelSize: 11

@@ -91,10 +91,274 @@ MODE_BY_STATE = {
 }
 
 
+# When the pane is shown (settings.ui.pane_mode) and how (settings.ui.pane_window).
+PANE_MODES = ("auto", "on", "off")
+PANE_WINDOWS = ("overlay", "window")
+AUTO_PANE_MODES = frozenset({"loading", "match", "review"})  # "auto": loading screen -> scoreboard
+# Mouse turn rate the player may type in (degrees of camera yaw per mouse count). Outside this the
+# number is a typo: 0.001 deg = 360 000 counts per turn, 2 deg = 180 counts per turn.
+DPC_MIN = 0.001
+DPC_MAX = 2.0
+ROUTES_LIMIT = 20
+DISCOVERED_KINDS = ("generator", "exit_gate", "chest", "totem", "hook")
+# A find this close to one of the map's own generator / gate spots IS that object: it is drawn on the
+# spot (one marker, not two side by side), and a gate takes the spot's wall orientation.
+SNAP_GEN_M = 5.0
+SNAP_GATE_M = 8.0
+MAPPED_STATUSES = (PoseStatus.LOCKED, PoseStatus.CONVERGING, PoseStatus.LOST)
+
+
 def clamp_opacity(v: float) -> float:
     if not math.isfinite(v):
         return PANE_OPACITY_MAX
     return round(min(max(float(v), PANE_OPACITY_MIN), PANE_OPACITY_MAX), 2)
+
+
+def norm_pane_mode(v: Any) -> str:
+    return v if v in PANE_MODES else "auto"
+
+
+def norm_pane_window(v: Any) -> str:
+    return v if v in PANE_WINDOWS else "overlay"
+
+
+def pane_visible(pane_mode: str, mode: str, *, dismissed: bool = False) -> bool:
+    """Is the minimap pane shown? "on"/"off" are the player's word; "auto" follows the trial."""
+    if pane_mode == "on":
+        return True
+    if pane_mode == "off":
+        return False
+    return mode in AUTO_PANE_MODES and not dismissed
+
+
+def parse_turn_rate(value: Any, unit: str) -> float | None:
+    """A typed-in turn rate -> degrees per count, or None when it is not a plausible number.
+    ``unit``: "turn" = mouse counts for a full 360 degree turn, "deg" = degrees per count.
+    Typed text may group thousands ("7,200") or use a decimal comma for degrees ("0,05")."""
+    if isinstance(value, str):
+        value = value.strip().replace(" ", "").replace(" ", "").replace("°", "")
+        if unit == "deg" and "," in value and "." not in value:
+            value = value.replace(",", ".")
+        else:
+            value = value.replace(",", "")
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(v) or v <= 0:
+        return None
+    dpc = 360.0 / v if unit == "turn" else v if unit == "deg" else float("nan")
+    if not math.isfinite(dpc) or not DPC_MIN <= dpc <= DPC_MAX:
+        return None
+    return dpc
+
+
+def calibration_level(source: str, rel_sigma: float | None, settled: bool) -> float:
+    """How sure the turn rate is, 0..1, for a level meter (the page never shows the raw sigma).
+    -1 = not a measurement at all (typed in: as sure as the player's number)."""
+    if source == "simulator":
+        return 1.0
+    if source == "settings":
+        return -1.0
+    if source != "learned":
+        return 0.08  # the placeholder: a rough guess that only gets the breadcrumb's shape roughly right
+    if rel_sigma is None or not math.isfinite(rel_sigma):
+        level = 0.3
+    else:
+        # +-25 % or worse = barely started, +-5 % = solid, +-2 % = as good as it gets
+        level = min(max(1.0 - float(rel_sigma) / 0.25, 0.08), 1.0)
+    return round(max(level, 0.8) if settled else level, 3)
+
+
+def calibration_word(source: str, level: float) -> str:
+    if source == "simulator":
+        return "Simulator value"
+    if source == "settings":
+        return "Your number"
+    if source != "learned":
+        return "Rough guess"
+    return "Solid" if level >= 0.75 else "Getting there" if level >= 0.4 else "Rough"
+
+
+def calibration_view_dict(cv: Any) -> dict[str, Any]:
+    source = str(getattr(cv, "source", "placeholder") or "placeholder")
+    dpc = _f(getattr(cv, "deg_per_count", 0.0))
+    rel = getattr(cv, "rel_sigma", None)
+    rel_f = _f(rel, float("nan")) if rel is not None else None
+    settled = bool(getattr(cv, "settled", False))
+    level = calibration_level(source, rel_f if rel_f is None or math.isfinite(rel_f) else None, settled)
+    return {
+        "source": source,
+        "degPerCount": round(dpc, 5),
+        "countsPerTurn": _i(round(_f(getattr(cv, "counts_per_turn", 0.0)))),
+        "level": level,
+        "word": calibration_word(source, level),
+        # amber badge on the rail: the breadcrumb's shape is still only roughly right
+        "rough": source == "placeholder" or (source == "learned" and not settled and level < 0.75),
+        "settled": settled,
+        "trials": _i(getattr(cv, "trials", 0)),
+        "sensitivity": str(getattr(cv, "game_sensitivity", "") or ""),
+        "fov": str(getattr(cv, "game_fov", "") or ""),
+    }
+
+
+def route_to_map(rx: float, ry: float, pose: Any) -> tuple[float, float] | None:
+    """A point in the trial's ROUTE frame -> map metres through the current pose hypothesis
+    (world = R(psi) @ (p_rel - rel_xy) + (x, y), clockwise in the y-down frame). None when the pose
+    has no placement (breadcrumb, no fix yet) - then nothing is drawn on the map rather than a guess."""
+    if (
+        pose is None
+        or pose.relative
+        or pose.psi_deg is None
+        or pose.rel_xy is None
+        or pose.status not in MAPPED_STATUSES
+    ):
+        return None
+    px, py = _f(pose.x, float("nan")), _f(pose.y, float("nan"))
+    psi = _f(pose.psi_deg, float("nan"))
+    if not (math.isfinite(px) and math.isfinite(py) and math.isfinite(psi)):
+        return None
+    c, s = math.cos(math.radians(psi)), math.sin(math.radians(psi))
+    dx, dy = _f(rx) - _f(pose.rel_xy[0]), _f(ry) - _f(pose.rel_xy[1])
+    return (c * dx - s * dy + px, s * dx + c * dy + py)
+
+
+def _snap(x: float, y: float, spots: Any, radius: float) -> Any:
+    best, best_d = None, radius
+    for sp in spots or ():
+        if getattr(sp, "state", "") == "not_spawned":
+            continue
+        d = math.hypot(_f(sp.x) - x, _f(sp.y) - y)
+        if d <= best_d:
+            best, best_d = sp, d
+    return best
+
+
+def discovered_view(items: Any, pose: Any, gens: Any = (), gates: Any = ()) -> dict[str, Any]:
+    """What the player found this trial, for the pane. ``frame``: "map" = mapped through the pose
+    (drawn on the map), "route" = route coordinates (drawn in the breadcrumb view), "none" = cannot
+    be placed yet (a mapped trial without a fix: never draw a guessed spot). On the map, a find next
+    to one of the map's generator / gate spots is drawn ON that spot (``gens`` / ``gates``: the
+    match's GenView / GateView); ``facing`` is the gate's wall orientation, -1 when unknown."""
+    items = [d for d in (items or ()) if getattr(d, "kind", "") in DISCOVERED_KINDS]
+    if not items:
+        return {"frame": "none", "items": []}
+    if pose is not None and pose.relative:
+        frame = "route"
+        pts = [(_f(d.rx), _f(d.ry)) for d in items]
+    else:
+        mapped = [route_to_map(d.rx, d.ry, pose) for d in items]
+        if any(p is None for p in mapped):
+            return {"frame": "none", "items": []}
+        frame = "map"
+        pts = [p for p in mapped if p is not None]
+    out = []
+    for d, (px, py) in zip(items, pts, strict=True):
+        x, y, facing = px, py, -1.0
+        if frame == "map" and d.kind == "generator":
+            spot = _snap(px, py, gens, SNAP_GEN_M)
+            if spot is not None:
+                x, y = _f(spot.x), _f(spot.y)
+        elif frame == "map" and d.kind == "exit_gate":
+            spot = _snap(px, py, gates, SNAP_GATE_M)
+            if spot is not None:
+                x, y, facing = _f(spot.x), _f(spot.y), _f(getattr(spot, "facing_deg", None), -1.0)
+        out.append(
+            {
+                "kind": d.kind,
+                "x": round(x, 1),
+                "y": round(y, 1),
+                "state": str(d.state),
+                "visits": _i(d.visits),
+                "facing": facing,
+            }
+        )
+    return {"frame": frame, "items": out}
+
+
+def map_view(mp: MapData | None) -> dict[str, Any]:
+    """Map geometry for MapCanvas (ground floor only)."""
+    if mp is None:
+        return {"id": "", "name": "", "realm": "", "status": "", "w": 0.0, "h": 0.0, "bounds": [], "structures": []}
+    return {
+        "id": mp.id,
+        "name": mp.name,
+        "realm": mp.realm,
+        "status": mp.status,
+        "w": _f(mp.width_m),
+        "h": _f(mp.height_m),
+        "bounds": [{"x": _f(x), "y": _f(y)} for x, y in (mp.bounds_polygon_m or [])],
+        "structures": [
+            {
+                "type": s.type,
+                "solid": bool(s.solid),
+                "name": s.name or "",
+                "points": [{"x": _f(x), "y": _f(y)} for x, y in s.polygon_m],
+            }
+            for s in mp.structures
+            if s.floor == "ground"
+        ],
+    }
+
+
+def confidence_word(c: float) -> str:
+    """How much to trust an automatic route placement, in words (never a percentage)."""
+    c = _f(c)
+    return "fairly sure" if c >= 0.7 else "a rough guess" if c >= 0.4 else "a wild guess"
+
+
+def when_label(unix: float | None, now: float | None = None) -> str:
+    if unix is None or not math.isfinite(_f(unix, float("nan"))):
+        return "Earlier"
+    from datetime import datetime, timedelta
+
+    t = datetime.fromtimestamp(float(unix))
+    n = datetime.fromtimestamp(now) if now is not None else datetime.now()
+    hm = f"{t.hour:02d}:{t.minute:02d}"
+    if t.date() == n.date():
+        return f"Today {hm}"
+    if t.date() == (n - timedelta(days=1)).date():
+        return f"Yesterday {hm}"
+    return f"{t.strftime('%b')} {t.day}, {hm}"
+
+
+def route_view(r: Any, mp: MapData | None, *, now: float | None = None) -> dict[str, Any]:
+    """One TrialRoute for the Routes page: words for the list, points for the placer, and where the
+    route starts: the player's placement, else the automatic suggestion, else centred on the map."""
+    pts = [(_f(x), _f(y)) for x, y in (r.route or ())]
+    cx = sum(p[0] for p in pts) / len(pts) if pts else 0.0
+    cy = sum(p[1] for p in pts) / len(pts) if pts else 0.0
+    w, h = (_f(mp.width_m), _f(mp.height_m)) if mp is not None else (0.0, 0.0)
+    if r.placed is not None:
+        start, origin = tuple(_f(v) for v in r.placed), "placed"
+    elif r.suggestion is not None:
+        start, origin = tuple(_f(v) for v in r.suggestion), "suggestion"
+    else:
+        start, origin = (w / 2 - cx, h / 2 - cy, 0.0), "centre"
+    state = "placed" if r.placed is not None else "auto" if r.auto_placed else "waiting"
+    dur = max(0, _i(round(_f(r.duration_s))))
+    return {
+        "key": f"{r.session}#{_i(r.trial)}",
+        "session": str(r.session),
+        "trial": _i(r.trial),
+        "mapId": str(r.map_id),
+        "mapName": mp.name if mp is not None else "Unknown map",
+        "when": when_label(r.started_unix, now),
+        "length": f"{_i(round(_f(r.length_m)))} m",
+        "duration": f"{dur // 60}:{dur % 60:02d}",
+        "state": state,
+        "stateLabel": {"placed": "Placed by you", "auto": "Placed automatically", "waiting": "Waiting"}[state],
+        "route": [{"x": round(x, 2), "y": round(y, 2)} for x, y in pts],
+        "centroid": {"x": round(cx, 2), "y": round(cy, 2)},
+        "stops": [
+            {"x": round(_f(s.x), 2), "y": round(_f(s.y), 2), "what": str(s.what), "seconds": round(_f(s.seconds), 1)}
+            for s in (r.stops or ())
+        ],
+        "start": {"x0": round(start[0], 2), "y0": round(start[1], 2), "psi": round(start[2] % 360.0, 1)},
+        "origin": origin,
+        "confidence": round(min(max(_f(r.suggestion_confidence), 0.0), 1.0), 2),
+        "confidenceWord": confidence_word(r.suggestion_confidence) if r.suggestion is not None else "",
+    }
 
 
 def overlay_view(mp: MapData | None, folder: Path) -> dict[str, Any]:
@@ -201,10 +465,23 @@ class AppBridge(QObject):
     underlayChanged = Signal()
     learnChanged = Signal()
     paneOpacityChanged = Signal()
+    paneChanged = Signal()  # paneMode / paneWindow / paneVisible
+    calibrationChanged = Signal()
+    discoveredChanged = Signal()
+    routesChanged = Signal()
 
     def __init__(self, app: App, *, refresh_hz: float = 30.0) -> None:
         super().__init__()
         self._app = app
+        ui = app.settings.ui
+        self._pane_mode = norm_pane_mode(ui.pane_mode)
+        self._pane_window = norm_pane_window(ui.pane_window)
+        self._dismissed = False  # window mode closed by the player: hidden until the next trial
+        self._pane_visible = False
+        self._prev_mode = "idle"
+        self._routes_lock = threading.Lock()
+        self._routes_result: dict[str, Any] | None = None
+        self._routes_busy = False
         self._s: dict[str, Any] = {
             "mode": "idle",
             "link": {},
@@ -221,8 +498,12 @@ class AppBridge(QObject):
             "library": {},
             "underlay": {},
             "learn": {},
+            "calibration": {},
+            "discovered": {"frame": "none", "items": []},
+            "routes": {"state": "idle", "items": [], "waiting": 0, "detail": ""},
         }
         self._click_through = app.mode != "demo" and app.settings.ui.click_through
+        self._ct = False  # effective click-through (see _update_click_through)
         self._pane_opacity = clamp_opacity(app.settings.ui.pane_opacity)
         self._save_timer = QTimer(self)
         self._save_timer.setSingleShot(True)
@@ -240,6 +521,8 @@ class AppBridge(QObject):
         self._timer.timeout.connect(self.refresh)
         self._timer.start(int(1000 / refresh_hz))
         self.refresh()
+        if app.mode != "demo":
+            self.refreshRoutes()  # the Routes page and its rail badge (file I/O: off the Qt thread)
 
     # ------------------------------------------------------------------ refresh
     def _set(self, key: str, value: Any, signal: Signal) -> None:  # type: ignore[valid-type]
@@ -253,8 +536,20 @@ class AppBridge(QObject):
         self._tick += 1
         m = snap.match
         mode = MODE_BY_STATE.get(m.match_state, "idle")
+        prev, self._prev_mode = self._prev_mode, mode
+        if mode in ("loading", "match") and prev not in ("loading", "match"):
+            self._dismissed = False  # a new trial: a pane closed last time comes back
+        if mode == "idle" and prev != "idle" and self._app.mode != "demo":
+            self.refreshRoutes()  # back in the menus: the trial just played may be placeable now
         self._set("mode", mode, self.modeChanged)
+        self._update_pane_visible()
+        self._update_click_through()
         self._set("learn", learn_view_dict(snap.learn), self.learnChanged)
+        self._set("calibration", calibration_view_dict(snap.calibration), self.calibrationChanged)
+        with self._routes_lock:
+            routes, self._routes_result = self._routes_result, None
+        if routes is not None:
+            self._set("routes", routes, self.routesChanged)
         self._set("link", self._link(snap), self.linkChanged)
         self._set("chips", self._chips(snap), self.chipsChanged)
         self._set("map", self._map(snap), self.mapChanged)
@@ -297,6 +592,7 @@ class AppBridge(QObject):
                 self._set("crumbs", [{"x": _f(x, 0.0, 2), "y": _f(y, 0.0, 2)} for _t, x, y in path], self.crumbsChanged)
             elif self._s["crumbs"]:
                 self._set("crumbs", [], self.crumbsChanged)
+            self._set("discovered", discovered_view(m.discovered, pose, m.gens, m.gates), self.discoveredChanged)
         if self._tick % 6 == 0:
             p = m.pose
             hyp = []
@@ -363,6 +659,8 @@ class AppBridge(QObject):
             self._set("underlay", overlay_view(m.map, overlays_dir()), self.underlayChanged)
         if self._tick % 30 == 1:
             self._set("library", self._library(snap), self.libraryChanged)
+        if self._tick % 900 == 0 and mode == "idle" and self._app.mode != "demo":
+            self.refreshRoutes()  # the digest finishes in the background: new routes appear by themselves
 
     def _route_view(self) -> list[dict[str, float]]:
         """Post-match: the whole route of the trial (downsampled), not just the last 40 s."""
@@ -482,28 +780,26 @@ class AppBridge(QObject):
         return out
 
     def _map(self, snap: AppSnapshot) -> dict[str, Any]:
-        mp = snap.match.map
-        if mp is None:
-            return {"id": "", "name": "", "realm": "", "status": "", "w": 0.0, "h": 0.0, "bounds": [], "structures": []}
-        return {
-            "id": mp.id,
-            "name": mp.name,
-            "realm": mp.realm,
-            "status": mp.status,
-            "w": _f(mp.width_m),
-            "h": _f(mp.height_m),
-            "bounds": [{"x": _f(x), "y": _f(y)} for x, y in (mp.bounds_polygon_m or [])],
-            "structures": [
-                {
-                    "type": s.type,
-                    "solid": bool(s.solid),
-                    "name": s.name or "",
-                    "points": [{"x": _f(x), "y": _f(y)} for x, y in s.polygon_m],
-                }
-                for s in mp.structures
-                if s.floor == "ground"
-            ],
-        }
+        return map_view(snap.match.map)
+
+    def _update_click_through(self) -> None:
+        ct = self._click_through and self._pane_window == "overlay" and self._s["mode"] != "idle"
+        if ct != self._ct:
+            self._ct = ct
+            self.uiChanged.emit()
+
+    def _update_pane_visible(self) -> None:
+        v = pane_visible(self._pane_mode, self._s["mode"], dismissed=self._dismissed)
+        if v != self._pane_visible:
+            self._pane_visible = v
+            self.paneChanged.emit()
+
+    def _registry_map(self, map_id: str) -> MapData | None:
+        reg = self._app.registry
+        try:
+            return reg.get(map_id) if map_id and map_id in reg else None
+        except Exception:
+            return None
 
     def _player(self, snap: AppSnapshot) -> dict[str, Any]:
         p = snap.match.pose
@@ -558,7 +854,18 @@ class AppBridge(QObject):
     paneOpacityMin = Property(float, lambda self: PANE_OPACITY_MIN, constant=True)
     paneOpacityMax = Property(float, lambda self: PANE_OPACITY_MAX, constant=True)
     pickableMaps = Property("QVariantList", lambda self: self._pickable_maps, constant=True)
-    clickThrough = Property(bool, lambda self: self._click_through, notify=uiChanged)
+    # Window mode is a normal window: interactions are simply on (click-through is an overlay thing).
+    # Click-through is an overlay-in-a-trial thing: a window simply takes clicks, and outside trials
+    # the overlay takes them too (drag it by its header to position it).
+    clickThrough = Property(bool, lambda self: self._ct, notify=uiChanged)
+    paneMode = Property(str, lambda self: self._pane_mode, notify=paneChanged)
+    paneWindow = Property(str, lambda self: self._pane_window, notify=paneChanged)
+    paneVisible = Property(bool, lambda self: self._pane_visible, notify=paneChanged)
+    calibration = Property("QVariantMap", lambda self: self._s["calibration"], notify=calibrationChanged)
+    discovered = Property("QVariantMap", lambda self: self._s["discovered"], notify=discoveredChanged)
+    routes = Property("QVariantMap", lambda self: self._s["routes"], notify=routesChanged)
+    dpcMin = Property(float, lambda self: DPC_MIN, constant=True)
+    dpcMax = Property(float, lambda self: DPC_MAX, constant=True)
     isDemo = Property(bool, lambda self: self._app.mode == "demo", constant=True)
     # The dashboard stays up during demo trials and during trials the player started by hand
     # (that is where the Stop button lives); detected trials hide it so only the pane remains.
@@ -608,9 +915,8 @@ class AppBridge(QObject):
 
     @Slot(bool)
     def setClickThrough(self, on: bool) -> None:
-        if on != self._click_through:
-            self._click_through = on
-            self.uiChanged.emit()
+        self._click_through = bool(on)
+        self._update_click_through()
 
     @Slot(float)
     def setPaneOpacity(self, value: float) -> None:
@@ -623,6 +929,166 @@ class AppBridge(QObject):
         self.paneOpacityChanged.emit()
         self._save_timer.start()  # restarts while the slider moves: one write per drag
 
+    # ---- the pane: when it is shown and as what
+    @Slot(str)
+    def setPaneMode(self, value: str) -> None:
+        """Auto | On | Off (dashboard pane card and rail). Applies at once, saved shortly after."""
+        v = norm_pane_mode(value)
+        self._dismissed = False  # an explicit choice always wins over a closed window
+        if v != self._pane_mode:
+            self._pane_mode = v
+            self._app.settings.ui.pane_mode = v
+            self.request_save()
+            self.paneChanged.emit()
+        self._update_pane_visible()
+
+    @Slot()
+    def cyclePaneMode(self) -> None:
+        """Rail button: Auto -> On -> Off -> Auto."""
+        self.setPaneMode(PANE_MODES[(PANE_MODES.index(self._pane_mode) + 1) % len(PANE_MODES)])
+
+    @Slot(str)
+    def setPaneWindow(self, value: str) -> None:
+        """Overlay | Window. The window controller re-creates the window styles live (no restart)."""
+        v = norm_pane_window(value)
+        if v == self._pane_window:
+            return
+        self._pane_window = v
+        self._app.settings.ui.pane_window = v
+        self.request_save()
+        self._update_click_through()  # first: a window is never click-through, the switch reads it
+        self.paneChanged.emit()
+
+    @Slot()
+    def dismissPane(self) -> None:
+        """The player closed the pane WINDOW: hide it until the next trial (or the next explicit
+        choice). Closing an always-on window means "not always": back to Auto, hidden for now."""
+        if self._pane_mode == "on":
+            self._pane_mode = "auto"
+            self._app.settings.ui.pane_mode = "auto"
+            self.request_save()
+            self.paneChanged.emit()
+        self._dismissed = True
+        self._update_pane_visible()
+
+    def request_save(self) -> None:
+        """Write settings.json once, shortly after the last change (slider drags, window moves)."""
+        self._save_timer.start()
+
+    # ---- mouse turn rate (Calibrate page)
+    @Slot(str, str, result=bool)
+    def setTurnRate(self, text: str, unit: str) -> bool:
+        """The player's own turn rate ("turn" = counts per full turn, "deg" = degrees per count).
+        False = not a plausible number (nothing changes). Saving + re-applying runs off the Qt thread."""
+        dpc = parse_turn_rate(text, unit)
+        if dpc is None:
+            return False
+        self._run(self._app.set_turn_rate_override, dpc, name="ui.turn_rate")
+        return True
+
+    @Slot(str, str, result=float)
+    def parseTurnRate(self, text: str, unit: str) -> float:
+        """Live preview for the field: degrees per count, or -1 when it is not a plausible number."""
+        dpc = parse_turn_rate(text, unit)
+        return -1.0 if dpc is None else dpc
+
+    @Slot()
+    def clearTurnRate(self) -> None:
+        """Back to the learned (or placeholder) value."""
+        self._run(self._app.set_turn_rate_override, None, name="ui.turn_rate")
+
+    # ---- routes (Routes page): file I/O and re-learning, never on the Qt thread
+    @Slot()
+    def refreshRoutes(self) -> None:
+        self._routes_job(None)
+
+    @Slot(str, int, float, float, float)
+    def placeRoute(self, session: str, trial: int, x0: float, y0: float, psi_deg: float) -> None:
+        vals = (_f(x0, float("nan")), _f(y0, float("nan")), _f(psi_deg, float("nan")))
+        if not session or not all(math.isfinite(v) for v in vals):
+            return
+
+        def place() -> None:
+            from ..learning import placement
+
+            placement.place_trial(self._app.knowledge, session, int(trial), *vals)
+
+        self._routes_job(place)
+
+    @Slot(str, int)
+    def unplaceRoute(self, session: str, trial: int) -> None:
+        if not session:
+            return
+
+        def unplace() -> None:
+            from ..learning import placement
+
+            placement.unplace_trial(self._app.knowledge, session, int(trial))
+
+        self._routes_job(unplace)
+
+    @Slot(str, result="QVariantMap")
+    def routeMap(self, map_id: str) -> dict[str, Any]:
+        """Outline, structures and the reference underlay of any map (the selected route's)."""
+        mp = self._registry_map(map_id)
+        # the map's own candidate spots: the stops of a well-placed route sit on them
+        gens = [
+            {"x": _f(g.pos_m[0]), "y": _f(g.pos_m[1])}
+            for g in (getattr(mp, "generators", None) or [])
+            if getattr(g, "floor", "ground") == "ground"
+        ]
+        gates = [
+            {"x": _f(g.pos_m[0]), "y": _f(g.pos_m[1]), "facing": _f(getattr(g, "facing_deg", None), -1.0)}
+            for g in (getattr(mp, "exit_gates", None) or [])
+        ]
+        return {"map": map_view(mp), "underlay": overlay_view(mp, overlays_dir()), "gens": gens, "gates": gates}
+
+    def _routes_job(self, action: Any) -> None:
+        with self._routes_lock:
+            if self._routes_busy and action is None:
+                return  # a refresh is already on its way
+            self._routes_busy = True
+        if action is not None:
+            cur = dict(self._s["routes"])
+            cur["busy"] = True
+            self._set("routes", cur, self.routesChanged)
+        self._run(self._routes_worker, action, name="ui.routes")
+
+    def _routes_worker(self, action: Any) -> None:
+        detail = ""
+        if action is not None:
+            try:
+                action()
+            except (ImportError, AttributeError, NotImplementedError):
+                detail = "Placing routes arrives with the next update."
+            except Exception:
+                log.exception("could not save the route placement")
+                detail = "Could not save that placement - try again."
+        try:
+            from ..learning import placement
+
+            routes = placement.trial_routes(self._app.knowledge, self._app.registry, limit=ROUTES_LIMIT)
+            items = [route_view(r, self._registry_map(r.map_id)) for r in routes]
+            result: dict[str, Any] = {
+                "state": "ready",
+                "items": items,
+                "waiting": sum(1 for r in items if r["state"] == "waiting"),
+                "detail": detail,
+            }
+        except (ImportError, AttributeError, NotImplementedError):
+            # the map-learning backend is not in this build yet: an honest empty page, not an error
+            result = {"state": "unavailable", "items": [], "waiting": 0, "detail": detail}
+        except Exception:
+            log.exception("could not list the trial routes")
+            result = {"state": "error", "items": [], "waiting": 0, "detail": "Could not read the recorded trials."}
+        with self._routes_lock:
+            self._routes_result = result
+            self._routes_busy = False
+
+    @staticmethod
+    def _run(fn: Any, *args: Any, name: str) -> None:
+        threading.Thread(target=fn, args=args, name=name, daemon=True).start()
+
     @Slot()
     def _save_settings(self) -> None:
         from ..config.settings import save_settings
@@ -630,7 +1096,7 @@ class AppBridge(QObject):
         try:
             save_settings(self._app.settings)
         except OSError:
-            log.exception("could not save the pane opacity")
+            log.exception("could not save the UI settings")
 
     def flush(self) -> None:
         """Write pending settings now (app shutdown)."""
