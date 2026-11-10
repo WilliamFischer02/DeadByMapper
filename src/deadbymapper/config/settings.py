@@ -52,7 +52,8 @@ class UiSettings(_Base):
     pane_x: int | None = None
     pane_y: int | None = None
     pane_size: int = 360
-    pane_opacity: float = 0.92
+    # Pane glass: header/footer alpha (the map viewport is lighter still); 0.4-1.0, dashboard slider.
+    pane_opacity: float = 0.8
     click_through: bool = True
     north_up: bool = True
     palette: str = "okabe_ito"  # colour-blind-safe default

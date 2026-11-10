@@ -1,0 +1,354 @@
+"""Deterministic visual QA: render the pane and dashboard in named trial states, offscreen.
+
+    uv run python -m deadbymapper.ui.qa_scenes --out qa/screens/1
+    uv run python -m deadbymapper.ui.qa_scenes --out qa/screens/1 --frames shot1.png shot2.png
+
+The demo (``--demo --screenshot``) only shows whatever moment the simulator happens to be in; this
+drives one scripted trial through the bus instead (loading -> no fix + heartbeat -> locked ->
+gates powered -> post-match) plus the learn card empty and populated, so every state is reviewed
+at every scale. Set ``QT_SCALE_FACTOR`` (1 / 1.5 / 2) before running, one process per scale.
+
+``--frames``: composite the pane over real game screenshots (top-right, as on a 1080p screen) to
+check the see-through surface. Composites are written next to the PNGs - keep them out of git
+(qa/ is ignored): they are the player's private screen.
+
+Always offscreen: this never opens a window on the desktop. User state goes to a temporary folder
+unless DBM_USER_DIR is set, so the real settings, recordings and overlays are never touched.
+"""
+
+from __future__ import annotations
+
+import argparse
+import math
+import os
+import sys
+import tempfile
+import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+SCENES = ("loading", "nofix", "locked", "gates", "post", "learn_empty", "learn", "maps", "calibrate", "underlay")
+PANE_TITLE = "DeadByMapper - Minimap"
+DASH_TITLE = "DeadByMapper"
+
+
+def _env() -> None:
+    os.environ["QT_QPA_PLATFORM"] = "offscreen"  # never a real window on the player's desktop
+    os.environ.setdefault("QT_QUICK_BACKEND", "software")
+    if sys.platform == "win32":
+        os.environ.setdefault("QT_QPA_FONTDIR", os.path.join(os.environ.get("SYSTEMROOT", r"C:\Windows"), "Fonts"))
+    if not os.environ.get("DBM_USER_DIR"):
+        os.environ["DBM_USER_DIR"] = tempfile.mkdtemp(prefix="dbm_qa_")
+
+
+def make_reference_image(path: Path, w: int = 480, h: int = 480) -> None:
+    """A generated stand-in for a personal overhead image (our own drawing, never third-party art)."""
+    from PySide6.QtCore import QRectF, Qt
+    from PySide6.QtGui import QColor, QImage, QPainter, QPen
+
+    img = QImage(w, h, QImage.Format.Format_ARGB32)
+    img.fill(QColor(58, 66, 52))
+    p = QPainter(img)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setPen(Qt.PenStyle.NoPen)
+    for i, (x, y, r, c) in enumerate(
+        [(0.2, 0.25, 0.12, (84, 92, 70)), (0.7, 0.3, 0.16, (70, 78, 62)), (0.45, 0.7, 0.2, (96, 88, 70))]
+    ):
+        p.setBrush(QColor(*c))
+        p.drawEllipse(QRectF((x - r) * w, (y - r) * h, 2 * r * w, 2 * r * h))
+        _ = i
+    p.setPen(QPen(QColor(120, 112, 96), 6))
+    p.drawLine(0, int(h * 0.55), w, int(h * 0.45))
+    p.end()
+    img.save(str(path))
+
+
+def _build_app() -> Any:
+    import deadbymapper.app as app_mod
+    from deadbymapper.config.settings import Settings
+
+    app_mod.App._build_live = lambda self: None  # type: ignore[method-assign]  # no real sensors in QA
+    app = app_mod.App("live", Settings())
+    app.start()
+    return app
+
+
+class Director:
+    """Publishes the events of one scripted trial and freezes app-side views for the camera."""
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+        self.t = app.clock.now_ns()
+        self.map_id = "test_realm.test_arena"
+        self._learn: Any = None
+        orig = app.learn_view
+        app.learn_view = lambda: self._learn if self._learn is not None else orig()
+
+    def now(self) -> int:
+        self.t = max(self.t + 1_000_000, self.app.clock.now_ns())
+        return self.t
+
+    def pub(self, *events: Any) -> None:
+        for e in events:
+            self.app.bus.publish(e)
+        time.sleep(0.08)
+
+    # ---------------------------------------------------------------- trial states
+    def loading(self) -> None:
+        from deadbymapper.core.events import MapIdentified, MapSource, MatchState, MatchStateChanged
+
+        self.pub(MatchStateChanged(ts_ns=self.now(), state=MatchState.LOADING))
+        self.pub(MapIdentified(ts_ns=self.now(), map_id=self.map_id, confidence=1.0, source=MapSource.DEMO))
+
+    def nofix(self) -> None:
+        from deadbymapper.core.events import (
+            MatchState,
+            MatchStateChanged,
+            PoseEstimate,
+            PoseStatus,
+            Role,
+        )
+
+        self.pub(MatchStateChanged(ts_ns=self.now(), state=MatchState.IN_MATCH, role=Role.SURVIVOR))
+        self.pub(PoseEstimate(ts_ns=self.now(), status=PoseStatus.NO_FIX, relative=True, heading_deg=30.0))
+        self.terror(tier=2, bpm=95.0)
+
+    def terror(self, tier: int, bpm: float, chase: bool = False) -> None:
+        from deadbymapper.core.events import TerrorRadiusObserved
+
+        self.pub(TerrorRadiusObserved(ts_ns=self.now(), tier=tier, bpm=bpm, in_chase=chase))
+
+    def walk(self, pts: list[tuple[float, float]], status: Any = None) -> None:
+        from deadbymapper.core.events import PoseEstimate, PoseStatus
+
+        status = status or PoseStatus.LOCKED
+        for i, (x, y) in enumerate(pts):
+            nx, ny = pts[min(i + 1, len(pts) - 1)]
+            hd = math.degrees(math.atan2(nx - x, -(ny - y))) % 360 if (nx, ny) != (x, y) else 0.0
+            self.app.bus.publish(
+                PoseEstimate(
+                    ts_ns=self.now() + i * 300_000_000,
+                    status=status,
+                    x=x,
+                    y=y,
+                    heading_deg=hd,
+                    heading_sigma_deg=12.0,
+                    sigma_m=1.6,
+                    confidence=0.9,
+                )
+            )
+        self.t += len(pts) * 300_000_000
+        time.sleep(0.15)
+
+    def locked(self) -> None:
+        from deadbymapper.core.events import GenCounterObserved, TrialCue, TrialCueObserved
+
+        m = self.app.registry.get(self.map_id)
+        g = m.generators
+        path = [(20.0 + i * 1.5, 70.0 - i * 1.2) for i in range(20)]
+        self.walk(path)
+        # one generator done, heard first (unconfirmed), then read from the HUD
+        self.pub(TrialCueObserved(ts_ns=self.now(), cue=TrialCue.GENERATOR_COMPLETED, source="audio"))
+        self.pub(GenCounterObserved(ts_ns=self.now(), remaining=4))
+        from deadbymapper.core.events import UserMarkGenerator
+
+        if len(g) > 2:
+            self.pub(UserMarkGenerator(ts_ns=self.now(), gen_id=g[0].id, state="completed"))
+            self.pub(UserMarkGenerator(ts_ns=self.now(), gen_id=g[1].id, state="spawned"))
+        self.terror(tier=1, bpm=70.0)
+
+    def gates(self) -> None:
+        from deadbymapper.core.events import TrialCue, TrialCueObserved
+
+        self.walk([(50.0 + i * 1.4, 46.0 - i * 0.8) for i in range(16)])
+        self.pub(TrialCueObserved(ts_ns=self.now(), cue=TrialCue.SURVIVOR_SACRIFICED, source="audio"))
+        self.t += 5_000_000_000
+        self.pub(TrialCueObserved(ts_ns=self.now(), cue=TrialCue.EXIT_GATES_POWERED, source="audio"))
+        self.terror(tier=3, bpm=125.0)
+
+    def post(self) -> None:
+        from deadbymapper.core.events import MatchState, MatchStateChanged, PlayerStatus, PlayerStatusObserved
+
+        self.walk([(72.0 + i * 0.9, 34.0 - i * 1.3) for i in range(14)])
+        self.pub(PlayerStatusObserved(ts_ns=self.now(), status=PlayerStatus.ESCAPED))
+        self.pub(MatchStateChanged(ts_ns=self.now(), state=MatchState.POST_MATCH))
+
+    def learn_empty(self) -> None:
+        from deadbymapper.core.events import MatchState, MatchStateChanged
+        from deadbymapper.learning.view import LearnView
+
+        self.pub(MatchStateChanged(ts_ns=self.now(), state=MatchState.MENU))
+        self._learn = LearnView(enabled=False)
+
+    def learn(self) -> None:
+        from deadbymapper.learning.view import LearnTopic, LearnView
+
+        self._learn = LearnView(
+            enabled=True,
+            recording=True,
+            session="2026-11-09_222643",
+            recorded_min=18.4,
+            media_gb=2.31,
+            sessions_digested=4,
+            sessions_pending=1,
+            trials_learned=6,
+            digest_state="waiting",
+            digest_detail="",
+            topics=(
+                LearnTopic("gen_sounds", "Generator sounds", "14 examples from 4 trials", 0.72, 0.08),
+                LearnTopic("heartbeat", "Heartbeat levels", "3 trials, 2 killers", 0.41, 0.05),
+                LearnTopic("hud", "Your HUD layout", "Gen counter found at 100 % HUD scale", 0.88, 0.0),
+                LearnTopic("maps", "Map names", "2 of 47 maps seen", 0.12, 0.02),
+                LearnTopic("loading", "Loading screens", "6 seen", 0.55, -0.03),
+            ),
+            last_gain=("+2 generator sound examples", "Heartbeat: middle layer now recognised"),
+        )
+
+    def underlay(self) -> None:
+        from deadbymapper.config.paths import overlays_dir
+        from deadbymapper.core.events import (
+            MatchState,
+            MatchStateChanged,
+            Role,
+            UserMapOverride,
+        )
+        from deadbymapper.world.map_model import Overlay
+
+        m = self.app.registry.get(self.map_id)
+        img = overlays_dir() / "qa_reference.png"
+        make_reference_image(img)
+        w, h = m.width_m or 96.0, m.height_m or 96.0
+        ov = Overlay(image=img.name, px_to_m=(w / 480, 0.0, 0.0, 0.0, h / 480, 0.0), opacity=0.85)
+        self.app.registry._maps[self.map_id] = m.model_copy(update={"overlay": ov})
+        self._learn = None
+        self.pub(MatchStateChanged(ts_ns=self.now(), state=MatchState.IN_MATCH, role=Role.SURVIVOR))
+        self.pub(UserMapOverride(ts_ns=self.now(), map_id=self.map_id))
+        self.walk([(40.0 + i, 40.0 + i * 0.5) for i in range(8)])
+
+
+def _grab(qapp: Any, out: Path, scene: str, windows: tuple[str, ...]) -> list[Path]:
+    from PySide6.QtQuick import QQuickWindow
+
+    saved = []
+    names = {PANE_TITLE: "pane", DASH_TITLE: "dashboard"}
+    for win in qapp.topLevelWindows():
+        name = names.get(win.title())
+        if name in windows and isinstance(win, QQuickWindow) and win.isVisible():
+            img = win.grabWindow()
+            path = out / f"{scene}_{name}.png"
+            img.save(str(path))
+            saved.append(path)
+    return saved
+
+
+def composite(pane_png: Path, frame: Path, dest: Path, scale: float) -> None:
+    """Pane over a game frame, top-right like on a 1080p screen (frame scaled to 1920x1080 x scale)."""
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtGui import QImage, QPainter
+
+    pane = QImage(str(pane_png))
+    bg = QImage(str(frame)).convertToFormat(QImage.Format.Format_ARGB32)
+    W, H = round(1920 * scale), round(1080 * scale)
+    bg = bg.scaled(W, H, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
+    pane.setDevicePixelRatio(1.0)
+    x, y = W - pane.width() - round(24 * scale), round(72 * scale)
+    p = QPainter(bg)
+    p.drawImage(QPoint(x, y), pane)
+    p.end()
+    m = round(40 * scale)
+    bg.copy(x - m, max(0, y - m), pane.width() + m + round(24 * scale), pane.height() + 2 * m).save(str(dest))
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--scenes", nargs="*", default=list(SCENES), choices=SCENES)
+    ap.add_argument("--frames", nargs="*", type=Path, default=[], help="game screenshots for see-through composites")
+    ap.add_argument("--opacity", type=float, default=None, help="override settings.ui.pane_opacity")
+    args = ap.parse_args(argv)
+    _env()
+
+    from PySide6.QtCore import Qt, QUrl
+    from PySide6.QtGui import QGuiApplication
+    from PySide6.QtQml import QQmlApplicationEngine
+    from PySide6.QtQuick import QQuickWindow
+
+    from deadbymapper.config.paths import qml_dir
+    from deadbymapper.ui.bridge import AppBridge
+    from deadbymapper.ui.theme import theme
+
+    QGuiApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
+    QQuickWindow.setTextRenderType(QQuickWindow.TextRenderType.NativeTextRendering)
+    qapp = QGuiApplication.instance() or QGuiApplication(sys.argv)
+    app = _build_app()
+    director = Director(app)
+    bridge = AppBridge(app)
+    if args.opacity is not None:
+        bridge.setPaneOpacity(args.opacity)
+    engine = QQmlApplicationEngine()
+    warnings: list[str] = []
+    engine.warnings.connect(lambda ws: warnings.extend(w.toString() for w in ws))
+    engine.rootContext().setContextProperty("bridge", bridge)
+    engine.rootContext().setContextProperty("theme", theme())
+    engine.load(QUrl.fromLocalFile(str(qml_dir() / "Main.qml")))
+    if not engine.rootObjects():
+        print("\n".join(warnings), file=sys.stderr)
+        return 1
+
+    def pump(seconds: float) -> None:
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            qapp.processEvents()
+            bridge.refresh()
+            time.sleep(1 / 60)
+
+    args.out.mkdir(parents=True, exist_ok=True)
+    scale = float(os.environ.get("QT_SCALE_FACTOR", "1") or 1)
+
+    def page(name: str) -> Callable[[], None]:
+        def go() -> None:
+            for win in qapp.topLevelWindows():
+                if win.title() == DASH_TITLE:
+                    win.setProperty("page", name)
+
+        return go
+
+    steps: dict[str, tuple[Callable[[], None], tuple[str, ...]]] = {
+        "loading": (director.loading, ("pane",)),
+        "nofix": (director.nofix, ("pane",)),
+        "locked": (director.locked, ("pane",)),
+        "gates": (director.gates, ("pane",)),
+        "post": (director.post, ("pane", "dashboard")),
+        "learn_empty": (director.learn_empty, ("dashboard",)),
+        "learn": (director.learn, ("dashboard",)),
+        "maps": (page("maps"), ("dashboard",)),
+        "calibrate": (page("calibrate"), ("dashboard",)),
+        "underlay": (lambda: (page("live")(), director.underlay()), ("pane",)),
+    }
+    try:
+        for name in SCENES:  # fixed order: the scenes are one trial's timeline
+            step, wins = steps[name]
+            step()
+            pump(1.2)
+            if name not in args.scenes:
+                continue
+            for path in _grab(qapp, args.out, name, wins):
+                print(path)
+                if path.name.endswith("_pane.png"):
+                    for k, frame in enumerate(args.frames):
+                        dest = args.out / f"composite_{name}_{k}.png"
+                        composite(path, frame, dest, scale)
+                        print(dest)
+    finally:
+        del engine
+        bridge.deleteLater()
+        app.stop()
+    if warnings:
+        print("QML warnings:\n" + "\n".join(warnings), file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

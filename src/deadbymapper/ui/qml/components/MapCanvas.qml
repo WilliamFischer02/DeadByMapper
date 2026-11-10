@@ -3,8 +3,10 @@ import QtQuick.Shapes
 import QtQuick.Window
 
 // North-up map view in METRES. Layer order (bottom -> top):
-//   tap area, map fill, 8 m grid, structures, scale bar, exit gates, generators, trail,
-//   terror ring, alternative hypotheses, player.  The player is ALWAYS last (never occluded).
+//   tap area, map fill, reference underlay (optional), 8 m grid, structures, scale bar, exit gates,
+//   generators, trail / route, terror ring, alternative hypotheses, player.
+// The player is ALWAYS last (never occluded). Fills are translucent (the pane is see-through);
+// markers are opaque with dark outlines so they read over bright game scenes.
 Item {
     id: cv
     clip: true
@@ -20,6 +22,10 @@ Item {
     readonly property real ox: Math.round((width - mapW * s) / 2)
     readonly property real oy: Math.round((height - mapH * s) / 2)
     readonly property bool relative: player.relative === true || !hasMap
+    readonly property bool loading: bridge.mode === "loading"
+    readonly property bool review: bridge.mode === "review"
+    readonly property bool gatesPowered: bridge.hud.gatesPowered === true
+    readonly property var under: bridge.underlay
 
     function px(xm) { return ox + xm * s }
     function py(ym) { return oy + ym * s }
@@ -58,10 +64,37 @@ Item {
         anchors.fill: parent
         visible: cv.hasMap
         ShapePath {
-            fillColor: theme.mapFill
+            fillColor: theme.mapFillGlass
             strokeColor: theme.mapStroke
             strokeWidth: cv.hair
             PathPolyline { path: cv.poly(cv.mapData.bounds || [], true) }
+        }
+    }
+
+    // ------------------------------------------------------------ the player's own reference image
+    // Placed by the map's px->m affine, clipped to the map bbox, at overlay.opacity x pane opacity.
+    // Absent file = no underlay (bridge.underlay is empty). Downscaled with mipmaps, never upscaled art.
+    Item {
+        id: underlay
+        visible: cv.hasMap && !!cv.under.url
+        x: cv.ox; y: cv.oy
+        width: Math.round(cv.mapW * cv.s); height: Math.round(cv.mapH * cv.s)
+        clip: true
+        opacity: (cv.under.opacity || 0) * bridge.paneOpacity
+        Image {
+            objectName: "underlayImage"
+            source: underlay.visible ? cv.under.url : ""
+            asynchronous: true
+            cache: false
+            smooth: true
+            mipmap: true
+            // image pixel (px, py) -> metres (a px + b py + c, d px + e py + f) -> canvas (x s)
+            transform: Matrix4x4 {
+                matrix: Qt.matrix4x4(cv.s * (cv.under.a || 0), cv.s * (cv.under.b || 0), 0, cv.s * (cv.under.c || 0),
+                                     cv.s * (cv.under.d || 0), cv.s * (cv.under.e || 0), 0, cv.s * (cv.under.f || 0),
+                                     0, 0, 1, 0,
+                                     0, 0, 0, 1)
+            }
         }
     }
 
@@ -88,7 +121,7 @@ Item {
         Shape {
             anchors.fill: parent
             ShapePath {
-                fillColor: modelData.solid ? theme.structFill : "transparent"
+                fillColor: modelData.solid ? theme.structFillGlass : "transparent"
                 strokeColor: modelData.solid ? theme.structStroke : theme.tileStroke
                 strokeWidth: cv.hair
                 strokeStyle: modelData.solid ? ShapePath.SolidLine : ShapePath.DashLine
@@ -98,15 +131,25 @@ Item {
         }
     }
 
+    // scale bar on a small dark backing (the only text on the map; legible over any scene behind)
     Item {
         visible: cv.hasMap
-        x: cv.ox + 8
-        y: Math.round(cv.oy + cv.mapH * cv.s) - 18
-        Rectangle { y: 8; width: Math.round(8 * cv.s); height: 2; color: theme.textMute }
+        x: cv.ox + 4
+        y: Math.round(cv.oy + cv.mapH * cv.s) - 22
+        Rectangle {
+            width: Math.round(8 * cv.s) + scaleTxt.implicitWidth + 17; height: 18
+            radius: 4
+            color: theme.onLight
+            opacity: 0.7
+        }
+        Rectangle { x: 6; y: 8; width: Math.round(8 * cv.s); height: 2; color: theme.textDim }
         Text {
-            x: Math.round(8 * cv.s) + 5; y: 1
+            id: scaleTxt
+            x: Math.round(8 * cv.s) + 11; y: 0
+            height: 18
+            verticalAlignment: Text.AlignVCenter
             text: "8 m"
-            color: theme.textMute
+            color: theme.textDim
             font.family: theme.font
             font.pixelSize: 10
         }
@@ -118,6 +161,7 @@ Item {
         GateMarker {
             x: Math.round(cv.px(modelData.x)); y: Math.round(cv.py(modelData.y))
             gateState: modelData.state
+            calm: cv.review
             facing: modelData.facing
         }
     }
@@ -128,7 +172,7 @@ Item {
             x: Math.round(cv.px(modelData.x) - size / 2)
             y: Math.round(cv.py(modelData.y) - size / 2)
             genState: modelData.state
-            rank: modelData.rank
+            rank: cv.gatesPowered || cv.review ? 0 : modelData.rank
             visible: modelData.state !== "not_spawned"
         }
     }
@@ -136,11 +180,11 @@ Item {
     // ------------------------------------------------------------ trail (last ~40 s)
     Shape {
         anchors.fill: parent
-        visible: !cv.relative && bridge.trail.length > 1
+        visible: !cv.relative && !cv.loading && bridge.trail.length > 1
         preferredRendererType: Shape.CurveRenderer
         ShapePath {
-            strokeColor: theme.trail
-            strokeWidth: 1.5
+            strokeColor: cv.review ? theme.route : theme.trail
+            strokeWidth: cv.review ? 2 : 1.5
             fillColor: "transparent"
             capStyle: ShapePath.RoundCap
             joinStyle: ShapePath.RoundJoin
@@ -150,17 +194,17 @@ Item {
 
     // ------------------------------------------------------------ killer distance band
     TerrorRing {
-        visible: !cv.relative && cv.terror.active === true
+        visible: !cv.relative && !cv.loading && !cv.review && cv.terror.active === true
         x: cv.px(cv.player.x); y: cv.py(cv.player.y)
-        innerPx: (cv.terror.inner || 0) * cv.s
-        outerPx: (cv.terror.outer || 0) * cv.s
-        bpm: cv.terror.bpm || 0
+        innerPx: Number(cv.terror.inner || 0) * cv.s
+        outerPx: Number(cv.terror.outer || 0) * cv.s
+        bpm: Number(cv.terror.bpm || 0)
         chase: cv.terror.chase === true
     }
 
     // ------------------------------------------------------------ alternative hypotheses (tap to confirm)
     Repeater {
-        model: cv.relative ? [] : bridge.hypotheses
+        model: cv.relative || cv.loading || cv.review ? [] : bridge.hypotheses
         Rectangle {
             width: 14; height: 14; radius: 7
             x: Math.round(cv.px(modelData.x) - 7); y: Math.round(cv.py(modelData.y) - 7)
@@ -179,7 +223,7 @@ Item {
 
     // ------------------------------------------------------------ you
     PlayerMarker {
-        visible: !cv.relative
+        visible: !cv.relative && !cv.loading
         x: cv.px(cv.player.x); y: cv.py(cv.player.y)
         Behavior on x { NumberAnimation { duration: 40 } }
         Behavior on y { NumberAnimation { duration: 40 } }
@@ -188,11 +232,13 @@ Item {
         poseStatus: cv.player.status
     }
 
-    // ------------------------------------------------------------ breadcrumb mode (no map data / no fix yet)
+    // ------------------------------------------------------------ breadcrumb mode (no map layout)
+    // Only without map geometry. On a mapped trial with no fix yet the map shows with NO dot: a dot in
+    // the middle of a real map would look like a position (a false lock is the worst bug).
     Item {
         id: crumbs
         anchors.fill: parent
-        visible: cv.relative
+        visible: cv.relative && !cv.hasMap && !cv.loading
         readonly property real k: 2.4  // px per metre
         function toPath(pts) {
             var out = []

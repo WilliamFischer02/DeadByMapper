@@ -109,6 +109,38 @@
       "title": "InputSettings",
       "type": "object"
     },
+    "LearnSettings": {
+      "description": "Learn mode (docs/LEARNING.md): record the game picture + sound of each session next to the\nevents, digest them into the knowledge base between trials, then prune the raw media.",
+      "properties": {
+        "enabled": {
+          "default": false,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "video_width": {
+          "default": 1280,
+          "title": "Video Width",
+          "type": "integer"
+        },
+        "video_fps": {
+          "default": 15.0,
+          "title": "Video Fps",
+          "type": "number"
+        },
+        "auto_digest": {
+          "default": true,
+          "title": "Auto Digest",
+          "type": "boolean"
+        },
+        "keep_media_gb": {
+          "default": 20.0,
+          "title": "Keep Media Gb",
+          "type": "number"
+        }
+      },
+      "title": "LearnSettings",
+      "type": "object"
+    },
     "LocalizationSettings": {
       "properties": {
         "n_particles": {
@@ -162,7 +194,7 @@
           "type": "integer"
         },
         "pane_opacity": {
-          "default": 0.92,
+          "default": 0.8,
           "title": "Pane Opacity",
           "type": "number"
         },
@@ -216,6 +248,9 @@
     },
     "ui": {
       "$ref": "#/$defs/UiSettings"
+    },
+    "learn": {
+      "$ref": "#/$defs/LearnSettings"
     },
     "record_sessions": {
       "default": false,

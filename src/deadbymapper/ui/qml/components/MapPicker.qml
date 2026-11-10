@@ -74,8 +74,15 @@ Column {
         height: 32
         radius: theme.radiusSmall
         color: fieldMa.containsMouse || popup.opened ? theme.surfaceHover : theme.surface2
-        border.color: popup.opened ? theme.textMute : theme.hairlineStrong
-        border.width: 1
+        border.color: field.activeFocus ? theme.focusRing : popup.opened ? theme.textMute : theme.hairlineStrong
+        border.width: field.activeFocus ? 2 : 1
+        activeFocusOnTab: true
+        Accessible.role: Accessible.ComboBox
+        Accessible.name: "Map"
+        Keys.onSpacePressed: popup.open()
+        Keys.onReturnPressed: popup.open()
+        Keys.onDownPressed: popup.open()
+        Behavior on color { ColorAnimation { duration: 150 } }
 
         Text {
             x: 12

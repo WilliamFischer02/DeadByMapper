@@ -2,6 +2,10 @@
 
 Publishes exactly what the live sensors would, so `python -m deadbymapper --demo` exercises the
 whole pipeline + UI with no game installed. Timestamps are rebased onto the live clock.
+
+Each loop is one staged trial (``stage_trial``): LOADING (map identified part-way through) ->
+IN_MATCH -> a generator-completed cue with every HUD counter drop -> exit gates powered at 0 ->
+one survivor sacrificed mid-trial -> the player escapes -> POST_MATCH -> MENU.
 """
 
 from __future__ import annotations
@@ -16,11 +20,63 @@ import numpy as np
 
 from ..core.bus import EventBus
 from ..core.clock import Clock, s_to_ns
-from ..core.events import Event, MatchState, MatchStateChanged, Role, ServiceHealth
+from ..core.events import (
+    Event,
+    GenCounterObserved,
+    MapIdentified,
+    MapSource,
+    MatchState,
+    MatchStateChanged,
+    PlayerStatus,
+    PlayerStatusObserved,
+    Role,
+    ServiceHealth,
+    TrialCue,
+    TrialCueObserved,
+)
 from ..world.map_model import MapData
 from .simulator import PathPlanner, killer_tr_events, run_gen_scenario
 
 log = logging.getLogger(__name__)
+
+LOADING_S = 3.0  # loading screen before every demo trial
+FIRST_LOADING_S = 1.0  # the very first one is short, so the pane is up right after launch
+ESCAPE_AFTER_S = 4.0  # gates powered -> the simulated survivor walks out
+
+
+def stage_trial(events: list[Event], map_id: str, *, loading_s: float = LOADING_S) -> list[Event]:
+    """Wrap one simulated trial (timestamps from 0) in the moments the live sensors will report.
+
+    Pure: returns a new, time-sorted list. The scenario's own events are shifted by ``loading_s``.
+    """
+    shift = s_to_ns(loading_s)
+    out: list[Event] = [
+        MatchStateChanged(ts_ns=0, state=MatchState.LOADING),
+        MapIdentified(ts_ns=s_to_ns(loading_s * 0.4), map_id=map_id, confidence=1.0, source=MapSource.DEMO),
+    ]
+    prev: int | None = None
+    zero_ns: int | None = None
+    for raw in events:
+        e = dataclasses.replace(raw, ts_ns=raw.ts_ns + shift)
+        out.append(e)
+        if isinstance(e, GenCounterObserved):
+            if prev is not None and e.remaining < prev:
+                # the generator-done sound arrives with the HUD drop; the model counts it once
+                out.append(TrialCueObserved(ts_ns=e.ts_ns, cue=TrialCue.GENERATOR_COMPLETED, source="sim"))
+                if e.remaining == 0 and zero_ns is None:
+                    zero_ns = e.ts_ns
+                    out.append(
+                        TrialCueObserved(ts_ns=e.ts_ns + s_to_ns(1.0), cue=TrialCue.EXIT_GATES_POWERED, source="sim")
+                    )
+            prev = e.remaining
+    end = max((e.ts_ns for e in out), default=shift)
+    if len(events) > 1:
+        mid = shift + (end - shift) * 3 // 5
+        out.append(TrialCueObserved(ts_ns=mid, cue=TrialCue.SURVIVOR_SACRIFICED, source="sim"))
+    escape = (zero_ns + s_to_ns(ESCAPE_AFTER_S)) if zero_ns is not None else end + s_to_ns(1.0)
+    out.append(PlayerStatusObserved(ts_ns=max(escape, end + 1), status=PlayerStatus.ESCAPED))
+    out.sort(key=lambda e: e.ts_ns)
+    return out
 
 
 def killer_track(
@@ -89,8 +145,10 @@ class DemoDriver:
 
     def _run(self) -> None:
         seed = self.seed
+        loading_s = FIRST_LOADING_S
         while not self._stop.is_set():
-            events = self.build(seed)
+            events = stage_trial(self.build(seed), self.map.id, loading_s=loading_s)
+            loading_s = LOADING_S
             t0 = self.clock.now_ns()
             for e in events:
                 if self._stop.is_set():
@@ -108,4 +166,3 @@ class DemoDriver:
             if self._stop.wait(2.0):
                 return
             seed += 1
-            _ = s_to_ns  # keep import for type checkers

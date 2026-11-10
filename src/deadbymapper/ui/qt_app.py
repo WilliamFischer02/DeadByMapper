@@ -78,6 +78,7 @@ def run_ui(app: App, *, screenshot_dir: Path | None = None, screenshot_delay_ms:
 
         QTimer.singleShot(screenshot_delay_ms, grab)
     ret = int(qapp.exec())
+    bridge.flush()  # a slider drag in the last half second is still saved
     # Tear down QML before the bridge it binds to (avoids 'Cannot read property of null' at exit).
     del engine
     del bridge

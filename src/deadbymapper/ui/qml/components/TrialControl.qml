@@ -27,9 +27,15 @@ Column {
         // Fixed width: the button does not jump when its label flips between Start and Stop.
         width: 112; height: 32; radius: theme.radiusSmall
         color: ctl.inTrial ? (ma.containsMouse ? theme.surfaceHover : "transparent")
-                           : (ma.containsMouse ? theme.white : theme.player)
-        border.color: ctl.inTrial ? theme.hairlineStrong : "transparent"
-        border.width: 1
+                           : (ma.pressed ? theme.pressed : ma.containsMouse ? theme.white : theme.player)
+        border.color: btn.activeFocus ? theme.focusRing : ctl.inTrial ? theme.hairlineStrong : "transparent"
+        border.width: btn.activeFocus ? 2 : 1
+        activeFocusOnTab: true
+        Accessible.role: Accessible.Button
+        Accessible.name: ctl.inTrial ? "Stop trial" : "Start trial"
+        Keys.onSpacePressed: ctl.inTrial ? bridge.stopTrial() : bridge.startTrial()
+        Keys.onReturnPressed: ctl.inTrial ? bridge.stopTrial() : bridge.startTrial()
+        Behavior on color { ColorAnimation { duration: 150 } }
         Text {
             anchors.fill: parent
             horizontalAlignment: Text.AlignHCenter
