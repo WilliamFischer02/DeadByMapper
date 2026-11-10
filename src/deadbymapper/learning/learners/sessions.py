@@ -65,3 +65,6 @@ class SessionsLearner:
         if trials:
             line += f", {trials} trials" + (f" on {maps} maps" if maps else "")
         return [line]
+
+
+LEARNERS = [SessionsLearner()]

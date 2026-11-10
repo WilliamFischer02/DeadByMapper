@@ -1,0 +1,51 @@
+"""Timeline items and manual labels.
+
+The ``trial_timeline`` learner (vision lane) turns a recorded session into timeline items; every other
+learner reads them through ``ctx.evidence_of("trial_timeline")``. Item kinds (all times are session
+``ts_ns``; unknown fields are simply absent):
+
+    {"kind": "state", "t_ns", "state": "menu"|"lobby"|"loading"|"intro"|"in_match"|"post_match", "conf"}
+    {"kind": "trial", "index", "start_ns", "end_ns", "role": "survivor"|"killer", "map_id", "map_text",
+     "map_score", "outcome": ""|"escaped"|"dead"}
+    {"kind": "gen_counter", "t_ns", "remaining", "conf"}        first frame showing the new HUD value
+    {"kind": "interaction", "t0_ns", "t1_ns", "what": "generator"|"exit_gate"|"heal"|..., "conf"}
+    {"kind": "status", "t_ns", "status": <PlayerStatus value>, "conf"}
+    {"kind": "cue", "t_ns", "cue": <TrialCue value>, "conf"}    trial-wide moment seen on the HUD
+
+Manual labels use the same shape with ``"source": "manual"`` and live in
+``knowledge/labels/<session id>.json`` (a JSON list). They are ground truth typed in by a developer
+looking at a recording: learners prefer them over detected items and use them to score detectors.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from .store import KnowledgeStore
+
+TIMELINE_KINDS = ("state", "trial", "gen_counter", "interaction", "status", "cue")
+
+
+def manual_labels(store: KnowledgeStore, session_id: str) -> list[dict[str, Any]]:
+    path = store.root / "labels" / f"{session_id}.json"
+    if not path.exists():
+        return []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    return [{**item, "source": "manual"} for item in data if isinstance(item, dict) and item.get("kind")]
+
+
+def write_manual_labels(store: KnowledgeStore, session_id: str, items: list[dict[str, Any]]) -> None:
+    path = store.root / "labels" / f"{session_id}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(items, indent=1), encoding="utf-8")
+
+
+def items_of(timeline: list[dict[str, Any]], kind: str) -> list[dict[str, Any]]:
+    """Items of one kind, time-ordered, manual labels first when two items share a timestamp."""
+    key = "t0_ns" if kind == "interaction" else ("start_ns" if kind == "trial" else "t_ns")
+    sel = [i for i in timeline if i.get("kind") == kind]
+    return sorted(sel, key=lambda i: (int(i.get(key, 0)), 0 if i.get("source") == "manual" else 1))
