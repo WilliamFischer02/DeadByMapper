@@ -1,0 +1,286 @@
+"""Learned trial-cue detection (audio/cues.py, audio/features.py, audio/learned.py) on SYNTHETIC sounds.
+
+No game audio is used or stored here: cues are harmonic tone stacks generated in code, in coloured
+noise with look-alike distractors (other tones, noise bursts).
+"""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from deadbymapper.audio import cues as cuelib
+from deadbymapper.audio.features import FRAME, HOP, BandFrontEnd, log_bands
+from deadbymapper.audio.heartbeat import HeartbeatAnalyzer
+from deadbymapper.audio.learned import SERVICE, install_audio_knowledge
+from deadbymapper.audio.pipeline import HeartbeatPipeline
+from deadbymapper.audio.resample import MonoResampler16k
+from deadbymapper.core.clock import ManualClock
+from deadbymapper.core.events import MatchState, MatchStateChanged, ServiceHealth, TrialCue, TrialCueObserved
+from deadbymapper.learning.store import KnowledgeStore
+
+SR = 16000
+LOUD = 0.1  # test cues in the detector tests: well above the threshold of a model trained at 0.05
+SPEC = cuelib.CueSpec(TrialCue.GENERATOR_COMPLETED, 1.0, 2.0, (-0.5, 0.5), 3.0, min_examples=3)
+
+
+# --------------------------------------------------------------------------- synthetic audio
+def tone(f0: float, dur: float, amp: float, harm: int = 4, glide: float = 0.0) -> np.ndarray:
+    n = int(dur * SR)
+    t = np.arange(n) / SR
+    f = f0 * (1 + glide * np.minimum(t / 0.2, 1))
+    ph = 2 * np.pi * np.cumsum(f) / SR
+    x = sum(np.sin(k * ph) / k for k in range(1, harm + 1))
+    env = np.minimum(1, t / 0.02) * np.minimum(1, (dur - t) / 0.05)
+    return (amp * env * x).astype(np.float32)
+
+
+def background(rng: np.random.Generator, dur: float, noise: float = 0.08, hard: bool = True) -> np.ndarray:
+    n = int(dur * SR)
+    brown = np.cumsum(rng.standard_normal(n)).astype(np.float32)
+    brown -= np.convolve(brown, np.ones(400) / 400, "same").astype(np.float32)
+    x = (0.02 + noise) * rng.standard_normal(n).astype(np.float32) + 0.004 * brown
+    t = rng.uniform(0, 1.5)
+    while t < dur - 1.6:  # distractors: other tones, noise bursts, near-miss tones
+        d = rng.uniform(0.2, 1.4)
+        kind = rng.integers(3 if hard else 2)  # 2 = near-miss tone close to the cue (hard worlds only)
+        if kind == 0:
+            f0 = rng.uniform(250, 3000) if hard else rng.choice([rng.uniform(250, 500), rng.uniform(1400, 3000)])
+            seg = tone(f0, d, rng.uniform(0.02, 0.12), harm=int(rng.integers(1, 6)))
+        elif kind == 1:
+            seg = (rng.standard_normal(int(d * SR)) * rng.uniform(0.02, 0.1)).astype(np.float32)
+        else:
+            seg = tone(rng.uniform(600, 1100), d, rng.uniform(0.02, 0.08), harm=2)
+        i = int(t * SR)
+        x[i : i + seg.size] += seg[: n - i]
+        t += d + rng.uniform(0.5, 3.0)
+    return x
+
+
+def the_cue(rng: np.random.Generator, amp: float = 0.05) -> np.ndarray:
+    return tone(800 * (1 + 0.02 * rng.standard_normal()), 1.2, amp, harm=4, glide=0.06)
+
+
+def example(
+    rng: np.random.Generator,
+    noise: float = 0.08,
+    at: float = 3.0,
+    dur: float = 6.0,
+    hard: bool = True,
+    amp: float = 0.05,
+) -> tuple[np.ndarray, float]:
+    x = background(rng, dur, noise, hard)
+    c = the_cue(rng, amp)
+    i = int(at * SR)
+    x[i : i + c.size] += c[: x.size - i]
+    return x, at
+
+
+def positive(rng: np.random.Generator, noise: float = 0.08, hard: bool = True) -> cuelib.PositiveExample:
+    x, at = example(rng, noise, hard=hard)
+    return cuelib.PositiveExample(cuelib.steps_of(x), at / cuelib.STEP_S, "s")
+
+
+def negatives(rng: np.random.Generator, n: int, noise: float = 0.08, hard: bool = True) -> list[np.ndarray]:
+    return [cuelib.steps_of(background(rng, 6.0, noise, hard)) for _ in range(n)]
+
+
+@pytest.fixture(scope="module")
+def trained() -> cuelib.CueModel:
+    rng = np.random.default_rng(7)
+    model, _ = cuelib.fit_cue_model(
+        SPEC, [positive(rng, 0.03, False) for _ in range(8)], negatives(rng, 20, 0.03, False)
+    )
+    return model
+
+
+# --------------------------------------------------------------------------- features
+def test_streaming_front_end_equals_batch():
+    rng = np.random.default_rng(0)
+    y = rng.standard_normal(SR * 3).astype(np.float32) * 0.1
+    batch = log_bands(y)
+    fe, out, i = BandFrontEnd(), [], 0
+    while i < y.size:
+        n = int(rng.integers(30, 900))
+        out.append(fe.push(y[i : i + n]))
+        i += n
+    stream = np.vstack(out)
+    assert stream.shape == batch.shape == (1 + (y.size - FRAME) // HOP, 24)
+    np.testing.assert_allclose(stream, batch, atol=1e-6)
+
+
+@pytest.mark.parametrize("sr", [48000, 44100])
+def test_resampler_keeps_the_cue_band(sr):
+    t = np.arange(sr) / sr
+    y = MonoResampler16k(sr).process(np.sin(2 * np.pi * 3000.0 * t))
+    assert np.sqrt(np.mean(y[500:-500] ** 2)) == pytest.approx(np.sqrt(0.5), rel=0.02)  # M1 boxcar: ~ -25 dB
+
+
+# --------------------------------------------------------------------------- fitting + detection
+def test_alignment_finds_the_onset_despite_label_jitter():
+    rng = np.random.default_rng(1)
+    exs = []
+    for jitter in (-0.3, 0.0, 0.2, 0.4, -0.1):
+        x, at = example(rng, 0.03, at=3.0 + jitter, hard=False)
+        exs.append(cuelib.PositiveExample(cuelib.steps_of(x), 3.0 / cuelib.STEP_S, "s"))  # label says 3.0
+    spec = cuelib.CueSpec(TrialCue.GENERATOR_COMPLETED, 1.0, 2.0, (-0.8, 0.8), 3.0)
+    _model, rep = cuelib.fit_cue_model(spec, exs, negatives(rng, 10, 0.03, False))
+    err = np.abs(np.array(rep.onsets_s) - np.array([-0.3, 0.0, 0.2, 0.4, -0.1]))
+    # resolution is 1-2 steps of 0.1 s; a louder distractor onset inside the search window can still win
+    assert (err <= 0.21).sum() >= 4, rep.onsets_s
+
+
+def test_detector_fires_on_cue_with_low_latency_and_stays_quiet_on_background(trained):
+    rng = np.random.default_rng(11)
+    events: list[TrialCueObserved] = []
+    det = cuelib.CueDetector([trained], publish=events.append)
+    x = background(rng, 30.0, 0.03, hard=False)
+    onsets = [8.0, 20.0]
+    for at in onsets:
+        c = the_cue(rng, LOUD)
+        x[int(at * SR) : int(at * SR) + c.size] += c
+    for i in range(0, x.size, 160):  # 10 ms blocks, ts = arrival of the block's last sample
+        det.feed(x[i : i + 160], int((i + 160) / SR * 1e9))
+    assert [e.cue for e in events] == [TrialCue.GENERATOR_COMPLETED] * 2
+    for e, at in zip(events, onsets, strict=True):
+        delay = e.ts_ns / 1e9 - at
+        assert 0.0 < delay <= trained.pattern_steps * cuelib.STEP_S + 0.3  # pattern complete + <= 0.3 s
+        assert e.source == "audio" and 0.5 <= e.confidence <= 0.95
+
+
+def test_refractory_suppresses_repeats(trained):
+    rng = np.random.default_rng(12)
+    det = cuelib.CueDetector([trained])
+    x = background(rng, 20.0, 0.03, hard=False)
+    for at in (6.0, 7.6, 12.0):  # 2nd is inside the 3 s refractory, 3rd is not
+        c = the_cue(rng, LOUD)
+        x[int(at * SR) : int(at * SR) + c.size] += c
+    for i in range(0, x.size, 160):
+        det.feed(x[i : i + 160], int((i + 160) / SR * 1e9))
+    times = [h.ts_ns / 1e9 for h in det.hits]
+    assert len(times) == 2 and times[0] < 7.6 and times[1] > 12.0
+
+
+def test_inactive_or_unpublishable_models_never_publish(trained):
+    rng = np.random.default_rng(13)
+    x, _ = example(rng, 0.03, at=4.0, dur=8.0, hard=False, amp=LOUD)
+    events: list[TrialCueObserved] = []
+    det = cuelib.CueDetector([trained], publish=events.append, active=False)
+    weak = cuelib.CueModel(**{**trained.__dict__, "publish": False})
+    det2 = cuelib.CueDetector([weak], publish=events.append)
+    for i in range(0, x.size, 160):
+        det.feed(x[i : i + 160], int((i + 160) / SR * 1e9))
+        det2.feed(x[i : i + 160], int((i + 160) / SR * 1e9))
+    assert events == [] and det.hits and det2.hits  # scored and counted, but silent
+
+
+def test_more_examples_make_a_more_accurate_model():
+    """The learn-mode promise as a test: same noisy world, same held-out test; the model learned from
+    8 examples detects far more cues than the model learned from 1, without more false alarms."""
+
+    def run(n_train: int, seed: int) -> tuple[float, int]:
+        rng = np.random.default_rng(seed)
+        train = [positive(rng) for _ in range(n_train)]
+        model, _ = cuelib.fit_cue_model(SPEC, train, negatives(rng, 20))
+        rt = np.random.default_rng(1000 + seed)  # held-out world
+        hits = 0
+        for _ in range(20):
+            pe = positive(rt)
+            k = int(pe.label_step)
+            hits += int(np.nanmax(model.score_steps(pe.steps)[k - 8 : k + 8]) >= model.threshold)
+        fa = sum(int(np.nanmax(model.score_steps(st)) >= model.threshold) for st in negatives(rt, 20))
+        return hits / 20, fa
+
+    one = [run(1, s) for s in (0, 2)]
+    eight = [run(8, s) for s in (0, 2)]
+    det1, det8 = np.mean([r[0] for r in one]), np.mean([r[0] for r in eight])
+    fa1, fa8 = sum(r[1] for r in one), sum(r[1] for r in eight)
+    assert det8 >= det1 + 0.3, (one, eight)
+    assert fa8 <= max(fa1, 0) + 4, (one, eight)  # 40 background windows of 6 s
+
+
+# --------------------------------------------------------------------------- persistence + runtime
+def _write_knowledge(store: KnowledgeStore, models: list[cuelib.CueModel]) -> None:
+    mid = cuelib.save_models(models, store.section_dir(cuelib.SECTION))
+    store.write_section(
+        cuelib.SECTION,
+        {
+            "cues": {m.cue.value: cuelib.model_meta(m) for m in models},
+            "models_file": cuelib.MODELS_FILE,
+            "models_id": mid,
+        },
+    )
+
+
+def test_models_round_trip_through_a_knowledge_store(tmp_path, trained):
+    store = KnowledgeStore(tmp_path / "k")
+    _write_knowledge(store, [trained])
+    loaded = cuelib.models_from_knowledge(store.section(cuelib.SECTION), store.section_dir(cuelib.SECTION))
+    assert len(loaded) == 1
+    m = loaded[0]
+    rng = np.random.default_rng(3)
+    steps = cuelib.steps_of(example(rng, 0.03)[0])
+    np.testing.assert_allclose(m.score_steps(steps), trained.score_steps(steps), equal_nan=True)
+    assert (m.threshold, m.publish, m.cue) == (trained.threshold, trained.publish, trained.cue)
+    # a section that does not match the sidecar (half-written digest) loads nothing
+    sec = store.section(cuelib.SECTION)
+    sec["models_id"] = "0000"
+    assert cuelib.models_from_knowledge(sec, store.section_dir(cuelib.SECTION)) == []
+    assert cuelib.models_from_knowledge({}, store.section_dir(cuelib.SECTION)) == []
+
+
+class _Bus:
+    def __init__(self) -> None:
+        self.events: list = []
+        self.handlers: dict = {}
+
+    def publish(self, e) -> None:
+        self.events.append(e)
+
+    def subscribe(self, kind, fn):
+        self.handlers.setdefault(kind, []).append(fn)
+        return lambda: self.handlers[kind].remove(fn)
+
+    def emit(self, e) -> None:
+        for fn in self.handlers.get(type(e), []):
+            fn(e)
+
+
+def _drive(pipe: HeartbeatPipeline, clock: ManualClock, x16: np.ndarray, t0_s: float = 0.0) -> None:
+    for i in range(0, x16.size, 160):  # feed the 16 kHz stream straight to the taps, as the pipeline does
+        ts = int((t0_s + (i + 160) / SR) * 1e9)
+        clock.set_ns(max(ts, clock.now_ns()))
+        pipe._feed16k(x16[i : i + 160], ts)
+
+
+def test_runtime_idles_without_knowledge_and_says_so(tmp_path):
+    clock = ManualClock(0)
+    bus = _Bus()
+    pipe = HeartbeatPipeline(clock, HeartbeatAnalyzer(), lambda e: None)
+    know = install_audio_knowledge(bus, clock, pipe, KnowledgeStore(tmp_path / "k"))
+    health = [e for e in bus.events if isinstance(e, ServiceHealth)]
+    assert health and health[-1].service == SERVICE and health[-1].status == "disabled"
+    _drive(pipe, clock, background(np.random.default_rng(0), 5.0))
+    assert not [e for e in bus.events if isinstance(e, TrialCueObserved)]
+    know.close()
+    assert pipe.taps == [] and pipe.analyzer.presence is None
+
+
+def test_runtime_publishes_in_trial_only_and_reloads_new_knowledge(tmp_path, trained):
+    store = KnowledgeStore(tmp_path / "k")
+    clock = ManualClock(0)
+    bus = _Bus()
+    pipe = HeartbeatPipeline(clock, HeartbeatAnalyzer(), lambda e: None)
+    know = install_audio_knowledge(bus, clock, pipe, store, poll_s=1.0)
+    assert know.health()[0] == "disabled"
+    _write_knowledge(store, [trained])  # the digest worker learned something
+    rng = np.random.default_rng(21)
+    x, _ = example(rng, 0.03, at=4.0, dur=8.0, hard=False, amp=LOUD)
+    _drive(pipe, clock, x, 0.0)  # not in a trial: heard, not published
+    assert know.health()[0] == "ok" and "generator" in know.health()[1]
+    assert know.detector.hits and not [e for e in bus.events if isinstance(e, TrialCueObserved)]
+    bus.emit(MatchStateChanged(ts_ns=clock.now_ns(), state=MatchState.IN_MATCH))
+    _drive(pipe, clock, x, 8.0)
+    cues = [e for e in bus.events if isinstance(e, TrialCueObserved)]
+    assert [e.cue for e in cues] == [TrialCue.GENERATOR_COMPLETED]
+    know.close()

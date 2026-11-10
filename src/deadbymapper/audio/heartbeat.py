@@ -18,6 +18,8 @@ import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
 
 from ..core.events import TerrorRadiusObserved, TrSource
+from .features import _BANDS, FRAME, SR, power_to_db
+from .tr_presence import PresenceGate, TrPresenceModel
 
 
 @dataclass
@@ -43,6 +45,7 @@ class HeartbeatDiag:
     periodicity: float  # autocorrelation peak 0..1 (min_periodicity gates tier > 0)
     bpm_candidate: float | None  # tempo of the strongest period, even when below the gate
     level_fast_db: float = -120.0  # in-band energy over the last ``fast_s`` only (reacts within ~1 tick)
+    presence: float | None = None  # learned TR-presence score (absent ~0, present ~1), when a model is loaded
 
 
 @dataclass
@@ -58,6 +61,10 @@ class HeartbeatAnalyzer:
     min_level_db: float = -60.0
     fast_s: float = 0.3  # short window for ``HeartbeatDiag.level_fast_db`` (M6 level-based tiers)
     tiers: TierModel = field(default_factory=TierModel)
+    # Learned "is the TR audible" model (audio/tr_presence.py, from the ``heartbeat`` knowledge section).
+    # When set it decides tier 0 vs > 0; the M1 tempo path alone flickers on footsteps/music (measured).
+    presence: TrPresenceModel | None = None
+    down_ticks: int = 2  # presence mode: a lower tier must persist this many ticks (hysteresis)
 
     def __post_init__(self) -> None:
         self._pending = np.zeros(0, dtype=np.float32)
@@ -66,6 +73,10 @@ class HeartbeatAnalyzer:
         self._band = (freqs >= self.band_hz[0]) & (freqs <= self.band_hz[1])
         self._win = np.hanning(self.frame).astype(np.float32)
         self.diag: HeartbeatDiag | None = None
+        self._bands: deque[np.ndarray] = deque(maxlen=300)  # 24 log bands per 10 ms frame (3 s)
+        self._gate = PresenceGate()
+        self._tier = 0
+        self._lower_ticks = 0
 
     def feed(self, mono: np.ndarray) -> None:
         """Append mono float samples at ``sr`` (resample upstream)."""
@@ -75,9 +86,51 @@ class HeartbeatAnalyzer:
             frames = sliding_window_view(x, self.frame)[:: self.hop][:n]
             spec = np.abs(np.fft.rfft(frames * self._win, axis=1)) ** 2
             self._env.extend(spec[:, self._band].sum(axis=1).tolist())
+            if self.presence is not None and self.frame == FRAME and self.sr == SR:
+                self._bands.extend(power_to_db(spec @ _BANDS))
         self._pending = x[n * self.hop :]
 
     def analyze(self, ts_ns: int, source: TrSource = TrSource.AUDIO) -> TerrorRadiusObserved | None:
+        obs = self._analyze_tempo(ts_ns, source)
+        model = self.presence
+        if model is None or len(self._bands) < model.window_frames:
+            return obs
+        return self._presence_tier(ts_ns, source, model, obs)
+
+    def _presence_tier(
+        self, ts_ns: int, source: TrSource, model: TrPresenceModel, obs: TerrorRadiusObserved | None
+    ) -> TerrorRadiusObserved:
+        score = model.score_frames(np.asarray(self._bands))
+        d = self.diag
+        self.diag = (
+            HeartbeatDiag(d.level_db, d.periodicity, d.bpm_candidate, d.level_fast_db, round(score, 3))
+            if d is not None
+            else HeartbeatDiag(-120.0, 0.0, None, -120.0, round(score, 3))
+        )
+        present = self._gate.update(score, model)
+        bpm = obs.bpm if obs is not None and obs.tier > 0 else None
+        if not present:
+            raw = 0
+        elif self.tiers.calibrated and bpm is not None:
+            raw = self.tiers.tier(bpm)
+        else:
+            raw = model.tier(score)
+        # hysteresis: up at once (latency budget), down only after ``down_ticks`` lower readings
+        if raw >= self._tier or raw == 0:
+            self._tier, self._lower_ticks = raw, 0
+        else:
+            self._lower_ticks += 1
+            if self._lower_ticks >= self.down_ticks:
+                self._tier, self._lower_ticks = raw, 0
+        margin = abs(score - (model.on if present else model.off))
+        conf = min(1.0, 0.5 + margin)
+        if self._tier > 0 and not (self.tiers.calibrated or model.calibrated):
+            conf = min(conf, 0.5)  # the band within the TR is an uncalibrated ordering
+        return TerrorRadiusObserved(
+            ts_ns=ts_ns, tier=self._tier, bpm=bpm if self._tier > 0 else None, confidence=round(conf, 3), source=source
+        )
+
+    def _analyze_tempo(self, ts_ns: int, source: TrSource) -> TerrorRadiusObserved | None:
         env = np.asarray(self._env, dtype=np.float64)
         if env.size < 2 * self.sr / self.hop:  # need >= 2 s
             return None

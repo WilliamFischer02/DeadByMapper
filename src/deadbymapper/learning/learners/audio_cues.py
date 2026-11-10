@@ -1,0 +1,364 @@
+"""Audio lane learner: what the game's trial-wide sound cues sound like on this PC.
+
+    extract   per labelled cue moment (HUD generator counter, hook/sacrifice portraits, manual labels):
+              a 16 kHz snippet around it; plus background snippets from the rest of the trial
+    aggregate per cue: align the examples, fit a shrinkage-LDA template (audio/cues.py), choose its
+              threshold from held-out example scores vs background scores; write models.npz
+    evaluate  held-out detection rate, detection time relative to the HUD, false alarms per hour
+
+Labels come from the vision ``trial_timeline`` evidence when it exists and from manual labels
+(knowledge/labels/<session>.json). The dependency is soft for now: ``requires`` stays empty so this
+learner runs before the timeline learner lands; flip it to ``("trial_timeline",)`` at merge.
+
+Evidence sidecars are short snippets of the game's own audio (what the player heard), stored only in
+the local knowledge directory - never in the repository.
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from ...audio import cues as cuelib
+from ...audio.training import audio16k, cue_moments, from_pcm16, timeline_of, to_pcm16, trial_spans
+from ...core.events import TrialCue
+from ..learner import LearnerContext
+from ..session import SessionData
+
+log = logging.getLogger(__name__)
+
+NEG_SNIPPET_S = 6.0
+NEG_EVERY_S = 12.0  # one background snippet per 12 s of eligible trial audio ...
+NEG_MAX_S = 180.0  # ... up to 3 minutes per session
+MAX_NEG_ROWS = 20000  # cap on background patches per cue model (subsampled evenly)
+CUE_TITLES = {
+    TrialCue.GENERATOR_COMPLETED: "Generator done sound",
+    TrialCue.EXIT_GATES_POWERED: "Exit gates powered sound",
+    TrialCue.EXIT_GATE_OPENED: "Exit gate opening sound",
+    TrialCue.SURVIVOR_HOOKED: "Hook scream",
+    TrialCue.SURVIVOR_SACRIFICED: "Sacrifice sound",
+}
+TARGET_EXAMPLES = 10  # examples per cue at which a topic counts as well established
+
+
+@dataclass
+class _Data:
+    positives: dict[TrialCue, list[cuelib.PositiveExample]]
+    negatives: list[np.ndarray]  # step arrays
+    negatives_by_session: dict[str, list[np.ndarray]]
+    background_s: float
+    trials: int
+
+
+class AudioCuesLearner:
+    name = "audio_cues"
+    version = 1
+    requires: tuple[str, ...] = ()  # soft dependency on "trial_timeline" (see module doc)
+    needs_media = True
+    title = "Trial sounds"
+
+    def __init__(self) -> None:
+        self._cache: tuple[tuple, _Data] | None = None
+
+    # ------------------------------------------------------------------ extract
+    def extract(self, session: SessionData, ctx: LearnerContext) -> list[dict[str, Any]]:
+        if not session.has_audio:
+            return []
+        timeline = timeline_of(session, ctx)
+        spans = trial_spans(session, timeline)
+        moments = cue_moments(timeline, spans)
+        out_dir = ctx.sidecar_dir or ctx.store.evidence_dir(self.name, session.id)
+        items: list[dict[str, Any]] = []
+        busy: list[tuple[int, int]] = []
+        for k, m in enumerate(moments):
+            spec = cuelib.CUE_SPECS.get(m.cue)
+            if spec is None:
+                continue
+            lo, hi = spec.snippet_window()
+            a, b = m.t_ns + int(lo * 1e9), m.t_ns + int(hi * 1e9)
+            busy.append((a - int(2e9), b + int(2e9)))
+            got = audio16k(session, a, b)
+            if got is None:
+                continue
+            y, first_ns = got
+            fname = f"pos_{k:03d}_{m.cue.value}.npy"
+            np.save(out_dir / fname, to_pcm16(y))
+            items.append(
+                {
+                    "kind": "positive",
+                    "cue": m.cue.value,
+                    "t_ns": m.t_ns,
+                    "label_s": round((m.t_ns - first_ns) / 1e9, 4),
+                    "file": fname,
+                    "sr": 16000,
+                    "label_source": m.source,
+                    "conf": m.conf,
+                    "trial": next((i for i, (s, e) in enumerate(spans) if s <= m.t_ns <= e), -1),
+                }
+            )
+        # background: evenly spread snippets of in-trial audio away from every labelled moment
+        trial_s = sum((e - s) / 1e9 for s, e in spans)
+        eligible = _subtract(spans, busy)
+        total = sum((e - s) / 1e9 for s, e in eligible if (e - s) / 1e9 >= NEG_SNIPPET_S)
+        n_neg = int(min(NEG_MAX_S, total / NEG_EVERY_S * NEG_SNIPPET_S) // NEG_SNIPPET_S)
+        starts = _spread(eligible, n_neg, NEG_SNIPPET_S)
+        neg_s = 0.0
+        for k, s in enumerate(starts):
+            got = audio16k(session, s, s + int(NEG_SNIPPET_S * 1e9))
+            if got is None:
+                continue
+            y, first_ns = got
+            fname = f"neg_{k:03d}.npy"
+            np.save(out_dir / fname, to_pcm16(y))
+            neg_s += y.size / 16000
+            items.append({"kind": "negative", "file": fname, "start_ns": first_ns, "sr": 16000})
+        items.append(
+            {
+                "kind": "summary",
+                "trials": len(spans),
+                "trial_s": round(trial_s, 1),
+                "background_s": round(neg_s, 1),
+                "moments": {c.value: sum(1 for m in moments if m.cue == c) for c in TrialCue},
+                "game_volume": session.game_settings.get("MainVolume"),
+            }
+        )
+        return items
+
+    # ------------------------------------------------------------------ data loading (cached)
+    def _load(self, evidence: list[dict[str, Any]], ctx: LearnerContext) -> _Data:
+        key = tuple((e.get("_session"), e.get("file"), e.get("kind")) for e in evidence)
+        if self._cache is not None and self._cache[0] == key:
+            return self._cache[1]
+        pos: dict[TrialCue, list[cuelib.PositiveExample]] = {}
+        negs: list[np.ndarray] = []
+        by_sess: dict[str, list[np.ndarray]] = {}
+        bg_s = 0.0
+        trials = 0
+        for e in evidence:
+            sess = str(e.get("_session", ""))
+            if e.get("kind") == "summary":
+                trials += int(e.get("trials", 0))
+                continue
+            if e.get("kind") not in ("positive", "negative"):
+                continue
+            path = Path(ctx.store.evidence_dir(self.name, sess)) / str(e.get("file", ""))
+            try:
+                y = from_pcm16(np.load(path))
+            except (OSError, ValueError):
+                log.warning("audio_cues: missing sidecar %s", path)
+                continue
+            steps = cuelib.steps_of(y)
+            if e["kind"] == "positive":
+                try:
+                    cue = TrialCue(e["cue"])
+                except (KeyError, ValueError):
+                    continue
+                pe = cuelib.PositiveExample(steps, float(e["label_s"]) / cuelib.STEP_S, sess)
+                pos.setdefault(cue, []).append(pe)
+            else:
+                negs.append(steps)
+                by_sess.setdefault(sess, []).append(steps)
+                bg_s += y.size / 16000
+        data = _Data(pos, negs, by_sess, bg_s, trials)
+        self._cache = (key, data)
+        return data
+
+    # ------------------------------------------------------------------ aggregate
+    def aggregate(self, evidence: list[dict[str, Any]], ctx: LearnerContext) -> dict[str, Any]:
+        data = self._load(evidence, ctx)
+        models: list[cuelib.CueModel] = []
+        cues: dict[str, Any] = {}
+        for cue, examples in data.positives.items():
+            spec = cuelib.CUE_SPECS.get(cue)
+            if spec is None:
+                continue
+            stride = _neg_stride(data, examples, spec)
+            try:
+                model, rep = cuelib.fit_cue_model(spec, examples, data.negatives, neg_stride=stride)
+            except ValueError as exc:
+                log.info("audio_cues: %s not learned: %s", cue.value, exc)
+                continue
+            models.append(model)
+            cues[cue.value] = {
+                **cuelib.model_meta(model),
+                "held_out_scores": [round(s, 3) for s in rep.pos_scores],
+                "held_out": rep.held_out,
+                "background_q999": round(rep.neg_q999, 3),
+                "onsets_s": [round(o, 2) for o in rep.onsets_s],
+            }
+        directory = ctx.store.section_dir(cuelib.SECTION)
+        models_id = cuelib.save_models(models, directory) if models else ""
+        return {
+            "cues": cues,
+            "models_file": cuelib.MODELS_FILE,
+            "models_id": models_id,
+            "examples": {c.value: len(data.positives.get(c, [])) for c in cuelib.CUE_SPECS},
+            "trials": data.trials,
+            "background_s": round(data.background_s, 1),
+            "feature": {"bands": 24, "step_s": cuelib.STEP_S, "kind": "log bands 60-7000 Hz, 16 kHz stream"},
+            "calibrated": any(m.calibrated for m in models),
+        }
+
+    # ------------------------------------------------------------------ evaluate
+    def evaluate(self, evidence: list[dict[str, Any]], knowledge: dict[str, Any]) -> dict[str, float]:
+        """Held-out quality per cue: each example is detected by a model fitted WITHOUT it (and without
+        its session when there are several); false alarms are counted on background audio with a model
+        fitted without that session's background (in-sample when there is only one session)."""
+        if self._cache is None:
+            return {}
+        data = self._cache[1]
+        metrics: dict[str, float] = {"background_s": data.background_s}
+        for cue, examples in data.positives.items():
+            spec = cuelib.CUE_SPECS.get(cue)
+            if spec is None:
+                continue
+            r = evaluate_cue(spec, examples, data.negatives_by_session)
+            if r is None:
+                continue
+            metrics.update({f"{cue.value}.{k}": v for k, v in r.items()})
+        return metrics
+
+    # ------------------------------------------------------------------ player-facing
+    def describe(self, knowledge: dict[str, Any]) -> list[str]:
+        out = []
+        examples = knowledge.get("examples", {})
+        cues = knowledge.get("cues", {})
+        for cue, title in CUE_TITLES.items():
+            n = int(examples.get(cue.value, 0))
+            if n == 0:
+                continue
+            meta = cues.get(cue.value, {})
+            sessions = int(meta.get("sessions", 1))
+            line = f"{title}: {n} example{'s' if n != 1 else ''} from {sessions} session{'s' if sessions != 1 else ''}"
+            if not meta.get("publish"):
+                line += f" (listening from {cuelib.CUE_SPECS[cue].min_examples})"
+            out.append(line)
+        return out
+
+    def level(self, knowledge: dict[str, Any]) -> float:
+        examples = knowledge.get("examples", {})
+        vals = [min(1.0, int(examples.get(c.value, 0)) / TARGET_EXAMPLES) for c in cuelib.CUE_SPECS]
+        return float(np.mean(vals)) if vals else 0.0
+
+
+# --------------------------------------------------------------------------- helpers
+def _subtract(spans: list[tuple[int, int]], busy: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    out = []
+    for a, b in spans:
+        cur = [(a, b)]
+        for x, y in busy:
+            nxt = []
+            for s, e in cur:
+                if y <= s or x >= e:
+                    nxt.append((s, e))
+                    continue
+                if x > s:
+                    nxt.append((s, x))
+                if y < e:
+                    nxt.append((y, e))
+            cur = nxt
+        out.extend(cur)
+    return out
+
+
+def _spread(spans: list[tuple[int, int]], n: int, length_s: float) -> list[int]:
+    """``n`` snippet starts spread evenly over the usable parts of ``spans``."""
+    L = int(length_s * 1e9)
+    usable = [(a, b - L) for a, b in spans if b - a >= L]
+    total = sum(b - a for a, b in usable)
+    if n <= 0 or not usable:
+        return []
+    out = []
+    for k in range(n):
+        pos = (k + 0.5) / n * total
+        for a, b in usable:
+            if pos <= b - a:
+                out.append(int(a + pos))
+                break
+            pos -= b - a
+    return out
+
+
+def _neg_stride(data: _Data, examples: list[cuelib.PositiveExample], spec: cuelib.CueSpec) -> int:
+    rows = sum(max(0, st.shape[0] - spec.pattern_steps - spec.bg_steps) for st in data.negatives)
+    rows += sum(max(0, pe.steps.shape[0] - spec.pattern_steps - spec.bg_steps) for pe in examples)
+    return max(1, int(np.ceil(rows / MAX_NEG_ROWS)))
+
+
+def evaluate_cue(
+    spec: cuelib.CueSpec,
+    examples: list[cuelib.PositiveExample],
+    negatives_by_session: dict[str, list[np.ndarray]],
+) -> dict[str, float] | None:
+    """Held-out detection of each example + false alarms per hour on background audio."""
+    sessions = sorted({pe.session for pe in examples} | set(negatives_by_session))
+    by_session = len({pe.session for pe in examples}) >= 2
+    all_neg = [st for v in negatives_by_session.values() for st in v]
+    hits, lat = 0, []
+    tested = 0
+    for i, pe in enumerate(examples):
+        train = [x for j, x in enumerate(examples) if j != i and (not by_session or x.session != pe.session)]
+        negs = [st for s, v in negatives_by_session.items() if not by_session or s != pe.session for st in v]
+        if not train or not negs:
+            continue
+        try:
+            model, _ = cuelib.fit_cue_model(spec, train, negs, loo=False)
+        except ValueError:
+            continue
+        tested += 1
+        sc = model.score_steps(pe.steps)
+        lo = int(np.floor(pe.label_step + spec.search[0] / cuelib.STEP_S)) - 3
+        hi = int(np.ceil(pe.label_step + spec.search[1] / cuelib.STEP_S)) + 3
+        win = sc[max(lo, 0) : max(hi + 1, 0)]
+        above = np.where(np.nan_to_num(win, nan=-np.inf) >= model.threshold)[0]
+        if len(above):
+            hits += 1
+            s0 = max(lo, 0) + int(above[0])
+            # decision time = end of the pattern (+ one step to complete), relative to the label
+            lat.append((s0 + spec.pattern_steps - pe.label_step) * cuelib.STEP_S)
+    fa, hours = 0, 0.0
+    if all_neg:
+        for s in sessions:
+            negs_s = negatives_by_session.get(s, [])
+            if not negs_s:
+                continue
+            train = [x for x in examples if not by_session or x.session != s] or examples
+            other = [st for t, v in negatives_by_session.items() if t != s for st in v] if by_session else all_neg
+            try:
+                model, _ = cuelib.fit_cue_model(spec, train, other or all_neg, loo=False)
+            except ValueError:
+                continue
+            for st in negs_s:
+                fa += _crossings(model.score_steps(st), model.threshold, int(round(spec.refractory_s / cuelib.STEP_S)))
+                valid = st.shape[0] - spec.pattern_steps - spec.bg_steps + 1
+                hours += max(valid, 0) * cuelib.STEP_S / 3600.0
+    if tested == 0 and hours == 0:
+        return None
+    out = {
+        "examples": float(len(examples)),
+        "held_out_tested": float(tested),
+        "detection_rate": hits / tested if tested else float("nan"),
+        "false_alarms": float(fa),
+        "background_h": round(hours, 4),
+        "fa_per_hour": fa / hours if hours else float("nan"),
+        "fa_in_sample": float(not by_session),
+    }
+    if lat:
+        out["latency_vs_hud_s_median"] = float(np.median(lat))
+    return out
+
+
+def _crossings(scores: np.ndarray, thr: float, refractory_steps: int) -> int:
+    n, last = 0, -(10**9)
+    for k, s in enumerate(scores):
+        if not np.isnan(s) and s >= thr and k - last >= refractory_steps:
+            n += 1
+            last = k
+    return n
+
+
+LEARNERS = [AudioCuesLearner()]

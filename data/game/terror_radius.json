@@ -13,7 +13,8 @@
     "bpm_by_tier": null,
     "calibrated": false,
     "_measure_with": "tools/audio_probe.py --mode auto during a custom game (docs/AUDIO_HEARTBEAT.md, session S3); bpm_by_tier stays null until then.",
-    "_bpm_note": "Unknown - measure from a recorded KYF/custom session (docs/AUDIO_HEARTBEAT.md) and fill in."
+    "_bpm_note": "Unknown - measure from a recorded KYF/custom session (docs/AUDIO_HEARTBEAT.md) and fill in.",
+    "_measured_2026_11_09": "One recorded trial (Visual TR on): the 30-140 Hz tempo detector does not separate in-TR from out-of-TR (footsteps and TR music are as periodic); bpm could not be read, so bpm_by_tier stays null. The spectrum does separate them (in-TR 4-7 dB louder 60 Hz-1.4 kHz); that presence model is LEARNED per player (knowledge section 'heartbeat', audio/tr_presence.py), not stored here. Distance tiers remain uncalibrated (docs/AUDIO_HEARTBEAT.md, M6)."
   },
   "default_radius_by_speed_mps": {
     "4.6": 32,
