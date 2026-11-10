@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from ..config.paths import recordings_dir
-from .learner import Learner, LearnerContext, ordered
+from .learner import DigestInterrupted, Learner, LearnerContext, ordered
 from .session import SessionData
 from .store import KnowledgeStore
 
@@ -132,9 +132,20 @@ def digest_session(
                 report.skipped[ln.name] = f"needs {', '.join(missing)}"
                 continue
             store.clear_evidence(ln.name, session.id)
-            ctx = LearnerContext(store, session_evidence, store.evidence_dir(ln.name, session.id))
+            ctx = LearnerContext(
+                store,
+                session_evidence,
+                store.evidence_dir(ln.name, session.id),
+                should_stop=should_stop or (lambda: False),
+            )
             try:
                 items = ln.extract(session, ctx)
+            except DigestInterrupted:
+                # Yielded to a trial: forget the half-done work; the ledger keeps this learner pending.
+                store.clear_evidence(ln.name, session.id)
+                entry["learners"].pop(ln.name, None)
+                report.skipped[ln.name] = "interrupted"
+                continue
             except Exception as exc:  # one learner failing must not lose the others
                 log.exception("learner %s failed on session %s", ln.name, session.id)
                 report.errors[ln.name] = f"{type(exc).__name__}: {exc}"

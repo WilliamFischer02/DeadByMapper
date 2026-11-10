@@ -226,6 +226,41 @@ def test_one_failing_learner_does_not_lose_the_others(tmp_path):
     assert dg.needs_digest(a, store, [FailingLearner(), CountingLearner()])  # the failed learner stays pending
 
 
+def test_a_long_extraction_yields_to_a_trial_and_is_retried_later(tmp_path):
+    """A learner that polls ctx.checkpoint() stops when a trial starts; nothing half-done is stored and
+    the session stays pending for that learner."""
+
+    class Slow(CountingLearner):
+        name = "slow"
+
+        def extract(self, session: SessionData, ctx: LearnerContext) -> list[dict[str, Any]]:
+            assert ctx.sidecar_dir is not None
+            (ctx.sidecar_dir / "partial.bin").write_bytes(b"x")
+            for _ts, _img in session.iter_frames():
+                ctx.checkpoint()
+            return [{"bright": 1}]
+
+    store = KnowledgeStore(tmp_path / "know")
+    a = make_session(tmp_path / "rec", "a")
+    learners = [Slow(), CountingLearner()]
+    stop = [False]
+
+    def should_stop() -> bool:
+        stop[0] = True  # "a trial started" right after the first check
+        return False
+
+    polls = iter([False, True])
+    report = dg.digest_session(a, store, learners, should_stop=lambda: next(polls, True))
+    assert report.skipped.get("slow") == "interrupted" or report.skipped.get("bright") == "interrupted"
+    assert store.evidence_doc("slow", "a") is None
+    assert not (store.evidence_dir("slow", "a") / "partial.bin").exists()
+    assert dg.needs_digest(a, store, learners)
+    done = dg.digest_session(a, store, learners)  # the trial is over: finish the job
+    assert done.ok and store.evidence_doc("slow", "a")["items"] == [{"bright": 1}]
+    assert not dg.needs_digest(a, store, learners)
+    _ = should_stop
+
+
 def test_learner_ordering_rejects_unknown_requirements_and_cycles():
     class A(CountingLearner):
         name, requires = "a", ("b",)

@@ -18,12 +18,18 @@ Rules for evidence (docs/FAIR_PLAY.md):
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
 from .session import SessionData
 from .store import KnowledgeStore
+
+
+class DigestInterrupted(Exception):  # noqa: N818 - a control-flow signal, not an error
+    """Raised by ``extract`` when ``ctx.should_stop()`` turned true (a trial started, the app is
+    closing). Nothing is stored for that learner; the session stays pending and is retried later."""
 
 
 @dataclass
@@ -33,6 +39,14 @@ class LearnerContext:
     store: KnowledgeStore
     session_evidence: dict[str, list[dict[str, Any]]] = field(default_factory=dict)  # by learner name
     sidecar_dir: Path | None = None  # where this learner may write binary evidence for this session
+    # Long extractions (video decoding, OCR, optical flow) must poll this every second or so of work
+    # and raise DigestInterrupted when it returns True: learning never competes with a running trial.
+    should_stop: Callable[[], bool] = lambda: False
+
+    def checkpoint(self) -> None:
+        """Call inside long loops: raises DigestInterrupted when the digest must yield."""
+        if self.should_stop():
+            raise DigestInterrupted
 
     def evidence_of(self, learner: str) -> list[dict[str, Any]]:
         """This session's evidence from a learner listed in ``requires`` (already extracted)."""
