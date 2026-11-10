@@ -72,7 +72,7 @@ helpers), `audio/resample.py`, `audio/heartbeat.py`. Probe: `tools/audio_probe.p
 | Mode selection (`auto` / `process` / `device`) | `auto` = process while the DBD pid is known (`GameProcessChanged` + one start-up psutil lookup), device otherwise or when process loopback fails (retried after 30 s). `process` = never falls back (health "degraded: waiting"). |
 | Device change / unplug | Default endpoint id polled every 2 s (IMMDeviceEnumerator); a dead stream or a changed default reopens with exponential backoff (0.5 s to 10 s). Health "down" with the error while retrying. |
 | Gaps / underruns | Gaps longer than 200 ms are filled with silence so the tier decays to 0. PortAudio status flags and WASAPI `DATA_DISCONTINUITY` are counted as xruns. The queue drops the OLDEST block when full (64 blocks, about 640 ms) and counts drops. |
-| Tier mapping | Still the placeholder `TierModel` (`calibrated: false`, confidence <= 0.5). No bpm values are known. |
+| Tier mapping | Still the placeholder `TierModel` (`calibrated: false`, confidence <= 0.5). No bpm values are known. M6: when a learned presence model is loaded (`audio/learned.py`), it decides tier 0 vs > 0 and the tier is an uncalibrated intensity ordering - see "M6" below. |
 | Lullaby / chase flags | Not detected yet (always False). |
 
 Health strings (dashboard Audio chip):
@@ -105,3 +105,79 @@ never leaves the machine.
 2. Choose the tier feature (tempo vs. level) from the S3 data. If tempo changes, add tempo
    hysteresis. If only the level changes, add a level-ratio TierModel against the session baseline.
 3. Chase-music detector, lullaby handling, tier hysteresis, confusion matrix on held-out clips.
+
+## M6: what the first real recording showed (2026-11-09, branch m6/audio-cues)
+Data: ONE learn-mode session (`2026-11-09_222643`, process loopback of the game at 48 kHz mono, 986 s;
+one survivor trial on Azarov's Resting Place, HUD 274-745.5 s after the first video frame; the
+player had the Visual Terror Radius option ON and was sacrificed at the end). Labels were read off the
+video by the audio lane (contact sheets of the generator counter and the portrait column) and stored
+as manual labels in the knowledge dir - never in the repo. Everything below is fitted on that one
+trial; models say so (`calibrated: false`) and re-learn from every new session automatically.
+
+### Heartbeat on real audio (A4)
+| Question | Measured |
+|---|---|
+| Does the M1 tempo detector work in a real trial? | **No.** 30-140 Hz periodicity stays 0.1-0.5 whether or not the TR is audible; survivor footsteps (~0.375 s, 160/min) and the TR music are just as periodic. Its tiers vs. the visual heart: in-TR detected 50.7 %, out-of-TR correct 65.6 % (balanced 58 %, i.e. close to chance). |
+| Can the heartbeat bpm be read? | Not from this data: neither the audio onset envelope nor the visual heart's red-pixel pulse (camera moves) gives a stable period. **No bpm values were derived; none are invented.** Whether tempo changes with distance stays OPEN (needs the S3 walk-in). |
+| What does separate in-TR from out-of-TR? | The **spectrum**: in-TR seconds are 4-7 dB louder from ~60 Hz to ~1.4 kHz (heartbeat + TR music layers). A shrinkage-LDA on [mean, std] of 24 log bands over 0.5 s: blocked cross-validated (6 time blocks, 5 s guard) AUC 0.97, balanced accuracy 92-93 %. Window 0.3 / 0.5 / 1.0 / 2.0 s -> balanced 91.1 / 92.4 / 93.2 / 94.2 %; 0.5 s chosen for latency. |
+| Replay through the live pipeline (in-sample) | Learned model: in-TR detected 93.1 %, out-of-TR correct 93.8 %. Confusion (0.25 s samples, rows = published tier): tier 0: 669 absent / 45 present; tier 1: 25 / 161; tier 2: 11 / 191; tier 3: 8 / 252. |
+| Latency | Synthetic step through the pipeline (0.1 s ticks): tier > 0 within 0.4 s of the TR layer starting (test), back to 0 within ~0.9 s after it stops (the 0.5 s window has to drain; erring late is the safe side). Against the visual heart the measured offsets scatter from -1.9 s to +2.5 s (the heart's appearance is itself not an exact clock), median +1.0 s - the 400 ms budget can be verified only with a scripted S3 session. |
+| Tiers 1-3 | **Not distance-calibrated.** When the model says "present", the tier is the tercile of the presence score among in-TR seconds (an intensity ordering, `tiers.calibrated: false`, confidence <= 0.5). Down-moves need 2 ticks (hysteresis), up-moves are immediate. |
+
+Implementation: `audio/tr_presence.py` (model, fit, hysteresis gate), `HeartbeatAnalyzer.presence`
+(decides tier 0 vs > 0 when a model is loaded; without one the M1 behaviour is unchanged), learner
+`learning/learners/heartbeat.py` (section `heartbeat`; ground truth = timeline items
+`{"kind": "terror", "present": true|false|null}` from the vision lane or manual labels; `null` = heart
+not visible, e.g. carried/hooked/sacrificed - those seconds are not used).
+
+### Trial cues (A1-A3)
+How many labelled examples this ONE session gives: **generator completed 0** (the counter shows 5
+for the whole trial), **exit gates powered 0**, **exit gate opened 0**, **survivor hooked 7** (3 of
+them the player), **survivor sacrificed 2** (another survivor at 697 s, the player at 745 s).
+
+What they sound like (spectrograms around each label, scratch only):
+| Cue | Sound | Onset vs. HUD change | Duration | Band | Level |
+|---|---|---|---|---|---|
+| Hook | the hooked survivor's scream: a harmonic stack (f0 ~0.9-1.1 kHz for the player's character, a denser stack for others) + a broadband "clank" (100-500 Hz) ~0.6 s after the scream starts | scream onset -0.1 to -0.6 s (median -0.4 s) before the portrait splash | 2-3 s | 0.5-5 kHz (scream), 100-500 Hz (clank) | +5 to +12 dB in 0.7-2.8 kHz over the preceding 2 s for the player's own screams; distant survivors' screams only a few dB |
+| Sacrifice | a broadband swell (60 Hz - 5 kHz, strong 40-120 Hz rumble at first) starting abruptly and ending with the portrait skull | **-10.7 / -10.9 s** (the sound comes ~11 s BEFORE the HUD) | ~11 s | broadband | rms +6-10 dB over the trial ambience; heard for another survivor's death too |
+| Trial end | everything cuts to near silence at the fade-out | 745.5 s | - | - | -20 dB |
+| Hit / injury scream | the same voice as the hook scream, ~1 s, no clank | - | ~1 s | as hook | look-alike: with a 0.8 s pattern the hook model fired 3 times in-trial at moments where a portrait turned injured/dying (420, 553, 713 s); a 2 s pattern (scream body + clank) removed them |
+
+Detector (`audio/cues.py`): 24 log bands (60-7000 Hz) on the 16 kHz stream -> 0.1 s steps -> patch
+= the last P steps minus the per-band median of the B steps before (volume-independent "what just
+appeared") -> shrinkage-LDA score per cue -> threshold -> `TrialCueObserved(source="audio")` with a
+per-cue refractory. Models come only from the knowledge base (`audio_cues.json` + `audio_cues/models.npz`).
+A cue model publishes from 3 examples (`min_examples`); fewer are scored for diagnostics only.
+Learning (`learning/learners/audio_cues.py`): each labelled moment -> a 16 kHz snippet; background ->
+6 s snippets every 12 s of trial audio away from labels (<= 3 min/session); onsets aligned by the
+band-weighted rise; threshold between held-out example scores (leave-one-out) and the 99.9th
+percentile of held-out background scores (5-fold); shrinkage picked from {0.3, 0.5, 0.8} by that
+held-out separation. The M1 resampler's anti-alias filter had its first null at 2 kHz (fine for the
+heartbeat, fatal for screams/chimes); it is now a Kaiser-windowed sinc, flat to 6 kHz.
+
+Results on the recording (knowledge learned from it, so the replay is IN-SAMPLE; held-out numbers
+come from the learner's leave-one-out evaluation):
+| Cue | Examples | Held-out detection | Replay hits (in-sample) | Fired vs. HUD | In-trial false alarms (replay) |
+|---|---|---|---|---|---|
+| hook (2 s pattern) | 7 | 5/7 (0.71) | 7/7 | +0.6 to +1.9 s (median ~+1.4 s) | 0 in 7.9 min |
+| sacrifice | 2 (not publishing) | 1/2 | 2/2 | -9.1 s (before the skull) | 1 (the trial-intro swell at 278 s) |
+| generator, gates powered, gate opened | 0 | - | - | - | - |
+Outside trials (menus/lobby music, 8.6 min) the hook model fired once and the sacrifice model several
+times; the live detector is muted outside `IN_MATCH`.
+
+Synthetic, executable: with the same noisy world and held-out test, a model learned from 8 examples
+detects >= 30 percentage points more cues than one learned from 1 example, without more false alarms
+(`tests/test_audio_cues.py::test_more_examples_make_a_more_accurate_model`).
+
+CPU (i5-13600K, one core): cue detector with 5 models ~5.7 ms per second of audio (0.6 %); analyser
+with the presence model 5.2 ms/s vs. 3.9 ms/s without; resampler 1.8 ms/s.
+
+### Recordings that would improve what
+| Recording | Improves |
+|---|---|
+| 2-3 survivor trials where generators get done (play normally; ideally finish gens yourself and escape) | generator completed / exit gates powered / gate opened models (currently 0 examples - nothing is detected); exit-gate cues need an escape |
+| more trials of any kind | hook screams of other survivors' voices (3 of 4 non-player screams scored low), sacrifice (needs 3 to publish), background coverage (menu-music and chase look-alikes) |
+| S3 walk-in (killer bot/friend stops at ~30/20/10 m, F8 at each stop) | distance tiers (calibration) and the open tempo question; the 400 ms latency check |
+| a trial with Visual Terror Radius OFF | shows the presence model works without the heart (it only uses audio, but its labels came from the heart) |
+
+Replay any session against the current knowledge: `uv run python tools/audio_replay_eval.py <session>`.
