@@ -463,6 +463,34 @@ def test_extractions_yield_to_a_trial(tmp_path, arena):
         MapLayoutLearner().extract(SessionData(d), ctx)
 
 
+def test_the_live_flow_gain_is_learned_from_recorded_motion_events(tmp_path):
+    from deadbymapper.core.events import InputFocusChanged, MouseDelta
+    from deadbymapper.learning.learners.mouse_yaw import learned_flow_gain, motion_flow_slope
+
+    evs: list = [InputFocusChanged(ts_ns=0, camera_control=True)]
+    for i in range(1, 400):
+        t = int(i * 1e9 / 15)
+        evs.append(MouseDelta(ts_ns=t - 1000, dx=60, dy=0))  # 900 counts/s = 45 deg/s at 0.05 deg/count
+        evs.append(MotionObserved(ts_ns=t, translating_prob=0.1, yaw_rate_dps=0.8 * 45.0))
+    d = _write_session(tmp_path / "rec", "s1", evs)
+    got = motion_flow_slope(SessionData(d), InputTrace.from_events(evs), 0, int(30e9))
+    assert got["motion_flow_dpc"] == pytest.approx(0.8 * DPC, rel=0.02)
+    ev = [
+        {"kind": "yaw_estimate", "settings": "a", "closure_deg_per_count": DPC, "closure_sigma": 0.0005, **got},
+        {"kind": "yaw_estimate", "settings": "a", "closure_deg_per_count": DPC, "closure_sigma": 0.0005, **got},
+    ]
+    entry = aggregate_yaw(ev)["by_settings"]["a"]
+    assert entry["settled"] and entry["motion_flow_gain"] == pytest.approx(0.8, rel=0.03)
+    store = KnowledgeStore(tmp_path / "kb")
+    store.write_section("mouse_yaw", {"by_settings": {"a": entry}})
+    from deadbymapper.learning.learners import mouse_yaw as my
+
+    key_settings = {k: v for k, v in zip(my.SETTINGS_KEYS, ("?", "?"), strict=True)}
+    assert learned_flow_gain(store, key_settings) is None  # other settings key
+    store.write_section("mouse_yaw", {"by_settings": {my.settings_key(key_settings): entry}})
+    assert learned_flow_gain(store, key_settings) == pytest.approx(0.8, rel=0.03)
+
+
 def test_mouse_yaw_takes_confident_route_turn_scales():
     ev = [
         {"kind": "yaw_estimate", "settings": "a", "flow_deg_per_count": 0.08, "flow_sigma": 0.01, "deg_per_count": 0.08}

@@ -23,7 +23,7 @@ from typing import Any
 
 import numpy as np
 
-from ...core.events import MatchState, MatchStateChanged, Role
+from ...core.events import MatchState, MatchStateChanged, MotionObserved, Role
 from ...localization import yaw_calibration as yc
 from ...localization.input_trace import InputTrace
 from ..learner import LearnerContext
@@ -387,6 +387,7 @@ class MouseYawLearner:
             item.update(
                 {"trial": index, "settings": settings_key(gs), "fov_setting": fov if math.isfinite(fov) else None}
             )
+            item.update(motion_flow_slope(session, trace, start, end))
             items.append(item)
         return items
 
@@ -420,6 +421,40 @@ class MouseYawLearner:
             rel = (k.get("sigma") or 1.0) / max(k.get("deg_per_count") or 1e-9, 1e-9)
             best = max(best, float(min(1.0, max(0.0, 1.0 - rel / 0.3))))  # 30 % rel. sigma = empty meter
         return best
+
+
+def motion_flow_slope(session: SessionData, trace: InputTrace, start_ns: int, end_ns: int) -> dict[str, Any]:
+    """How the LIVE optical flow (``MotionObserved.yaw_rate_dps``, vision lane) reads camera yaw per
+    mouse count in this trial: a robust slope of its yaw rate vs. the count rate. Divided by the
+    settled deg/count it is the flow's gain, which the localizer needs before it may use flow yaw
+    (``learned_flow_gain``). Empty when the session has no flow yaw."""
+    ev = [e for e in session.events_of(MotionObserved, start_ns, end_ns) if e.yaw_rate_dps is not None]
+    if len(ev) < 50 or len(trace) == 0:
+        return {}
+    ts = np.array([e.ts_ns for e in ev], dtype=np.int64)
+    m = np.array([float(e.yaw_rate_dps) for e in ev])  # type: ignore[arg-type]
+    q = np.array([e.quality for e in ev])
+    counts = trace.yaw_at(ts)
+    dt = np.diff(ts) / 1e9
+    c = np.diff(counts) / np.where(dt > 0, dt, np.inf)  # counts per second over each frame interval
+    mm, qq = m[1:], q[1:]
+    use = (dt > 0) & (dt < 0.5) & (qq >= 0.5) & (np.abs(c) > 0) & (np.abs(mm) >= 25.0) & (np.abs(mm) <= 300.0)
+    if use.sum() < 30:
+        return {}
+    slope = yc.ratio_slope(c[use], mm[use])
+    if not np.isfinite(slope) or slope <= 0:
+        return {}
+    return {"motion_flow_dpc": float(slope), "motion_flow_n": int(use.sum())}
+
+
+def learned_flow_gain(store: KnowledgeStore, game_settings: dict[str, str]) -> float | None:
+    """The live optical flow's yaw gain (flow yaw / true yaw) for these settings, once both the flow
+    slope and a SETTLED deg/count are known; None otherwise (then the localizer ignores flow yaw)."""
+    entry = store.section(NAME).get("by_settings", {}).get(settings_key(game_settings))
+    if not entry or not entry.get("settled"):
+        return None
+    g = entry.get("motion_flow_gain")
+    return float(g) if g else None
 
 
 def route_turn_estimates(store: KnowledgeStore) -> list[dict[str, Any]]:
@@ -503,6 +538,11 @@ def aggregate_yaw(
             rel <= MAX_REL_SIGMA_FOR_USE and (n_closure > 0 or parallax is not None or len(items) >= 3)
         )
         entry["usable"] = bool(rel <= MAX_REL_SIGMA_USABLE)
+        flows = [float(e["motion_flow_dpc"]) for e in items if e.get("motion_flow_dpc")]
+        entry["motion_flow_gain"] = (
+            float(np.median(flows)) / float(entry["deg_per_count"]) if flows and entry["deg_per_count"] else None
+        )
+        entry["motion_flow_trials"] = len(flows)
         by[key] = entry
     return {"by_settings": by, "parallax_factor": parallax, "parallax_trials": len(ratios)}
 

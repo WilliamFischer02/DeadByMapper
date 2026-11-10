@@ -171,6 +171,12 @@ class Localizer:
         self.cfg.yaw_scale_init_sigma, self.cfg.yaw_scale_min, self.cfg.yaw_scale_max = init_sigma, lo, hi
         self.turn = TurnScaleEstimator(init_sigma, flow_gain=getattr(self, "flow_yaw_gain", None))
 
+    def set_flow_gain(self, gain: float | None) -> None:
+        """Gain of the live optical flow's yaw rate (flow yaw / true yaw), learned by mouse_yaw
+        (``learned_flow_gain``). None = flow yaw is not used for the turn scale. Between trials."""
+        self.flow_yaw_gain = gain
+        self.turn.flow_gain = gain
+
     @property
     def grid(self) -> StartPoseGrid | None:
         return self.feed.grid if self.feed is not None else None
