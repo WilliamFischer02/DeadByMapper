@@ -16,7 +16,12 @@ import pytest
 
 pytestmark = pytest.mark.gui
 
-STUB_MAP = "autohaven_wreckers.azarovs_resting_place"
+
+def _stub_map_id() -> str:
+    """A real map that still has no layout (which maps are stubs changes as layouts are added)."""
+    from deadbymapper.world.map_registry import MapRegistry
+
+    return next(m.id for m in MapRegistry.load().available() if m.status == "stub")
 
 
 @pytest.fixture
@@ -90,7 +95,11 @@ def test_live_stub_map_trial_has_no_qml_warnings(qt, live):
     app = live
     bridge = AppBridge(app)
     engine, warnings = _load(bridge)
-    _publish(app, UserMapOverride(ts_ns=_now(app), map_id=STUB_MAP), UserTrialControl(ts_ns=_now(app), action="start"))
+    _publish(
+        app,
+        UserMapOverride(ts_ns=_now(app), map_id=_stub_map_id()),
+        UserTrialControl(ts_ns=_now(app), action="start"),
+    )
     _pump(qt, bridge)
     assert bridge.mode == "match" and bridge.map["status"] == "stub"
     _publish(
