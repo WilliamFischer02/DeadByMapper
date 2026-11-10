@@ -2,6 +2,11 @@
 
 Handles: file not existing yet, the game recreating it on launch (new file identity or size
 shrink), UTF-8 or UTF-16 encodings (BOM-detected), partial last lines.
+
+Current builds of the game ENCRYPT this file (measured 2026-11-09 on 10.2.2: 8.0 bits/byte from the
+first byte, no text). That is BHVR's deliberate protection and we do not try to undo it
+(docs/FAIR_PLAY.md): a file that is not text is detected when it is (re)opened, no line is ever
+published from it, and the service reports "disabled". Map and trial state come from the screen.
 """
 
 from __future__ import annotations
@@ -31,6 +36,21 @@ def _detect_encoding(head: bytes) -> tuple[str, int]:
     return "utf-8", 0
 
 
+SNIFF_BYTES = 4096
+GARBAGE_LIMIT = 0.05  # share of undecodable / control characters above which a file is not a text log
+
+
+def looks_like_text(head: bytes, encoding: str = "utf-8") -> bool:
+    """True if ``head`` decodes to ordinary text. An empty file counts as text (nothing to judge yet)."""
+    if not head:
+        return True
+    text = head.decode(encoding, errors="replace")
+    if not text:
+        return True
+    bad = sum(1 for ch in text if ch == "\ufffd" or (ord(ch) < 32 and ch not in "\t\r\n"))
+    return bad / len(text) <= GARBAGE_LIMIT
+
+
 def _identity(st: os.stat_result) -> tuple[int, int, float]:
     # Windows: st_ctime is the CREATION time (changes when the game recreates the log).
     # POSIX: st_ctime changes on every write, so rely on device/inode only.
@@ -49,11 +69,14 @@ class LogTailer:
         self._decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
         self._partial = ""
         self.rotations = 0
+        self.readable = True  # False: the current file is not text (encrypted) - nothing is read from it
 
     def _reset(self, st: os.stat_result, *, first: bool) -> None:
         with self.path.open("rb") as f:
-            head = f.read(4)
-        encoding, bom = _detect_encoding(head)
+            head = f.read(SNIFF_BYTES)
+        encoding, bom = _detect_encoding(head[:4])
+        usable = len(head) - bom - ((len(head) - bom) % 2 if encoding.startswith("utf-16") else 0)
+        self.readable = looks_like_text(head[bom : bom + usable], encoding)
         self._decoder = codecs.getincrementaldecoder(encoding)(errors="replace")
         self._partial = ""
         self._ident = _identity(st)
@@ -76,6 +99,9 @@ class LogTailer:
             self.rotations += 1
             log.info("log file rotated/recreated - reading new file from the top")
             self._reset(st, first=False)
+        if not self.readable:
+            self._pos = st.st_size  # keep following the size so a recreated (maybe readable) file is noticed
+            return []
         if st.st_size <= self._pos:
             return []
         with self.path.open("rb") as f:  # CPython opens with FILE_SHARE_READ|FILE_SHARE_WRITE on Windows
@@ -100,7 +126,14 @@ class LogTailService(ThreadedService):
         self._on_line = on_line
 
     def loop_once(self) -> None:
-        for line in self.tailer.poll():
+        lines = self.tailer.poll()
+        if not self.tailer.readable:
+            if self.health != "disabled":
+                self.set_health("disabled", "The game encrypts its log, so it is not used (the screen is read instead)")
+            return
+        if self.health == "disabled":
+            self.set_health("ok", "Following the game log")
+        for line in lines:
             self.bus.publish(LogLine(ts_ns=self.clock.now_ns(), text=line))
             if self._on_line:
                 self._on_line(line)
