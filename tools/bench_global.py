@@ -2,6 +2,14 @@
 
     uv run python tools/bench_global.py                       # 3 maps x 20 seeds, 180 s roaming each
     uv run python tools/bench_global.py --seeds 50 --maps azarov_like_structures
+    uv run python tools/bench_global.py --scenario trial --carry-at 90 --gate     # whole trials
+    uv run python tools/bench_global.py --scenario trial --spots 6                # 6 learned spots
+
+Scenarios: ``wander`` roams with no interactions at all; ``trial`` plays a whole survivor trial
+(sim/simulator.py run_trial_scenario: 7 generators repaired, interrupted repairs resumed later = loop
+closures, optionally a down -> carry -> hook at ``--carry-at`` s and an exit gate at the end). The app
+gets the outline (+ structures) only, plus ``--spots`` of the true generator spots as LEARNED spots
+(1 m position error) - how much do learned spots shorten the time to a fix?
 
 Per map: how long (time and metres walked) until the dot is within 5 m of the truth, until LOCKED,
 the FALSE-LOCKED rate (LOCKED samples with error > 5 m - must stay ~0; a symmetric outline must
@@ -28,8 +36,8 @@ from deadbymapper.core.clock import ManualClock  # noqa: E402
 from deadbymapper.core.events import PoseEstimate, PoseStatus, Tick  # noqa: E402
 from deadbymapper.localization.localizer import Localizer  # noqa: E402
 from deadbymapper.sim.maps import azarov_like, strip_landmarks  # noqa: E402
-from deadbymapper.sim.simulator import SimResult, run_wander_scenario  # noqa: E402
-from deadbymapper.world.map_model import MapData  # noqa: E402
+from deadbymapper.sim.simulator import SimResult, TrialPlan, run_trial_scenario, run_wander_scenario  # noqa: E402
+from deadbymapper.world.map_model import MapData, SpawnCandidate  # noqa: E402
 from deadbymapper.world.map_registry import MapRegistry  # noqa: E402
 
 DPC = 0.05
@@ -57,11 +65,50 @@ def sim_maps() -> dict[str, MapData]:
     }
 
 
-def replay(m: MapData, res: SimResult, *, seed: int, dpc_believed: float, n_particles: int = 5000) -> RunMetrics:
+def truth_maps() -> dict[str, MapData]:
+    """For the trial scenario: maps WITH generator / gate spots (the truth the player walks in)."""
+    reg = MapRegistry.load()
+    return {
+        "test_arena_nolm": reg.get("test_realm.test_arena"),
+        "azarov_like": azarov_like(with_objects=True),
+        "azarov_like_structures": azarov_like(with_structures=True, with_objects=True),
+    }
+
+
+def app_map(truth: MapData, spots: int, seed: int = 0) -> MapData:
+    """What the app knows: outline (+ structures), plus ``spots`` true generator spots as learned ones."""
+    m = strip_landmarks(truth)
+    if spots <= 0:
+        return m
+    rng = np.random.default_rng(seed)
+    gens = list(truth.generators)
+    order = rng.permutation(len(gens))[:spots]
+    learned = [
+        SpawnCandidate(
+            id=f"learned_g{i}",
+            pos_m=(gens[j].pos_m[0] + float(rng.normal(0, 0.7)), gens[j].pos_m[1] + float(rng.normal(0, 0.7))),
+            sigma_m=2.0,
+        )
+        for i, j in enumerate(order)
+    ]
+    return m.model_copy(update={"id": f"{m.id}_spots{spots}", "generators": learned})
+
+
+def replay(
+    m: MapData,
+    res: SimResult,
+    *,
+    seed: int,
+    dpc_believed: float,
+    n_particles: int = 5000,
+    rel_sigma: float | None = None,
+) -> RunMetrics:
     reg = MapRegistry({m.id: m})
     clock = ManualClock()
     bus = EventBus(synchronous=True)
-    loc = Localizer(clock, reg, deg_per_count=dpc_believed, n_particles=n_particles, seed=seed)
+    loc = Localizer(
+        clock, reg, deg_per_count=dpc_believed, deg_per_count_rel_sigma=rel_sigma, n_particles=n_particles, seed=seed
+    )
     loc.attach(bus)
     poses: list[PoseEstimate] = []
     bus.subscribe(PoseEstimate, poses.append)
@@ -117,7 +164,12 @@ def _settled(ok_t: list[tuple[float, bool]], frac: float = 0.8, min_span_s: floa
 
 def summarize(name: str, runs: list[RunMetrics], seeds: int) -> list[str]:
     def med(v: list[float]) -> str:
-        return f"{np.median(v):.0f}" if v else "-"
+        if not v:
+            return "-"
+        if len(v) < 4:
+            return f"{np.median(v):.0f}"
+        q1, q2, q3 = np.percentile(v, [25, 50, 75])
+        return f"{q2:.0f} [{q1:.0f}-{q3:.0f}]"
 
     t5 = [r.t_within5 for r in runs if r.t_within5 is not None]
     d5 = [r.d_within5 for r in runs if r.d_within5 is not None]
@@ -136,6 +188,15 @@ def summarize(name: str, runs: list[RunMetrics], seeds: int) -> list[str]:
     ]
 
 
+def _preamble_for(m: MapData) -> list:
+    from deadbymapper.core.events import MapIdentified, MapSource, MatchState, MatchStateChanged, Role
+
+    return [
+        MatchStateChanged(ts_ns=0, state=MatchState.IN_MATCH, role=Role.SURVIVOR),
+        MapIdentified(ts_ns=0, map_id=m.id, confidence=1.0, source=MapSource.DEMO),
+    ]
+
+
 HEADER = [
     "| map | first within 5 m (median t / walked) | settled within 5 m | LOCKED (median t / walked) "
     "| FALSE-LOCKED | within 5 m at the end | ms/tick mean / p99 |",
@@ -151,21 +212,62 @@ def main() -> int:
     ap.add_argument("--particles", type=int, default=5000)
     ap.add_argument("--maps", nargs="*", default=None)
     ap.add_argument("--err", type=float, default=0.03, help="max |relative| yaw-scale and speed error per seed")
+    ap.add_argument(
+        "--turn-sigma",
+        type=float,
+        default=0.0,
+        help="instead of --err for the turn rate: believed deg/count off by N(0, sigma) (clipped 2.5 sigma) and "
+        "the localizer told that relative sigma (0.15 = what ONE trial of mouse-yaw learning gives)",
+    )
+    ap.add_argument("--scenario", choices=("wander", "trial"), default="wander")
+    ap.add_argument("--spots", type=int, default=0, help="trial scenario: learned generator spots the app knows")
+    ap.add_argument("--carry-at", type=float, default=None, help="trial scenario: downed + carried at this time")
+    ap.add_argument("--gate", action="store_true", help="trial scenario: finish at an exit gate")
     args = ap.parse_args()
     maps = sim_maps()
+    truths = truth_maps()
     names = args.maps or list(maps)
-    print(f"seeds={args.seeds} duration={args.duration:.0f}s particles={args.particles} dr_error<=+-{args.err:.0%}")
+    turn = f"turn N(0,{args.turn_sigma:.0%}) told" if args.turn_sigma else f"turn<=+-{args.err:.0%}"
+    print(
+        f"seeds={args.seeds} duration={args.duration:.0f}s particles={args.particles} "
+        f"{turn} speed<=+-{args.err:.0%}  (times: median [p25-p75] of the runs that got there)"
+    )
+    if args.scenario == "trial":
+        print(f"scenario=trial spots={args.spots} carry_at={args.carry_at} gate={args.gate}")
     lines = list(HEADER)
     for name in names:
         m = maps[name]
+        if args.scenario == "trial":
+            truth = truths[name]
+            m = app_map(truth, args.spots)
         runs = []
         for seed in range(args.first_seed, args.first_seed + args.seeds):
             rng = np.random.default_rng(seed)
             e_yaw, e_speed = rng.uniform(-args.err, args.err, 2)
-            res = run_wander_scenario(
-                m, duration_s=args.duration, seed=seed, deg_per_count_true=DPC, run_speed=4.0 * (1 + e_speed)
+            if args.turn_sigma:
+                s = args.turn_sigma
+                e_yaw = float(np.clip(np.random.default_rng(seed + 77).normal(0.0, s), -2.5 * s, 2.5 * s))
+            if args.scenario == "trial":
+                plan = TrialPlan(duration_s=args.duration, carry_at_s=args.carry_at, end_at_gate=args.gate)
+                res = run_trial_scenario(
+                    truth, seed=seed, plan=plan, deg_per_count_true=DPC, run_speed=4.0 * (1 + e_speed),
+                    emit_preamble=False,
+                )  # fmt: skip
+                res.events[:0] = _preamble_for(m)
+            else:
+                res = run_wander_scenario(
+                    m, duration_s=args.duration, seed=seed, deg_per_count_true=DPC, run_speed=4.0 * (1 + e_speed)
+                )
+            runs.append(
+                replay(
+                    m,
+                    res,
+                    seed=seed,
+                    dpc_believed=DPC * (1 + e_yaw),
+                    n_particles=args.particles,
+                    rel_sigma=args.turn_sigma or None,
+                )
             )
-            runs.append(replay(m, res, seed=seed, dpc_believed=DPC * (1 + e_yaw), n_particles=args.particles))
         lines += summarize(name, runs, args.seeds)
         print(lines[-1], flush=True)
     print("\n".join(lines))

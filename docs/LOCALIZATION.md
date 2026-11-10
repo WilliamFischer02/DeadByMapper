@@ -22,7 +22,9 @@ Survivors move relative to the camera. With yaw_rel = counts x deg_per_count:
 - `k` ~ 1 = yaw-scale correction absorbing calibration error;
 - `s` ~ 1 = speed-scale correction absorbing haste/hindered;
 - gait from keys + perceived status: LOCKED while interacting/hooked/in a locker, CRAWL when downed,
-  CARRIED = unknown direction (persistent random heading per particle), IDLE with no keys.
+  CARRIED = unknown direction (persistent random heading per particle; the breadcrumb stands still,
+  wiggle keys are not movement; the outline grid diffuses by carry speed x duration when it ends),
+  IDLE with no keys.
 - **Stuck gate:** optical flow publishes `translating_prob`; below 0.35 nobody moves (holding W into a
   wall). It is a shared decision, never a per-particle coin flip (that biases every particle's speed).
 - Input only counts while the camera is controlled (`InputFocusChanged`: window focus, menu overlays).
@@ -66,42 +68,8 @@ later fixes (60-80 % if the filter disagrees or the fix is inconsistent: "sensor
 | LOCKED | >= 75 % mass and sigma <= 3 m | crisp dot + heading cone + trail |
 | LOST | was locked, sigma > 12 m | halo grows, next landmark re-locks |
 
-## Simulator benchmarks
-**Landmark path** (tools/bench_localization.py, 50 seeds, Test Arena, authored candidates, 1.5 % yaw
-error) - identical before/after the M5 changes (2026-11-09):
-| After landmark fix | 1 | 2 | 3 | 4 |
-|---|---|---|---|---|
-| Within 3 m | 10 % | 22 % | 72 % | 96 % |
-Final error median 1.13 m (p90 1.69 m); first LOCKED median 51 s (29/50 runs); **False-LOCKED 0.00 %**;
-1.46-1.55 ms per 60 Hz tick (the latter with a second benchmark running).
-
-**Outline only** (tools/bench_global.py, 20 seeds x 180 s of roaming, no landmark knowledge,
-+-3 % yaw and speed error per seed):
-| map | first within 5 m (median t / walked) | settled within 5 m | LOCKED | FALSE-LOCKED | within 5 m at the end | ms/tick mean / p99 |
-|---|---|---|---|---|---|---|
-| Test Arena, landmarks stripped | 11/20: 78 s / 288 m | 2/20: 140 s | 0/20 | 0.00 % | 2/20 | 0.62 / 18.3 |
-| Azarov-like outline (symmetric) | 6/20: 156 s / 569 m | 0/20 | 0/20 | 0.00 % | 0/20 | 0.51 / 9.4 |
-| Azarov-like + 2 structures | 13/20: 133 s / 484 m | 5/20: 140 s | 0/20 | 0.00 % | 5/20 | 0.44 / 9.2 |
-The outline alone is weak evidence while roaming a large interior: the true pose stays among the
-plausible ones (tested) but rarely singles out within 3 minutes. Honest output: NO_FIX / SEARCHING
-with ghosts, never LOCKED. Before the grid-pose read-out the same path cost 3.8-4.5 ms/tick mean
-(p99 ~50-60 ms: particle clustering of a spread-out cloud at every publish).
-
-**Learning spots from play** (tools/bench_learning.py, Test Arena with generators unknown; first 2
-learning trials placed on the map by the player, the rest automatic; 1 % yaw/speed error; 10
-held-out trials per row):
-| learning trials N | spots (>= 2 trials) correct / wrong of 13 | spot error | settled within 5 m | LOCKED | FALSE-LOCKED |
-|---|---|---|---|---|---|
-| 0 | 0 / 0 | - | 0/10 | 0/10 | 0.00 % |
-| 3 | 1 / 0 | 1.6 m | 0/10 | 0/10 | 0.00 % |
-| 6 | 1 / 0 | 1.6 m | 0/10 | 0/10 | 0.00 % |
-| 10 | 4 / 0 | 2.3 m | 0/10 | 0/10 | 0.00 % |
-| 16 | 6 / 1 | 2.0 m | 1/10 | 0/10 | 0.00 % |
-| 24 | 5 / 1 | 1.6 m | 1/10 | 0/10 | 0.00 % |
-`ALIGN_MIN_CONF = 0.75` (was 0.45: 4-5 wrong spots at N = 16-24). With the classic landmark path,
-3 learned spots gave 100 % false LOCKED before the unknown-spot mixture - now 0 %. Locating with a
-partial spot set stays conservative (no LOCKED in 3 min): the remaining gap is alignment of trials
-without a label, not the estimator.
+On maps located through the outline (no or only learned candidates) LOCKED additionally needs the
+outline grid to put >= 75 % of its mass within 5 m of the dot - the filter alone may not claim it.
 
 ## Calibration (deg per count) - learned from normal play, no ritual
 `learning/learners/mouse_yaw.py` + `localization/yaw_calibration.py`, measured on learn-mode recordings:
@@ -149,8 +117,13 @@ particles' yaw-scale prior (`Localizer(deg_per_count_rel_sigma=...)`: k ~ N(1, s
   minor. Being carried / hooked late in the trial is not yet known to the localizer from this
   recording (no PlayerStatusObserved) - the vision lane's statuses will lock motion there.
 - **Loop closure**: interaction stops at 14 s and 357-362 s show the same generator (79-101 ORB
-  inliers, every other stop pair 0-36; verified by eye). The route puts them 13.7 m apart after 565 m:
-  **~2.4 % drift** (+-0.5 %, the standing spots differ by a metre or two: repair vs. heal).
+  inliers, every other stop pair 0-36; verified by eye). Round 1 read the 13.7 m gap after 565 m as
+  ~2.4 % drift. **Correction (round 2):** the HUD statuses now known for this trial show the player
+  was downed + CARRIED twice between the two stops (198-209 s and 285-291 s, 10.8 s and 6.1 s), so
+  the gap includes two unknown carry displacements (up to ~40 m and ~22 m) - it is not a drift
+  measurement. With carries frozen (no route motion while carried) the gap is 14.1 m at 0.0806
+  deg/count, 2.4 m at 0.090 and 31 m at the learned 0.1017: no conclusion about the turn rate is
+  possible from this pair, and the online closure model skips loops across a carry > 14 m.
 - Input-only "interact held without moving" stops include heals, not only repairs.
 
 ## Global localization from the map outline (maps with bounds, no or only learned landmarks)
@@ -158,57 +131,291 @@ particles' yaw-scale prior (`Localizer(deg_per_count_rel_sigma=...)`: k ~ N(1, s
 of the breadcrumb (walkable cells x heading offset). Each 2 m of breadcrumb costs every hypothesis
 whose mapped point leaves walkable space by more than the drift tolerance. Every 40 m the grid is
 re-anchored at the current point (mass moves to the cell of its current position, psi unchanged,
-then a 3-tap blur per axis for the drift of that stretch), so tolerance stays bounded while evidence
-accumulates. Before one place holds 75 % of the mass the pose comes FROM THE GRID: heaviest mode as
-the dot, the others as ghost rings (SEARCHING), or the relative breadcrumb (NO_FIX) while nothing
-stands out. At 75 % the particle filter is created from grid samples and the normal statuses apply;
-the grid keeps refreshing 10 % of the particles every 8 m. A symmetric outline keeps two modes ~50/50,
-so it never confirms and never locks.
+then a blur for the drift of that stretch), so tolerance stays bounded while evidence accumulates.
+Before one place holds 75 % of the mass the pose comes FROM THE GRID: heaviest mode as the dot, the
+others as ghost rings (SEARCHING), or the relative breadcrumb (NO_FIX) while nothing stands out. At
+75 % the particle filter is created from grid samples and the normal statuses apply; the grid keeps
+refreshing 10 % of the particles every 8 m.
+
+Round 2 (2026-11-10) changes, each measured:
+- **LOCKED needs the grid to agree.** On the outline path LOCKED additionally requires >= 75 % of the
+  grid's mass within 5 m of the dot (checked every 0.5 s). Before, the filter alone could collapse
+  onto a wrong pose after the hand-over: with a one-trial turn-rate calibration (15 %) the outline
+  path gave **100 % false LOCKED on two of three maps** (bench below). Now 0 %.
+- **Turn-rate uncertainty is part of the model** (`grid_feed.py`). A point's tolerance grows by
+  sigma_k x |dp/dk| (the breadcrumb's sensitivity to the turn scale since the anchor, accumulated per
+  step); each re-anchor widens psi by sigma_k x yaw turned and position by sigma_k x |dp/dk|.
+- **Turn-scale bank** (`KBankFeeder`): with an unsettled calibration (sigma > 2.5 %) the grid runs at
+  up to 7 turn scales at once (+-2 sigma); a slice's weight = its grid's marginal likelihood (how well
+  the route at that scale fits the outline) x the calibration prior x the online turn-scale evidence
+  (`turn_scale.py`). Read-outs come from the heaviest slice with its masses scaled by its weight
+  (conservative), particles are seeded from all slices with their own k. Slices below 1e-3 weight
+  are dropped after 60 m; grid work is queued and run for at most 2 slices per tick.
+- **Re-anchor snaps instead of deleting.** A re-anchor target whose 2.5 m cell centre is just outside
+  walkable space (a true point 0.6 m inside a wall) used to DELETE that hypothesis' mass (test: the
+  truth's mass went to 0). Targets up to 1.5 cells outside now snap to the nearest walkable cell.
+- **Carries widen instead of forgetting.** When the HUD says CARRIED -> anything else, the grid is
+  re-anchored and diffused by carry speed x duration (3 box passes ~ Gaussian of sigma R/2; psi
+  unchanged) instead of being restarted (which threw away all outline evidence so far).
+- **Exit gates on the outline** (`outline.py`, maps without gate candidates): opening a gate
+  (`InteractionObserved(EXIT_GATE)`) = standing 1-3 m inside the outline (N(1.8 m, 1.5 m) on the
+  distance to the bounds edge, 85 % / 15 % uniform); a sighted gate (`ObjectSighted(kind=
+  "exit_gate", bearing, range)`) lies ON the outline (sigma 2 m + 15 % of range, 80 % / 20 %
+  uniform, each sighting at half weight because they repeat every frame).
+- **Speed:** float32 posterior, the outline distance field padded by 20 m and indexed without bounds
+  masks: 3-4x faster per update (7-10 ms -> 2.5 ms per point with evidence tracking, ~1 ms without).
 
 | constant | value | why |
 |---|---|---|
 | `POS_STEP_M` / `PSI_STEP_DEG` | 2.5 m / 4 deg | ~120-160k hypotheses on a 96 x 144 m map; 4 deg = 2.8 m at the 40 m re-anchor distance |
-| `GRID_STEP_M` | 2 m | one ~2-4 ms update per 2 m of route |
+| `GRID_STEP_M` | 2 m | one ~1 ms update per 2 m of route (per bank slice) |
 | `BASE_TOL_M` + half a cell | 1 + 1.25 m | outlines and footprints are approximate |
-| `DRIFT_FRAC` | 0.04 / m since the anchor | 3 % yaw/speed error + slack (real trial: 2.4 %) |
+| `DRIFT_FRAC` | 0.04 / m since the anchor | 3 % yaw/speed error + slack |
 | `OUTSIDE_COST_PER_M`, cap | 1.2 nats/m, 4 nats per point | one vault / mis-drawn edge can never veto the truth |
 | `REANCHOR_M` | 40 m | bounds tolerance at ~3.9 m |
 | `LOGP_FLOOR` | 40 nats | a wrongly penalised truth can recover |
-| `SUPPORT_K` | 6000 | read-outs use the heaviest 6000 hypotheses (argpartition, ~3 ms per 0.5 s); a flat posterior reads LOW, which is conservative |
-| `GRID_CONFIRM_MASS` / radius | 0.75 / 5 m | hand-over to the particle filter |
+| `SNAP_CELLS` | 1.5 cells | re-anchor targets next to walls keep their mass |
+| `PAD_M` | 20 m | outline lookups beyond the map saturate the cost long before the pad ends |
+| `SUPPORT_K` | 6000 | read-outs use the heaviest 6000 hypotheses; a flat posterior reads LOW, which is conservative |
+| `GRID_CONFIRM_MASS` / radius | 0.75 / 5 m | hand-over to the particle filter AND the LOCKED veto |
 | `GRID_INJECT_FRAC` / every | 0.1 / 8 m | outline evidence keeps steering the filter after the hand-over |
+| `KBANK_MAX` / `KBANK_SINGLE_SIGMA` | 7 / 0.025 | slices cover +-2 sigma; a settled calibration needs one |
+| `KBANK_DROP_W` / after | 1e-3 / 60 m | drop slices the outline has ruled out (CPU) |
+| `KBANK_SLICES_PER_TICK` | 2 | spreads the bank's grid work over ticks (p99) |
+| `GATE_STAND_IN_M` / sigma | 1.8 / 1.5 m (**assumption**) | where the player's root is while opening a gate |
+| `SIGHT_SIGMA_M` + `SIGHT_RANGE_FRAC` | 2 m + 15 % | projected range from the picture is rough |
 | `EXPECTED_GEN_SPOTS` | 14 (**assumption**) | coverage of a LEARNED spot set -> `p_unknown = 1 - learned/14` (clip 0.1..0.9) |
 
 Learned spots are incomplete by nature, so maps whose candidates come from `merge_learned` (ids
 `learned_*`) also take this path: a repair is a mixture update `(1 - p_unknown) * mean_k N_k +
-p_unknown / walkable area` (same likelihood in the particle filter after the hand-over). Before this,
-3 learned spots on the Test Arena produced **100 % false LOCKED** through the classic landmark path
-(a repair at an unlearned generator collapsed onto a learned one). Fully authored maps keep the
-classic landmark path unchanged.
+p_unknown / walkable area` (same likelihood in the particle filter after the hand-over). Fully
+authored maps keep the classic landmark path unchanged.
 
-## Learning the map from play (learners trial_tracks + map_layout)
-- `trial_tracks` stores each trial's INPUT (20 Hz yaw counts + key bitmask, base64) so routes are
-  re-integrated whenever the mouse calibration improves, plus stops (>= 2 s without movement keys)
-  labelled from `trial_timeline` interactions when present, else input-only ("interact?").
-- `map_layout` re-integrates every trial, aligns it to the map (outline + structures; from the 2nd
-  pass also the spots learned so far; a manual `alignment` label wins), clusters interaction stops
-  of confidently aligned trials into spots with visit/trial counts and a sigma.
-  `learned_map(store, map)` merges spots seen in >= 2 trials into a `MapData`.
-- Honest limits found in simulation: a single 100-250 m trial does not align to an outline on its
-  own (posterior stays flat - correctly reported as low confidence); co-registering trials by their
-  stop constellations (RANSAC, implemented, OFF by default) chained chance 3-stop matches into a
-  confidently WRONG group on the Test Arena, so it needs loop-consistency checks first. What works:
-  one or two routes placed on the map by the player after a trial (outside the match), then normal
-  trials align against outline + learned spots; spots need >= 2 trials, which filters most wrong
-  single-trial alignments.
+## The player's own state and the route (motion model additions)
+- `PlayerStatusObserved` (HUD): HOOKED / DEAD / ESCAPED / IN_LOCKER lock motion, DOWNED crawls
+  (0.875 m/s), CARRIED moves the player by an unknown amount: the breadcrumb stands still (A/D
+  wiggling is NOT movement), the particle filter diffuses each particle along its own random
+  direction, and at the end of the carry the grid diffuses by 3.68 m/s x duration.
+- Offline the same model holds: `track.integrate(..., statuses=...)` (vectorised) returns
+  `Route.carries`; recorded optical flow (`MotionObserved.translating_prob`, stored by trial_tracks
+  as the `tp` column when the session has it) stops motion below 0.35 like the live stuck gate.
+
+## Turn scale online (`localization/turn_scale.py`)
+true camera yaw = k x counts x deg/count. The estimator keeps the breadcrumb for 81 values of k at
+once (one vectorised sin/cos per moving tick) and a 1-D posterior (prior = the learned calibration):
+- **Loop closures from behaviour.** A repair start is compared with every earlier repair start that
+  is >= 30 m of route back and not separated by a carry > 14 m. If some k within 1 sigma of the
+  estimate brings the two within 14 m, the gap is scored as a mixture: same generator
+  (Gaussian, sigma = hypot(2 m standoff, 3 % of the path, half the carried distance)) with prior 0.8,
+  or a different generator (uniform over a 40 m disc but NOT closer than ~12 m - generators stand
+  apart). A repair resumed within 5 m of route of the previous one is the same visit (it used to be
+  counted again on every resume: four identical "closures" on the real Ormond trial).
+- **Optical-flow yaw rate** (`MotionObserved.yaw_rate_dps`) only with a calibrated gain
+  (`Localizer(flow_yaw_gain=...)`): the mouse-yaw learner measured flow/closure 0.73 on real data, so
+  uncalibrated flow would bias k by ~27 %. Without a gain flow is ignored.
+- Consumers: the grid bank (slice weights), the particles (re-weighted by their own k whenever new
+  evidence arrives), the grid hand-over (k of the seeding slice), and `Localizer.turn_scale()` (k,
+  sigma, closures, flow samples - for the learner / calibration view; on outline maps it is the
+  bank's posterior, which includes how well each scale fits the outline).
+
+| constant | value | why |
+|---|---|---|
+| `ASSOC_GATE_M` | 14 m (**assumption**) | distinct generators stand further apart (not verified per map) |
+| `DIFF_MIN_GAP_M` | 12 m | a different generator cannot explain a smaller gap |
+| `P_SAME_PRIOR` | 0.8 (**assumption**) | a return within the gate is usually the same generator |
+| `ASSOC_SIGMAS` | 1 | no long-shot associations (a 2-sigma bend made a 49 m gap "close" on Ormond) |
+| `MIN_CLOSURE_PATH_M` / `SAME_VISIT_M` | 30 m / 5 m | short loops say nothing about k / resumed repairs are one visit |
+| `FLOW_SIGMA_FRAC` / `FLOW_SYS_FRAC` / max weight | 25 % / 4 % / 400 samples | correlated frames; the gain itself is uncertain |
+
+## Whole-trial batch alignment (`localization/batch_align.py`)
+After the trial the whole route is known: forward-backward smoothing over the re-anchored grid.
+Anchors every 40 m and on both sides of every carry (the transition across a carry is a diffusion
+of carry speed x duration). The forward pass keeps a snapshot f_j at each anchor; the reverse pass
+(the same grid run backwards) gives b_j; s_j = f_j x b_j is the pose of anchor j given the WHOLE
+route. Stops take their map position from the nearest anchor (following the start mode's branch),
+so their error is the drift over <= 20 m, not over the whole route. The start pose (what the
+placement UI pre-positions) is s_0. Turn scale: the forward pass of each candidate k (+-2 sigma of
+the calibration, step sigma / 2 >= 2 %) gives the route's marginal likelihood; the best k x prior is
+smoothed. Cost on a 96 x 144 m map: ~1.5 s per pass of a 750 m route, 11 passes = ~17 s per trial
+(real Azarov trial), checkpointed every 25 points - only between trials.
+
+## Learning the map from play (learners trial_tracks + map_layout, engine `layout_learning.py`)
+- `trial_tracks` (v2, requires `trial_timeline`): per survivor trial window of the timeline (menus are
+  never analysed), 20 Hz input (yaw counts + keys, base64), the recorded flow column when present,
+  the stops labelled from the timeline's action labels (else input-only "interact?"), and the
+  player's HUD statuses (downed / carried / hooked / dead).
+- `map_layout` (v2) **extract**: the batch alignment of every trial on a map with an outline,
+  against the outline and the spots learned so far from OTHER sessions; the evidence item keeps start
+  pose, turn scale, k evidence and every stop's smoothed map position, the start-pose posterior is a
+  uint8 sidecar (`start_<trial>.npz`, 1/6 nat steps, 42 nats deep).
+- `map_layout` **aggregate** (`learn_map`), per map, trusting in this order:
+  1. the player's `alignment` labels, read LIVE from every label owner (`<session>.json`,
+     `<session>.<owner>.json`; the review screen's `.review.json` wins). Stops after each carry
+     count half (`CARRY_TRUST`) because the drawn route breaks there;
+  2. the trial's own batch alignment when its confidence >= 0.75;
+  3. outline + spots learned from the OTHER placed trials (leave-one-out: a trial never confirms
+     itself), stop error 2 % of the route to it; >= 0.75 places the trial, 0.4-0.75 may only CONFIRM
+     spots that other trials made (a stop within 3 m of one) - it can never create a spot;
+  4. joint alignment through shared repair stops: pairwise RANSAC of >= 3 confidently labelled
+     generator stops, each registration verified by the two outline posteriors (joint mass >= 0.75),
+     every triangle A->B->C->A must compose to identity (3 m, 6 deg) or all three edges are dropped,
+     a lone pair (no loop to check) needs joint mass >= 0.85; the group posterior is the sum of the
+     members' start posteriors in the root frame.
+  Stops of placed trials are clustered (5 m) into spots; `learned_map` uses spots seen in >= 2 trials.
+- `mouse_yaw` (v2, requires `trial_timeline`) decodes only the trial windows, checkpoints every 30
+  frames, and counts confident route-vs-map turn scales (batch conf >= 0.75 and k sigma <= 3 %) as
+  independent deg/count measurements ("tell the learner what the map found").
+
+## Placing a route (dashboard Routes page; backend for `learning/placement.py`)
+`routes_for_placement(store, registry, limit)` lists trials whose map is known and has an outline,
+newest first: the route re-integrated at the turn rate its alignment used (the player's placement,
+else the batch alignment's turn scale, else the learned rate), thinned for display (>= 1 m steps,
+<= 800 points), its stops with player-facing kinds and durations, `placed` from the labels,
+`suggestion` + `suggestion_confidence` from the learner's best opinion (batch / spots / joint, any
+confidence - the UI shows how sure it is), `auto_placed` when learning already uses the trial.
+`apply_placement(store, session, trial, (x0, y0, psi) | None)` replaces only the review owner's
+alignment item for that trial (other owners' labels are untouched) and re-learns that map at once
+(`relearn_map`, no digest needed). Label format (labels.py `alignment`, two optional fields added):
+`{"kind": "alignment", "trial": i, "x0": m, "y0": m, "psi_deg": deg, "dpc": deg/count the route was
+drawn with, "placed_unix": s}` - `dpc` makes the placement reproducible after the calibration changes.
+
+## Simulator benchmarks (2026-11-10, round 2; before = round-1 code 4f5c871 with the same simulator and bench)
+Outline columns: runs (of 20) whose dot was ever within 5 m of the truth, median [p25-p75] time when
+it first was; "settled" = from then on >= 80 % of samples within 5 m; FALSE-LOCKED = LOCKED samples
+with error > 5 m (must be 0); runs within 5 m at the end; cost per 60 Hz tick mean / p99. One core
+of the i5-13600K, sometimes with a second bench running.
+
+**Landmark path** (tools/bench_localization.py, 50 seeds, Test Arena, authored candidates, 1.5 % yaw
+error) - authored maps are unchanged by this round:
+| After landmark fix | 1 | 2 | 3 | 4 |
+|---|---|---|---|---|
+| Within 3 m, before and after | 10 % | 22 % | 72 % | 96 % |
+Before and after identical: final error median 1.13 m (p90 1.69 m); first LOCKED median 51 s (29/50
+runs); **False-LOCKED 0.00 %**; 1.16 -> 1.21 ms per tick.
+
+**Outline only, roaming** (tools/bench_global.py, 20 seeds x 180 s, no landmark knowledge, speed
++-3 %; turn rate +-3 % uniform, or N(0, 15 %) told to the localizer = one trial of mouse-yaw learning):
+| map | turn | first within 5 m before -> after | settled before -> after | FALSE-LOCKED before -> after | ms/tick before -> after |
+|---|---|---|---|---|---|
+| Test Arena, landmarks stripped | +-3 % | 11/20: 78 s -> 10/20: 80 s | 2/20 -> 3/20 | 0 % -> 0 % | 0.30 / 6.3 -> 0.11 / 1.8 |
+| Azarov-like (symmetric) | +-3 % | 6/20: 156 s -> 6/20: 150 s | 0/20 -> 0/20 | 0 % -> 0 % | 0.39 / 7.7 -> 0.20 / 3.1 |
+| Azarov-like + 2 structures | +-3 % | 13/20: 133 s -> 14/20: 153 s | 5/20 -> 4/20 | 0 % -> 0 % | 0.31 / 6.1 -> 0.15 / 2.2 |
+| Test Arena, landmarks stripped | 15 % | 8/20: 94 s -> 9/20: 122 s | 1/20 -> 1/20 | **100 % (106/106) -> 0 %** | 0.21 / 3.5 -> 0.47 / 5.5 |
+| Azarov-like (symmetric) | 15 % | 7/20: 133 s -> *incomplete* | 1/20 -> *incomplete* | 0 % -> *incomplete* | 0.34 / 7.1 -> - |
+| Azarov-like + 2 structures | 15 % | 11/20: 116 s -> *incomplete* | 0/20 -> *incomplete* | **100 % (15/15)** -> *incomplete* | 0.35 / 6.6 -> - |
+The two incomplete rows were stopped at hand-over. The same rows with the turn-scale-aware drift
+model but before the turn-scale bank: 1/20 and 7/20 first within 5 m, **0 % false LOCKED**.
+
+**Whole trials** (`--scenario trial --carry-at 120 --gate --duration 300`: 7 generators repaired,
+35 % of repairs interrupted by a chase and 60 % of those resumed = loop closures, downed + carried +
+hooked at 120 s, an exit gate at the end with sightings; the app knows the outline only). "after" =
+commit ec5a12b (turn-scale bank); the later closure fixes (1-sigma association, same-visit dedupe,
+no double spot evidence on returns) were not re-run here:
+| map | turn | first within 5 m before -> after | settled before -> after | within 5 m at the end | FALSE-LOCKED before -> after | ms/tick after |
+|---|---|---|---|---|---|---|
+| Test Arena, landmarks stripped | +-3 % | 12/20: 155 s -> 16/20: 95 s | 0/20 -> 5/20 | 1/20 -> 8/20 | 0 % -> 0 % | 0.08 / 1.5 |
+| Azarov-like (symmetric) | +-3 % | 6/20: 185 s -> 6/20: 224 s | 0/20 -> 0/20 | 1/20 -> 0/20 | 0 % -> 0 % | 0.13 / 2.5 |
+| Azarov-like + 2 structures | +-3 % | 2/20: 182 s -> 9/20: 241 s | 1/20 -> 0/20 | 1/20 -> 0/20 | 0 % -> 0 % | 0.14 / 2.3 |
+| Test Arena, landmarks stripped | 15 % | 10/20: 207 s -> 12/20: 128 s | 0/20 -> 1/20 | 2/20 -> 2/20 | **100 % (14/14) -> 0 %** | 0.21 / 3.0 |
+| Azarov-like (symmetric) | 15 % | 3/20: 224 s -> 5/20: 161 s | 1/20 -> 0/20 | 1/20 -> 0/20 | 0 % -> 0 % | 0.34 / 5.0 |
+| Azarov-like + 2 structures | 15 % | 4/20: 278 s -> 6/20: 245 s | 0/20 -> 0/20 | 0/20 -> 0/20 | **100 % (29/29) -> 0 %** | 0.33 / 4.5 |
+On the symmetric Azarov-like outline at +-3 % the new code is not better (first fix later, no run
+ends within 5 m vs. 1/20): the outline alone is information-starved there and the turn-scale and
+carry models make the grid more conservative. Within noise at 20 seeds; not a regression in honesty.
+
+**Learned spots shorten the search** (`--scenario trial --spots N --maps azarov_like`: N of the 14 true
+generator spots known as LEARNED spots, 0.7 m error, sigma 2 m; +-3 %; no carry / gate):
+| learned spots | first within 5 m before -> after | settled before -> after | LOCKED before -> after | FALSE-LOCKED before -> after |
+|---|---|---|---|---|
+| 0 (whole-trial table above, with carry + gate) | 6/20: 185 s -> 6/20: 224 s | 0 -> 0 | 0 -> 0 | 0 % -> 0 % |
+| 3 | 13/20: 134 s -> 12/20: 138 s | 5/20 -> 3/20 | 1/20 -> 0/20 | 0 % -> 0 % |
+| 6 | 14/20: 102 s -> 13/20: 149 s | 8/20 -> 9/20 | 1/20 -> 0/20 | 0 % -> 0 % |
+| 10 | 20/20: 116 s -> 17/20: 88 s | 15/20 -> 12/20 | 7/20 (183 s) -> 4/20 (201 s) | 0 % -> 0 % |
+"after" here is the final code. Without the return guard (commit ec5a12b) the same runs gave
+**23-56 % false LOCKED**: returning to an UNLEARNED generator re-applied its spot evidence as an
+independent observation and the outline grid became confidently wrong (traced on seed 3006: locked
+25 m off at 151 s). Now a repair the turn-scale bank recognises as a return adds no spot evidence.
+Learned spots are the strongest lever measured: 10 spots settle 12/20 trials within 5 m (outline only:
+0/20); the new code is a little more conservative than round 1 (fewer LOCKED) and never wrong.
+
+**Learning spots from play with zero / one / two manual placements** (tools/bench_learning.py,
+rewritten for the new engine): **incomplete - not run at hand-over.** Diagnostic on the same setup
+(10 learning trials, 2 placed, `learn_layout`): 4 spots seen in >= 2 trials, all within 2.1 m of a
+true generator, 0 wrong (round 1: 4 / 0 at N = 10); the two placed trials' spots are confirmed by
+automatically aligned trials (confirm tier), no trial is placed automatically at >= 0.75 (the
+highest automatic confidences, 0.56 and 0.37, were both right). With 0 placements and 100-200 m
+trials the batch alignment has no opinion (confidence ~0): zero-touch learning on the Test Arena
+needs longer trials, structures, or a first placement.
+
+## Real trials, replayed
+Recorded input + the timeline's interactions and HUD statuses as the live app now publishes them;
+deg/count 0.10172 +- 6.9 % (the current learned value).
+No ground truth exists for these trials; what matters is what the pane would say.
+| trial | before (round 1 code) | after |
+|---|---|---|
+| Azarov's Resting Place (480 s, 3 carries) | NO_FIX all trial | NO_FIX all trial; never LOCKED; 0.14 ms/tick |
+| Ormond Lake Mine (640 s) | NO_FIX, SEARCHING from 193 s | NO_FIX, SEARCHING from 210 s; one loop closure (35.8 m loop, 4.4 m gap) -> k 0.98 +- 0.035; never LOCKED |
+| Freddy Fazbear's Pizza (545 s) | NO_FIX all trial | NO_FIX all trial |
+The lead's earlier "SEARCHING at ~2.5 min" on Azarov was with another turn rate; with the learned one
+the outline alone does not single out a pose on any of the three maps in a whole trial (neither old
+nor new code). Batch alignment of the finished trials (map_layout extract): Azarov conf 0.05,
+k 0.97 +- 0.06; Ormond conf 0.13, k 1.10 +- 0.03 (the outline prefers a ~10 % faster turn rate than
+the Ormond closure gave - unconfirmed); Freddy conf 0.0. All three now get a placement SUGGESTION
+(low confidence) instead of none. Extraction cost 17 s (Azarov) / 30 s (both Ormond-session trials).
+What each further trial buys there: with one placed route, its 5 repair stops become single-trial
+spots; a second trial on the same map that repairs at two of them confirms them (>= 2 trials ->
+used live) and is itself placed from the outline + spots when its stops agree.
 
 ## Known limitations / roadmap
-- Mouse gain vs. turn speed (smoothing or cap) is unresolved; one look-around of >= 360 deg while
-  standing (e.g. while repairing) gives a closure and settles it.
-- Trial-to-trial co-registration needs loop-consistency (A->B->C->A) before it may run unattended.
-- Fixed-lag smoother: associate interactions that happened before lock (retro-mark generators).
-- Floors (multi-level maps): stairs/drop detection + per-floor occupancy.
-- Visual landmarks (M8): detected gens/gates/pallets as bearing measurements (ObjectSighted).
-- Vault/pallet lunges, on-hit sprint (6.6 m/s for 1.8 s) as perceived events -> speed bursts.
-- Killer mode (first-person, 4.4/4.6 m/s) - same machinery, different motion model.
-- KLD-adaptive particle count; bench on real map data once M5 authors maps.
+- Outline alone is weak on real maps (no structures yet): NO_FIX / SEARCHING, never LOCKED. Main
+  building / shack footprints as solids are used immediately (occupancy) when the map lane adds them.
+- Stuck-against-a-wall evidence: evaluated, not implemented. On outline-only maps the thing that
+  stops the player is almost never in the map (trees, rocks, tile walls), so the likelihood ratio is
+  bounded near 1/p_unmapped ~ 1.25; worth it once structures are mapped.
+- Hooks are fixed objects the player is put on / unhooks at (3 + 2 times in the Azarov trial): a
+  learned "hook" spot kind would add landmarks every trial - needs a map-model field (lead).
+- Mouse gain vs. turn speed (smoothing or cap) is unresolved; a >= 360 deg look-around while
+  standing gives a closure and settles it.
+- A turn-scale bank rebuild (estimate leaves the bank's span) replays the trial on the dispatcher
+  thread (up to ~2 s for a long trial) - rare, but a worker thread would be better.
+- Online fixed-lag smoothing of pre-lock interactions: offline it is done (batch smoother); online
+  the UI maps route-frame objects through the pose's psi/rel_xy.
+- Floors, vault/pallet lunges, killer mode, KLD-adaptive particle count: unchanged from round 1.
+
+## Simulator benchmarks, round 1 (2026-11-09, kept for reference)
+**Landmark path** (tools/bench_localization.py, 50 seeds, Test Arena, authored candidates, 1.5 % yaw
+error) - identical before/after the M5 changes (2026-11-09):
+| After landmark fix | 1 | 2 | 3 | 4 |
+|---|---|---|---|---|
+| Within 3 m | 10 % | 22 % | 72 % | 96 % |
+Final error median 1.13 m (p90 1.69 m); first LOCKED median 51 s (29/50 runs); **False-LOCKED 0.00 %**;
+1.46-1.55 ms per 60 Hz tick (the latter with a second benchmark running).
+
+**Outline only** (tools/bench_global.py, 20 seeds x 180 s of roaming, no landmark knowledge,
++-3 % yaw and speed error per seed):
+| map | first within 5 m (median t / walked) | settled within 5 m | LOCKED | FALSE-LOCKED | within 5 m at the end | ms/tick mean / p99 |
+|---|---|---|---|---|---|---|
+| Test Arena, landmarks stripped | 11/20: 78 s / 288 m | 2/20: 140 s | 0/20 | 0.00 % | 2/20 | 0.62 / 18.3 |
+| Azarov-like outline (symmetric) | 6/20: 156 s / 569 m | 0/20 | 0/20 | 0.00 % | 0/20 | 0.51 / 9.4 |
+| Azarov-like + 2 structures | 13/20: 133 s / 484 m | 5/20: 140 s | 0/20 | 0.00 % | 5/20 | 0.44 / 9.2 |
+The outline alone is weak evidence while roaming a large interior: the true pose stays among the
+plausible ones (tested) but rarely singles out within 3 minutes. Honest output: NO_FIX / SEARCHING
+with ghosts, never LOCKED. Before the grid-pose read-out the same path cost 3.8-4.5 ms/tick mean
+(p99 ~50-60 ms: particle clustering of a spread-out cloud at every publish).
+
+**Learning spots from play** (tools/bench_learning.py, Test Arena with generators unknown; first 2
+learning trials placed on the map by the player, the rest automatic; 1 % yaw/speed error; 10
+held-out trials per row):
+| learning trials N | spots (>= 2 trials) correct / wrong of 13 | spot error | settled within 5 m | LOCKED | FALSE-LOCKED |
+|---|---|---|---|---|---|
+| 0 | 0 / 0 | - | 0/10 | 0/10 | 0.00 % |
+| 3 | 1 / 0 | 1.6 m | 0/10 | 0/10 | 0.00 % |
+| 6 | 1 / 0 | 1.6 m | 0/10 | 0/10 | 0.00 % |
+| 10 | 4 / 0 | 2.3 m | 0/10 | 0/10 | 0.00 % |
+| 16 | 6 / 1 | 2.0 m | 1/10 | 0/10 | 0.00 % |
+| 24 | 5 / 1 | 1.6 m | 1/10 | 0/10 | 0.00 % |
+`ALIGN_MIN_CONF = 0.75` (was 0.45: 4-5 wrong spots at N = 16-24). With the classic landmark path,
+3 learned spots gave 100 % false LOCKED before the unknown-spot mixture - now 0 %. Locating with a
+partial spot set stays conservative (no LOCKED in 3 min): the remaining gap is alignment of trials
+without a label, not the estimator.
+

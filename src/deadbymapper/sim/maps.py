@@ -10,12 +10,14 @@ symmetric, so walkability alone can never tell the mirrored poses apart: the hon
 
 from __future__ import annotations
 
-from ..world.map_model import MapData, SpawnCandidate, Structure
+from ..world.map_model import ExitGateCandidate, MapData, SpawnCandidate, Structure
 
 TILE = 8.0
 
 
-def azarov_like(*, with_structures: bool = False) -> MapData:
+def azarov_like(*, with_structures: bool = False, with_objects: bool = False) -> MapData:
+    """``with_objects``: 14 generator spots and 2 exit gates (synthetic, for the TRUTH side of benches:
+    the app is given ``strip_landmarks`` of it, i.e. the outline only)."""
     t = TILE
     # (row range, x0 tile, x1 tile): rows 0-3 narrow, 4-7 wide, 8-9 notch, 10-13 wide, 14-17 narrow
     poly = [
@@ -40,8 +42,22 @@ def azarov_like(*, with_structures: bool = False) -> MapData:
                 solid=True,
             ),
         ]
+    gens: list[SpawnCandidate] = []
+    gates: list[ExitGateCandidate] = []
+    if with_objects:
+        spots = [
+            (24.0, 10.0), (62.0, 14.0), (40.0, 30.0), (74.0, 34.0), (10.0, 44.0), (88.0, 52.0), (60.0, 62.0),
+            (22.0, 70.0), (44.0, 84.0), (86.0, 92.0), (8.0, 100.0), (62.0, 104.0) if not with_structures
+            else (50.0, 108.0), (30.0, 122.0), (70.0, 134.0),
+        ]  # fmt: skip
+        gens = [SpawnCandidate(id=f"g{i}", pos_m=p) for i, p in enumerate(spots)]
+        gates = [
+            ExitGateCandidate(id="gate_n", pos_m=(30.0, 0.6), sigma_m=1.0),
+            ExitGateCandidate(id="gate_e", pos_m=(95.4, 96.0), sigma_m=1.0),
+        ]
+    suffix = ("_structures" if with_structures else "") + ("_objects" if with_objects else "")
     return MapData(
-        id="sim.azarov_like" + ("_structures" if with_structures else ""),
+        id="sim.azarov_like" + suffix,
         name="Azarov-like outline" + (" + 2 structures" if with_structures else ""),
         realm="Simulation",
         status="synthetic",
@@ -49,6 +65,8 @@ def azarov_like(*, with_structures: bool = False) -> MapData:
         height_m=18 * t,
         bounds_polygon_m=poly,
         structures=structures,
+        generators=gens,
+        exit_gates=gates,
         survivor_spawns=[
             SpawnCandidate(id="s1", pos_m=(48.0, 6.0)),
             SpawnCandidate(id="s2", pos_m=(48.0, 138.0)),

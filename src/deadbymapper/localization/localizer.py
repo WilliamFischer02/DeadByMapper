@@ -34,6 +34,7 @@ from ..core.events import (
     MotionObserved,
     MouseButton,
     MouseDelta,
+    ObjectSighted,
     PlayerStatus,
     PlayerStatusObserved,
     PoseEstimate,
@@ -49,12 +50,15 @@ from ..input.input_state import InputState
 from ..input.keymap import KeyMap
 from ..world.map_model import MapData, SpawnCandidate
 from ..world.map_registry import MapRegistry
-from .global_match import REANCHOR_M, Mode, StartPoseGrid, outside_distance
+from .global_match import Mode, StartPoseGrid
+from .grid_feed import KBankFeeder
 from .measurements import EXIT_GATE_STANDOFF_M, GENERATOR_STANDOFF_M, heading_loglik, near_candidates_loglik
 from .motion_model import Gait, SurvivorSpeeds, command_from_input
 from .occupancy import Occupancy
+from .outline import OutlineFields
 from .particle_filter import MOVING_GATE, ParticleFilter, PFConfig
 from .path_matcher import LandmarkSet, PastEvent, PathMatcher
+from .turn_scale import TurnScaleEstimator, TurnScaleSummary
 
 log = logging.getLogger(__name__)
 
@@ -65,7 +69,6 @@ INCONSISTENT_EVIDENCE = 9.0  # nats below the best achievable log-likelihood
 DISAGREE_M = 6.0
 LANDMARK_DEDUPE_S = 3.0  # a hotkey mark and a perceived interaction for the same object count once
 # Bounds-only global localization (maps with an outline but no landmark candidates):
-GRID_STEP_M = 2.0  # breadcrumb spacing fed to the start-pose grid (one ~2-4 ms update per step)
 GRID_INJECT_EVERY_M = 8.0  # sensor-resetting cadence while the outline is still being matched
 GRID_INJECT_FRAC = 0.1
 GRID_CONFIRM_MASS = 0.75  # LOCKED needs this much grid mass within GRID_CONFIRM_RADIUS_M of the dot
@@ -75,6 +78,10 @@ LEARNED_ID_PREFIX = "learned_"  # candidate ids written by localization/layout_l
 # ASSUMPTION (unverified): a 1v4 map lists ~14 generator spawn spots; only used to turn "how many
 # spots have been learned" into a coverage estimate (p_unknown = 1 - learned / 14, clipped 0.1..0.9).
 EXPECTED_GEN_SPOTS = 14
+# The turn-scale estimate moved this far from the scale the grid's breadcrumb uses: rebuild the grid
+# (replays the trial, ~0.1-0.5 s, only after a loop closure or a burst of flow evidence).
+REBUILD_K_FRAC = 0.025
+TURN_APPLY_S = 1.0  # cadence of applying new turn-scale evidence to the particles' own k
 
 
 class Localizer:
@@ -94,6 +101,7 @@ class Localizer:
         publish_hz: float = 30.0,
         require_match_state: bool = True,
         global_from_bounds: bool = True,
+        flow_yaw_gain: float | None = None,
     ) -> None:
         self.clock = clock
         self.registry = registry
@@ -102,17 +110,23 @@ class Localizer:
         self._yaw_defaults = (self.cfg.yaw_scale_init_sigma, self.cfg.yaw_scale_min, self.cfg.yaw_scale_max)
         self.calibrated = False
         self.dpc = UNCALIBRATED_DEG_PER_COUNT
+        self.flow_yaw_gain = flow_yaw_gain
+        self.turn = TurnScaleEstimator(self.cfg.yaw_scale_init_sigma, flow_gain=flow_yaw_gain)
         self.set_turn_rate(deg_per_count, deg_per_count_rel_sigma)
         self.global_from_bounds = global_from_bounds
-        self.grid: StartPoseGrid | None = None
-        self._grid_outside = None
+        self.feed: KBankFeeder | None = None
+        self.outline: OutlineFields | None = None
         self._grid_confirmed = False
-        self._grid_next_len = 0.0
         self._grid_next_inject = GRID_INJECT_EVERY_M
         self._grid_readout_t = -1e9
         self._grid_cache: tuple[float, list[Mode]] = (0.0, [])
-        self._grid_base_len = 0.0
         self._grid_cache_xy = (0.0, 0.0)
+        self._grid_agree: tuple[float, float] = (-1e9, 0.0)  # (time, grid mass near the reported dot)
+        self._steps: list[tuple[float, float, float]] = []  # this trial's DR steps (yaw deg, intent, m)
+        self._carry_t0: float | None = None
+        self._turn_applied: np.ndarray | None = None
+        self._turn_apply_t = 0.0
+        self._flow_prev: tuple[int, float] | None = None  # (ts, yaw deg) at the last MotionObserved
         self.speeds = speeds or SurvivorSpeeds.load()
         self.rng = np.random.default_rng(seed)
         self.publish_period_ns = int(1e9 / publish_hz)
@@ -155,6 +169,30 @@ class Localizer:
             half = max(0.2, 3.0 * sig)
             init_sigma, lo, hi = sig, max(0.4, 1.0 - half), min(1.9, 1.0 + half)
         self.cfg.yaw_scale_init_sigma, self.cfg.yaw_scale_min, self.cfg.yaw_scale_max = init_sigma, lo, hi
+        self.turn = TurnScaleEstimator(init_sigma, flow_gain=getattr(self, "flow_yaw_gain", None))
+
+    def set_flow_gain(self, gain: float | None) -> None:
+        """Gain of the live optical flow's yaw rate (flow yaw / true yaw), learned by mouse_yaw
+        (``learned_flow_gain``). None = flow yaw is not used for the turn scale. Between trials."""
+        self.flow_yaw_gain = gain
+        self.turn.flow_gain = gain
+
+    @property
+    def grid(self) -> StartPoseGrid | None:
+        return self.feed.grid if self.feed is not None else None
+
+    def turn_scale(self) -> TurnScaleSummary:
+        """What this trial taught about the turn rate: true yaw = k x counts x deg/count (k +- sigma),
+        from loop closures, calibrated optical-flow yaw and - on outline maps - how well the route fits
+        the map at each scale (the grid bank). For the learner / calibration view."""
+        s = self.turn.summary()
+        f = self.feed
+        if f is not None and len(f.ks) > 1:
+            k, sd = f.turn_summary()
+            ks = f.ks
+            floor = float(ks[1] - ks[0]) / math.sqrt(12.0) if len(ks) > 1 else 0.0
+            return TurnScaleSummary(k, max(sd, floor), s.closures, s.flow_samples)
+        return s
 
     # ------------------------------------------------------------------ wiring
     def attach(self, bus: EventBus) -> None:
@@ -167,6 +205,7 @@ class Localizer:
         bus.subscribe(PlayerStatusObserved, self._on_status)
         bus.subscribe(MotionObserved, self._on_motion)
         bus.subscribe(InteractionObserved, self._on_interaction)
+        bus.subscribe(ObjectSighted, self._on_sighted)
         bus.subscribe(UserMark, self._on_mark)
         bus.subscribe(UserFix, self._on_user_fix)
         bus.subscribe(UserHeadingFix, self._on_heading_fix)
@@ -207,8 +246,8 @@ class Localizer:
         self._last_xy = None
         self.status = PoseStatus.NO_FIX if self.occ is not None else PoseStatus.NO_MAP
         self._was_locked = False
-        self._grid_outside = outside_distance(self.occ) if self.occ is not None and self.bounds_only else None
-        self._reset_grid(replay_breadcrumb=True)
+        self.outline = OutlineFields(self.map, self.occ) if self.occ is not None else None
+        self._reset_grid(replay=True)
 
     # ------------------------------------------------------------------ bounds-only global mode
     @property
@@ -219,49 +258,46 @@ class Localizer:
             return False
         return (self.gens is None and self.gates is None) or self.learned_candidates
 
-    def _reset_grid(self, *, replay_breadcrumb: bool = False, keep_confirmed: bool = False) -> None:
-        """(Re)start the start-pose grid anchored at the current breadcrumb point (or replay the
-        breadcrumb so far when the map became known mid-trial)."""
-        if not keep_confirmed:
-            self._grid_confirmed = False
+    def _reset_grid(self, *, replay: bool = False) -> None:
+        """(Re)start the start-pose grid for this trial; ``replay`` feeds the trial's steps so far (the
+        map became known mid-trial)."""
+        self._grid_confirmed = False
         self._grid_cache = (0.0, [])
         self._grid_readout_t = -1e9
+        self._grid_agree = (-1e9, 0.0)
         if not self.bounds_only or self.occ is None:
-            self.grid = None
+            self.feed = None
             return
-        self.grid = StartPoseGrid(self.occ, outside=self._grid_outside)
-        if replay_breadcrumb and len(self.rel_path) > 1:
-            self.grid.anchor_rel = (self.rel_path[0][1], self.rel_path[0][2])
-            last = self.rel_path[0]
-            walked = 0.0
-            nxt = 0.0
-            for p in self.rel_path[1:]:
-                walked += math.hypot(p[1] - last[1], p[2] - last[2])
-                last = p
-                if walked >= nxt:
-                    self.grid.add_point((p[1], p[2]), walked)
-                    nxt = walked + GRID_STEP_M
-                    if walked - self.grid.anchor_len >= REANCHOR_M:
-                        self.grid.reanchor((p[1], p[2]), walked)
-            self._grid_base_len = self.rel_len - walked
-        else:
-            self.grid.anchor_rel = (self.rel_x, self.rel_y)
-            self.grid.anchor_len = self.rel_len
-            self._grid_base_len = 0.0
-        self._grid_next_len = self.rel_len + GRID_STEP_M
-        self._grid_next_inject = self.rel_len + GRID_INJECT_EVERY_M
+        # one grid per plausible turn scale (calibration prior); closures / flow re-weight them
+        self.feed = KBankFeeder(self.occ, 1.0, self.turn.prior_sigma)
+        self.feed.extra = self.turn.loglik_at
+        if self.turn.informed and not self._in_bank(self.turn.mean()):
+            self.feed.rebuild(self.turn.mean(), self.turn.std())
+        if replay and self._steps:
+            self.feed.steps = []
+            for st in self._steps:
+                self.feed.step(*st)
+            self.feed.flush_all()
+        self._grid_next_inject = self.feed.length + GRID_INJECT_EVERY_M
+
+    def _in_bank(self, k: float) -> bool:
+        assert self.feed is not None
+        ks = self.feed.ks
+        half = 0.5 * (float(ks[1] - ks[0]) if len(ks) > 1 else 0.02)
+        return float(ks.min()) - half <= k <= float(ks.max()) + half
 
     def _grid_modes(self, ts_ns: int) -> list[Mode]:
         """Grid modes of the CURRENT position. The (few-ms) read-out runs at most every GRID_READOUT_S;
         in between, each mode is moved along the breadcrumb with its own heading offset."""
-        assert self.grid is not None
+        assert self.feed is not None
+        f = self.feed
         t = ts_ns / 1e9
         if t - self._grid_readout_t >= GRID_READOUT_S:
             self._grid_readout_t = t
-            self._grid_cache = (0.0, self.grid.modes((self.rel_x, self.rel_y), n=4, radius_m=GRID_CONFIRM_RADIUS_M))
-            self._grid_cache_xy = (self.rel_x, self.rel_y)
-        dx = self.rel_x - self._grid_cache_xy[0]
-        dy = self.rel_y - self._grid_cache_xy[1]
+            self._grid_cache = (0.0, f.modes(n=4, radius_m=GRID_CONFIRM_RADIUS_M))
+            self._grid_cache_xy = f.rel
+        dx = f.x - self._grid_cache_xy[0]
+        dy = f.y - self._grid_cache_xy[1]
         out = []
         for md in self._grid_cache[1]:
             r = math.radians(md.psi_deg)
@@ -269,11 +305,28 @@ class Localizer:
             out.append(Mode(md.x + c * dx - s * dy, md.y + s * dx + c * dy, md.psi_deg, md.mass, md.sigma_m))
         return out
 
+    def _seed_from_grid(self, m: int) -> None:
+        """Replace ``m`` particles (all when no filter exists) with grid samples. Grid psi is relative
+        to the feeder's turn scale: a particle with its own k gets psi shifted so both agree on the
+        CURRENT heading."""
+        assert self.feed is not None and self.occ is not None
+        x, y, psi, kg = self.feed.sample(m, self.rng)
+        ok = self.occ.is_walkable(x, y)
+        if not ok.any():
+            return
+        x, y, psi, kg = x[ok], y[ok], psi[ok], kg[ok]
+        ks = self.feed.ks
+        jitter = 0.5 * float(ks[1] - ks[0]) / math.sqrt(3.0) if len(ks) > 1 else 0.3 * self.turn.prior_sigma
+        k = np.clip(kg + self.rng.normal(0.0, jitter, len(x)), self.cfg.yaw_scale_min, self.cfg.yaw_scale_max)
+        yaw_deg = self.input.snapshot().yaw_counts * self.dpc
+        assert self.pf is not None
+        self.pf.seed_points(x, y, psi + (kg - k) * yaw_deg, k=k)
+
     def _grid_pose(self, ts: int, yaw_counts: int) -> PoseEstimate:
         """Pose while the outline has not singled out one place: the grid's heaviest mode with the
         others as ghost rings (SEARCHING), or the honest relative breadcrumb (NO_FIX) while no mode
         stands out at all. Confirms (hands over to the particle filter) at GRID_CONFIRM_MASS."""
-        assert self.grid is not None and self.occ is not None
+        assert self.feed is not None and self.occ is not None
         modes = self._grid_modes(ts)
         if not modes:
             self.status = PoseStatus.NO_FIX
@@ -282,14 +335,14 @@ class Localizer:
                 heading_deg=wrap_deg(yaw_counts * self.dpc), relative=True,
             )  # fmt: skip
         top = modes[0]
-        if top.mass >= GRID_CONFIRM_MASS and self.grid.n_points >= 5:
+        if top.mass >= GRID_CONFIRM_MASS and self.feed.grid.n_points >= 5:
             # one place holds most of the mass: reseed the filter from the grid and let it take over
             self._grid_confirmed = True
             self.pf = ParticleFilter(self.cfg, self.occ, self.rng, self.dpc)
-            x, y, psi = self.grid.sample(3 * self.pf.n, self.rng, (self.rel_x, self.rel_y))
-            ok = self.occ.is_walkable(x, y)
-            self.pf.seed_points(x[ok], y[ok], psi[ok])  # (>= n samples: replaces the whole population)
-            self._grid_next_inject = self.rel_len + GRID_INJECT_EVERY_M
+            self._seed_from_grid(3 * self.pf.n)  # (>= n samples: replaces the whole population)
+            self._turn_applied = None
+            self._apply_turn_evidence(force=True)
+            self._grid_next_inject = self.feed.length + GRID_INJECT_EVERY_M
             return self.current_pose(ts)
         self.status = PoseStatus.SEARCHING
         return PoseEstimate(
@@ -297,33 +350,51 @@ class Localizer:
             status=PoseStatus.SEARCHING,
             x=top.x,
             y=top.y,
-            heading_deg=wrap_deg(top.psi_deg + yaw_counts * self.dpc),
+            heading_deg=wrap_deg(top.psi_deg + self.feed.heading_offset_deg(yaw_counts * self.dpc)),
             sigma_m=top.sigma_m,
             heading_sigma_deg=30.0,
             confidence=top.mass,
             hypotheses=tuple((round(md.x, 2), round(md.y, 2), round(md.mass, 4)) for md in modes),
-            psi_deg=wrap_deg(top.psi_deg),
+            psi_deg=wrap_deg(top.psi_deg + (self.feed.k - 1.0) * yaw_counts * self.dpc),
             rel_xy=(self.rel_x, self.rel_y),
         )
 
-    def _grid_tick(self) -> None:
-        g = self.grid
-        if g is None or self.occ is None:
+    def _grid_step(self, yaw_deg: float, intent_deg: float, dist_m: float) -> None:
+        f = self.feed
+        if f is None or self.occ is None:
             return
-        if self.rel_len >= self._grid_next_len:
-            walked = self.rel_len - self._grid_base_len
-            g.add_point((self.rel_x, self.rel_y), walked)
-            self._grid_next_len = self.rel_len + GRID_STEP_M
-            if walked - g.anchor_len >= REANCHOR_M:
-                g.reanchor((self.rel_x, self.rel_y), walked)
-        if self.pf is not None and self.rel_len >= self._grid_next_inject and g.n_points >= 3:
+        f.step(yaw_deg, intent_deg, dist_m)
+        if self.pf is not None and f.length >= self._grid_next_inject and f.grid.n_points >= 3:
             # after the hand-over the outline keeps refreshing part of the filter (sensor resetting)
-            self._grid_next_inject = self.rel_len + GRID_INJECT_EVERY_M
-            m = int(GRID_INJECT_FRAC * self.pf.n)
-            x, y, psi = g.sample(m, self.rng, (self.rel_x, self.rel_y))
-            ok = self.occ.is_walkable(x, y)
-            if ok.any():
-                self.pf.seed_points(x[ok], y[ok], psi[ok])
+            self._grid_next_inject = f.length + GRID_INJECT_EVERY_M
+            self._seed_from_grid(int(GRID_INJECT_FRAC * self.pf.n))
+
+    def _grid_agreement(self, ts_ns: int, x: float, y: float) -> float:
+        """Grid mass within GRID_CONFIRM_RADIUS_M of a map position (cached for GRID_READOUT_S)."""
+        assert self.feed is not None
+        t = ts_ns / 1e9
+        if t - self._grid_agree[0] >= GRID_READOUT_S:
+            self._grid_agree = (t, self.feed.mass_near((x, y), GRID_CONFIRM_RADIUS_M))
+        return self._grid_agree[1]
+
+    # ------------------------------------------------------------------ turn scale
+    def _apply_turn_evidence(self, *, force: bool = False) -> None:
+        """New turn-scale evidence: re-weight particles by their own k, widen/narrow the grid's
+        tolerance, and rebuild the grid when the estimate moved away from the scale it integrates."""
+        if self.pf is not None:
+            cur = self.turn.loglik_at(self.turn.k)
+            delta = cur if self._turn_applied is None else cur - self._turn_applied
+            if force or float(np.max(np.abs(delta))) > 0.05:
+                self.pf.update(np.interp(self.pf.k, self.turn.k, delta))
+                self.pf.maybe_resample()
+                self._turn_applied = cur
+        f = self.feed
+        if f is not None:
+            self._grid_readout_t = -1e9  # slice weights changed
+            self._grid_agree = (-1e9, 0.0)
+            k = self.turn.mean()
+            if not self._in_bank(k):  # the estimate left the bank's span: re-centre (replays the trial)
+                f.rebuild(k, max(self.turn.std(), REBUILD_K_FRAC))
 
     def _on_state(self, e: MatchStateChanged) -> None:
         if e.state == MatchState.IN_MATCH:
@@ -334,6 +405,8 @@ class Localizer:
                 self.status = PoseStatus.NO_FIX if self.occ is not None else PoseStatus.NO_MAP
                 self._was_locked = False
                 self._pending_psi = None
+                self.turn.reset_path()
+                self._carry_t0 = None
                 self._reset_grid()
             self.in_match = True
         else:
@@ -348,18 +421,37 @@ class Localizer:
         self.past_events: list[PastEvent] = []
         self._last_xy = None
         self._last_landmark_ns = {}
+        self._steps = []
+        self._last_repair_ns: int | None = None
 
     def _on_status(self, e: PlayerStatusObserved) -> None:
-        if e.status == PlayerStatus.CARRIED and self.player_status != PlayerStatus.CARRIED and self.pf is not None:
-            self.pf.begin_carry()
-        if self.player_status == PlayerStatus.CARRIED and e.status != PlayerStatus.CARRIED and self.grid is not None:
-            # the breadcrumb did not follow the carry: re-anchor the outline match where we were dropped
-            self._reset_grid(keep_confirmed=True)
+        if e.status == PlayerStatus.CARRIED and self.player_status != PlayerStatus.CARRIED:
+            self._carry_t0 = self._rel_t
+            if self.pf is not None:
+                self.pf.begin_carry()
+        if self.player_status == PlayerStatus.CARRIED and e.status != PlayerStatus.CARRIED:
+            # The killer moved us by an unknown amount (<= carry speed x duration) while the breadcrumb
+            # stood still: widen everything by that much instead of forgetting the outline evidence.
+            secs = max(self._rel_t - self._carry_t0, 0.0) if self._carry_t0 is not None else 10.0
+            radius = self.speeds.carried * secs
+            self._carry_t0 = None
+            self.turn.add_break(radius)
+            if self.feed is not None:
+                self.feed.carry(radius)
+                self._grid_readout_t = -1e9
+                self._grid_agree = (-1e9, 0.0)
         self.player_status = e.status
 
     def _on_motion(self, e: MotionObserved) -> None:
         self.translating_prob = float(min(max(e.translating_prob, 0.02), 0.995))
         self._flow_ns = e.ts_ns
+        if e.yaw_rate_dps is not None and self.turn.flow_gain is not None:
+            yaw_deg = self.input.snapshot().yaw_counts * self.dpc
+            prev = self._flow_prev
+            self._flow_prev = (e.ts_ns, yaw_deg)
+            if prev is not None and 0 < e.ts_ns - prev[0] < 0.5e9:
+                rate = (yaw_deg - prev[1]) / ((e.ts_ns - prev[0]) / 1e9)
+                self.turn.flow(float(e.yaw_rate_dps), rate, e.quality)
 
     # ------------------------------------------------------------------ observations
     def _on_interaction(self, e: InteractionObserved) -> None:
@@ -368,7 +460,61 @@ class Localizer:
                 self.interacting = None
             return
         self.interacting = e.kind
+        if e.kind == InteractionKind.GENERATOR and self.in_match:
+            self._repair_closure(e.ts_ns)
+            if self.turn.last_was_return and self.feed is not None:
+                # Back at a generator repaired before: the spot evidence was applied then. Applying it
+                # again treats one object as two independent observations - with an UNLEARNED generator
+                # that made the outline grid confidently wrong (bench_global --spots: 23-56 % false
+                # LOCKED before this guard).
+                return
+        if e.kind == InteractionKind.EXIT_GATE and self.gates is None:
+            self._outline_gate(e.ts_ns, e.confidence)
         self._landmark(e.kind, e.ts_ns, e.confidence)
+
+    def _repair_closure(self, ts_ns: int) -> None:
+        """A repair start: the same generator may have been repaired before (loop closure -> turn scale)."""
+        if self._last_repair_ns is not None and abs(ts_ns - self._last_repair_ns) < s_to_ns(LANDMARK_DEDUPE_S):
+            return
+        self._last_repair_ns = ts_ns
+        if self.turn.repair():
+            self._apply_turn_evidence(force=True)
+
+    def _outline_gate(self, ts_ns: int, confidence: float) -> None:
+        """Opening an exit gate on a map without gate candidates: the gates are in the outer wall."""
+        if self.outline is None or self.occ is None:
+            return
+        last = self._last_landmark_ns.get(InteractionKind.EXIT_GATE)
+        if last is not None and abs(ts_ns - last) < s_to_ns(LANDMARK_DEDUPE_S):
+            return
+        self._last_landmark_ns[InteractionKind.EXIT_GATE] = ts_ns
+        w = max(0.2, min(1.0, confidence))
+        yaw_deg = self.input.snapshot().yaw_counts * self.dpc
+        if self.feed is not None:
+            self.feed.field(self.outline.gate_here_grid, w, yaw_deg)
+            self._grid_readout_t = -1e9
+            self._grid_agree = (-1e9, 0.0)
+        if self.pf is not None:
+            self.pf.update(w * self.outline.gate_here_particles(self.pf.x, self.pf.y))
+            self.pf.maybe_resample()
+
+    def _on_sighted(self, e: ObjectSighted) -> None:
+        """A gate seen at a bearing / range lies on the outline (maps without gate candidates)."""
+        if e.kind != "exit_gate" or e.range_m is None or self.gates is not None or self.outline is None:
+            return
+        if not self.in_match or e.confidence < 0.3:
+            return
+        w = max(0.2, min(1.0, e.confidence)) * 0.5  # sightings repeat every frame: each counts a little
+        yaw_deg = self.input.snapshot().yaw_counts * self.dpc
+        bearing, rng_m = float(e.bearing_deg), float(e.range_m)
+        outline = self.outline
+        if self.feed is not None:
+            self.feed.field(lambda g, rel, head: outline.gate_sighted_grid(g, rel, head, bearing, rng_m), w, yaw_deg)
+            self._grid_readout_t = -1e9
+        if self.pf is not None:
+            heads = self.pf.world_heading(self.input.snapshot().yaw_counts)
+            self.pf.update(w * outline.gate_sighted_particles(self.pf.x, self.pf.y, heads, bearing, rng_m))
+            self.pf.maybe_resample()
 
     def _on_mark(self, e: UserMark) -> None:
         kind = {"generator": InteractionKind.GENERATOR, "exit_gate": InteractionKind.EXIT_GATE}.get(e.kind)
@@ -391,13 +537,12 @@ class Localizer:
     def _grid_landmark(self, lm: LandmarkSet, confidence: float) -> None:
         """Landmark on the grid path: exhaustive mixture update incl. the 'unknown spot' component;
         after the hand-over the particle filter gets the same likelihood."""
-        assert self.grid is not None and self.occ is not None
+        assert self.feed is not None and self.occ is not None
         area = self.occ.free_area_m2
         w = max(0.2, min(1.0, confidence))
-        self.grid.add_landmark(
-            (self.rel_x, self.rel_y), self.rel_len - self._grid_base_len, lm, w, p_unknown=self.p_unknown, area_m2=area
-        )
+        self.feed.landmark(lm, w, self.p_unknown)
         self._grid_readout_t = -1e9  # the posterior changed a lot: refresh the read-out now
+        self._grid_agree = (-1e9, 0.0)
         if self.pf is not None:
             ll = near_candidates_loglik(
                 self.pf.x,
@@ -517,7 +662,8 @@ class Localizer:
         self._rel_t += dt
         moving = cmd.translating_prob >= MOVING_GATE
         if moving and cmd.gait not in (Gait.IDLE, Gait.LOCKED, Gait.CARRIED) and cmd.intent_deg is not None:
-            h = math.radians(snap.yaw_counts * self.dpc + cmd.intent_deg)
+            yaw_deg = snap.yaw_counts * self.dpc
+            h = math.radians(yaw_deg + cmd.intent_deg)
             d = cmd.speed_mps * dt
             self.rel_x += math.sin(h) * d
             self.rel_y -= math.cos(h) * d
@@ -526,11 +672,17 @@ class Localizer:
                 self.rel_path.append((self._rel_t, self.rel_x, self.rel_y))
                 if len(self.rel_path) > 4000:
                     self.rel_path = self.rel_path[-3000:]
+            self._steps.append((yaw_deg, cmd.intent_deg, d))
+            self.turn.step(yaw_deg, cmd.intent_deg, d)
+            self._grid_step(yaw_deg, cmd.intent_deg, d)
         if self.pf is not None:
             self.pf.predict(cmd)
             self.pf.maybe_resample()
-        if self.grid is not None:
-            self._grid_tick()
+        if self.feed is not None:
+            self.feed.tick()
+        if self.turn.flow_gain is not None and self._rel_t - self._turn_apply_t >= TURN_APPLY_S:
+            self._turn_apply_t = self._rel_t
+            self._apply_turn_evidence()
         if e.ts_ns - self._last_pub_ns >= self.publish_period_ns:
             self._last_pub_ns = e.ts_ns
             pose = self.current_pose(e.ts_ns)
@@ -567,7 +719,13 @@ class Localizer:
         heading = chosen.heading_deg if chosen else est.heading_deg
         hsig = chosen.heading_sigma_deg if chosen else est.heading_sigma_deg
         self._last_xy = (x, y)
-        if mass >= 0.75 and sigma <= 3.0:
+        locked = mass >= 0.75 and sigma <= 3.0
+        if locked and self.feed is not None and self._grid_agreement(ts, x, y) < GRID_CONFIRM_MASS:
+            # Outline path: the filter alone may have collapsed onto a pose the outline still finds
+            # only one of several plausible ones (e.g. after an unsettled turn rate bent the route).
+            # LOCKED needs both to agree; a wrong LOCKED is the worst output we can give.
+            locked = False
+        if locked:
             status = PoseStatus.LOCKED
         elif self._was_locked and sigma > 12.0:
             status = PoseStatus.LOST

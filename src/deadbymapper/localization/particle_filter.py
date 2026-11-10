@@ -179,20 +179,23 @@ class ParticleFilter:
         self.x[idx], self.y[idx], self.psi[idx], self.k[idx], self.s[idx] = x, y, psi, k, s
         self.logw[idx] = 0.0 if m == self.n else float(np.mean(self.logw))
 
-    def seed_points(self, x: F64, y: F64, psi: F64) -> None:
-        """Replace a fraction of the population with given poses (e.g. global-grid samples)."""
+    def seed_points(self, x: F64, y: F64, psi: F64, k: F64 | None = None) -> None:
+        """Replace a fraction of the population with given poses (e.g. global-grid samples); ``k``
+        optionally gives each new particle its yaw scale (else drawn from the prior)."""
         m = len(x)
         if m == 0:
             return
         if m >= self.n:
             idx = np.arange(self.n)
             x, y, psi = x[: self.n], y[: self.n], psi[: self.n]
+            k = k[: self.n] if k is not None else None
             m = self.n
         else:
             self.resample(roughen=False)
             idx = self.rng.choice(self.n, size=m, replace=False)
-        _, k, s = self._fresh_params(m, 0.0, 1.0)
-        self.x[idx], self.y[idx], self.psi[idx], self.k[idx], self.s[idx] = x, y, psi % 360.0, k, s
+        _, k0, s = self._fresh_params(m, 0.0, 1.0)
+        kk = k0 if k is None else np.clip(k, self.cfg.yaw_scale_min, self.cfg.yaw_scale_max)
+        self.x[idx], self.y[idx], self.psi[idx], self.k[idx], self.s[idx] = x, y, psi % 360.0, kk, s
         self.logw[idx] = 0.0 if m == self.n else float(np.mean(self.logw))
 
     def seed_gaussian(

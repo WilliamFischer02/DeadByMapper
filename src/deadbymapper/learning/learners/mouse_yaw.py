@@ -2,7 +2,9 @@
 
 extract   one ``yaw_estimate`` item per survivor trial with picture (method + quality, see
           localization/yaw_calibration.py for the measurement), keyed by the game settings that
-          change the answer (mouse sensitivity, FOV)
+          change the answer (mouse sensitivity, FOV). Only the trial windows of ``trial_timeline``
+          are decoded (a 70-minute session with 15 minutes of trials costs 15 minutes of analysis),
+          and the frame loops call ``ctx.checkpoint()`` so a starting trial interrupts the work
 aggregate robust combination over ALL sessions with the same settings key; 360-degree closures beat
           flow estimates; the flow/closure ratio (orbit-camera parallax) is learned too, so sessions
           without a full turn still contribute once one closure exists
@@ -21,7 +23,7 @@ from typing import Any
 
 import numpy as np
 
-from ...core.events import MatchState, MatchStateChanged, Role
+from ...core.events import MatchState, MatchStateChanged, MotionObserved, Role
 from ...localization import yaw_calibration as yc
 from ...localization.input_trace import InputTrace
 from ..learner import LearnerContext
@@ -39,6 +41,11 @@ MIN_SIM = 0.88  # NCC of thumbnails for a 360-degree closure candidate
 MIN_CLOSURE_RESPONSE = 0.25
 MAX_REL_SIGMA_FOR_USE = 0.08  # "settled": the particle filter's default yaw-scale prior covers the rest
 MAX_REL_SIGMA_USABLE = 0.25  # "usable": still far better than the uncalibrated placeholder
+CHECKPOINT_FRAMES = 30  # ~0.2-0.5 s of decoding + flow between ctx.checkpoint() calls
+ROUTE_MIN_CONF = 0.75  # map_layout batch alignment confidence before its turn scale counts
+ROUTE_MAX_K_SIGMA = 0.03
+ROUTE_SIGMA_INFLATE = 1.5  # the k grid posterior is optimistic (correlated route points)
+ROUTE_MIN_REL = 0.03
 
 
 def settings_key(game_settings: dict[str, str]) -> str:
@@ -75,12 +82,15 @@ def analyze_trial_yaw(
     *,
     fov_setting: float | None = None,
     progress: Callable[[str], None] | None = None,
+    checkpoint: Callable[[], None] | None = None,
 ) -> tuple[yc.YawCalibration, dict[str, np.ndarray]]:
-    """Measure deg/count over one trial. Returns the estimate and per-frame series (for plots)."""
+    """Measure deg/count over one trial. Returns the estimate and per-frame series (for plots).
+    ``checkpoint`` is called every CHECKPOINT_FRAMES decoded frames (it may raise DigestInterrupted)."""
     import cv2
 
     cv2.setNumThreads(1)
     say = progress or (lambda _m: None)
+    tick = checkpoint or (lambda: None)
     frames = _frames_in(session, start_ns, end_ns)
     empty = yc.YawCalibration(None, None, "none")
     if len(frames) < 50 or len(trace) == 0:
@@ -111,7 +121,9 @@ def analyze_trial_yaw(
     if want:
         need = sorted(want | {i - 1 for i in want})
         grays: dict[int, np.ndarray] = {}
-        for i in need:
+        for n_read, i in enumerate(need):
+            if n_read % CHECKPOINT_FRAMES == 0:
+                tick()
             img = session.read_frame(int(ks[i]))
             if img is not None:
                 grays[i] = yc.prepare_gray(img).astype(np.uint8)
@@ -176,6 +188,8 @@ def analyze_trial_yaw(
     maps = None
     prev_c = None
     for i, (k, _ts) in enumerate(frames):
+        if i % CHECKPOINT_FRAMES == 0:
+            tick()
         img = session.read_frame(int(k))
         if img is None:
             prev_c = None
@@ -267,6 +281,7 @@ def analyze_trial_yaw(
     closures: list[float] = []
     if c360_flow is not None:
         for a, b in runs:
+            tick()
             idx = [t for t in range(a, b) if thumbs[t] is not None]
             if len(idx) < 20:
                 continue
@@ -341,8 +356,8 @@ def analyze_trial_yaw(
 
 class MouseYawLearner:
     name = NAME
-    version = 1
-    requires: tuple[str, ...] = ()
+    version = 2  # 2: trial windows from trial_timeline (menus skipped), checkpointed
+    requires: tuple[str, ...] = ("trial_timeline",)
     needs_media = True
     title = "Mouse turn rate"
 
@@ -357,8 +372,14 @@ class MouseYawLearner:
             fov = float("nan")
         items: list[dict[str, Any]] = []
         for index, start, end in trial_windows(session, ctx):
+            ctx.checkpoint()
             cal, _series = analyze_trial_yaw(
-                session, start, end, trace, fov_setting=fov if math.isfinite(fov) else None
+                session,
+                start,
+                end,
+                trace,
+                fov_setting=fov if math.isfinite(fov) else None,
+                checkpoint=ctx.checkpoint,
             )
             if cal.deg_per_count is None:
                 continue
@@ -366,11 +387,12 @@ class MouseYawLearner:
             item.update(
                 {"trial": index, "settings": settings_key(gs), "fov_setting": fov if math.isfinite(fov) else None}
             )
+            item.update(motion_flow_slope(session, trace, start, end))
             items.append(item)
         return items
 
     def aggregate(self, evidence: list[dict[str, Any]], ctx: LearnerContext) -> dict[str, Any]:
-        return aggregate_yaw(evidence)
+        return aggregate_yaw(evidence, route_estimates=route_turn_estimates(ctx.store))
 
     def evaluate(self, evidence: list[dict[str, Any]], knowledge: dict[str, Any]) -> dict[str, float]:
         out: dict[str, float] = {}
@@ -401,9 +423,69 @@ class MouseYawLearner:
         return best
 
 
-def aggregate_yaw(evidence: list[dict[str, Any]]) -> dict[str, Any]:
+def motion_flow_slope(session: SessionData, trace: InputTrace, start_ns: int, end_ns: int) -> dict[str, Any]:
+    """How the LIVE optical flow (``MotionObserved.yaw_rate_dps``, vision lane) reads camera yaw per
+    mouse count in this trial: a robust slope of its yaw rate vs. the count rate. Divided by the
+    settled deg/count it is the flow's gain, which the localizer needs before it may use flow yaw
+    (``learned_flow_gain``). Empty when the session has no flow yaw."""
+    ev = [e for e in session.events_of(MotionObserved, start_ns, end_ns) if e.yaw_rate_dps is not None]
+    if len(ev) < 50 or len(trace) == 0:
+        return {}
+    ts = np.array([e.ts_ns for e in ev], dtype=np.int64)
+    m = np.array([float(e.yaw_rate_dps) for e in ev])  # type: ignore[arg-type]
+    q = np.array([e.quality for e in ev])
+    counts = trace.yaw_at(ts)
+    dt = np.diff(ts) / 1e9
+    c = np.diff(counts) / np.where(dt > 0, dt, np.inf)  # counts per second over each frame interval
+    mm, qq = m[1:], q[1:]
+    use = (dt > 0) & (dt < 0.5) & (qq >= 0.5) & (np.abs(c) > 0) & (np.abs(mm) >= 25.0) & (np.abs(mm) <= 300.0)
+    if use.sum() < 30:
+        return {}
+    slope = yc.ratio_slope(c[use], mm[use])
+    if not np.isfinite(slope) or slope <= 0:
+        return {}
+    return {"motion_flow_dpc": float(slope), "motion_flow_n": int(use.sum())}
+
+
+def learned_flow_gain(store: KnowledgeStore, game_settings: dict[str, str]) -> float | None:
+    """The live optical flow's yaw gain (flow yaw / true yaw) for these settings, once both the flow
+    slope and a SETTLED deg/count are known; None otherwise (then the localizer ignores flow yaw)."""
+    entry = store.section(NAME).get("by_settings", {}).get(settings_key(game_settings))
+    if not entry or not entry.get("settled"):
+        return None
+    g = entry.get("motion_flow_gain")
+    return float(g) if g else None
+
+
+def route_turn_estimates(store: KnowledgeStore) -> list[dict[str, Any]]:
+    """Turn rates the MAP taught: trials whose whole route was confidently batch-aligned to a map
+    outline with a sharp turn-scale posterior (map_layout evidence) - an independent measurement of
+    deg/count (shape of the route vs. the map), FOV- and parallax-free."""
+    settings = {
+        f"{t.get('_session')}#{t.get('trial')}": t.get("settings", "")
+        for t in store.evidence("trial_tracks")
+        if t.get("kind") == "track"
+    }
+    out = []
+    for b in store.evidence("map_layout"):
+        if b.get("kind") != "batch" or float(b.get("conf", 0.0)) < ROUTE_MIN_CONF:
+            continue
+        ks = float(b.get("k_sigma", 1.0))
+        if ks > ROUTE_MAX_K_SIGMA or not b.get("dpc"):
+            continue
+        key = settings.get(f"{b.get('_session')}#{b.get('trial')}")
+        if key:
+            dpc = float(b["dpc"])
+            out.append({"settings": key, "dpc": dpc, "sigma": max(ROUTE_SIGMA_INFLATE * ks, ROUTE_MIN_REL) * dpc})
+    return out
+
+
+def aggregate_yaw(
+    evidence: list[dict[str, Any]], route_estimates: list[dict[str, Any]] | None = None
+) -> dict[str, Any]:
     """Per settings key: closure estimates win; flow estimates are corrected by the learned
-    parallax factor (median flow/closure ratio over trials that had both)."""
+    parallax factor (median flow/closure ratio over trials that had both); confident route-vs-map
+    turn scales (``route_turn_estimates``) count as independent measurements."""
     ratios = [
         float(e["flow_deg_per_count"]) / float(e["closure_deg_per_count"])
         for e in evidence
@@ -432,6 +514,10 @@ def aggregate_yaw(evidence: list[dict[str, Any]]) -> dict[str, Any]:
                     s = math.hypot(s, 0.08 * v)  # unknown parallax bias: be honest about it
                 vals.append(v)
                 sigs.append(s)
+        routes = [r for r in route_estimates or [] if r.get("settings") == key]
+        for r in routes:
+            vals.append(float(r["dpc"]))
+            sigs.append(float(r["sigma"]))
         comb = yc.combine_estimates(vals, sigs) if vals else None
         hf = [float(e["hfov_deg"]) for e in items if e.get("hfov_deg")]
         axes = [e.get("fov_axis") for e in items if e.get("fov_axis")]
@@ -441,6 +527,7 @@ def aggregate_yaw(evidence: list[dict[str, Any]]) -> dict[str, Any]:
             "sigma": comb[1] if comb else None,
             "trials": len(items),
             "closure_trials": n_closure,
+            "route_trials": len(routes),
             "hfov_deg": float(np.median(hf)) if hf else None,
             "fov_axis": max(set(axes), key=axes.count) if axes else "",
             "latency_ms": float(np.median(lat)) if lat else None,
@@ -451,6 +538,11 @@ def aggregate_yaw(evidence: list[dict[str, Any]]) -> dict[str, Any]:
             rel <= MAX_REL_SIGMA_FOR_USE and (n_closure > 0 or parallax is not None or len(items) >= 3)
         )
         entry["usable"] = bool(rel <= MAX_REL_SIGMA_USABLE)
+        flows = [float(e["motion_flow_dpc"]) for e in items if e.get("motion_flow_dpc")]
+        entry["motion_flow_gain"] = (
+            float(np.median(flows)) / float(entry["deg_per_count"]) if flows and entry["deg_per_count"] else None
+        )
+        entry["motion_flow_trials"] = len(flows)
         by[key] = entry
     return {"by_settings": by, "parallax_factor": parallax, "parallax_trials": len(ratios)}
 
