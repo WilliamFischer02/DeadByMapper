@@ -105,7 +105,10 @@ DISCOVERED_KINDS = ("generator", "exit_gate", "chest", "totem", "hook")
 # spot (one marker, not two side by side), and a gate takes the spot's wall orientation.
 SNAP_GEN_M = 5.0
 SNAP_GATE_M = 8.0
-MAPPED_STATUSES = (PoseStatus.LOCKED, PoseStatus.CONVERGING, PoseStatus.LOST)
+# Statuses whose pose carries a placement of the route on the map. SEARCHING is the ESTIMATE: the best
+# placement so far, shown from the first generator on (the player asked for it, 2026-11-10). What was
+# found and the recent route are drawn through it and move with it when it is corrected.
+MAPPED_STATUSES = (PoseStatus.LOCKED, PoseStatus.CONVERGING, PoseStatus.LOST, PoseStatus.SEARCHING)
 
 
 def clamp_opacity(v: float) -> float:
@@ -205,7 +208,8 @@ def calibration_view_dict(cv: Any) -> dict[str, Any]:
 def route_to_map(rx: float, ry: float, pose: Any) -> tuple[float, float] | None:
     """A point in the trial's ROUTE frame -> map metres through the current pose hypothesis
     (world = R(psi) @ (p_rel - rel_xy) + (x, y), clockwise in the y-down frame). None when the pose
-    has no placement (breadcrumb, no fix yet) - then nothing is drawn on the map rather than a guess."""
+    has no placement (breadcrumb, no fix yet) - then nothing is drawn on the map. An ESTIMATE (status
+    SEARCHING) is a placement: it is drawn, labelled as an estimate, and corrected as the trial goes on."""
     if (
         pose is None
         or pose.relative
@@ -749,13 +753,7 @@ class AppBridge(QObject):
         """Recent route = the dead-reckoned breadcrumb mapped through the CURRENT hypothesis.
         Smooth by construction (no estimator jitter) and it snaps as a whole if the lock changes."""
         p = m.pose
-        if (
-            p is None
-            or p.relative
-            or p.psi_deg is None
-            or p.rel_xy is None
-            or p.status not in (PoseStatus.LOCKED, PoseStatus.CONVERGING, PoseStatus.LOST)
-        ):
+        if p is None or p.relative or p.psi_deg is None or p.rel_xy is None or p.status not in MAPPED_STATUSES:
             return []
         path = list(self._app.localizer.rel_path[-400:])  # ~40 s of movement at 10 Hz
         if len(path) < 2:

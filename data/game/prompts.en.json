@@ -9,6 +9,7 @@
     {"keyword": "CLEANSE TOTEM", "kind": "totem",   "where": "progress", "verified": true, "verified_on": "2026-11-09_225642: 3504.0-3518.1"},
     {"keyword": "MEND SELF",   "kind": "heal",      "where": "progress", "verified": true, "verified_on": "2026-11-09_225642: 2925.0-2934.1", "note": "mending a deep wound - the player stands still"},
     {"keyword": "HEAL SELF",   "kind": "heal",      "where": "progress", "verified": true, "verified_on": "2026-11-09_225642: 2941.0 2941.6", "note": "self-heal with a med-kit ('HEAL SELF (MED-KIT)'; the bracket part reads poorly)"},
+    {"keyword": "OPEN ESCAPE", "kind": "exit_gate", "where": "progress", "verified": true, "verified_on": "2026-11-10_155752: 537.0-555.9", "note": "the player holds the exit gate switch (20 s); the End Game Collapse timer starts when it is done"},
     {"keyword": "HIDE",        "kind": "locker",    "where": "prompt",   "verified": true, "verified_on": "292.0", "note": "'[SPACE] HIDE' near a locker - an offer, not an action"}
   ],
   "status_cues": [

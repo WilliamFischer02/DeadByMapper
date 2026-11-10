@@ -138,6 +138,21 @@ screenshots.
 - **Fair-play rule:** only things on the player's screen or already discovered by them. No auras the
   player can't see, nothing through walls.
 
+## M8b - Map export and per-map mapping progress (owner's request, 2026-11-10 - "for the future")
+- **Export a map as PNG** with switchable layers: general layout (outline, main building, shack, tiles),
+  possible generator spots, exit gates, later hooks / totems / chests. The owner wants to post the maps
+  online once enough data is collected.
+- **Per-map mapping progress / accuracy / completion**, shown on the Maps page and printed into the
+  export: trials played on the map, spots learned vs. the expected number, how many trials confirm each
+  spot, how the placements were obtained (placed by hand / automatic), spread of each spot in metres. The
+  point is that a reader of an exported map can see how far to trust it.
+- **Constraints to settle before building:** an export may contain only the app's own drawing and the
+  owner's own learned data - never the community callout images or the wiki diagrams from the overlays
+  folder (third-party work). The outlines themselves were traced from the wiki's tile diagrams: check that
+  licence (attribution / share-alike) before anything derived from them is published. No other players'
+  names, no screenshots.
+- Depends on M5 (learned spots need trustworthy placements).
+
 ## M9 - Release hardening
 - Inno Setup or MSIX installer (or keep robocopy + shortcuts if the user prefers).
 - Start with Windows (opt-in).

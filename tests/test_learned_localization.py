@@ -401,6 +401,91 @@ def test_outline_only_map_matches_globally_from_the_first_step():
     assert p.status != PoseStatus.NO_FIX or p.relative
 
 
+def test_an_estimate_is_shown_from_the_first_generator_and_stays_put():
+    """The player asked for it (2026-11-10): no dot for most of a trial is worse than a rough one. Once a
+    generator has been started the best placement is always shown - as SEARCHING (the pane says
+    ESTIMATE), with a wide halo while it is weak, never LOCKED - and it does not hop between placements
+    of similar weight."""
+    from deadbymapper.core.events import InteractionKind, InteractionObserved
+    from deadbymapper.localization import localizer as lz
+
+    m = azarov_like(with_structures=True)
+    clock = ManualClock()
+    bus = EventBus(synchronous=True)
+    loc = Localizer(clock, MapRegistry({m.id: m}), deg_per_count=DPC, n_particles=1000, seed=1)
+    loc.attach(bus)
+    bus.publish(MatchStateChanged(ts_ns=0, state=MatchState.IN_MATCH))
+    bus.publish(MapIdentified(ts_ns=0, map_id=m.id, confidence=1.0, source=MapSource.DEMO))
+    bus.publish(Tick(ts_ns=0))
+    bus.publish(KeyEvent(ts_ns=1, vk=VK["W"], down=True))
+    bus.publish(KeyEvent(ts_ns=1, vk=VK["LSHIFT"], down=True))
+
+    def run(t0_s: float, t1_s: float) -> None:
+        for i in range(int(t0_s * 60) + 1, int(t1_s * 60) + 1):
+            bus.publish(Tick(ts_ns=int(i * 1e9 / 60)))
+
+    run(0.0, 3.0)  # 12 m: nothing stands out on this outline
+    before = loc.current_pose()
+    assert before.status == PoseStatus.NO_FIX and before.relative
+
+    bus.publish(InteractionObserved(ts_ns=int(3.0e9), kind=InteractionKind.GENERATOR, active=True, confidence=1.0))
+    p = loc.current_pose()
+    assert p.status == PoseStatus.SEARCHING and not p.relative  # at once, not at the next read-out
+    assert p.psi_deg is not None and p.rel_xy is not None  # a placement: finds and route can be drawn
+    assert p.confidence < 0.5 and 10.0 < p.sigma_m <= lz.EST_SIGMA_MAX_M  # weak = wide halo, honestly
+    assert loc.pf is None  # an estimate is not a confirmation
+
+    # standing at the generator and then walking on: the shown placement only moves with the player
+    bus.publish(KeyEvent(ts_ns=int(3.0e9) + 1, vk=VK["W"], down=False))
+    run(3.0, 5.0)
+    still = loc.current_pose()
+    assert still.status == PoseStatus.SEARCHING
+    assert math.hypot(still.x - p.x, still.y - p.y) < 1.0
+    psi0, x0, y0 = loc._est
+    # the repair ends and the player walks on: the same placement, the dot moves as the player does
+    bus.publish(InteractionObserved(ts_ns=int(5.0e9), kind=InteractionKind.GENERATOR, active=False, confidence=1.0))
+    bus.publish(KeyEvent(ts_ns=int(5.0e9) + 1, vk=VK["W"], down=True))
+    run(5.0, 6.0)  # 4 m further
+    moved = loc.current_pose()
+    assert moved.status == PoseStatus.SEARCHING and loc._est is not None
+    if abs(loc._est[0] - psi0) < 1e-6:  # still the same placement (nothing else became 1.5x as heavy in 4 m)
+        assert math.hypot(loc._est[1] - x0, loc._est[2] - y0) < 1.0  # it follows its own cluster, no more
+        assert 3.0 < math.hypot(moved.x - still.x, moved.y - still.y) < 5.0
+
+
+def test_the_shown_placement_changes_only_for_a_clearly_heavier_one():
+    from deadbymapper.localization import localizer as lz
+    from deadbymapper.localization.global_match import Mode
+
+    m = azarov_like(with_structures=True)
+    loc = Localizer(ManualClock(), MapRegistry({m.id: m}), deg_per_count=DPC, n_particles=200, seed=1)
+    bus = EventBus(synchronous=True)
+    loc.attach(bus)
+    bus.publish(MatchStateChanged(ts_ns=0, state=MatchState.IN_MATCH))
+    bus.publish(MapIdentified(ts_ns=0, map_id=m.id, confidence=1.0, source=MapSource.DEMO))
+    assert loc.feed is not None
+
+    def shown(modes: list[Mode]) -> Mode:
+        loc._est_fresh = True  # as after a new grid read-out
+        return loc._shown_mode(modes)
+
+    a = Mode(30.0, 30.0, 0.0, 0.04, 3.0)
+    b = Mode(90.0, 80.0, 90.0, 0.05, 3.0)
+    assert shown([b, a]) is b  # nothing shown yet: the heaviest
+    b2 = Mode(90.5, 80.5, 92.0, 0.05, 3.0)  # the same placement at the next read-out
+    heavier = Mode(30.0, 30.0, 0.0, 0.05 * lz.EST_SWITCH_RATIO * 0.9, 3.0)
+    assert shown([heavier, b2]) is b2  # 1.35x its mass is not enough to make the dot jump
+    turned = Mode(90.0, 80.0, 180.0, 0.06, 3.0)  # the same spot but the map turned round: another placement
+    assert shown([turned, b2]) is b2
+    much = Mode(30.0, 30.0, 0.0, 0.05 * lz.EST_SWITCH_RATIO * 1.2, 3.0)
+    assert shown([much, b2]) is much  # 1.8x is
+    assert shown([much, b2]) is much  # ... and now that one is kept
+    # between read-outs nothing is reconsidered (and no mass look-up is paid): the shown one just moves along
+    far_heavier = Mode(90.0, 80.0, 90.0, 0.9, 3.0)
+    between = loc._shown_mode([far_heavier, much])
+    assert (between.x, between.y, between.psi_deg, between.mass) == (much.x, much.y, much.psi_deg, much.mass)
+
+
 @pytest.mark.slow
 def test_symmetric_outline_never_locks_and_shows_the_mirror_hypothesis():
     m = azarov_like()  # mirror + 180-degree symmetric: the outline cannot decide

@@ -74,6 +74,13 @@ GRID_INJECT_FRAC = 0.1
 GRID_CONFIRM_MASS = 0.75  # LOCKED needs this much grid mass within GRID_CONFIRM_RADIUS_M of the dot
 GRID_CONFIRM_RADIUS_M = 5.0
 GRID_READOUT_S = 0.5  # grid modes / confirmation are refreshed at most this often
+# The player asked for a position from the first generator on, even a rough one (2026-11-10): once a
+# generator or gate has been worked on, the heaviest placement is shown however little stands out
+# (status SEARCHING = "estimate" in the pane, never LOCKED). Three rules keep that honest and calm:
+EST_SWITCH_RATIO = 1.5  # the shown placement is kept until another one holds this many times its mass
+EST_SAME_M = 10.0  # ... "the same placement" = within this distance
+EST_SAME_DEG = 20.0  # ... and this rotation of the one being shown
+EST_SIGMA_MAX_M = 40.0  # a weak estimate is drawn with a wide halo: sigma grows as its mass shrinks
 LEARNED_ID_PREFIX = "learned_"  # candidate ids written by localization/layout_learning.merge_learned
 # ASSUMPTION (unverified): a 1v4 map lists ~14 generator spawn spots; only used to turn "how many
 # spots have been learned" into a coverage estimate (p_unknown = 1 - learned / 14, clipped 0.1..0.9).
@@ -120,6 +127,9 @@ class Localizer:
         self._grid_next_inject = GRID_INJECT_EVERY_M
         self._grid_readout_t = -1e9
         self._grid_cache: tuple[float, list[Mode]] = (0.0, [])
+        self._grid_anchor = False  # a generator / gate was worked on this trial: show the best guess from now on
+        self._est: tuple[float, float, float] | None = None
+        self._est_mass, self._est_sigma, self._est_fresh = 0.0, GRID_CONFIRM_RADIUS_M, True
         self._grid_cache_xy = (0.0, 0.0)
         self._grid_agree: tuple[float, float] = (-1e9, 0.0)  # (time, grid mass near the reported dot)
         self._steps: list[tuple[float, float, float]] = []  # this trial's DR steps (yaw deg, intent, m)
@@ -262,6 +272,8 @@ class Localizer:
         """(Re)start the start-pose grid for this trial; ``replay`` feeds the trial's steps so far (the
         map became known mid-trial)."""
         self._grid_confirmed = False
+        self._est: tuple[float, float, float] | None = None  # placement being shown: (psi, origin x, origin y)
+        self._est_mass, self._est_sigma, self._est_fresh = 0.0, GRID_CONFIRM_RADIUS_M, True
         self._grid_cache = (0.0, [])
         self._grid_readout_t = -1e9
         self._grid_agree = (-1e9, 0.0)
@@ -294,8 +306,10 @@ class Localizer:
         t = ts_ns / 1e9
         if t - self._grid_readout_t >= GRID_READOUT_S:
             self._grid_readout_t = t
-            self._grid_cache = (0.0, f.modes(n=4, radius_m=GRID_CONFIRM_RADIUS_M))
+            floor = 0.0 if self._grid_anchor else 0.02  # after the first generator: always the best guess
+            self._grid_cache = (0.0, f.modes(n=4, radius_m=GRID_CONFIRM_RADIUS_M, min_mass=floor))
             self._grid_cache_xy = f.rel
+            self._est_fresh = True  # new read-out: the shown placement may be reconsidered
         dx = f.x - self._grid_cache_xy[0]
         dy = f.y - self._grid_cache_xy[1]
         out = []
@@ -334,7 +348,7 @@ class Localizer:
                 ts_ns=ts, status=PoseStatus.NO_FIX, x=self.rel_x, y=self.rel_y,
                 heading_deg=wrap_deg(yaw_counts * self.dpc), relative=True,
             )  # fmt: skip
-        top = modes[0]
+        top = modes[0]  # the heaviest: only this one may confirm
         if top.mass >= GRID_CONFIRM_MASS and self.feed.grid.n_points >= 5:
             # one place holds most of the mass: reseed the filter from the grid and let it take over
             self._grid_confirmed = True
@@ -344,6 +358,10 @@ class Localizer:
             self._apply_turn_evidence(force=True)
             self._grid_next_inject = self.feed.length + GRID_INJECT_EVERY_M
             return self.current_pose(ts)
+        top = self._shown_mode(modes)
+        others = [md for md in modes if not self._same_placement(md, top)]
+        # A cluster's own spread says how tight it is, not how likely: a weak one gets a wide halo.
+        sigma = top.sigma_m if top.mass >= 0.5 else min(EST_SIGMA_MAX_M, top.sigma_m / math.sqrt(max(top.mass, 1e-3)))
         self.status = PoseStatus.SEARCHING
         return PoseEstimate(
             ts_ns=ts,
@@ -351,13 +369,51 @@ class Localizer:
             x=top.x,
             y=top.y,
             heading_deg=wrap_deg(top.psi_deg + self.feed.heading_offset_deg(yaw_counts * self.dpc)),
-            sigma_m=top.sigma_m,
+            sigma_m=sigma,
             heading_sigma_deg=30.0,
             confidence=top.mass,
-            hypotheses=tuple((round(md.x, 2), round(md.y, 2), round(md.mass, 4)) for md in modes),
+            hypotheses=tuple((round(md.x, 2), round(md.y, 2), round(md.mass, 4)) for md in (top, *others)),
             psi_deg=wrap_deg(top.psi_deg + (self.feed.k - 1.0) * yaw_counts * self.dpc),
             rel_xy=(self.rel_x, self.rel_y),
         )
+
+    def _same_placement(self, a: Mode, b: Mode) -> bool:
+        return (
+            math.hypot(a.x - b.x, a.y - b.y) <= EST_SAME_M
+            and abs(wrap_deg(a.psi_deg - b.psi_deg + 180.0) - 180.0) <= EST_SAME_DEG
+        )
+
+    def _shown_mode(self, modes: list[Mode]) -> Mode:
+        """The placement to SHOW while the outline has not decided. The heaviest cluster changes with
+        every few metres walked as long as nothing stands out; a dot that hops between them is worse
+        than a slightly lighter one that stays put. So the placement being shown is kept until another
+        holds EST_SWITCH_RATIO times its mass. Decided once per grid read-out (the mass look-up costs
+        milliseconds); in between the shown placement just moves along the breadcrumb. (Confirming /
+        LOCKED never looks at this.)"""
+        assert self.feed is not None
+        f = self.feed
+        top = modes[0]
+        kept: Mode | None = None
+        if self._est is not None:
+            psi, x0, y0 = self._est
+            r = math.radians(psi)
+            c, s = math.cos(r), math.sin(r)
+            # where that placement puts the player now
+            kept = Mode(x0 + c * f.x - s * f.y, y0 + s * f.x + c * f.y, psi, self._est_mass, self._est_sigma)
+            if not self._est_fresh:
+                return kept
+            same = next((md for md in modes if self._same_placement(md, kept)), None)
+            if same is None:
+                mass = f.mass_near((kept.x, kept.y), GRID_CONFIRM_RADIUS_M)
+                same = Mode(kept.x, kept.y, psi, mass, GRID_CONFIRM_RADIUS_M) if mass > 0.0 else None
+            if same is not None and same.mass * EST_SWITCH_RATIO >= top.mass:
+                top = same
+        self._est_fresh = False
+        r = math.radians(top.psi_deg)
+        c, s = math.cos(r), math.sin(r)
+        self._est = (top.psi_deg, top.x - (c * f.x - s * f.y), top.y - (s * f.x + c * f.y))
+        self._est_mass, self._est_sigma = top.mass, top.sigma_m
+        return top
 
     def _grid_step(self, yaw_deg: float, intent_deg: float, dist_m: float) -> None:
         f = self.feed
@@ -407,6 +463,7 @@ class Localizer:
                 self._pending_psi = None
                 self.turn.reset_path()
                 self._carry_t0 = None
+                self._grid_anchor = False
                 self._reset_grid()
             self.in_match = True
         else:
@@ -460,6 +517,8 @@ class Localizer:
                 self.interacting = None
             return
         self.interacting = e.kind
+        if e.kind in (InteractionKind.GENERATOR, InteractionKind.EXIT_GATE) and self.in_match:
+            self._anchor_estimate()
         if e.kind == InteractionKind.GENERATOR and self.in_match:
             self._repair_closure(e.ts_ns)
             if self.turn.last_was_return and self.feed is not None:
@@ -471,6 +530,13 @@ class Localizer:
         if e.kind == InteractionKind.EXIT_GATE and self.gates is None:
             self._outline_gate(e.ts_ns, e.confidence)
         self._landmark(e.kind, e.ts_ns, e.confidence)
+
+    def _anchor_estimate(self) -> None:
+        """The player works on a generator or a gate: from here on the pane shows the best placement
+        there is, as an estimate (see EST_SWITCH_RATIO). The find itself is marked through it."""
+        if not self._grid_anchor:
+            self._grid_anchor = True
+            self._grid_readout_t = -1e9  # read the grid again now, without the mass floor
 
     def _repair_closure(self, ts_ns: int) -> None:
         """A repair start: the same generator may have been repaired before (loop closure -> turn scale)."""
@@ -519,6 +585,8 @@ class Localizer:
     def _on_mark(self, e: UserMark) -> None:
         kind = {"generator": InteractionKind.GENERATOR, "exit_gate": InteractionKind.EXIT_GATE}.get(e.kind)
         if kind is not None:
+            if self.in_match:
+                self._anchor_estimate()
             self._landmark(kind, e.ts_ns, 0.9)
 
     def _landmark(self, kind: InteractionKind, ts_ns: int, confidence: float) -> None:

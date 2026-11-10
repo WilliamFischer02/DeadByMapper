@@ -15,6 +15,54 @@ what's next, what we need from the user. Details go in DECISIONS.md, ROADMAP.md 
 
 ---
 
+## 2026-11-10 (evening) - M5/M7 - Estimate from the first generator, gate label; owner feedback after trial 4
+**State:** 517 tests passing, 2 skipped (full suite on the final code); ruff clean; exe rebuilt and installed with
+everything up to this entry (Esc-menu fix, review-3 fixes, pane position, estimate, gate label); a recorded trial
+replayed through the new exe shows NO FIX until the first generator and the estimate from then on. Benches NOT
+re-run.
+
+**What the owner said after his first trial on the new build (Father Campbell's Chapel, escaped):**
+1. "When I work on a generator, I want its location marked on the map immediately."
+2. "I opened the gate at the end ... make sure we're on track to detect exit doors and mark them when seen."
+3. "For most of the game I didn't see my indicator on the map ... have it make an initial estimated guess and show
+   my location once I ... start working on the first or second generator at the latest and the program simply
+   corrects the map" later.
+4. Idea: he usually walks to the nearest outer wall and along the perimeter to his first generator and can do that
+   by default (not always) - "detect if I've walked up against a perimeter wall ... and triangulate it with the
+   first gen". -> docs/LOCALIZATION.md "Known limitations" has the design; NOT built (needs a bench row).
+5. For the future: map export as PNG with layers + per-map mapping progress / accuracy. -> docs/ROADMAP.md M8b.
+
+**What the recording showed (`2026-11-10_155752`):** no placement at all until 216 s (after two generators), then
+SEARCHING at 1-2 % mass, flickering to NO FIX until 289 s. The pane drew no dot in NO FIX and no generator marks in
+SEARCHING ("never draw a guessed spot").
+
+**Changed:**
+- `localization/localizer.py`: after the first generator / gate interaction (`_grid_anchor`) the grid's best mode is
+  always published (no mass floor), sticky (`_shown_mode`, 1.5x rule), sigma widened for weak modes;
+  `grid_feed.KBankFeeder.modes(min_mass=)`. LOCKED / hand-over logic untouched (only the heaviest mode confirms).
+- `ui/bridge.py`: SEARCHING is a mapped status - finds and the recent route are drawn through the estimate.
+  `MinimapWindow.qml`: status ESTIMATE, hints reworded.
+- `data/game/prompts.en.json`: "OPEN ESCAPE" -> exit_gate (the probe on the recording: 537.5 -> 560.0 s).
+- Manual label (`knowledge/labels/2026-11-10_155752.lead.json`): that trial's map (lost to the Esc split).
+
+**Exit gates - honest status:** the gate the player OPENS is marked (collapse-timer inference worked live; from this
+build the label marks it at the start). Gate SIGHTING is not on track: this opening gave 9 stable keypoints (10
+needed per example, 20 shared across two sessions) because the player looks around while holding the switch.
+Next for the vision lane: harvest per static-camera window (mouse deltas say when the camera is still) and from the
+approach, or a real detector (M8); the frames of this trial are the first real material.
+
+**NOT verified:** the estimate on the real display; whether it helps or misleads on a real map (no ground truth -
+no route has been placed yet); benches not re-run (FIX-3 of review 3 still open).
+
+**Next (in order):** 1. look at the next sessions: how early and how stable was the estimate, did Esc still split.
+2. localization: the wall habit (opt-in), main building / shack footprints as solids (map lane), FIX-3 benches.
+3. vision: gate harvest per static window; the offline timeline's own segmentation vs. the Esc menu.
+4. M8b export + per-map progress.
+**Needs from the user:** play; after a trial, placing the route on the Routes page (10 s) is still what teaches the
+app a map's generator spots - with those the first generator gives a real position, not an estimate.
+
+---
+
 ## 2026-11-10 (late afternoon) - Review 3 + minimap position - PASS WITH FIXES, fixes in code, exe NOT rebuilt yet
 **State:** ruff clean; the learn / digest / app / UI / input / replay test files pass (full suite and benches NOT
 re-run: the user was in a learn session from 15:55). **The installed exe is the 14:42 build: it has the menu fix

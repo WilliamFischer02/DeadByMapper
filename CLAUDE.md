@@ -173,6 +173,9 @@ quit, tell me the folder name." Recordings land in `%LOCALAPPDATA%\DeadByMapper\
   screen as the user's minimap position. Never edit the user's `settings.json` while the app runs (it
   rewrites the file from memory) - wait until the dashboard is closed (`scratchpad/lead/fix_pane_spot.py`
   shows the safe pattern).
+- On outline-only maps the pane shows an ESTIMATE from the first generator on (owner's request): SEARCHING
+  with no mass floor, sticky (`Localizer._shown_mode`), drawn through `bridge.MAPPED_STATUSES`. It must
+  never look or count as LOCKED, and only the heaviest mode may confirm.
 - A `menu` screen during a trial is the game's Esc menu, not the end of the trial: the state machine
   keeps IN_MATCH (`MENU_ENDS_TRIAL_NS`). Any new consumer of screen states must not treat menu as
   "trial over" either - the offline timeline still has its own segmentation.

@@ -33,8 +33,15 @@ Anything else lives in the dashboard, which you read when you are not playing.
   - the gens-left number pops once (240 ms) when it drops;
   - the status pip breathes while loading or locating.
   Nothing else moves. After the trial nothing moves at all.
-- **Honest states.** BREADCRUMB, NO FIX, LOCATING and LOCKED look different. A "locked-looking" dot
-  that is wrong is the worst possible bug (the false-lock rate is benchmarked).
+- **Honest states.** BREADCRUMB, NO FIX, ESTIMATE, LOCATING and LOCKED look different. A "locked-looking"
+  dot that is wrong is the worst possible bug (the false-lock rate is benchmarked).
+- **ESTIMATE (owner's request, 2026-11-10).** From the first generator (or gate) the player works on, the
+  pane always shows the best placement it has - dot, recent route, and what was found, all drawn through
+  the same placement so they move together when it is corrected. It is never dressed as LOCKED: the
+  status reads ESTIMATE, the halo is wide while the estimate is weak, alternatives stay visible as ghost
+  rings, and the hint says "Rough estimate - it corrects itself as you play". The dot does not hop: the
+  shown placement is kept until another is clearly (1.5x) more likely. Before the first generator on an
+  outline-only map the pane says NO FIX YET and draws no dot.
 - **Player-facing words, never ids.** Write "breaks the tightest 3-gen", not "g07 rank 1".
 
 ## Marker language (shape AND colour, so it works for colour-blind players)

@@ -63,7 +63,7 @@ later fixes (60-80 % if the filter disagrees or the fix is inconsistent: "sensor
 |---|---|---|
 | NO_MAP | map unknown / no layout data | breadcrumb trail around a centred dot |
 | NO_FIX | map known, no landmark yet | breadcrumb + "repair a generator or tap your spot" |
-| SEARCHING | multimodal | dot + halo + ghost rings |
+| SEARCHING | multimodal; on outline maps also "the best placement so far" once a generator / gate was worked on (`Localizer._grid_anchor`) | ESTIMATE: dot + wide halo + ghost rings, route and finds drawn through it |
 | CONVERGING | best cluster >= 40 % mass, sigma <= 6 m | dot + halo, trail |
 | LOCKED | >= 75 % mass and sigma <= 3 m | crisp dot + heading cone + trail |
 | LOST | was locked, sigma > 12 m | halo grows, next landmark re-locks |
@@ -380,6 +380,18 @@ used live) and is itself placed from the outline + spots when its stops agree.
 - Stuck-against-a-wall evidence: evaluated, not implemented. On outline-only maps the thing that
   stops the player is almost never in the map (trees, rocks, tile walls), so the likelihood ratio is
   bounded near 1/p_unmapped ~ 1.25; worth it once structures are mapped.
+  **The owner's variant (2026-11-10) changes that:** he usually walks to the nearest OUTER wall first and
+  follows the perimeter to his first generator, and offered to do so by default (not always). If the app
+  may assume that habit (an opt-in switch, e.g. "I start at the outer wall"), the first blocked-forward
+  moment before the first generator IS the outer wall with high probability: position on the boundary
+  band, facing its normal (4 rotations on these axis-aligned outlines), and a stretch walked parallel to
+  it is wall-following (corner-to-corner lengths identify the wall). Reuse `OutlineFields.gate_here_grid`
+  as the field; keep it a mixture (p ~ 0.7) so a tree cannot make it confidently wrong; it needs its own
+  false-LOCKED row (habit followed / not followed) before it may feed anything but the estimate.
+- The estimate shown from the first generator (see the status table) is only as good as the outline
+  posterior: in the owner's trial on Father Campbell's Chapel the heaviest placement held 1-2 % of the
+  mass for most of the trial. What makes it good: learned generator spots (place routes), main building
+  and shack footprints, the wall habit above.
 - Hooks are fixed objects the player is put on / unhooks at (3 + 2 times in the Azarov trial): a
   learned "hook" spot kind would add landmarks every trial - needs a map-model field (lead).
 - Mouse gain vs. turn speed (smoothing or cap) is unresolved; a >= 360 deg look-around while

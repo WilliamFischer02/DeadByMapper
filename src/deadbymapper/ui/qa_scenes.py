@@ -38,6 +38,7 @@ from typing import Any
 SCENES = (
     "loading",
     "nofix",
+    "estimate",
     "locked",
     "gates",
     "post",
@@ -228,6 +229,43 @@ class Director:
         self.pub(MatchStateChanged(ts_ns=self.now(), state=MatchState.IN_MATCH, role=Role.SURVIVOR))
         self.pub(PoseEstimate(ts_ns=self.now(), status=PoseStatus.NO_FIX, relative=True, heading_deg=30.0))
         self.terror(tier=2, bpm=95.0)
+
+    def estimate(self) -> None:
+        """From the first generator the best placement is shown as an ESTIMATE: a wide halo, the
+        generator marked through the same placement, alternatives as ghost rings."""
+        from deadbymapper.core.events import (
+            InteractionKind,
+            MatchState,
+            MatchStateChanged,
+            PoseEstimate,
+            PoseStatus,
+            Role,
+        )
+
+        self.pub(MatchStateChanged(ts_ns=self.now(), state=MatchState.MENU))  # a fresh trial: nothing found yet
+        self.pub(MatchStateChanged(ts_ns=self.now(), state=MatchState.IN_MATCH, role=Role.SURVIVOR))
+
+        def at(x: float, y: float, hd: float) -> None:
+            self.pub(
+                PoseEstimate(
+                    ts_ns=self.now(),
+                    status=PoseStatus.SEARCHING,
+                    x=x,
+                    y=y,
+                    heading_deg=hd,
+                    heading_sigma_deg=30.0,
+                    sigma_m=22.0,
+                    confidence=0.04,
+                    psi_deg=0.0,
+                    rel_xy=(x - 10.0, y - 60.0),  # the route frame is the map shifted by (-10, -60)
+                    hypotheses=((x, y, 0.04), (72.0, 28.0, 0.09), (24.0, 76.0, 0.07)),
+                )
+            )
+
+        at(38.0, 60.0, 90.0)
+        self.interact(InteractionKind.GENERATOR, True)
+        self.interact(InteractionKind.GENERATOR, False)
+        at(50.0, 48.0, 40.0)
 
     def terror(self, tier: int, bpm: float, chase: bool = False) -> None:
         from deadbymapper.core.events import TerrorRadiusObserved
@@ -542,6 +580,7 @@ def main(argv: list[str] | None = None) -> int:
     steps: dict[str, tuple[Callable[[], None], tuple[str, ...]]] = {
         "loading": (director.loading, ("pane",)),
         "nofix": (director.nofix, ("pane",)),
+        "estimate": (director.estimate, ("pane",)),
         "locked": (director.locked, ("pane",)),
         "gates": (director.gates, ("pane",)),
         "post": (director.post, ("pane", "dashboard")),

@@ -363,6 +363,31 @@ def _wait(qapp, bridge, cond, timeout: float = 3.0) -> bool:
     return False
 
 
+def test_a_generator_is_drawn_on_the_map_as_soon_as_there_is_an_estimate():
+    """Worked on a generator -> it is on the map at once, through the ESTIMATE placement (SEARCHING),
+    and it moves with the estimate when that is corrected. Without any placement nothing is drawn."""
+    from types import SimpleNamespace
+
+    from deadbymapper.core.events import PoseEstimate, PoseStatus
+    from deadbymapper.ui.bridge import MAPPED_STATUSES, discovered_view
+
+    assert PoseStatus.SEARCHING in MAPPED_STATUSES and PoseStatus.NO_FIX not in MAPPED_STATUSES
+    gen = SimpleNamespace(kind="generator", rx=10.0, ry=0.0, state="touched", visits=1)
+    no_fix = PoseEstimate(ts_ns=1, status=PoseStatus.NO_FIX, x=10.0, y=0.0, heading_deg=0.0, relative=True)
+    assert discovered_view([gen], no_fix)["frame"] == "route"  # breadcrumb view: relative to the player
+    est = PoseEstimate(
+        ts_ns=2, status=PoseStatus.SEARCHING, x=50.0, y=40.0, heading_deg=0.0, psi_deg=0.0, rel_xy=(10.0, 0.0)
+    )
+    view = discovered_view([gen], est)
+    assert view["frame"] == "map"
+    assert (view["items"][0]["x"], view["items"][0]["y"]) == (50.0, 40.0)  # where the player stands: at the generator
+    corrected = PoseEstimate(
+        ts_ns=3, status=PoseStatus.SEARCHING, x=80.0, y=20.0, heading_deg=0.0, psi_deg=90.0, rel_xy=(30.0, 0.0)
+    )
+    moved = discovered_view([gen], corrected)["items"][0]
+    assert (round(moved["x"], 2), round(moved["y"], 2)) == (80.0, 0.0)  # 20 m behind the player, turned by 90 degrees
+
+
 def test_a_spot_saved_by_an_offscreen_warm_up_means_never_placed():
     """Builds before 2026-11-10 could save the top-right corner of Qt's invisible 800 px screen from the
     installer's warm-up run. On a real display that is left of centre: treat it as "never placed"."""

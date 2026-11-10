@@ -3,15 +3,17 @@
 Two parts, both precision-first (a wrong gate marker is worse than none):
 
 1. ``GateOpeningInference`` - the player opened an exit gate (language-free).
-   The opening label was never seen on the user's footage, so it is not in prompts.en.json. Instead:
+   Since 2026-11-10 the label is known ("OPEN ESCAPE", prompts.en.json) and marks the gate the moment
+   the player starts on it; a labelled bar is not a run here. This inference stays as the fallback for
+   a label that cannot be read (another language, a changed string):
    after the HUD showed the gates powered (generator icon replaced by the exit door), the player held
    an action whose progress BAR was on screen but whose label is none of the verified actions, for
    >= ``MIN_OPEN_S`` (an exit gate takes 20 s), and the End Game Collapse timer appeared within
    ``CONFIRM_S`` of that action ending. The collapse timer starts when the FIRST gate is opened, so
    this confirms the first gate the player opens; a second gate (timer already running) is not
    inferred. Output: ``InteractionObserved(EXIT_GATE)`` start + stop, ``detail="inferred: collapse
-   timer"``, confidence 0.7. UNVERIFIED on real footage (no recorded trial has the player opening a
-   gate; 2026-11-09_225642 has a teammate opening one at 3956-3976 s) - covered by synthetic tests.
+   timer"``, confidence 0.7. Verified live on 2026-11-10_155752 (the player's gate at 537-556 s was
+   inferred, 3 s after it opened); 2026-11-09_225642 has a teammate opening one at 3956-3976 s.
 
 2. ``GateSighter`` - an exit gate on screen -> ``ObjectSighted(kind="exit_gate", bearing, range)``.
    No game art ships: the appearance model is HARVESTED at runtime by the ``gate_appearance``

@@ -368,12 +368,13 @@ class KBankFeeder:
         m = float(np.sum(w * ks))
         return m, math.sqrt(float(np.sum(w * (ks - m) ** 2)))
 
-    def modes(self, n: int, radius_m: float) -> list[Mode]:
+    def modes(self, n: int, radius_m: float, min_mass: float = 0.02) -> list[Mode]:
+        """Heaviest clusters of the current position in the best slice. ``min_mass`` = 0 returns the
+        best guesses even while no place stands out (the caller shows them as a rough estimate)."""
         f = self.best
         wb = float(self.weights()[self.slices.index(f)])
-        return [
-            Mode(md.x, md.y, md.psi_deg, md.mass * wb, md.sigma_m) for md in f.grid.modes(f.rel, n=n, radius_m=radius_m)
-        ]
+        found = f.grid.modes(f.rel, n=n, radius_m=radius_m, min_mass=min_mass)
+        return [Mode(md.x, md.y, md.psi_deg, md.mass * wb, md.sigma_m) for md in found]
 
     def mass_near(self, xy: tuple[float, float], radius_m: float) -> float:
         w = self.weights()

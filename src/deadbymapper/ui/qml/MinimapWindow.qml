@@ -80,7 +80,7 @@ Window {
         switch (st) {
         case "locked": return "LOCKED"
         case "converging": return "LOCATING"
-        case "searching": return "LOCATING"
+        case "searching": return "ESTIMATE"
         case "no_fix": return "NO FIX YET"
         case "lost": return "RE-LOCATING"
         default: return "BREADCRUMB"
@@ -104,8 +104,9 @@ Window {
             return terror.active && terror.tier >= 2 ? near : "No layout data for this map yet — breadcrumb only"
         if (terror.active && (terror.tier >= 2 || terror.calibrated === false) && st !== "locked") return near
         // Locating never asks for anything in game: the route itself narrows it down.
-        if (st === "no_fix") return "Locating — keep playing, your route narrows it down"
-        if (st === "searching" || st === "converging") return "Narrowing down — every turn and generator helps"
+        if (st === "no_fix") return "No position yet — an estimate appears at your first generator"
+        if (st === "searching") return "Rough estimate — it corrects itself as you play"
+        if (st === "converging") return "Narrowing down — every turn and generator helps"
         if (st === "lost") return "Uncertain again — re-locating from your route"
         if (hud.next) return "Next gen ringed — " + hud.nextReason
         return ""
