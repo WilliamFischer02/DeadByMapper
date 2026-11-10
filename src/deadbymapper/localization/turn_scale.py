@@ -68,6 +68,7 @@ class TurnScaleEstimator:
         self._flow_den = 0.0
         self._flow_n = 0
         self.closures = 0
+        self.last_was_return = False  # the latest repair() was (probably) a generator repaired before
         self.closure_log: list[tuple[float, float, float, float]] = []  # (path m, gap at mean k, min gap, k there)
         self.reset_path()
 
@@ -94,10 +95,17 @@ class TurnScaleEstimator:
     def repair(self) -> bool:
         """The player started repairing a generator here. Returns True when it closed a loop."""
         closed = False
+        self.last_was_return = False
         if self.stops and self.length - self.stops[-1][2] < SAME_VISIT_M:
+            self.last_was_return = True
             return False  # resumed the same repair without walking off: the same visit, not a loop
         mu, sd = self.mean(), self.std()
         plausible = np.abs(self.k - mu) <= ASSOC_SIGMAS * sd + 1e-9
+        for sx, sy, _slen, sbreak in self.stops:
+            if self.break_m - sbreak <= ASSOC_GATE_M:
+                gap0 = np.hypot(self.x - sx, self.y - sy)
+                if float(np.min(gap0[plausible])) <= ASSOC_GATE_M:
+                    self.last_was_return = True  # probably the same generator as before
         for sx, sy, slen, sbreak in self.stops:
             path = self.length - slen
             carried = self.break_m - sbreak

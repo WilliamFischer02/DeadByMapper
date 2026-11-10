@@ -255,6 +255,28 @@ def test_a_carry_widens_the_outline_match_instead_of_forgetting_it():
     assert loc.turn.break_m > 0.0
 
 
+def test_returning_to_a_generator_does_not_count_its_spot_evidence_twice():
+    """One object observed twice is not two observations: with an UNLEARNED generator the double count
+    made the outline grid confidently wrong (bench_global --spots 10: 23 % false LOCKED)."""
+    from deadbymapper.localization.grid_feed import _Landmark
+
+    truth = azarov_like(with_objects=True)
+    app = strip_landmarks(truth).model_copy(
+        update={
+            "id": "sim.spots",
+            "generators": [
+                type(truth.generators[0])(id=f"learned_g{i}", pos_m=g.pos_m) for i, g in enumerate(truth.generators[:6])
+            ],
+        }
+    )
+    plan = TrialPlan(duration_s=200, interrupt_prob=1.0, return_prob=1.0)
+    res = run_trial_scenario(truth, seed=8, plan=plan, emit_preamble=False)
+    loc, _ = _run(app, _preamble(app) + res.events)
+    n_landmarks = sum(1 for _, ev in loc.feed.slices[0].events if isinstance(ev, _Landmark))
+    assert len(res.visited_gens) > len(set(res.visited_gens))  # the scenario did return
+    assert n_landmarks <= len(set(res.visited_gens))
+
+
 @pytest.mark.slow
 def test_no_false_locked_with_an_unsettled_turn_rate():
     """The worst bug: LOCKED while wrong. A one-trial calibration (15 %) bends the route; the outline

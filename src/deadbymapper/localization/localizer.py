@@ -462,6 +462,12 @@ class Localizer:
         self.interacting = e.kind
         if e.kind == InteractionKind.GENERATOR and self.in_match:
             self._repair_closure(e.ts_ns)
+            if self.turn.last_was_return and self.feed is not None:
+                # Back at a generator repaired before: the spot evidence was applied then. Applying it
+                # again treats one object as two independent observations - with an UNLEARNED generator
+                # that made the outline grid confidently wrong (bench_global --spots: 23-56 % false
+                # LOCKED before this guard).
+                return
         if e.kind == InteractionKind.EXIT_GATE and self.gates is None:
             self._outline_gate(e.ts_ns, e.confidence)
         self._landmark(e.kind, e.ts_ns, e.confidence)
