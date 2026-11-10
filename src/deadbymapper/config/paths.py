@@ -60,7 +60,8 @@ def recordings_dir() -> Path:
 
 def knowledge_dir() -> Path:
     """What learn mode has distilled from the player's own sessions (docs/LEARNING.md): calibration,
-    audio cue models, per-map landmarks. Small JSON/NPZ files; never contains raw screen or audio."""
+    audio cue models, per-map landmarks. Small JSON/NPZ files: no screen captures, and of sound only
+    short snippets of the GAME's own audio (cue examples and counter-examples), never other apps."""
     p = user_dir() / "knowledge"
     p.mkdir(parents=True, exist_ok=True)
     return p

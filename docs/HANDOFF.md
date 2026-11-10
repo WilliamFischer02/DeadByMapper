@@ -15,6 +15,83 @@ what's next, what we need from the user. Details go in DECISIONS.md, ROADMAP.md 
 
 ---
 
+## 2026-11-09/10 - ML + M3 + M4 + M6 - Learn mode, live perception on real trials, real map outlines
+**State:**
+- 400+ tests passing, 2 skipped; ruff clean. 36+ commits on main since `09e94e0`, eight lanes merged.
+- Localization bench (authored map, 50 seeds, 4 visits - now the default seed count): fix 3 72 %, fix 4 96 %,
+  median 1.13 m, false-LOCKED 0.00 %, 1.36 ms/tick. Outline-only bench (`tools/bench_global.py`, round one):
+  first estimate within 5 m in 6-13 of 20 runs after 78-156 s, never LOCKED, false-LOCKED 0 %.
+- Fair-play review of the merged diff: **BLOCK x2, both fixed the same hour** - (B1) learn mode could have stored
+  system-wide audio on a device-loopback fallback: sound is now stored only from process loopback, sessions say
+  so, audio learners skip anything else; (B2) the encrypted-log sniff could be fooled by a just-created empty
+  file: empty = undecided, every chunk re-checked. Also fixed: raw text of unmatched title reads, probe crops,
+  WAV header on crash, uncalibrated terror display, disk floor + hard media ceiling, name column blacked out in
+  stored video, digest yields to a trial.
+- **The game's log is encrypted (10.2.2). It is not used and never decrypted.** Everything comes from the screen,
+  the game's audio and the gated inputs.
+
+**Changed (see DECISIONS.md for the why):**
+- `recording/media.py`, `media_replay.py`: learn-mode capture (1280 px mp4v 15 fps in 60 s segments + source-rate
+  WAV + indexes, 1 fps without sound while idling in menus) and replay of a session's picture/sound through the
+  whole live pipeline (`--replay <session> --replay-from S --replay-auto --headless N --watch 5`).
+- `learning/`: sessions -> evidence -> knowledge (`store`, `session`, `learner`, `digest`, `service`, `labels`,
+  `placement`, `apply`, `view`); learners auto-discovered; background digest between trials; ledger, metrics
+  history, pruning; `tools/learn.py`. docs/LEARNING.md.
+- `perception/` (vision lane): screen states, intro-title map read (Windows OCR), HUD generator counter, action
+  labels, own status incl. hook stages + death, teammate hooks/sacrifices, Visual Terror Radius heart;
+  `PerceptionService` at 10 Hz (~4-7 % of one core); `trial_timeline` learner; `tools/perception_probe.py`.
+- `audio/` (audio lane): anti-alias filter fixed (the old one erased 2 kHz+), learned cue detector (shrinkage-LDA on
+  band patterns), learned terror-radius presence model labelled by the visual heart, `install_audio_knowledge`,
+  `audio_cues` + `heartbeat` learners, `tools/audio_replay_eval.py`.
+- `localization/` (localization lane): mouse turn rate learned from play (FOV setting is HORIZONTAL; 0.0785 deg/count
+  at sensitivity 50 / FOV 95, settled after 3 trials; the old 0.04 placeholder was 2x off), durable trial tracks,
+  map-layout learning with `alignment` labels, outline-only global search, a false-LOCKED bug with partial
+  landmark sets fixed; `tools/bench_global.py`, `bench_learning.py`, `route_from_recording.py`.
+- Map data (map lane): 38 maps `partial` - outline traced from the wiki's tile-layout diagrams (area exact for
+  35), callout schematic registered as reference underlay (`calibrated: false`, orientation vs the in-game
+  compass UNVERIFIED). `tools/fetch_overlays.py` (the only network code), `register_overlays.py`,
+  `overlay_preview.py`. 9 multi-floor/unsourced maps stay `stub`. No generator/gate candidates anywhere.
+- UI (ui lane): see-through pane (`pane_opacity` live), loading / in-trial / gates-powered / escaped / died /
+  post-match states, heartbeat meter without a fix, survivors-lost pips, reference underlay, Learning card with
+  the Normal | Learn switch, three dashboard pages.
+- Lead: trial cue contract + de-duplication per (cue, source); terror fusion (`TerrorView.calibrated`: no metres
+  from an uncalibrated model); discovered objects (`MatchSnapshot.discovered`); `CalibrationView`; learned turn
+  rate + learned spots applied at every trial start (`LearnedRegistry`); encrypted-log handling.
+
+**Verified on hardware (the user's PC, real public matches):**
+- Four survivor trials recorded in learn mode (Azarov's Resting Place, Ormond Lake Mine, Freddy Fazbear's Pizza
+  + one more), healthy capture at 30 fps, game-only audio.
+- Replay of trial 1 through the merged app with no manual input: lobby -> loading -> in trial, map identified
+  from the intro title, generator count confirmed, own status, repair detected, hook cue heard, pose reaches
+  SEARCHING. The live app then digested session 2 (3 trials, 15 min) by itself: generator-done sound 0 -> 8
+  examples (now listening), hook scream 7 -> 16, all 3 map titles read on held-out trials, turn rate settled.
+- NOT yet seen by the user on the real display: the pane over the game with the merged build (offscreen renders
+  only), window flags in the new modes, the heartbeat meter rhythm.
+
+**Next (in order):** see the entry above this one once the second round (ui / vision / localization lanes
+launched 00:41) is merged; until then:
+1. **lead:** merge `m7/ui-controls-2`, `m3/vision-2`, `m5/positioning-2`; fair-play review of that diff.
+2. **user:** play trials with the merged build and report what the pane does on the real display.
+3. **localization:** time-to-fix on real maps is the product gap: outline-only search is honest but slow.
+4. **audio:** S3 walk-in (custom game) is still the only way to DISTANCE tiers; cues improve by themselves.
+5. **release:** rebuild the exe (`packaging/build.ps1`); check `qwebp.dll` and the learners are bundled.
+
+**Needs from the user:** normal trials in learn mode (generators finished, an escape through a gate, different
+maps); eyes on the pane; a yes/no on an in-game hotkey for the minimap toggle (a new observed key).
+
+**Open questions / risks:**
+- Everything in perception is verified at 1920x1080, HUD 100 %, English, survivor only. Killer HUD, other HUD
+  scales/languages, the TAB overlay, exit gates, chests, totems, the escape screen: never seen.
+- Map orientation: outlines follow the reference images as published; whether "up" matches the in-game layout
+  is unknown for every map, and layout VARIANTS (Coal Tower II, Badham IV/V ...) are not modelled.
+- `trial_timeline` scores against manual labels are low for status/terror only because the manual labels are
+  partial, not because the detectors are wrong - label one trial fully before trusting those numbers.
+- Stored knowledge keeps short raw game-audio snippets (cue examples, up to 3 min of background per session).
+  Game-only by construction now; consider storing features instead of audio for negatives.
+- Stale `m1/*` worktrees from the previous session are still on disk under `.claude/worktrees/`.
+
+---
+
 ## 2026-11-08 - M1 - Sensors verified on hardware, first exe on the Desktop, manual trial control
 **State:**
 - 249 tests passing, 2 skipped (speaker-playing audio tests, opt-in with `DBM_AUDIO_HW_TESTS=1`); ruff clean.

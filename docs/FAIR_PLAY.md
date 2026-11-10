@@ -57,14 +57,19 @@ fair-play-reviewer agent blocks anything outside it.
 - Do not bundle or commit third-party images (community map art, wiki images, game textures/icons).
   Personal reference images live in `%LOCALAPPDATA%\DeadByMapper\overlays\` and are referenced by
   file name only.
-- Committed map data = coordinates the user authored or measured, with `sources` noting what they
-  were checked against.
+- Committed map data = coordinates the user authored or measured, or numbers DERIVED from public
+  sources (e.g. a map's outline traced from the wiki's tile-layout diagram), always labelled as
+  such in `notes`/`sources`, with `overlay.calibrated: false` until checked in game.
 - Session recordings contain the user's screen and audio. They stay local and git-ignored; tests may
   only include small cropped fixtures the user explicitly approved.
 - **Learn mode** (docs/LEARNING.md) stores what normal mode merely observes: picture, game audio and
-  gated inputs of the player's own trials, in `%LOCALAPPDATA%\DeadByMapper\recordings`. The digest
-  keeps small evidence (timestamps, numbers, short audio snippets of trial-wide cues) in
-  `...\knowledge` and prunes the raw media. Nothing is uploaded; no game art or audio is committed.
+  gated inputs of the player's own trials, in `%LOCALAPPDATA%\DeadByMapper\recordings`. Sound is
+  stored ONLY from the game's own audio stream (process loopback); if Windows falls back to
+  device loopback - every app's audio, voice chat included - the recorder refuses it. The in-trial
+  column of other players' names is blacked out in stored video. The digest keeps small evidence in
+  `...\knowledge` (timestamps, numbers, and short raw GAME-audio snippets: a few seconds around each
+  cue plus up to 3 minutes of in-trial background per session as counter-examples) and prunes the
+  raw media. Nothing is uploaded; no game art or audio is committed.
 - **Reference overheads from the web**: `tools/fetch_overlays.py` is the only network code in the
   repo. It runs only when the user invokes it, downloads community overhead images listed in
   `data/overlays/sources.json` into the user's personal overlays folder, sends nothing about the
