@@ -14,19 +14,20 @@ the player could not perceive (killer position/identity, hidden auras). Breaking
 user's account under BHVR's "third-party software ... unfair advantage" rule. If a task seems to
 require it, stop and ask. The fair-play-reviewer agent audits every milestone.
 
-## 1. Current state (v0.1 scaffold)
+## 1. Current state (after the 2026-11-09 learn-mode session - details in docs/HANDOFF.md)
 | Area | State |
 |---|---|
 | Core (events, bus, clock, geometry, lifecycle) | Implemented + tested. `core/events.py` is THE contract. |
-| Map data | 47 real maps as `stub` (names, realms, community sizes) + synthetic `test_arena`. No real coordinates yet (M5). |
-| Localization (particle filter + global path matcher) | Implemented + tested in simulation. Bench: `tools/bench_localization.py`. |
-| Simulator + `--demo` | Implemented: scripted survivor + killer on Test Arena drive the full pipeline + UI. |
-| UI (PySide6/QML dashboard + minimap pane) | Working skeleton, renders crisp at 1x/2x. Needs M7 polish. |
-| Game link: process watcher, log tail/parser, ini reader | Implemented + tested with fakes; log RULES are unverified placeholders. |
-| Raw input (privacy-gated, F9/F10/F8 marks), WGC capture, overlay styles | Written against Win32/`windows-capture` APIs, UNVERIFIED on hardware (M1). Gate + hotkey logic tested. |
-| Perception: OCR, state classifier, prompts, HUD, flow | Interfaces + pure logic tested; pixel-level detectors are M3/M4. |
-| Audio: heartbeat DSP | Implemented + tested on synthetic audio; loopback capture is M6. |
-| Packaging: PyInstaller spec, build/install scripts, icon | Written; first Windows build is M9 (try it early). |
+| Game link | Process/window tracking verified on hardware. **The game's log is ENCRYPTED and is never decrypted** - the log tail reports `disabled`; map and trial state come from the screen. |
+| Capture, raw input, audio loopback | Verified on the user's PC (M1). Capture/analysis width is 1280 px in every mode. |
+| Perception (`perception/`) | Runs on real frames: screen state, map name from the intro title (OCR), HUD generator counter, action labels (repair/heal/unhook), own status incl. hook stages and death, teammates' hooks/sacrifices, Visual Terror Radius heart. Verified on ONE recorded survivor trial (1920x1080, HUD 100, en). No optical flow yet. |
+| Audio (`audio/`) | Learned cue detector (hook scream; sacrifice from 3 examples; generator/gates need trials where gens get done) and a learned "terror radius audible" model labelled by the visual heart. Distance tiers are NOT calibrated - the UI says "near", never metres. |
+| Learn mode (`learning/`, `recording/media*.py`) | Sessions (picture + game audio + gated input) -> evidence -> knowledge, auto-digested between trials, raw media pruned. Learners are auto-discovered from `learning/learners/`. docs/LEARNING.md. |
+| Map data | 38 of 47 real maps are `partial`: real metric outline from the wiki's tile-layout diagrams + a registered community callout schematic (user's private overlays folder, never in git). No generator/gate candidates - they are learned from play. 9 multi-floor/unsourced maps stay `stub`. |
+| Localization | Particle filter + path matcher tested in simulation; see docs/HANDOFF.md for what runs on real maps. Bench: `tools/bench_localization.py`. |
+| UI | See-through pane (opacity setting), trial states (loading / in trial / gates powered / escaped / died), heartbeat meter without a fix, reference underlay, Learning card with the Normal / Learn switch. Rendered offscreen only so far - needs the user's eyes on the real display. |
+| Simulator, `--demo`, `--replay` | Demo exercises loading, cues, gates, escape. `--replay <learn session>` runs the WHOLE live pipeline on the recorded picture and sound. |
+| Packaging | exe build + installer verified in M1; not rebuilt since the learn-mode work. |
 
 ## 2. Commands (Windows, from repo root; Claude Code's shell is Git Bash - these work there too)
 ```
@@ -35,9 +36,20 @@ uv run pytest -q                             # all tests (GUI test runs offscree
 uv run ruff check . ; uv run ruff format .   # lint / format (CI runs ruff check)
 uv run python -m deadbymapper --demo         # see the whole pipeline without the game
 uv run python -m deadbymapper                # live mode (needs DBD running for most sensors)
-uv run python -m deadbymapper --record       # live + record session to %LOCALAPPDATA%\DeadByMapper\recordings
-uv run python -m deadbymapper --replay <dir> # replay a recorded session through the pipeline
+uv run python -m deadbymapper --learn        # live + learn mode: record picture, game audio, gated input per trial
+uv run python -m deadbymapper --record       # live + record events only to %LOCALAPPDATA%\DeadByMapper\recordings
+uv run python -m deadbymapper --replay <dir> # replay a session; a learn session runs the whole live pipeline on its media
+uv run python -m deadbymapper --replay <dir> --replay-from 250 --replay-auto --headless 90 --watch 5
+                                             #   ... from 250 s after the first frame, without the recorded manual actions,
+                                             #   printing what the pane would show every 5 s (the integration test for detectors)
 uv run python -m deadbymapper --demo --headless 8          # no UI, prints a status line
+uv run python tools/learn.py status          # knowledge base: what is known, pending sessions, growth history
+uv run python tools/learn.py digest [<session>] [--force]  # sessions -> evidence -> knowledge (the app does it between trials)
+uv run python tools/session_media.py <session> --frames 30 --out <dir>   # stills / spectrograms of a learn session
+uv run python tools/perception_probe.py <session>          # detected timeline of a recorded trial
+uv run python tools/audio_replay_eval.py <session>         # cue hits/misses and terror-radius confusion on a session
+uv run python tools/fetch_overlays.py --list               # the ONLY network code: reference overheads -> user's overlays folder
+uv run python tools/overlay_preview.py <map_id>            # check a map's outline + overlay registration (PNG under qa/)
 uv run python -m deadbymapper --demo --screenshot qa/screens/1 --screenshot-delay 45   # visual QA
 uv run python tools/bench_localization.py    # localization benchmark (paste before/after in reports)
 uv run python tools/validate_maps.py --verbose
@@ -61,6 +73,8 @@ powershell -ExecutionPolicy Bypass -File packaging\build.ps1   # exe + install +
 | `ui/` | ui-engineer | docs/UI_DESIGN.md is law |
 | `world/map_model.py`, `world/map_registry.py`, `data/maps/`, `data/schemas/`, `tools/` | map-data-engineer | schema changes need lead sign-off |
 | `world/match_model.py`, `world/gen_strategy.py` | lead | |
+| `learning/` core (`store`, `session`, `learner`, `digest`, `service`, `labels`, `view`), `recording/` | lead | The learner contract and the timeline item schema (`learning/labels.py`) are contracts. |
+| `learning/learners/<name>.py` | the lane whose knowledge it is (vision: `trial_timeline`; audio: `audio_cues`, `heartbeat`; localization: `mouse_yaw`, `trial_tracks`, `map_layout`) | Auto-discovered via a module-level `LEARNERS` list - no shared file to edit. |
 | `packaging/`, `scripts/`, `.github/` | release-engineer | |
 | `docs/` | everyone updates their section; lead owns ROADMAP/HANDOFF/DECISIONS | |
 
@@ -124,3 +138,20 @@ quit, tell me the folder name." Recordings land in `%LOCALAPPDATA%\DeadByMapper\
 - F9/F10 hotkey marks are landmark fixes AND labels; the localizer de-duplicates a mark and a perceived
   interaction within 3 s. In replay, marks come from the recording (HotkeyMapper is live-only).
 - Choose the HEAVIEST cluster for the estimate, not the densest bin; keep hysteresis between clusters.
+- The game's log is encrypted (10.2.2). Do not "fix" the log sensor by decrypting: that is a BLOCK.
+- No game art / game audio / screenshots in git, ever: detectors use OCR text, geometry and colour
+  statistics, or templates harvested at runtime into the user's knowledge folder; tests draw their
+  images and synthesise their sounds in code.
+- Never OCR or store other players' names: all OCR goes through `perception/screen_text.py`
+  (`TextSpotter`), which honours `privacy: never_ocr` regions and returns whitelisted phrases only.
+- A user who is playing must not be disturbed: render UI with `QT_QPA_PLATFORM=offscreen` only, never
+  kill processes you did not start, and keep CPU moderate. Lanes share ONE scratchpad directory - use
+  a subfolder per lane.
+- Two sensors may report one moment seconds apart (the sacrifice sound leads the HUD skull by ~9-11 s):
+  de-duplicate per (cue, source) in `MatchModel`, never by a single global window.
+- A heartbeat/terror model that is not calibrated (`confidence <= 0.5`) may light the meter but must
+  not put metres on screen (`TerrorView.calibrated`).
+- Manual labels are merged INTO the `trial_timeline` evidence; a learner that also reads the label
+  files directly must de-duplicate (a doubled trial span counts every second twice).
+- A learn-mode recording that idles in menus costs ~20 MB/min at full rate; the recorder thins to
+  1 fps without sound, but only while screen perception is demonstrably alive.

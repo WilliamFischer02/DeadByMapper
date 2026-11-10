@@ -18,13 +18,14 @@ Each milestone ends with these steps:
 | # | Milestone | Lanes (agents) | Needs the user for | Status |
 |---|---|---|---|---|
 | M0 | Scaffold: contracts, sim, localization, demo UI, CI, packaging scripts | - | - | **done** |
-| M1 | Sensors on real hardware + first exe on the Desktop | capture, input, release, lead | run builds, 1 recorded custom game | next |
-| M2 | Calibration wizard (mouse yaw, keybinds, HUD scale) | input, ui, vision | 2-minute wizard run | |
-| M3 | Perception I: match state, map identification, interaction prompts, gen counter, optical flow | vision, lead | 3-5 recorded trials incl. pause-menu opens | |
-| M4 | Map editor + first 3 verified maps | map-data, ui | reference images, one custom game per map | |
-| M5 | Localization on real recordings (tuning + new cues) | localization | recorded trials on verified maps, with F9 marks | |
-| M6 | Heartbeat ring (audio) | audio | one KYF/custom session with a killer walking in | can start after M1 |
-| M7 | UI polish + interactions (tap, ghost rings, heading drag, hold-to-interact, review) | ui | visual sign-off | |
+| M1 | Sensors on real hardware + first exe on the Desktop | capture, input, release, lead | run builds, 1 recorded custom game | **done** (2026-11-08) |
+| ML | **Learn mode**: record normal play, digest into evidence + knowledge, sensors label each other | lead + every lane | normal trials, nothing special | **core done** (2026-11-09); learners keep growing |
+| M2 | Calibration WITHOUT a wizard: mouse turn rate learned from play; HUD scale/FOV read from the game's ini | localization, vision | normal trials | see HANDOFF |
+| M3 | Perception I: match state, map identification, action labels, gen counter (screen only - the log is encrypted) | vision, lead | trials with completed gens, an escape, a TAB-menu open, a killer trial | **running on real frames** (1 trial verified); optical flow open |
+| M4 | Map data: real outlines + reference underlays for 38 maps; landmarks learned from play; post-match route placement | map-data, localization, ui | trials on many maps | outlines **done**; landmarks + placement UI open |
+| M5 | Localization on real maps: locate from movement inside the real outline, then from learned landmarks | localization | normal trials | see HANDOFF |
+| M6 | Killer distance: learned "terror radius audible" + cue sounds; DISTANCE tiers still need a measured walk-in | audio | trials; one custom-game walk-in (S3) for metres | presence + hook cue **learned**; gens/gates cues need examples; tiers uncalibrated |
+| M7 | UI polish + interactions (tap, ghost rings, heading drag, hold-to-interact, review, post-match placement) | ui | visual sign-off on the real display | pane/dashboard pass **done offscreen**; sign-off open |
 | M8 | Vision II: gen states, exit gates when seen, live tile/pallet/window discovery | vision, localization, ui | recordings | |
 | M9 | Release hardening: installer, autostart, crash reporting (local), opt-in update check | release | install test on a clean user profile | |
 

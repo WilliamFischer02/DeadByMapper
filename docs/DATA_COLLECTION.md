@@ -3,6 +3,30 @@
 Agents can't run Dead by Daylight. The user can. Every session the user records serves several
 lanes at once, so batch your asks.
 
+## The default ask since 2026-11-09: "play a normal trial in learn mode"
+The user's rule: collecting data may cause **at most minimal deviation from normal play** - no
+perimeter walks, no hotkeys, no calibration rituals in a public match, nothing that irritates
+teammates. Learn mode (docs/LEARNING.md) is built for that:
+
+```
+uv run python -m deadbymapper --learn      # or the dashboard's Normal | Learn switch
+```
+- It records the game picture (1280 px, 15 fps), the game's own audio and the gated inputs, one
+  session per trial, into `%LOCALAPPDATA%\DeadByMapper\recordings\<stamp>\`.
+- The player does nothing special. Closing the dashboard (X) finalises the open session.
+- Sensors label each other afterwards (HUD counter -> generator sound, visual heart -> heartbeat,
+  intro title -> map), so most ground truth needs no human at all.
+- What a developer still asks for is a KIND of trial, never a ritual: "a trial where generators get
+  done", "an escape through a gate", "a different map", "a killer trial".
+- Look inside a session: `tools/session_media.py`, `tools/perception_probe.py`,
+  `tools/audio_replay_eval.py`; replay it through the whole app:
+  `python -m deadbymapper --replay <session> --replay-auto`.
+- Ground truth typed in by a person goes to `knowledge/labels/<session>.<owner>.json`
+  (`learning/labels.py`), never into the repo.
+
+The scripted sessions below predate learn mode. They are still valid for custom games with bots,
+where rituals bother nobody (S3's walk-in is the only way to calibrate heartbeat DISTANCE tiers).
+
 ## Recording a session
 ```
 uv run python -m deadbymapper --record          # dev

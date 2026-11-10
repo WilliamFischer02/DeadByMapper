@@ -14,16 +14,24 @@ gens is about how close the gens are to each other, the 3-gen, not about the exi
 
 ![pane](docs/design/pane.png)
 
-## Status: v0.1 scaffold (milestone M0)
-| Works now | Needs your PC / later milestones |
+## Status (2026-11-10)
+| Works on the real game | Still learning / open |
 |---|---|
-| `--demo`: a simulated survivor and killer on a test map drive the full pipeline and UI | Sensors verified on real hardware (M1) |
-| Localization engine (particle filter + global path matching), benchmarked in simulation | Calibration wizard (M2) |
-| Dashboard + minimap pane (PySide6/QML), crisp at 1x/2x | Automatic match / map / interaction detection from the screen (M3) |
-| Game link: process, window, log tail, ini reader (tested with fakes) | Real map layouts: an editor plus verified maps (M4) |
-| F9 / F10 / F8 hotkey marks: generator / exit gate / note (logic tested; hardware check in M1) | Heartbeat ring from live audio (M6) |
-| Record and replay of sessions | Gen states, gates on sight, live tile discovery (M8) |
-| PyInstaller build, installer and Desktop shortcut scripts | First real exe build on your PC (M1) |
+| The pane appears by itself when a trial loads and reads the **map name** from the intro title | Verified on one recorded survivor trial at 1920x1080, HUD 100 %, English - other setups untested |
+| **38 maps** with their real metric outline and a reference schematic under a see-through pane | 9 multi-floor / unsourced maps have no layout; generator spots are learned from play, not known yet |
+| Generators left (HUD counter), exit gates powered, your status (hook stages, death), teammates lost | The generator / gates **sounds** need a few trials where generators get done |
+| "The killer is near" from the heartbeat audio and the Visual Terror Radius heart | A distance in metres needs one measured walk-in; until then the pane says "near" |
+| **Learn mode**: play normally, the app records the trial and teaches itself between trials | The dot's absolute position on real maps (see docs/HANDOFF.md for the current state) |
+| `--demo` and `--replay <session>` run the whole pipeline without the game | A fresh exe build with all of the above |
+
+## Learn mode in one paragraph
+Flip the dashboard's **Normal | Learn** switch (or start with `--learn`) and play as usual - no
+hotkeys, no detours. Each trial is recorded locally (picture, the game's own sound, your gated
+inputs), digested in the background between trials into a small knowledge base, and the bulky
+recording is pruned. The sensors label each other (the HUD generator counter teaches the generator
+sound, the heart on your character teaches the heartbeat sound, ...), so the app measurably improves
+with every trial; the dashboard shows what it knows and how well. Nothing is uploaded, and the
+game's encrypted log is never touched. Details: [docs/LEARNING.md](docs/LEARNING.md).
 
 ## Quick start (Windows 11)
 ```powershell
@@ -51,7 +59,9 @@ DeadByMapper only observes what you already perceive:
 - your screen;
 - the audio you hear;
 - your own keyboard and mouse (gated so it never records keys typed in other apps);
-- the log and config files the game writes.
+- the settings file the game writes (resolution, HUD scale, field of view).
+
+The game encrypts its log file; DeadByMapper does not read or decrypt it.
 
 It never:
 - reads or writes game memory, injects code, hooks DirectX or sniffs packets;
