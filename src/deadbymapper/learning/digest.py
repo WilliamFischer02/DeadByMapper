@@ -26,6 +26,7 @@ from .store import KnowledgeStore
 log = logging.getLogger(__name__)
 
 MEDIA_SUFFIXES = (".mp4", ".wav")
+HARD_CEILING_FACTOR = 2.0  # above this multiple of the media budget even undigested sessions are pruned
 
 
 @dataclass
@@ -218,7 +219,11 @@ def prune_media(
     protect: tuple[str, ...] = (),
 ) -> list[str]:
     """Delete raw video/audio of fully digested sessions, oldest first, until the total is under
-    ``keep_gb``. Events and evidence stay. Returns the session ids that were pruned."""
+    ``keep_gb``. Events and evidence stay. Returns the session ids that were pruned.
+
+    Hard ceiling: media a learner has not seen is normally never deleted - but a session whose digest
+    keeps failing must not be able to fill the disk. Above ``HARD_CEILING_FACTOR x keep_gb`` the oldest
+    sessions go regardless (logged), still never a protected (currently recording) one."""
     learners = learners if learners is not None else default_learners()
     root = root or recordings_dir()
     budget = int(keep_gb * 1e9)
@@ -227,20 +232,34 @@ def prune_media(
     if total <= budget:
         return pruned
     ledger = store.ledger()
-    for d in sorted(p for p in root.iterdir() if p.is_dir()):
-        if total <= budget:
-            break
-        if d.name in protect or not _has_media(d) or needs_digest(d, store, learners):
-            continue  # never delete media a learner has not seen yet
+
+    def drop(d: Path) -> int:
         freed = 0
         for p in d.glob("*"):
             if p.suffix in MEDIA_SUFFIXES:
                 freed += p.stat().st_size
                 p.unlink(missing_ok=True)
-        total -= freed
         pruned.append(d.name)
         if d.name in ledger["sessions"]:
             ledger["sessions"][d.name]["media"] = False
+        return freed
+
+    sessions = sorted(p for p in root.iterdir() if p.is_dir())
+    for d in sessions:
+        if total <= budget:
+            break
+        if d.name in protect or not _has_media(d) or needs_digest(d, store, learners):
+            continue  # never delete media a learner has not seen yet
+        total -= drop(d)
+    # A zero budget means "keep no digested media", not "delete what was never learned from".
+    ceiling = int(HARD_CEILING_FACTOR * budget) if budget > 0 else total
+    for d in sessions:
+        if total <= ceiling:
+            break
+        if d.name in protect or d.name in pruned or not _has_media(d):
+            continue
+        log.warning("raw media over the hard ceiling: dropping undigested session %s", d.name)
+        total -= drop(d)
     if pruned:
         store.write_ledger(ledger)
     return pruned

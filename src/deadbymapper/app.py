@@ -67,6 +67,7 @@ log = logging.getLogger(__name__)
 TEST_MAP_ID = "test_realm.test_arena"
 DETECTION_ALIVE_NS = 15_000_000_000  # a screen observation this recent = automatic detection is working
 IDLE_AFTER_NS = 20_000_000_000  # menus are recorded at full rate this long before thinning out
+STORED_VIDEO_MASK = ("survivor_names",)  # hud regions blacked out in stored learn video (other players' names)
 
 # Observations the live pipeline produces itself when a replayed session carries picture and sound;
 # their recorded copies are skipped so each moment is seen once (by today's detectors).
@@ -548,6 +549,7 @@ class App:
                 # Only the game's own sound is ever stored: if Windows falls back to device loopback
                 # (every app's audio), the recorder refuses the blocks (docs/FAIR_PLAY.md).
                 audio_allowed=lambda audio=self.audio: bool(getattr(audio, "game_only", False)),
+                mask=self._stored_video_mask(),
             )
             pipeline = getattr(self.audio, "pipeline", None)
             if pipeline is not None:
@@ -557,6 +559,26 @@ class App:
             self.media = media
             self._session_had_trial = False
             self.digest.active_session = self.recorder.dir.name
+
+    def _stored_video_mask(self) -> tuple[tuple[float, float, float, float], ...]:
+        """Rectangles blacked out in stored learn video: the in-trial column of other players' names.
+        No detector reads it (it is a ``never_ocr`` region), so nothing is lost by not keeping it."""
+        try:
+            from .capture.regions import load_regions
+            from .gamelink.game_config import read_perception_settings
+
+            hud = float(read_perception_settings().get("HudScaleFactor", "100") or 100) / 100.0
+            regions = load_regions()
+            out = []
+            for name in STORED_VIDEO_MASK:
+                r = regions.get(name)
+                if r is not None:
+                    r = r.scaled(hud)
+                    out.append((r.x, r.y, r.w, r.h))
+            return tuple(out)
+        except Exception:
+            log.exception("could not build the name mask for stored video - recording unmasked")
+            return ()
 
     def _stop_learn_capture(self) -> None:
         with self._learn_lock:

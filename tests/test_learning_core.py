@@ -217,6 +217,21 @@ def test_prune_never_touches_undigested_or_protected_sessions(tmp_path):
     assert dg.prune_media(store, keep_gb=1.0, learners=[ln], root=root) == []  # under budget: keep everything
 
 
+def test_a_session_that_never_digests_cannot_fill_the_disk(tmp_path):
+    """Normally undigested media is sacred; above the hard ceiling the oldest goes anyway."""
+    root = tmp_path / "rec"
+    store = KnowledgeStore(tmp_path / "know")
+    ln = CountingLearner()
+    a, b, c = (make_session(root, n) for n in "abc")  # none digested
+    size = dg.media_bytes(root)
+    budget_gb = (size / 3 * 1.25) / 1e9  # ceiling = 2.5 sessions' worth: exactly one of three must go
+    assert dg.prune_media(store, keep_gb=size / 1e9, learners=[ln], root=root) == []  # under budget
+    pruned = dg.prune_media(store, keep_gb=budget_gb, learners=[ln], root=root, protect=("a",))
+    assert pruned == ["b"]  # oldest unprotected first, and only as many as needed
+    assert list(a.glob("*.mp4")) and list(c.glob("*.mp4")) and not list(b.glob("*.mp4"))
+    assert (b / "events.jsonl").exists()
+
+
 def test_one_failing_learner_does_not_lose_the_others(tmp_path):
     store = KnowledgeStore(tmp_path / "know")
     a = make_session(tmp_path / "rec", "a")

@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import shutil
 import threading
 import wave
 from collections import deque
@@ -68,10 +69,16 @@ class MediaRecorder(Service):
         audio_queue_blocks: int = 4000,
         idle_fps: float = 1.0,
         audio_allowed: Callable[[], bool] | None = None,
+        mask: tuple[tuple[float, float, float, float], ...] = (),
+        min_free_gb: float = 5.0,
     ) -> None:
         super().__init__(bus, clock)
         self.dir = session_dir
         self.mailbox = mailbox
+        # Normalised (x, y, w, h) rectangles blacked out in every stored frame (name plates).
+        self.mask = tuple(mask)
+        self.min_free_gb = float(min_free_gb)
+        self.disk_low = False
         # Privacy gate for sound (docs/FAIR_PLAY.md): called per block; False = do not store it.
         self.audio_allowed = audio_allowed
         self.audio_refused = 0
@@ -143,7 +150,7 @@ class MediaRecorder(Service):
 
         Sound is stored ONLY while ``audio_allowed()`` says the stream is the game's own. A device
         loopback fallback carries every app's audio (voice chat, music): none of it is ever written."""
-        if self._stop.is_set() or mono.size == 0 or self.idle:
+        if self._stop.is_set() or mono.size == 0 or self.idle or self.disk_low:
             return
         if self.audio_allowed is not None and not self.audio_allowed():
             self.audio_refused += 1
@@ -204,8 +211,16 @@ class MediaRecorder(Service):
         if (w2, h2) != (w, h):
             image = np.ascontiguousarray(image[:h2, :w2])
         size = (w2, h2)
+        if self.mask:
+            # Other players' names are never needed by any learner: black them out before the frame is
+            # stored. Copy first - the same array is being read by live perception.
+            image = image.copy()
+            for mx, my, mw, mh in self.mask:
+                image[int(my * h2) : int((my + mh) * h2), int(mx * w2) : int((mx + mw) * w2)] = 0
         if self._writer is None or size != self._vsize or ts_ns - self._vseg_start_ns >= self.segment_ns:
             self._close_video()
+            if self._disk_low():
+                return  # checked once per segment; recording resumes when space is back
             self._vseg += 1
             path = self.dir / f"frames_{self._vseg:03d}.mp4"
             writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*self.fourcc), self.fps, size)
@@ -221,6 +236,20 @@ class MediaRecorder(Service):
             self._frames += 1
         if self._vframe % 15 == 0:
             self._vidx.flush()
+
+    def _disk_low(self) -> bool:
+        """True (and nothing is written) while the drive has less than ``min_free_gb`` left: learn mode
+        must never be the reason a disk fills up."""
+        try:
+            free = shutil.disk_usage(self.dir).free
+        except OSError:
+            free = None
+        low = free is not None and free < self.min_free_gb * 1e9
+        if low and not self.disk_low:
+            log.warning("learn recording paused: only %.1f GB free", (free or 0) / 1e9)
+            self.set_health("degraded", f"Learn mode paused: less than {self.min_free_gb:g} GB free on the drive")
+        self.disk_low = low
+        return low
 
     def _close_video(self) -> None:
         w, self._writer = self._writer, None

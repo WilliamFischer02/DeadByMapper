@@ -110,6 +110,52 @@ def test_audio_is_written_as_wav_at_the_source_rate_through_the_pipeline_raw_tap
     assert idx[0] == (0, 0, 480, 10_000_000) and idx[-1] == (0, 99 * 480, 480, 1_000_000_000)
 
 
+def test_name_plates_are_blacked_out_in_stored_video_without_touching_the_live_frame(tmp_path):
+    bus = EventBus(synchronous=True)
+    mailbox = FrameMailbox()
+    rec = MediaRecorder(bus, MonotonicClock(), tmp_path, mailbox, fps=30.0, mask=((0.25, 0.5, 0.5, 0.25),))
+    live = np.full((180, 320, 3), 200, np.uint8)  # what live perception is looking at
+    rec.start()
+    try:
+        mailbox.put(Frame(ts_ns=0, image=live))
+        assert _wait_for(lambda: rec.stats().frames == 1)
+    finally:
+        rec.stop()
+    assert int(live.min()) == 200  # the shared frame was not modified
+    cap = cv2.VideoCapture(str(tmp_path / "frames_000.mp4"))
+    try:
+        ok, img = cap.read()
+    finally:
+        cap.release()
+    assert ok
+    assert img[100:130, 100:220].mean() < 20  # inside the mask: black
+    assert img[20:60, 20:300].mean() > 180 and img[150:175, 20:300].mean() > 180  # outside: untouched
+
+
+def test_recording_pauses_instead_of_filling_the_disk(tmp_path, monkeypatch):
+    import shutil
+    from collections import namedtuple
+
+    usage = namedtuple("usage", "total used free")
+    free = [1_000_000_000]  # 1 GB free: below the 5 GB floor
+    monkeypatch.setattr(shutil, "disk_usage", lambda _p: usage(10**12, 10**12 - free[0], free[0]))
+    bus = EventBus(synchronous=True)
+    mailbox = FrameMailbox()
+    rec = MediaRecorder(bus, MonotonicClock(), tmp_path, mailbox, fps=30.0)
+    rec.start()
+    try:
+        mailbox.put(Frame(ts_ns=0, image=_frame(0)))
+        assert _wait_for(lambda: rec.disk_low)
+        rec.audio_tap(np.zeros(480, np.float32), 48_000, 1)
+        time.sleep(0.2)
+        assert rec.stats().frames == 0 and rec.stats().audio_s == 0.0 and not list(tmp_path.glob("*.mp4"))
+        free[0] = 50_000_000_000  # space is back: the next frame is recorded
+        mailbox.put(Frame(ts_ns=100_000_000, image=_frame(1)))
+        assert _wait_for(lambda: rec.stats().frames == 1) and rec.disk_low is False
+    finally:
+        rec.stop()
+
+
 def test_sound_that_is_not_the_games_own_is_never_stored(tmp_path):
     """Device loopback carries every app's audio (voice chat, music). Learn mode must refuse it."""
     bus = EventBus(synchronous=True)
