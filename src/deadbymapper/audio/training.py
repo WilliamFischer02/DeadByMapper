@@ -8,6 +8,7 @@ terror-radius presence intervals, and 16 kHz audio snippets resampled exactly li
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from typing import Any
 
@@ -33,7 +34,16 @@ def timeline_of(session: Any, ctx: Any) -> list[dict[str, Any]]:
     items = list(ctx.evidence_of("trial_timeline")) if ctx is not None else []
     if ctx is not None:
         items += manual_labels(ctx.store, session.id)
-    return items
+    # The timeline learner already merges manual labels into its evidence, so the same label can
+    # arrive twice: keep one copy of identical items (a doubled trial span would count every second twice).
+    seen: set[str] = set()
+    unique = []
+    for item in items:
+        key = json.dumps({k: v for k, v in item.items() if k != "_session"}, sort_keys=True, default=str)
+        if key not in seen:
+            seen.add(key)
+            unique.append(item)
+    return unique
 
 
 def trial_spans(session: Any, timeline: list[dict[str, Any]]) -> list[tuple[int, int]]:
@@ -43,9 +53,15 @@ def trial_spans(session: Any, timeline: list[dict[str, Any]]) -> list[tuple[int,
     manual = [t for t in trials if t.get("source") == "manual"]
     chosen = manual or trials
     spans = [(int(t["start_ns"]), int(t["end_ns"])) for t in chosen if "start_ns" in t and "end_ns" in t]
-    if spans:
-        return spans
-    return [(t.start_ns, t.end_ns) for t in getattr(session, "trials", [])]
+    if not spans:
+        spans = [(t.start_ns, t.end_ns) for t in getattr(session, "trials", [])]
+    merged: list[tuple[int, int]] = []
+    for a, b in sorted(spans):  # overlapping spans are one trial: no second may be labelled twice
+        if merged and a <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], b))
+        else:
+            merged.append((a, b))
+    return merged
 
 
 def _in_any(t: int, spans: list[tuple[int, int]]) -> bool:

@@ -56,7 +56,7 @@ class _Data:
 
 class AudioCuesLearner:
     name = "audio_cues"
-    version = 1
+    version = 2  # 2: labels delivered twice (timeline + manual file) are counted once
     requires: tuple[str, ...] = ("trial_timeline",)  # its HUD-derived moments label the sounds
     needs_media = True
     title = "Trial sounds"

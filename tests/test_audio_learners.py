@@ -104,6 +104,42 @@ def test_audio_learners_are_discovered_and_follow_the_contract():
         assert ln.describe({}) == [] and ln.level({}) == 0.0
 
 
+def test_a_label_delivered_twice_is_counted_once():
+    """The timeline evidence already carries the manual labels; reading them again must not double a
+    trial span (which would count every labelled second twice)."""
+    from deadbymapper.audio.training import terror_intervals, timeline_of, trial_spans
+    from deadbymapper.learning.labels import write_manual_labels
+    from deadbymapper.learning.learner import LearnerContext
+    from deadbymapper.learning.store import KnowledgeStore
+
+    class _Session:
+        id = "s1"
+        trials: tuple = ()
+
+    manual = [
+        {"kind": "trial", "index": 0, "start_ns": ns(10.0), "end_ns": ns(100.0), "role": "survivor"},
+        {"kind": "terror", "t_ns": ns(20.0), "present": True},
+        {"kind": "terror", "t_ns": ns(50.0), "present": False},
+    ]
+    import tempfile
+    from pathlib import Path
+
+    store = KnowledgeStore(Path(tempfile.mkdtemp()) / "know")
+    write_manual_labels(store, "s1", manual)
+    merged_by_timeline = [{**m, "source": "manual"} for m in manual]
+    detected = {"kind": "trial", "index": 0, "start_ns": ns(12.0), "end_ns": ns(98.0), "role": "survivor"}
+    ctx = LearnerContext(store, {"trial_timeline": [*merged_by_timeline, detected]})
+    timeline = timeline_of(_Session(), ctx)
+    assert len([i for i in timeline if i["kind"] == "trial"]) == 2  # one manual, one detected
+    spans = trial_spans(_Session(), timeline)
+    assert spans == [(ns(10.0), ns(100.0))]
+    intervals = terror_intervals(timeline, spans)
+    assert intervals == [(ns(20.0), ns(50.0), True), (ns(50.0), ns(100.0), False)]
+    assert trial_spans(_Session(), [detected, {**detected, "start_ns": ns(50.0), "end_ns": ns(120.0)}]) == [
+        (ns(12.0), ns(120.0))
+    ]
+
+
 def test_cue_moments_from_the_generator_counter_and_manual_priority():
     items = [
         {"kind": "gen_counter", "t_ns": 100, "remaining": 2, "source": "manual"},
