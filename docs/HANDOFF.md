@@ -15,6 +15,83 @@ what's next, what we need from the user. Details go in DECISIONS.md, ROADMAP.md 
 
 ---
 
+## 2026-11-10 (night, second round) - M3/M5/M7 - Auto-logging, window mode, held-out validation, honest positioning
+**State:**
+- ~480 tests passing, 2 skipped; ruff clean. 61 commits on main since `09e94e0`; eight feature lanes and two
+  fair-play reviews merged over the night, plus lead wiring.
+- Second fair-play review: **PASS WITH FIXES, all applied** - audio blocks are tagged game-only where they are
+  captured (a mode switch cannot leak a block), ciphertext behind a UTF-16 BOM is rejected (byte entropy +
+  "mostly Latin"), audio evidence of sessions that are not provably game-only is purged even after their media
+  is gone, the stored-video name mask never fails open, the turn rate has one lock and waits for the trial
+  (loading included) to end.
+- Authored-map bench unchanged: fix 3 72 %, fix 4 96 %, median 1.13 m, false-LOCKED 0.00 %, ~1.2 ms/tick.
+- **Positioning on real maps is still the product gap** (numbers below). Everything else follows a trial by itself.
+
+**Changed since the entry below:**
+- **Perception round two (vision):** validated on two HELD-OUT trials (Ormond Lake Mine, Freddy Fazbear's Pizza):
+  both maps read within 0.8 s of the intro, no false trial in 44 min of menus, 9 of 9 generator-counter changes
+  (8 within 0.5 s), gates powered (the HUD shows an exit icon, not a "0"), exit gate opened (collapse timer,
+  conf 0.75), ESCAPED, MEND SELF / HEAL SELF / CLEANSE TOTEM, one repair = one action, optical flow
+  (`MotionObserved`: moving-vs-not AUC 0.95-0.97; yaw within ~10 % per trial). Exit-gate SIGHTING: an appearance
+  learner (ORB descriptors in the knowledge folder) + sighter exist but stay silent until two sessions contain the
+  player opening a gate - none does yet. TAB overlay not attempted.
+- **Positioning round two (localization):** two more false-LOCKED bugs fixed (100 % false LOCKED on outline maps with
+  a one-trial turn rate; 23-56 % when returning to an unlearned generator) - both 0 % now; LOCKED on outline maps
+  needs the outline grid to agree; whole-trial batch alignment; turn-scale bank + online turn scale from closures
+  and flow; carries widen instead of resetting; gates count as "on the outline"; grid 3-4x cheaper; placement
+  backend for the Routes page; `mouse_yaw` / `trial_tracks` / `map_layout` v2 skip menu time and checkpoint.
+  Simulator, outline only, whole trials: first within 5 m in 12-16 of 20 (+-3 % turn error), 6-12 of 20 at 15 %;
+  with 10 learned spots 17/20 within 5 m at 88 s, 12/20 settled, 4/20 LOCKED. **Real trials replayed: NO_FIX for
+  all of Azarov's and Freddy's, SEARCHING from 210 s on Ormond, never LOCKED.** Batch alignment confidence on the
+  three finished trials: 0.05 / 0.13 / 0.0 (a low-confidence suggestion on the Routes page, nothing more).
+- **UI round two:** icon rail (Live / Routes / Learning / Calibrate / Maps) with status badges; minimap Auto / On /
+  Off; overlay or normal-window mode with separate remembered geometry (`ui/pane_window.py`); calibration page
+  (learned value, how sure, optional override); found objects on the pane (generators worked on, remembered exit
+  gates, emphasised when gates power); Routes page (drag/rotate a trial's route onto its map -> `alignment`
+  label -> spots); the overlay is draggable outside trials; "Start trial" and hotkeys are worded as fallbacks.
+- **Lead:** discovered objects in `MatchModel` (route coordinates); `CalibrationView` + override; learned turn rate,
+  flow gain and learned spots applied at every trial start; digest yields to a trial (`ctx.checkpoint`),
+  re-extracts dependents, vets every session's audio; one quit path (`bridge.requestQuit`) and
+  `<user dir>/quit.request`; `RoutesJob` (worker threads never hold the Qt bridge - that was a native crash).
+
+**Verified on hardware:** the live app digested the user's second session by itself between trials: generator-done
+sound 0 -> 8 examples (listening live), hook scream 7 -> 16, turn rate settled (3 trials), 3 of 3 map titles read.
+Replays of all three real trials run through the final build. STILL NOT SEEN BY THE USER on the real display:
+anything from this night's UI (offscreen renders only) - the user had not started a trial with the merged build
+when the session ended.
+
+**Next (in order):**
+1. **user:** play with the current build and report what the pane does on the real display (readability, position,
+   window mode on the second monitor, whether the overlay ever takes focus, the Learn switch).
+2. **user (optional, 10 s per trial, outside the trial):** place one or two routes per map on the Routes page -
+   that is what turns generators worked on into learned spots; with ~10 spots the simulator settles in 12/20.
+3. **localization:** the real gap. Ideas not yet tried: main-building / shack footprints as solids (map lane; the
+   bench went 0/20 -> 5/20 settled with two structures), boundary contact from "key held but not moving",
+   multi-trial joint alignment on real data once several trials per map exist.
+4. **vision:** two sessions with the player opening an exit gate switch on gate sighting; TAB overlay; killer HUD.
+5. **audio:** generator sound is live from 8 examples (calibrated needs 8 from 2 sessions); gates-powered and
+   gate-opened sounds have HUD labels now but few examples; the S3 walk-in is still the only way to metres.
+6. **release:** the exe was rebuilt and reinstalled at the end of this session (commit `9abb955`, 272 MB, 1,730
+   files, 73 s). Verified by replaying a recorded trial THROUGH THE INSTALLED EXE: Windows OCR works frozen (map
+   identified), learned audio models load, `qwebp.dll` is bundled. Not yet seen on screen by the user.
+7. **lead:** the learned generator SOUND fired once in a trial without any completed generator (in-sample false
+   alarm). The HUD counter now overrules audio generator / gates cues whenever it is being read; the audio lane
+   should raise the publishing bar (examples from >= 2 sessions) or its threshold before trusting it without HUD.
+
+**Needs from the user:** normal trials (ideally some ending with the player opening a gate); eyes on the pane; a
+yes/no on an in-game hotkey for the minimap toggle (a new observed key needs explicit consent).
+
+**Open questions / risks:**
+- Exit-gate-opened is inferred from the End Game Collapse bar, which also starts when the killer closes the hatch.
+- Map orientation and layout variants are still unverified (see below); a placed route fixes orientation for that
+  map in practice, but nothing checks it against the in-game compass.
+- `bench_learning.py` (zero / one / two placements) and two 15 % rows of `bench_global.py` were not completed.
+- The overlay accepts the mouse outside trials (to be dragged). If trial detection ever misses a trial while
+  `pane_mode` is "on", clicks on the pane rectangle are swallowed (never forwarded, focus never taken).
+- Qt threading rule learned the hard way: never let a worker thread hold a QObject (see CLAUDE.md gotchas).
+
+---
+
 ## 2026-11-09/10 - ML + M3 + M4 + M6 - Learn mode, live perception on real trials, real map outlines
 **State:**
 - 400+ tests passing, 2 skipped; ruff clean. 36+ commits on main since `09e94e0`, eight lanes merged.
