@@ -60,7 +60,7 @@ CONFIRM_MIN_CONF = 0.4  # below ALIGN_MIN_CONF a trial may still CONFIRM existin
 CONFIRM_RADIUS_M = 3.0
 SPOT_LANDMARK_SIGMA_M = 1.5  # floor of a learned spot's sigma as a landmark (the clustering spread is used above it)
 EXPECTED_GEN_SPOTS = 14  # ASSUMPTION (unverified), same as localizer.EXPECTED_GEN_SPOTS
-SUGGEST_SHAPE_CONF = 0.3  # the batch turn scale shapes the displayed route from this confidence on
+SUGGEST_SHAPE_CONF = 0.0  # the batch turn scale (its MAP estimate incl. the calibration prior) shapes the route
 POST_Q = 6.0  # start posteriors are stored as uint8: 1/6 nat steps, 0..42 nats below the best
 BATCH_VERSION = 1
 

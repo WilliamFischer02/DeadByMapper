@@ -14,13 +14,21 @@ from becoming confidently wrong.
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
 
-from .global_match import REANCHOR_M, StartPoseGrid
+import numpy as np
+
+from .global_match import REANCHOR_M, Mode, StartPoseGrid
 from .occupancy import Occupancy
 from .path_matcher import LandmarkSet
 
 GRID_STEP_M = 2.0
+KBANK_MAX = 7  # turn-scale slices of the bank (odd: one centred on the calibration)
+KBANK_SINGLE_SIGMA = 0.025  # a calibration this sure needs one slice (its residual is the drift model)
+KBANK_DROP_W = 1e-3  # slices below this weight are dropped (after KBANK_DROP_AFTER_M of route)
+KBANK_DROP_AFTER_M = 60.0
+KBANK_SLICES_PER_TICK = 2  # grid updates are spread over ticks: <= 2 slices do work per tick
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,23 +53,38 @@ class _Field:
 
 
 class GridFeeder:
-    def __init__(self, occ: Occupancy, outside, k: float = 1.0, sigma_k: float = 0.0) -> None:
+    def __init__(
+        self,
+        occ: Occupancy,
+        outside,
+        k: float = 1.0,
+        sigma_k: float = 0.0,
+        *,
+        evidence: bool = False,
+        defer: bool = False,
+    ) -> None:
         self.occ = occ
         self.outside = outside
         self.k = float(k)
         self.sigma_k = float(sigma_k)
+        self.evidence = evidence  # track the grid's marginal likelihood (turn-scale banks compare slices)
+        self.defer = defer  # queue grid work; ``flush`` runs it (banks spread work over ticks)
+        self._ops: list[tuple[str, tuple]] = []
         self.steps: list[tuple[float, float, float]] = []  # (yaw deg at k=1, intent deg, metres)
         self.events: list[tuple[int, object]] = []  # (number of steps before it, event)
         self._start()
 
     def _start(self) -> None:
         self.grid = StartPoseGrid(self.occ, outside=self.outside)
+        self.grid.track_evidence = self.evidence
+        self._ops = []
         self.x = self.y = self.length = 0.0
         self.jx = self.jy = 0.0
         self.yaw_anchor: float | None = None
         self.yaw_now = 0.0
         self.grid.anchor_rel = (0.0, 0.0)
         self.grid.anchor_len = 0.0
+        self._pending_anchor_len = 0.0
         self._next = 0.0
         self._done_steps = 0
 
@@ -95,11 +118,6 @@ class GridFeeder:
         """Camera heading in map terms = psi of a hypothesis + this (yaw_deg = counts x deg/count)."""
         return self.k * yaw_deg
 
-    def tolerance(self) -> float:
-        g = self.grid
-        base = g.base_tol + 0.5 * g.pos_step + g.drift_frac * max(self.length - g.anchor_len, 0.0)
-        return base + self.sigma_k * math.hypot(self.jx, self.jy)
-
     # ------------------------------------------------------------------ internals
     def _apply_step(self, yaw_deg: float, intent_deg: float, dist_m: float) -> None:
         if self.yaw_anchor is None:
@@ -115,39 +133,85 @@ class GridFeeder:
         self.jy += dist_m * th * sh
         self._done_steps += 1
         if self.length >= self._next:
-            self.grid.add_point((self.x, self.y), self.length, tol_m=self.tolerance())
+            self._op("point", ((self.x, self.y), self.length, self.tolerance()))
             self._next = self.length + GRID_STEP_M
-            if self.length - self.grid.anchor_len >= REANCHOR_M:
+            if self.length - self._anchor_len >= REANCHOR_M:
                 self._reanchor()
+
+    def tolerance(self) -> float:
+        g = self.grid
+        base = g.base_tol + 0.5 * g.pos_step + g.drift_frac * max(self.length - self._anchor_len, 0.0)
+        return base + self.sigma_k * math.hypot(self.jx, self.jy)
+
+    @property
+    def _anchor_len(self) -> float:
+        return self._pending_anchor_len
+
+    def _op(self, kind: str, args: tuple) -> None:
+        if kind == "reanchor":
+            self._pending_anchor_len = float(args[1])
+        if self.defer:
+            self._ops.append((kind, args))
+        else:
+            self._run(kind, args)
+
+    def _run(self, kind: str, args: tuple) -> None:
+        g = self.grid
+        if kind == "point":
+            g.add_point(args[0], args[1], tol_m=args[2])
+        elif kind == "reanchor":
+            g.reanchor(args[0], args[1], psi_sigma_deg=args[2], pos_sigma_m=args[3])
+        elif kind == "landmark":
+            rel, length, ev, extra = args
+            g.add_landmark(
+                rel,
+                length,
+                ev.lm,
+                ev.weight,
+                p_unknown=ev.p_unknown,
+                area_m2=self.occ.free_area_m2,
+                extra_sigma_m=extra,
+            )
+        elif kind == "diffuse":
+            g.diffuse(args[0])
+        elif kind == "field":
+            rel, ev, head = args
+            g.apply_loglik(ev.weight * ev.fn(g, rel, head))  # type: ignore[operator]
+
+    def flush(self, max_ops: int | None = None) -> int:
+        """Run queued grid work (all of it, or up to ``max_ops`` operations). Returns ops left."""
+        n = len(self._ops) if max_ops is None else min(max_ops, len(self._ops))
+        todo, self._ops = self._ops[:n], self._ops[n:]
+        for kind, args in todo:
+            self._run(kind, args)
+        return len(self._ops)
+
+    @property
+    def pending(self) -> int:
+        return len(self._ops)
 
     def _reanchor(self, extra_pos_sigma: float = 0.0) -> None:
         turned = abs(self.k * (self.yaw_now - (self.yaw_anchor if self.yaw_anchor is not None else self.yaw_now)))
-        self.grid.reanchor(
-            (self.x, self.y),
-            self.length,
-            psi_sigma_deg=self.sigma_k * turned,
-            pos_sigma_m=math.hypot(self.sigma_k * math.hypot(self.jx, self.jy), extra_pos_sigma),
+        self._op(
+            "reanchor",
+            (
+                (self.x, self.y),
+                self.length,
+                self.sigma_k * turned,
+                math.hypot(self.sigma_k * math.hypot(self.jx, self.jy), extra_pos_sigma),
+            ),
         )
         self.jx = self.jy = 0.0
         self.yaw_anchor = self.yaw_now
 
     def _apply_event(self, ev: object) -> None:
-        g = self.grid
         if isinstance(ev, _Landmark):
-            g.add_landmark(
-                (self.x, self.y),
-                self.length,
-                ev.lm,
-                ev.weight,
-                p_unknown=ev.p_unknown,
-                area_m2=self.occ.free_area_m2,
-                extra_sigma_m=self.sigma_k * math.hypot(self.jx, self.jy),
-            )
+            self._op("landmark", ((self.x, self.y), self.length, ev, self.sigma_k * math.hypot(self.jx, self.jy)))
         elif isinstance(ev, _Carry):
             self._reanchor()
-            g.diffuse(ev.radius_m)
+            self._op("diffuse", (ev.radius_m,))
         elif isinstance(ev, _Field):
-            g.apply_loglik(ev.weight * ev.fn(g, (self.x, self.y), self.heading_offset_deg(ev.yaw_deg)))  # type: ignore[operator]
+            self._op("field", ((self.x, self.y), ev, self.heading_offset_deg(ev.yaw_deg)))
 
     # ------------------------------------------------------------------ rebuild
     def rebuild(self, k: float, sigma_k: float) -> None:
@@ -165,3 +229,185 @@ class GridFeeder:
             self._apply_event(events[ei][1])
             ei += 1
         self.steps, self.events = steps, events
+        self.flush()
+
+
+def bank_scales(k_center: float, sigma_k: float) -> tuple[list[float], float]:
+    """Turn scales of a bank covering +-2 sigma (at most KBANK_MAX) and each slice's residual sigma."""
+    if sigma_k <= KBANK_SINGLE_SIGMA:
+        return [float(k_center)], float(sigma_k)
+    half = KBANK_MAX // 2
+    step = 2.0 * sigma_k / half
+    return [float(k_center + i * step) for i in range(-half, half + 1)], step / math.sqrt(12.0)
+
+
+class KBankFeeder:
+    """The start-pose grid run at several turn scales at once (one GridFeeder per scale).
+
+    A slice's weight = its grid's marginal likelihood (how well the route at that scale fits the
+    outline) x the calibration prior x the turn-scale estimator's evidence (closures, flow). The
+    read-outs come from the heaviest slice (its masses scaled by its weight - conservative), samples
+    from all slices by weight. So an unsettled calibration (7-15 %) no longer has to be treated as
+    random drift that washes the outline evidence out: the route's own fit to the map picks the scale.
+    Grid work is queued and spread over ticks (KBANK_SLICES_PER_TICK)."""
+
+    def __init__(self, occ: Occupancy, k_center: float, sigma_k: float) -> None:
+        self.occ = occ
+        self.k_center = float(k_center)
+        self.prior_sigma = max(float(sigma_k), 1e-3)
+        ks, residual = bank_scales(k_center, sigma_k)
+        multi = len(ks) > 1
+        self.slices = [GridFeeder(occ, None, k, residual, evidence=multi, defer=multi) for k in ks]
+        self.extra: Callable[[np.ndarray], np.ndarray] | None = None  # turn-estimator log-lik at k
+        self.steps: list[tuple[float, float, float]] = []
+        self._rr = 0
+
+    # ------------------------------------------------------------------ input (broadcast)
+    def step(self, yaw_deg: float, intent_deg: float, dist_m: float) -> None:
+        self.steps.append((yaw_deg, intent_deg, dist_m))
+        for f in self.slices:
+            f.step(yaw_deg, intent_deg, dist_m)
+
+    def landmark(self, lm: LandmarkSet, weight: float, p_unknown: float | None) -> None:
+        for f in self.slices:
+            f.landmark(lm, weight, p_unknown)
+        self.flush_all()
+
+    def carry(self, radius_m: float) -> None:
+        for f in self.slices:
+            f.carry(radius_m)
+        self.flush_all()
+
+    def field(self, fn: object, weight: float, yaw_deg: float) -> None:
+        for f in self.slices:
+            f.field(fn, weight, yaw_deg)
+        self.flush_all()
+
+    def tick(self) -> None:
+        """Run the queued grid work of at most KBANK_SLICES_PER_TICK slices (round robin)."""
+        if len(self.slices) == 1:
+            return
+        busy = [i for i, f in enumerate(self.slices) if f.pending]
+        if not busy:
+            return
+        n = len(self.slices)
+        start = self._rr % n
+        order = sorted(busy, key=lambda i: (i - start) % n)[:KBANK_SLICES_PER_TICK]
+        for i in order:
+            self.slices[i].flush()
+        self._rr = order[-1] + 1
+        self._prune()
+
+    def flush_all(self) -> None:
+        for f in self.slices:
+            f.flush()
+
+    # ------------------------------------------------------------------ weights
+    @property
+    def ks(self) -> np.ndarray:
+        return np.array([f.k for f in self.slices])
+
+    def log_weights(self) -> np.ndarray:
+        ks = self.ks
+        lw = -0.5 * ((ks - self.k_center) / self.prior_sigma) ** 2
+        if len(self.slices) > 1:
+            lw = lw + np.array([f.grid.log_evidence for f in self.slices])
+        if self.extra is not None:
+            lw = lw + self.extra(ks)
+        return lw - float(np.max(lw))
+
+    def weights(self) -> np.ndarray:
+        w = np.exp(self.log_weights())
+        return w / float(np.sum(w))
+
+    def _prune(self) -> None:
+        if len(self.slices) <= 1 or self.length < KBANK_DROP_AFTER_M:
+            return
+        w = self.weights()
+        keep = [f for f, wi in zip(self.slices, w, strict=True) if wi >= KBANK_DROP_W]
+        if keep and len(keep) < len(self.slices):
+            self.slices = keep
+
+    @property
+    def best(self) -> GridFeeder:
+        return self.slices[int(np.argmax(self.log_weights()))] if len(self.slices) > 1 else self.slices[0]
+
+    # ------------------------------------------------------------------ the GridFeeder face (heaviest slice)
+    @property
+    def grid(self) -> StartPoseGrid:
+        return self.best.grid
+
+    @property
+    def rel(self) -> tuple[float, float]:
+        return self.best.rel
+
+    @property
+    def x(self) -> float:
+        return self.best.x
+
+    @property
+    def y(self) -> float:
+        return self.best.y
+
+    @property
+    def k(self) -> float:
+        return self.best.k
+
+    @property
+    def length(self) -> float:
+        return self.slices[0].length
+
+    def heading_offset_deg(self, yaw_deg: float) -> float:
+        return self.best.heading_offset_deg(yaw_deg)
+
+    # ------------------------------------------------------------------ read-outs over the bank
+    def turn_summary(self) -> tuple[float, float]:
+        """(k mean, k sigma) of the bank's own posterior (outline fit x prior x estimator)."""
+        w = self.weights()
+        ks = self.ks
+        m = float(np.sum(w * ks))
+        return m, math.sqrt(float(np.sum(w * (ks - m) ** 2)))
+
+    def modes(self, n: int, radius_m: float) -> list[Mode]:
+        f = self.best
+        wb = float(self.weights()[self.slices.index(f)])
+        return [
+            Mode(md.x, md.y, md.psi_deg, md.mass * wb, md.sigma_m) for md in f.grid.modes(f.rel, n=n, radius_m=radius_m)
+        ]
+
+    def mass_near(self, xy: tuple[float, float], radius_m: float) -> float:
+        w = self.weights()
+        return float(
+            sum(wi * f.grid.mass_near(f.rel, xy, radius_m) for f, wi in zip(self.slices, w, strict=True) if wi > 0.02)
+        )
+
+    def sample(self, m: int, rng: np.random.Generator) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        """(x, y, psi, k) samples of the CURRENT pose from every slice by weight; psi belongs to k."""
+        w = self.weights()
+        counts = rng.multinomial(m, w)
+        xs, ys, ps, ks = [], [], [], []
+        for f, c in zip(self.slices, counts, strict=True):
+            if c == 0:
+                continue
+            x, y, psi = f.grid.sample(int(c), rng, f.rel)
+            xs.append(x)
+            ys.append(y)
+            ps.append(psi)
+            ks.append(np.full(int(c), f.k))
+        if not xs:
+            z = np.zeros(0)
+            return z, z, z, z
+        return np.concatenate(xs), np.concatenate(ys), np.concatenate(ps), np.concatenate(ks)
+
+    def rebuild(self, k_center: float, sigma_k: float) -> None:
+        """New bank around another turn scale; replays the trial (slow: only for big jumps)."""
+        steps = self.steps
+        events = self.slices[0].events
+        fresh = KBankFeeder(self.occ, k_center, sigma_k)
+        fresh.extra = self.extra
+        for f in fresh.slices:
+            f.steps = list(steps)
+            f.events = list(events)
+            f.rebuild(f.k, f.sigma_k)
+        self.__dict__.update(fresh.__dict__)
+        self.steps = steps

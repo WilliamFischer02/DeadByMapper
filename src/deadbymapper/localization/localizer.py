@@ -51,7 +51,7 @@ from ..input.keymap import KeyMap
 from ..world.map_model import MapData, SpawnCandidate
 from ..world.map_registry import MapRegistry
 from .global_match import Mode, StartPoseGrid
-from .grid_feed import GridFeeder
+from .grid_feed import KBankFeeder
 from .measurements import EXIT_GATE_STANDOFF_M, GENERATOR_STANDOFF_M, heading_loglik, near_candidates_loglik
 from .motion_model import Gait, SurvivorSpeeds, command_from_input
 from .occupancy import Occupancy
@@ -114,7 +114,7 @@ class Localizer:
         self.turn = TurnScaleEstimator(self.cfg.yaw_scale_init_sigma, flow_gain=flow_yaw_gain)
         self.set_turn_rate(deg_per_count, deg_per_count_rel_sigma)
         self.global_from_bounds = global_from_bounds
-        self.feed: GridFeeder | None = None
+        self.feed: KBankFeeder | None = None
         self.outline: OutlineFields | None = None
         self._grid_confirmed = False
         self._grid_next_inject = GRID_INJECT_EVERY_M
@@ -177,8 +177,16 @@ class Localizer:
 
     def turn_scale(self) -> TurnScaleSummary:
         """What this trial taught about the turn rate: true yaw = k x counts x deg/count (k +- sigma),
-        from loop closures and calibrated optical-flow yaw. For the learner / calibration view."""
-        return self.turn.summary()
+        from loop closures, calibrated optical-flow yaw and - on outline maps - how well the route fits
+        the map at each scale (the grid bank). For the learner / calibration view."""
+        s = self.turn.summary()
+        f = self.feed
+        if f is not None and len(f.ks) > 1:
+            k, sd = f.turn_summary()
+            ks = f.ks
+            floor = float(ks[1] - ks[0]) / math.sqrt(12.0) if len(ks) > 1 else 0.0
+            return TurnScaleSummary(k, max(sd, floor), s.closures, s.flow_samples)
+        return s
 
     # ------------------------------------------------------------------ wiring
     def attach(self, bus: EventBus) -> None:
@@ -254,16 +262,23 @@ class Localizer:
         if not self.bounds_only or self.occ is None:
             self.feed = None
             return
-        k, sk = self._turn_k_for_grid()
-        self.feed = GridFeeder(self.occ, None, k=k, sigma_k=sk)
+        # one grid per plausible turn scale (calibration prior); closures / flow re-weight them
+        self.feed = KBankFeeder(self.occ, 1.0, self.turn.prior_sigma)
+        self.feed.extra = self.turn.loglik_at
+        if self.turn.informed and not self._in_bank(self.turn.mean()):
+            self.feed.rebuild(self.turn.mean(), self.turn.std())
         if replay and self._steps:
-            self.feed.steps = list(self._steps)
-            self.feed.rebuild(k, sk)
+            self.feed.steps = []
+            for st in self._steps:
+                self.feed.step(*st)
+            self.feed.flush_all()
         self._grid_next_inject = self.feed.length + GRID_INJECT_EVERY_M
 
-    def _turn_k_for_grid(self) -> tuple[float, float]:
-        """(turn scale the grid integrates with, the uncertainty its tolerances must cover)."""
-        return self.turn.mean(), self.turn.std()
+    def _in_bank(self, k: float) -> bool:
+        assert self.feed is not None
+        ks = self.feed.ks
+        half = 0.5 * (float(ks[1] - ks[0]) if len(ks) > 1 else 0.02)
+        return float(ks.min()) - half <= k <= float(ks.max()) + half
 
     def _grid_modes(self, ts_ns: int) -> list[Mode]:
         """Grid modes of the CURRENT position. The (few-ms) read-out runs at most every GRID_READOUT_S;
@@ -273,7 +288,7 @@ class Localizer:
         t = ts_ns / 1e9
         if t - self._grid_readout_t >= GRID_READOUT_S:
             self._grid_readout_t = t
-            self._grid_cache = (0.0, f.grid.modes(f.rel, n=4, radius_m=GRID_CONFIRM_RADIUS_M))
+            self._grid_cache = (0.0, f.modes(n=4, radius_m=GRID_CONFIRM_RADIUS_M))
             self._grid_cache_xy = f.rel
         dx = f.x - self._grid_cache_xy[0]
         dy = f.y - self._grid_cache_xy[1]
@@ -289,17 +304,17 @@ class Localizer:
         to the feeder's turn scale: a particle with its own k gets psi shifted so both agree on the
         CURRENT heading."""
         assert self.feed is not None and self.occ is not None
-        f = self.feed
-        x, y, psi = f.grid.sample(m, self.rng, f.rel)
+        x, y, psi, kg = self.feed.sample(m, self.rng)
         ok = self.occ.is_walkable(x, y)
         if not ok.any():
             return
-        x, y, psi = x[ok], y[ok], psi[ok]
-        kmu, ksig = self.turn.mean(), self.turn.std()
-        k = np.clip(self.rng.normal(kmu, ksig, len(x)), self.cfg.yaw_scale_min, self.cfg.yaw_scale_max)
+        x, y, psi, kg = x[ok], y[ok], psi[ok], kg[ok]
+        ks = self.feed.ks
+        jitter = 0.5 * float(ks[1] - ks[0]) / math.sqrt(3.0) if len(ks) > 1 else 0.3 * self.turn.prior_sigma
+        k = np.clip(kg + self.rng.normal(0.0, jitter, len(x)), self.cfg.yaw_scale_min, self.cfg.yaw_scale_max)
         yaw_deg = self.input.snapshot().yaw_counts * self.dpc
         assert self.pf is not None
-        self.pf.seed_points(x, y, psi + (f.k - k) * yaw_deg, k=k)
+        self.pf.seed_points(x, y, psi + (kg - k) * yaw_deg, k=k)
 
     def _grid_pose(self, ts: int, yaw_counts: int) -> PoseEstimate:
         """Pose while the outline has not singled out one place: the grid's heaviest mode with the
@@ -353,7 +368,7 @@ class Localizer:
         assert self.feed is not None
         t = ts_ns / 1e9
         if t - self._grid_agree[0] >= GRID_READOUT_S:
-            self._grid_agree = (t, self.feed.grid.mass_near(self.feed.rel, (x, y), GRID_CONFIRM_RADIUS_M))
+            self._grid_agree = (t, self.feed.mass_near((x, y), GRID_CONFIRM_RADIUS_M))
         return self._grid_agree[1]
 
     # ------------------------------------------------------------------ turn scale
@@ -369,13 +384,11 @@ class Localizer:
                 self._turn_applied = cur
         f = self.feed
         if f is not None:
-            k, sk = self._turn_k_for_grid()
-            if abs(k - f.k) > max(REBUILD_K_FRAC, 2.0 * sk):
-                f.rebuild(k, sk)
-                self._grid_readout_t = -1e9
-                self._grid_agree = (-1e9, 0.0)
-            else:
-                f.sigma_k = math.hypot(k - f.k, sk)
+            self._grid_readout_t = -1e9  # slice weights changed
+            self._grid_agree = (-1e9, 0.0)
+            k = self.turn.mean()
+            if not self._in_bank(k):  # the estimate left the bank's span: re-centre (replays the trial)
+                f.rebuild(k, max(self.turn.std(), REBUILD_K_FRAC))
 
     def _on_state(self, e: MatchStateChanged) -> None:
         if e.state == MatchState.IN_MATCH:
@@ -653,6 +666,8 @@ class Localizer:
         if self.pf is not None:
             self.pf.predict(cmd)
             self.pf.maybe_resample()
+        if self.feed is not None:
+            self.feed.tick()
         if self.turn.flow_gain is not None and self._rel_t - self._turn_apply_t >= TURN_APPLY_S:
             self._turn_apply_t = self._rel_t
             self._apply_turn_evidence()
