@@ -49,7 +49,9 @@ from .core.events import (
 )
 from .core.lifecycle import Service, ServiceGroup, ThreadedService
 from .input.keymap import KeyMap
+from .learning.apply import LearnedRegistry, learned_turn_rate
 from .learning.service import LearnService
+from .learning.store import KnowledgeStore
 from .learning.view import LearnView
 from .localization.localizer import Localizer
 from .perception.map_identifier import MapIdentifier
@@ -101,6 +103,18 @@ class AppSnapshot:
     learn: LearnView = field(default_factory=LearnView)
 
 
+def _recorded_game_settings(session_dir: Path) -> dict[str, str]:
+    """The game options a session was recorded with (replay must not use today's ini)."""
+    try:
+        meta = json.loads((session_dir / "meta.json").read_text(encoding="utf-8"))
+        recorded = meta.get("game_settings", {})
+        if isinstance(recorded, dict):
+            return {str(k): str(v) for k, v in recorded.items()}
+    except (OSError, ValueError):
+        log.debug("replay: no usable meta.json", exc_info=True)
+    return {}
+
+
 class Ticker(ThreadedService):
     """60 Hz Tick source for live mode (sim/replay supply their own ticks)."""
 
@@ -146,20 +160,25 @@ class App:
         self.clock = MonotonicClock()
         self.bus = EventBus(name="main")
         self.registry = MapRegistry.load()
-        self.model = MatchModel(self.registry, self.clock)
+        self.knowledge = KnowledgeStore()
+        # What the localizer and the match model see: each map plus the spots learned from play.
+        # The demo runs on the complete synthetic arena and must not depend on the player's knowledge.
+        self.maps: MapRegistry = self.registry if mode == "demo" else LearnedRegistry(self.registry, self.knowledge)
+        self.model = MatchModel(self.maps, self.clock)
         self.model.attach(self.bus)
-        dpc = settings.input.survivor_deg_per_count
-        if mode == "demo":
-            dpc = 0.05 * 1.01  # the simulator's true value, slightly mis-calibrated on purpose
+        if mode == "replay" and replay_dir is not None:
+            self._game_settings = _recorded_game_settings(replay_dir)
         self.keymap = KeyMap.load()
         self.localizer = Localizer(
             self.clock,
-            self.registry,
+            self.maps,
             keymap=self.keymap,
-            deg_per_count=dpc,
+            deg_per_count=0.05 * 1.01 if mode == "demo" else None,  # the simulator's value, slightly off on purpose
             n_particles=settings.localization.n_particles,
         )
         self.localizer.attach(self.bus)
+        self.turn_rate_source = "simulator" if mode == "demo" else "placeholder"
+        self._apply_turn_rate()
         self.map_identifier = MapIdentifier(self.registry, self.clock)
         self.map_identifier.attach(self.bus)
         # Attached in every mode: it owns MatchStateChanged in live mode and adopts the states the
@@ -187,6 +206,7 @@ class App:
         self.digest = LearnService(
             self.bus,
             self.clock,
+            store=self.knowledge,
             keep_media_gb=settings.learn.keep_media_gb,
             auto=mode == "live" and settings.learn.auto_digest,
             busy=self._trial_in_progress,
@@ -212,6 +232,32 @@ class App:
             self._replay_dir = replay_dir
             self._build_replay()
 
+    def _apply_turn_rate(self) -> None:
+        """Mouse turn rate for the next trial: the player's explicit setting wins, then what learn mode
+        measured for the current sensitivity / field of view, then the (rough) placeholder."""
+        if self.mode == "demo":
+            return
+        explicit = self.settings.input.survivor_deg_per_count
+        if explicit is not None:
+            self.localizer.set_turn_rate(explicit)
+            self.turn_rate_source = "settings"
+            return
+        gs = self._game_settings
+        if gs is None:
+            try:
+                from .gamelink.game_config import read_perception_settings
+
+                gs = read_perception_settings()
+            except Exception:
+                gs = {}
+        learned = learned_turn_rate(self.knowledge, gs)
+        if learned is not None:
+            self.localizer.set_turn_rate(learned[0], learned[1])
+            self.turn_rate_source = "learned"
+        else:
+            self.localizer.set_turn_rate(None)
+            self.turn_rate_source = "placeholder"
+
     def _build_replay(self) -> None:
         """A recorded session as the sensors. With picture/sound in the session (learn mode) the whole
         live pipeline runs on them; an events-only session replays its recorded observations."""
@@ -223,18 +269,10 @@ class App:
         if start is None:
             return  # events only: _replay() paces itself from the first event
         self._replay_timebase = ReplayTimebase(self.clock, start + int(self._replay_from_s * 1e9))
-        self._game_settings = {}
-        try:
-            meta = json.loads((self._replay_dir / "meta.json").read_text(encoding="utf-8"))
-            recorded = meta.get("game_settings", {})
-            if isinstance(recorded, dict):
-                self._game_settings = {str(k): str(v) for k, v in recorded.items()}
-        except (OSError, ValueError):
-            log.debug("replay: no usable meta.json", exc_info=True)
         if has_video:
             client_w = 0
             try:
-                client_w = int(self._game_settings.get("ResolutionSizeX", 0))
+                client_w = int((self._game_settings or {}).get("ResolutionSizeX", 0))
             except ValueError:
                 client_w = 0
             self.capture = ReplayFrameSource(
@@ -488,7 +526,15 @@ class App:
     def _on_state_for_learning(self, e: MatchStateChanged) -> None:  # bus thread: keep it tiny
         """One learn session per trial: when the player is back in the menus after a trial, close the
         session (the digest worker picks it up right away) and open a fresh one."""
+        entering = e.state in (MatchState.LOADING, MatchState.IN_MATCH) and self._learn_state not in (
+            MatchState.LOADING,
+            MatchState.IN_MATCH,
+        )
         self._learn_state, self._learn_state_ns = e.state, e.ts_ns
+        if entering:
+            # A trial begins: use the newest knowledge (the digest may have improved it since the last one).
+            # The localizer has already reset its breadcrumb for this event (it subscribed first).
+            self._apply_turn_rate()
         if e.state in (MatchState.LOADING, MatchState.IN_MATCH) and self.media is not None:
             self.media.idle = False  # full rate from the first frame of the load-in
         if e.state == MatchState.IN_MATCH:

@@ -98,15 +98,11 @@ class Localizer:
         self.clock = clock
         self.registry = registry
         self.input = InputState(keymap or KeyMap.load())
-        self.calibrated = deg_per_count is not None
-        self.dpc = deg_per_count if deg_per_count is not None else UNCALIBRATED_DEG_PER_COUNT
         self.cfg = PFConfig(n=n_particles)
-        if deg_per_count_rel_sigma is not None:
-            # a learned-but-uncertain deg/count: the per-particle yaw scale k must span its uncertainty
-            sig = float(min(max(deg_per_count_rel_sigma, self.cfg.yaw_scale_init_sigma), 0.3))
-            self.cfg.yaw_scale_init_sigma = sig
-            half = max(0.2, 3.0 * sig)
-            self.cfg.yaw_scale_min, self.cfg.yaw_scale_max = max(0.4, 1.0 - half), min(1.9, 1.0 + half)
+        self._yaw_defaults = (self.cfg.yaw_scale_init_sigma, self.cfg.yaw_scale_min, self.cfg.yaw_scale_max)
+        self.calibrated = False
+        self.dpc = UNCALIBRATED_DEG_PER_COUNT
+        self.set_turn_rate(deg_per_count, deg_per_count_rel_sigma)
         self.global_from_bounds = global_from_bounds
         self.grid: StartPoseGrid | None = None
         self._grid_outside = None
@@ -144,6 +140,21 @@ class Localizer:
         self._last_xy: tuple[float, float] | None = None
         self._last_landmark_ns: dict[InteractionKind, int] = {}
         self._reset_breadcrumb()
+
+    def set_turn_rate(self, deg_per_count: float | None, rel_sigma: float | None = None) -> None:
+        """Degrees of camera yaw per mouse count, from settings or learned from play. Call between
+        trials only: the breadcrumb of a running trial was integrated with the previous value.
+
+        ``rel_sigma`` is the relative 1-sigma of a learned-but-uncertain value: the per-particle yaw
+        scale ``k`` must span it. None = trust the value as far as the defaults do."""
+        self.calibrated = deg_per_count is not None
+        self.dpc = deg_per_count if deg_per_count is not None else UNCALIBRATED_DEG_PER_COUNT
+        init_sigma, lo, hi = self._yaw_defaults
+        if rel_sigma is not None:
+            sig = float(min(max(rel_sigma, init_sigma), 0.3))
+            half = max(0.2, 3.0 * sig)
+            init_sigma, lo, hi = sig, max(0.4, 1.0 - half), min(1.9, 1.0 + half)
+        self.cfg.yaw_scale_init_sigma, self.cfg.yaw_scale_min, self.cfg.yaw_scale_max = init_sigma, lo, hi
 
     # ------------------------------------------------------------------ wiring
     def attach(self, bus: EventBus) -> None:

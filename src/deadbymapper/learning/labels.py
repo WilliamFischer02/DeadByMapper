@@ -14,9 +14,10 @@ learner reads them through ``ctx.evidence_of("trial_timeline")``. Item kinds (al
     {"kind": "terror", "t_ns", "present": true|false|null, "bpm", "level", "conf"}
         the game's Visual Terror Radius heart on the character, on change. ``present: null`` = the
         heart cannot be judged from here on (carried, hooked, sacrifice camera) - neither label.
-    {"kind": "alignment", "trial", "map_id", "psi_deg", "offset_m": [x, y]}
-        where a trial's dead-reckoned route sits on the map (the player placed it after the trial, or
-        an automatic match was confirmed): map = R(psi_deg) @ route + offset_m.
+    {"kind": "alignment", "trial", "x0", "y0", "psi_deg"}
+        where a trial's dead-reckoned route sits on the map (the player placed it after the trial):
+        the route's origin (the spawn) is at (x0, y0) metres and the route is turned clockwise by
+        psi_deg. Consumed by the ``map_layout`` learner (localization/layout_learning.py).
 
 Manual labels use the same shape with ``"source": "manual"`` and live in ``knowledge/labels/`` as JSON
 lists: ``<session id>.json`` (shared) and ``<session id>.<owner>.json`` (one file per author - a lane,
