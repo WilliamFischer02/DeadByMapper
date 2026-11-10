@@ -69,7 +69,7 @@ def merge_with_manual(detected: list[dict[str, Any]], manual: list[dict[str, Any
 class TrialTimelineLearner:
     name = "trial_timeline"
     title = "Reading the game screen"
-    version = 1
+    version = 2  # 2: gates-powered icon, collapse cue, bar-continuous actions, new labels, inferred gates
     requires: tuple[str, ...] = ()
     needs_media = True
     ocr_factory = None  # tests inject a fake OCR backend; None = the best installed one
@@ -98,8 +98,14 @@ class TrialTimelineLearner:
             hud = 1.0
         lang = (gs.get("Language") or "en").lower()
         ocr = self.ocr_factory() if self.ocr_factory else best_backend("en-US" if lang.startswith("en") else None)
-        pipeline = PerceptionPipeline(MapRegistry.load(), ocr, hud_scale=hud)
-        run = run_frames(session.iter_frames(every_s=1.0 / ANALYSIS_FPS), pipeline)
+        try:
+            fov = float(gs.get("FieldOfView", "95") or 95)  # horizontal (measured by the localization lane)
+        except ValueError:
+            fov = 95.0
+        pipeline = PerceptionPipeline(MapRegistry.load(), ocr, hud_scale=hud, hfov_deg=fov)
+        # Video decoding + OCR take minutes per trial: yield to a starting trial (DigestInterrupted).
+        ctx.checkpoint()
+        run = run_frames(session.iter_frames(every_s=1.0 / ANALYSIS_FPS), pipeline, checkpoint=ctx.checkpoint)
         detected = list(run.items)
         detected += [{"kind": "map_read", **tr} for tr in run.title_reads]
         merged, stats = merge_with_manual(detected, manual)

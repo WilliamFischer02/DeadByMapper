@@ -5,7 +5,8 @@ readers by state (all rates are maxima; each reader also self-throttles on ``ts_
 
     state            readers
     intro / early    map title OCR (4 Hz, stops after 3 agreeing reads)
-    in_match         gen counter (2 Hz), progress label OCR (3 Hz), portraits (2 Hz), heart (every call)
+    in_match         gen counter (4 Hz), progress label OCR (3 Hz), portraits (2 Hz), collapse bar (2 Hz),
+                     heart + optical flow (every call)
     tally / result   match-result words (from the classifier's text anchors) -> own DEAD / ESCAPED
 
 A trial starts at the first intro / in-match reading after a non-trial screen and ends at a confirmed
@@ -31,11 +32,13 @@ from ..core.events import (
 )
 from ..world.map_registry import MapRegistry
 from .digits import GlyphDigitReader
+from .exit_gate import GateModel, GateOpeningInference, GateSighter
 from .heart import HeartSample, VisualHeartReader
-from .hud_reader import GenCounterReader, PortraitTracker
+from .hud_reader import CollapseBarReader, GenCounterReader, PortraitTracker
 from .map_title import MapTitleReader
+from .motion_flow import HFOV_DEG, FlowMotionEstimator
 from .ocr import OcrBackend
-from .prompt_reader import ProgressReader
+from .prompt_reader import BAR_VISIBLE, ProgressReader, progress_bar_score
 from .screen_features import analysis_gray
 from .screen_text import TextSpotter, UiStrings, load_ui_strings
 from .state_classifier import ScreenClassifier, ScreenReading
@@ -77,6 +80,9 @@ class PerceptionPipeline:
         strings: UiStrings | None = None,
         hud_scale: float = 1.0,
         heart_enabled: bool = True,
+        flow_enabled: bool = True,
+        hfov_deg: float = HFOV_DEG,
+        gate_models: list[GateModel] | None = None,
     ) -> None:
         base = regions or load_regions()
         regs = {k: v.scaled(hud_scale) for k, v in base.items()}
@@ -85,9 +91,16 @@ class PerceptionPipeline:
         self.strings = strings or load_ui_strings("en")
         self.classifier = ScreenClassifier(base, self.spotter, self.strings, hud_scale=hud_scale)
         self.digits = GlyphDigitReader(ocr)
-        self.gens = GenCounterReader(regs["gen_counter"], self.digits)
+        self.gens = GenCounterReader(
+            regs["gen_counter"], self.digits, agree=3, gen_icon=regs.get("gen_icon"), gates_icon=regs.get("gates_icon")
+        )
+        self.collapse = CollapseBarReader(regs["collapse_bar"]) if "collapse_bar" in regs else None
         self.portraits = PortraitTracker(hud_scale=hud_scale)
-        self.progress = ProgressReader(regs["progress_label"], self.spotter, self.strings)
+        self.progress = ProgressReader(regs["progress_label"], self.spotter, self.strings, hud_scale=hud_scale)
+        self.flow = FlowMotionEstimator(hfov_deg=hfov_deg) if flow_enabled else None
+        self.hud_scale = hud_scale
+        self.gate_open = GateOpeningInference()
+        self.gate_sighter = GateSighter(gate_models, hfov_deg=hfov_deg)  # silent without learned models
         self.title = MapTitleReader(regs["intro_map_title"], self.spotter, registry)
         self.heart = VisualHeartReader(regs["heart_search"]) if heart_enabled else None
         self.stats = StageStats()
@@ -97,6 +110,7 @@ class PerceptionPipeline:
         self._end_votes = 0
         self._last_gens_ns = -(10**18)
         self._last_portrait_ns = -(10**18)
+        self._last_collapse_ns = -(10**18)
         self._title_votes: dict[str, int] = defaultdict(int)
         self._result_published = False
 
@@ -117,6 +131,12 @@ class PerceptionPipeline:
         self.portraits.reset()
         self.progress.reset()
         self.title.reset()
+        if self.collapse is not None:
+            self.collapse.reset()
+        if self.flow is not None:
+            self.flow.reset()
+        self.gate_open.reset()
+        self.gate_sighter.reset()
         self._title_votes.clear()
         self._result_published = False
         if self.heart is not None:
@@ -133,6 +153,15 @@ class PerceptionPipeline:
         if self.heart is not None and self.heart.present:
             self.heart.reset()
         self.in_trial = False
+
+    def _gate_opening(self, image_bgr: np.ndarray, ts_ns: int) -> list[InteractionObserved]:
+        powered = self.gens.value == 0
+        known = self.progress.interp.active is not None or bool(self.progress.last and self.progress.last.phrases)
+        bar = powered and not known and progress_bar_score(image_bgr, self.hud_scale) >= BAR_VISIBLE
+        collapse = self.collapse.seen_ns if self.collapse is not None else None
+        return self.gate_open.update(
+            ts_ns, gates_powered=powered, bar_visible=bar, label_known=known, collapse_ns=collapse
+        )
 
     # ------------------------------------------------------------------ main entry
     def process(self, image_bgr: np.ndarray, ts_ns: int) -> FrameResult:
@@ -172,8 +201,8 @@ class PerceptionPipeline:
                     self._title_votes[cands[0].map_id] += 1
                 out.extend(cands)
             if label == "in_match":
-                # --- generator counter
-                if ts_ns - self._last_gens_ns >= 500_000_000:
+                # --- generator counter (4 Hz: a change is stamped within 0.25 s of the swap)
+                if ts_ns - self._last_gens_ns >= 250_000_000:
                     self._last_gens_ns = ts_ns
                     out.extend(self._timed("gen_counter", self.gens.update, image_bgr, ts_ns))
                 # --- progress label (interactions + own-status cues)
@@ -193,6 +222,20 @@ class PerceptionPipeline:
                 if ts_ns - self._last_portrait_ns >= 500_000_000:
                     self._last_portrait_ns = ts_ns
                     out.extend(self._timed("portraits", self.portraits.update, image_bgr, ts_ns))
+                # --- end-game collapse timer (an exit gate was opened)
+                if self.collapse is not None and ts_ns - self._last_collapse_ns >= 500_000_000:
+                    self._last_collapse_ns = ts_ns
+                    out.extend(self._timed("collapse", self.collapse.update, image_bgr, ts_ns))
+                    # the player opening an exit gate: language-free (exit_gate.py)
+                    out.extend(self._timed("gate_open", self._gate_opening, image_bgr, ts_ns))
+                # --- exit gates on screen (only once a gate appearance has been learned)
+                if self.gate_sighter.due(ts_ns):
+                    out.extend(self._timed("gate_sight", self.gate_sighter.update, gray, ts_ns))
+                # --- optical flow: translating? camera yaw rate? (only while the camera is ours)
+                if self.flow is not None:
+                    m = self._timed("flow", self.flow.update, gray, ts_ns)
+                    if m is not None:
+                        out.append(m)
             # --- visual terror-radius heart (needs a steady sample rate for the beat)
             if self.heart is not None and label in ("in_match", "unknown"):
                 heart, tr = self._timed("heart", self.heart.update, image_bgr, ts_ns)

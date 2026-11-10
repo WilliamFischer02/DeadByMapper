@@ -63,7 +63,11 @@ def main() -> int:
     hud = float(session.game_settings.get("HudScaleFactor", "100") or 100) / 100.0
     lang = session.game_settings.get("Language", "en") or "en"
     ocr = NullOcr() if args.no_ocr else best_backend("en-US" if lang == "en" else None)
-    pipeline = PerceptionPipeline(MapRegistry.load(), ocr, hud_scale=hud)
+    try:
+        fov = float(session.game_settings.get("FieldOfView", "95") or 95)
+    except ValueError:
+        fov = 95.0
+    pipeline = PerceptionPipeline(MapRegistry.load(), ocr, hud_scale=hud, hfov_deg=fov)
     lo = None if args.t_from is None else t0 + int(args.t_from * 1e9)
     hi = None if args.t_to is None else t0 + int(args.t_to * 1e9)
 
@@ -153,6 +157,9 @@ def main() -> int:
             bpm = f"{it['bpm']:.0f} bpm" if it.get("bpm") else "bpm ?"
             lvl = f"glow {it['level']:.2f}" if it.get("level") else ""
             print(f"  {_fmt(it['t_ns'], t0)}  {'present' if it['present'] else 'absent '}  {bpm} {lvl}")
+
+    if pipeline.flow is not None:
+        print(f"\n== optical flow: {pipeline.flow.samples} MotionObserved samples (in-trial HUD frames)")
 
     print("\n== recorded human marks (NOT detector output)")
     for e in session.events_of(UserTrialControl):

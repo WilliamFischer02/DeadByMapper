@@ -72,10 +72,21 @@ class PromptInterpreter:
         self.active, self._cand, self._hits, self._misses = None, None, 0, 0
 
     def feed(
-        self, texts: list[str], ts_ns: int, *, progress_visible: bool, detail: str = ""
+        self,
+        texts: list[str],
+        ts_ns: int,
+        *,
+        progress_visible: bool,
+        detail: str = "",
+        bar_visible: bool = False,
     ) -> list[InteractionObserved]:
         """``progress_visible``: an interaction progress label/bar is on screen (the action is happening,
-        not merely offered). A prompt alone only means 'near'; we emit on progress."""
+        not merely offered). A prompt alone only means 'near'; we emit on progress.
+
+        ``bar_visible``: the progress BAR (language-free) is on screen. It never starts an interaction,
+        but while it stays visible a running one does not count label misses (the label OCR drops out
+        over bright floors and skill checks; verified 2026-11-09_225642, 3815-3869 s: one repair seen
+        as seven)."""
         kind = None
         if progress_visible:
             for t in texts:
@@ -88,7 +99,8 @@ class PromptInterpreter:
         elif kind is not None:
             self._cand, self._hits = kind, 1
         if kind is None:
-            self._misses += 1
+            if not (bar_visible and self.active is not None):
+                self._misses += 1
         else:
             self._misses = 0
         if self.active is not None and kind is not None and kind != self.active and self._hits >= self.start_frames:
@@ -103,6 +115,53 @@ class PromptInterpreter:
         return out
 
 
+BAR_TRACK = (0.430, 0.580, 0.8035, 0.8115)  # x0, x1, y0, y1 of the action progress-bar track
+BAR_HAND = (0.404, 0.421, 0.790, 0.822)  # the white hand icon left of the bar
+BAR_VISIBLE = 0.6  # 2026-11-09_225642: median 0.98 inside read interactions, 0.01 far from any
+
+
+def progress_bar_score(image_bgr: np.ndarray, hud_scale: float = 1.0) -> float:
+    """0..1: is the action progress bar on screen? (language-free; the label above it is not read)
+
+    Measured on 2026-11-09_225642 (1920x1080 game, 1280x720 recording, HUD 100 %): the bar is a
+    flat, unsaturated track a few pixels tall with a white hand icon on its left. Per column of the
+    track: the three track rows are flat (vertical std < 7), unsaturated, and differ from the rows just
+    above / below; the score is the fraction of such columns, gated by the hand icon being present.
+    """
+    import cv2
+
+    h, w = image_bgr.shape[:2]
+
+    def ys(y: float) -> int:  # bottom-centre anchored: y scales towards the bottom edge
+        return int(round((1.0 - (1.0 - y) * hud_scale) * h))
+
+    def xs(x: float) -> int:  # centre anchored
+        return int(round((0.5 + (x - 0.5) * hud_scale) * w))
+
+    x0, x1, y0, y1 = xs(BAR_TRACK[0]), xs(BAR_TRACK[1]), ys(BAR_TRACK[2]), ys(BAR_TRACK[3])
+    th = max(2, y1 - y0)
+    if x1 - x0 < 10 or y0 - th < 0 or y1 + th > h:
+        return 0.0
+    band = image_bgr[y0 - th : y1 + th, x0:x1]
+    hsv = cv2.cvtColor(band, cv2.COLOR_BGR2HSV)
+    v = hsv[..., 2].astype(np.float32)
+    track = v[th : th + (y1 - y0)]
+    flat = track.std(axis=0) < 7.0
+    unsat = hsv[th : th + (y1 - y0), :, 1].mean(axis=0) < 70
+    around = 0.5 * (v[:th].mean(axis=0) + v[-th:].mean(axis=0))
+    tm = track.mean(axis=0)
+    edge = np.abs(tm - around) > 6.0
+    # the filled part is lighter and textured: brighter than its surroundings, light, unsaturated
+    fill = (tm > around + 15.0) & (tm > 110.0) & (hsv[th : th + (y1 - y0), :, 1].mean(axis=0) < 110)
+    cols = float(np.mean((flat & unsat & edge) | fill))
+    hx0, hx1, hy0, hy1 = xs(BAR_HAND[0]), xs(BAR_HAND[1]), ys(BAR_HAND[2]), ys(BAR_HAND[3])
+    hand = cv2.cvtColor(image_bgr[hy0:hy1, hx0:hx1], cv2.COLOR_BGR2HSV)
+    if hand.size == 0:
+        return 0.0
+    white = float(np.mean((hand[..., 2] > 170) & (hand[..., 1] < 70)))
+    return cols if white >= 0.12 else cols * 0.3
+
+
 @dataclass(frozen=True, slots=True)
 class ProgressRead:
     ts_ns: int
@@ -113,8 +172,12 @@ class ProgressRead:
 class ProgressReader:
     """Label OCR at <= ``hz`` -> (InteractionObserved events, own-status cue)."""
 
-    def __init__(self, region: Region, spotter: TextSpotter, strings: UiStrings, *, hz: float = 3.0) -> None:
+    def __init__(
+        self, region: Region, spotter: TextSpotter, strings: UiStrings, *, hz: float = 3.0, hud_scale: float = 1.0
+    ) -> None:
         self.region = region
+        self.hud_scale = hud_scale
+        self.bar_score = 0.0
         self.spotter = spotter
         self.strings = strings
         self.period_ns = int(1e9 / hz)
@@ -139,5 +202,9 @@ class ProgressReader:
         cue = next((self.strings.status_cues[p] for p in phrases if p in self.strings.status_cues), "")
         self.last = ProgressRead(ts_ns, phrases, cue)
         detail = "being_healed" if cue == "being_healed" else ""
-        events = self.interp.feed(list(phrases), ts_ns, progress_visible=bool(phrases), detail=detail)
+        bar = False
+        if not phrases and self.interp.active is not None:
+            self.bar_score = progress_bar_score(image_bgr, self.hud_scale)
+            bar = self.bar_score >= BAR_VISIBLE
+        events = self.interp.feed(list(phrases), ts_ns, progress_visible=bool(phrases), detail=detail, bar_visible=bar)
         return events, cue

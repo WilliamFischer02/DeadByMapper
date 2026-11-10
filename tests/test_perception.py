@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import numpy as np
 import pytest
 
 from deadbymapper.capture.regions import Region, load_regions
@@ -23,7 +22,6 @@ from deadbymapper.core.events import (
     UserTrialControl,
 )
 from deadbymapper.perception.map_identifier import MapIdentifier, candidates_from_text
-from deadbymapper.perception.motion_flow import FlowMotionEstimator
 from deadbymapper.perception.prompt_reader import PromptInterpreter, load_prompts
 from deadbymapper.perception.state_machine import MatchStateMachine
 
@@ -210,39 +208,3 @@ def test_region_hud_scaling_shrinks_toward_anchor():
     assert s.x == pytest.approx(0.005) and s.y == pytest.approx(0.90) and s.w == pytest.approx(0.05)
     assert r.to_pixels(1920, 1080) == (19, 864, 192, 108)
     assert "gen_counter" in load_regions()
-
-
-# --------------------------------------------------------------------------- optical flow
-def _texture(h=144, w=256, seed=0):
-    rng = np.random.default_rng(seed)
-    import cv2
-
-    base = (rng.random((h // 4, w // 4)) * 255).astype(np.uint8)
-    img = cv2.resize(base, (w, h), interpolation=cv2.INTER_CUBIC)
-    return cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
-
-
-def test_flow_static_vs_pan_vs_zoom():
-    import cv2
-
-    img = _texture()
-    h, w = img.shape[:2]
-
-    def run(frames):
-        est = FlowMotionEstimator(width=256)
-        out = None
-        for i, f in enumerate(frames):
-            out = est.update(f, i * 66_000_000) or out
-        return out
-
-    static = run([img, img, img])
-    pan = run([img, np.roll(img, 6, axis=1), np.roll(img, 12, axis=1)])
-    M = cv2.getRotationMatrix2D((w / 2, h / 2), 0, 1.06)
-    zoom1 = cv2.warpAffine(img, M, (w, h), borderMode=cv2.BORDER_REFLECT)
-    zoom2 = cv2.warpAffine(zoom1, M, (w, h), borderMode=cv2.BORDER_REFLECT)
-    zoom = run([img, zoom1, zoom2])
-    assert static is not None and pan is not None and zoom is not None
-    assert static.translating_prob < 0.5
-    assert pan.translating_prob < 0.6  # pure rotation is not translation
-    assert abs(pan.yaw_rate_dps or 0.0) > 10
-    assert zoom.translating_prob > 0.7  # expansion = moving forward

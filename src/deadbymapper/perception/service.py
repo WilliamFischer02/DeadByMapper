@@ -9,6 +9,8 @@ frame, OCR / HUD readers scheduled by state inside the pipeline) and publishes i
     GenCounterObserved, TrialCueObserved(hud)  -> MatchModel
     InteractionObserved, PlayerStatusObserved  -> Localizer / MatchModel
     TerrorRadiusObserved(VISUAL_HEART)         -> MatchModel (low confidence, presence + bpm)
+    MotionObserved (optical flow, in trial)    -> Localizer (stuck gate, yaw rate)
+    ObjectSighted(exit_gate)                   -> MatchModel (only once a gate appearance is learned)
 
 Failure policy: no OCR backend -> "degraded" (state + HUD geometry still work, no map title / labels);
 an exception in one frame is logged and counted, the loop continues; never raises into the app.
@@ -53,6 +55,9 @@ class PerceptionService(Service):
         analysis_hz: float = 10.0,
         heart_enabled: bool = True,
         ocr_factory: Callable[[], OcrBackend] | None = None,
+        hfov_deg: float = 95.0,
+        flow_enabled: bool = True,
+        gate_models: Callable[[], list] | None = None,
     ) -> None:
         super().__init__(bus, clock)
         self.mailbox = mailbox
@@ -61,6 +66,9 @@ class PerceptionService(Service):
         self.language = language
         self.period_s = 1.0 / max(analysis_hz, 0.5)
         self.heart_enabled = heart_enabled
+        self.hfov_deg = hfov_deg  # the game's FieldOfView setting (horizontal)
+        self.flow_enabled = flow_enabled
+        self.gate_models = gate_models or (lambda: [])  # learned exit-gate appearance (knowledge folder)
         self.ocr_factory = ocr_factory or (lambda: _default_ocr(language))
         self.pipeline: PerceptionPipeline | None = None
         self.frames = 0
@@ -89,7 +97,20 @@ class PerceptionService(Service):
         except Exception as exc:  # pragma: no cover - backend specific
             log.warning("OCR unavailable: %s", exc)
             ocr = NullOcr()
-        p = PerceptionPipeline(self.registry, ocr, hud_scale=self.hud_scale, heart_enabled=self.heart_enabled)
+        try:
+            gates = list(self.gate_models())
+        except Exception:  # a broken knowledge file must not stop perception
+            log.exception("could not load the learned exit-gate appearance")
+            gates = []
+        p = PerceptionPipeline(
+            self.registry,
+            ocr,
+            hud_scale=self.hud_scale,
+            heart_enabled=self.heart_enabled,
+            flow_enabled=self.flow_enabled,
+            hfov_deg=self.hfov_deg,
+            gate_models=gates,
+        )
         if isinstance(ocr, NullOcr):
             self.set_health("degraded", "No text recognition: map title and action labels are off")
         else:
@@ -119,6 +140,18 @@ class PerceptionService(Service):
                 continue
             next_t = max(next_t + self.period_s, now)
             self.step(frame.image, frame.ts_ns)
+
+    def reload_gate_models(self) -> int:
+        """Re-read the learned exit-gate appearance (call after a digest rebuilt the knowledge;
+        between trials). Returns the number of models now in use."""
+        try:
+            models = list(self.gate_models())
+        except Exception:
+            log.exception("could not reload the learned exit-gate appearance")
+            return 0
+        if self.pipeline is not None:
+            self.pipeline.gate_sighter.models = models
+        return len(models)
 
     def step(self, image, ts_ns: int) -> None:
         """Analyse one frame and publish (tests call this directly)."""
