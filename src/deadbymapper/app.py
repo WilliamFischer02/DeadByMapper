@@ -24,7 +24,9 @@ from .core.events import (
     GameProcessChanged,
     GameWindowChanged,
     GenCounterObserved,
+    InputFocusChanged,
     InteractionObserved,
+    KeyEvent,
     LogEvent,
     LogLine,
     MapAmbiguous,
@@ -48,7 +50,7 @@ from .core.events import (
     UserTrialControl,
 )
 from .core.lifecycle import Service, ServiceGroup, ThreadedService
-from .input.keymap import KeyMap
+from .input.keymap import Action, KeyMap
 from .learning.apply import LearnedRegistry, learned_turn_rate
 from .learning.service import LearnService
 from .learning.store import KnowledgeStore
@@ -67,6 +69,9 @@ log = logging.getLogger(__name__)
 TEST_MAP_ID = "test_realm.test_arena"
 DETECTION_ALIVE_NS = 15_000_000_000  # a screen observation this recent = automatic detection is working
 IDLE_AFTER_NS = 20_000_000_000  # menus are recorded at full rate this long before thinning out
+MOVE_HOLD_NS = 1_000_000_000  # a movement key held this long is walking, not typing in a menu
+MOVE_STALE_NS = 120_000_000_000  # a hold with no report for this long: its release was not seen
+MOVING_RECENT_NS = 30_000_000_000  # walked this recently = a trial is being played, whatever the screen says
 STORED_VIDEO_MASK = ("survivor_names",)  # hud regions blacked out in stored learn video (other players' names)
 # The same column as measured at 1920x1080 / HUD 100 %, a little padded: used when the regions file
 # cannot be read, so stored video is never left unmasked.
@@ -251,8 +256,17 @@ class App:
         self._learn_state_ns = 0
         self._screen_seen_ns: int | None = None
         self._idle_checked_ns = 0
+        self._move_vks = frozenset(
+            vk
+            for a in (Action.MOVE_FORWARD, Action.MOVE_BACK, Action.MOVE_LEFT, Action.MOVE_RIGHT)
+            for vk in self.keymap.bindings.get(a, ())
+        )
+        self._move_held: dict[int, tuple[int, int]] = {}  # vk -> (held since, last report)
+        self._moving_ns: int | None = None
         self.bus.subscribe(MatchStateChanged, self._on_state_for_learning)
         self.bus.subscribe(ScreenObserved, self._on_screen_for_learning)
+        self.bus.subscribe(KeyEvent, self._on_key_for_learning)
+        self.bus.subscribe(InputFocusChanged, self._on_focus_for_learning)
         self.bus.subscribe(Tick, self._on_tick_for_learning)
 
         if mode == "live":
@@ -604,6 +618,10 @@ class App:
                 pipeline.raw_taps = [*pipeline.raw_taps, media.audio_tap]
             media.start()
             self.media = media
+            if self._learn_owns_recorder:
+                # Menus: a thin trail of ticks and per-frame observations instead of 60+ lines a second.
+                # A session the player asked for with --record keeps every event (exact replay).
+                self.recorder.idle = lambda m=media: m.idle
             self._session_had_trial = False
             self.digest.active_session = self.recorder.dir.name
 
@@ -651,9 +669,35 @@ class App:
     def _on_screen_for_learning(self, e: ScreenObserved) -> None:  # bus thread: keep it tiny
         self._screen_seen_ns = e.ts_ns
 
+    def _on_key_for_learning(self, e: KeyEvent) -> None:  # bus thread: keep it tiny
+        """A movement key held for a second is the player walking: proof of a trial that needs no
+        detector (menus are driven with the mouse, and typing never holds a key that long). It keeps the
+        recorder at full rate even if the screen classifier is wrong about where we are. Only keys the
+        privacy gate already lets through arrive here (input/privacy.py)."""
+        if e.vk not in self._move_vks:
+            return
+        held = self._move_held.get(e.vk)
+        if held is not None and e.ts_ns - held[0] >= MOVE_HOLD_NS:
+            self._walked(e.ts_ns)
+        if e.down:
+            self._move_held[e.vk] = (held[0] if held is not None else e.ts_ns, e.ts_ns)
+        else:
+            self._move_held.pop(e.vk, None)
+
+    def _on_focus_for_learning(self, e: InputFocusChanged) -> None:  # bus thread: keep it tiny
+        if not e.camera_control:
+            self._move_held.clear()  # the game lost focus: the releases will never be seen
+
+    def _walked(self, ts_ns: int) -> None:
+        self._moving_ns = ts_ns
+        media = self.media
+        if media is not None:
+            media.idle = False  # at once, not at the next check
+
     def _on_tick_for_learning(self, e: Tick) -> None:  # bus thread: keep it tiny
-        """Menus and lobbies are recorded as a thin 1 fps trail without sound - but only while automatic
-        detection is demonstrably alive, so a broken detector can never cost us a trial's footage."""
+        """Menus and lobbies are recorded as a thin 1 fps trail without sound (of which the recorder keeps
+        only the last few minutes) - but only while automatic detection is demonstrably alive and the
+        player is not walking, so a broken detector can never cost us a trial's footage."""
         if e.ts_ns - self._idle_checked_ns < 1_000_000_000:
             return
         self._idle_checked_ns = e.ts_ns
@@ -662,7 +706,15 @@ class App:
             return
         detecting = self._screen_seen_ns is not None and e.ts_ns - self._screen_seen_ns < DETECTION_ALIVE_NS
         in_trial = self._learn_state in (MatchState.LOADING, MatchState.IN_MATCH, MatchState.POST_MATCH)
-        media.idle = detecting and not in_trial and e.ts_ns - self._learn_state_ns > IDLE_AFTER_NS
+        # Windows repeats only the key pressed last: W held under a sprint key sends nothing until it is
+        # released, so a hold is also judged here, once a second.
+        for vk, (since, last) in list(self._move_held.items()):
+            if e.ts_ns - last > MOVE_STALE_NS:
+                del self._move_held[vk]
+            elif e.ts_ns - since >= MOVE_HOLD_NS:
+                self._moving_ns = e.ts_ns
+        moving = self._moving_ns is not None and e.ts_ns - self._moving_ns < MOVING_RECENT_NS
+        media.idle = detecting and not in_trial and not moving and e.ts_ns - self._learn_state_ns > IDLE_AFTER_NS
 
     def _on_state_for_learning(self, e: MatchStateChanged) -> None:  # bus thread: keep it tiny
         """One learn session per trial: when the player is back in the menus after a trial, close the

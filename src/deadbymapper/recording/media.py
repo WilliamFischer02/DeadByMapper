@@ -4,9 +4,15 @@ Session layout additions (docs/LEARNING.md):
     frames_000.mp4, frames_001.mp4 ...   downscaled capture, one file per ``segment_s`` (a crash or a
                                          killed process loses at most the open segment)
     frames.idx                           CSV ``segment,frame_index,ts_ns`` - one line per video frame
+                                         that is still on disk (segment numbers may have gaps)
     audio_000.wav ...                    mono PCM16 at the source rate (a new file when the rate changes)
     audio.idx                            CSV ``segment,sample_offset,n_samples,ts_ns`` - one line per block;
                                          ``ts_ns`` is the arrival time of the block's LAST sample
+
+Menus and lobbies cost almost nothing: while the app says ``idle`` the picture is a 1 fps trail without
+sound, and of that trail only the newest ``idle_keep_segments`` whole segments are kept - older ones
+are deleted as they roll out (a segment with even one full-rate frame is never touched). A game left
+in the main menu overnight therefore leaves a few megabytes, not gigabytes.
 
 Everything is observation of what the player already sees and hears (docs/FAIR_PLAY.md). The files stay
 on this PC, are never uploaded, and the learning digest prunes them once their evidence is extracted.
@@ -68,6 +74,7 @@ class MediaRecorder(Service):
         fourcc: str = "mp4v",
         audio_queue_blocks: int = 4000,
         idle_fps: float = 1.0,
+        idle_keep_segments: int = 5,
         audio_allowed: Callable[[], bool] | None = None,
         mask: tuple[tuple[float, float, float, float], ...] = (),
         min_free_gb: float = 5.0,
@@ -88,6 +95,10 @@ class MediaRecorder(Service):
         # detector missed, a fraction of the storage. The app flips this from the match state.
         self.idle_fps = float(idle_fps)
         self.idle = False
+        # ...and of that trail only the newest whole segments: the minutes before a trial loads are
+        # what a missed load-in is diagnosed from; hours of main menu are worth nothing.
+        self.idle_keep_segments = max(0, int(idle_keep_segments))
+        self.idle_segments_dropped = 0
         self.max_width = int(max_width)
         self.segment_ns = s_to_ns(segment_s)
         self.fourcc = fourcc
@@ -100,6 +111,8 @@ class MediaRecorder(Service):
         self._vseg = -1
         self._vseg_start_ns = 0
         self._vframe = 0
+        self._vseg_active = False  # the open segment holds at least one full-rate (non-idle) frame
+        self._idle_segs: deque[int] = deque()  # closed segments recorded entirely while idle, oldest first
         self._frames = 0
         self._vidx: IO[str] | None = None
         # audio state (queue shared; the rest learn.audio thread only)
@@ -228,6 +241,9 @@ class MediaRecorder(Service):
                 writer.release()
                 raise RuntimeError(f"could not open a {self.fourcc} video writer for {path.name}")
             self._writer, self._vsize, self._vseg_start_ns, self._vframe = writer, size, ts_ns, 0
+            self._vseg_active = False
+        if not self.idle:
+            self._vseg_active = True
         self._writer.write(image)
         assert self._vidx is not None
         self._vidx.write(f"{self._vseg},{self._vframe},{ts_ns}\n")
@@ -255,8 +271,47 @@ class MediaRecorder(Service):
         w, self._writer = self._writer, None
         if w is not None:
             w.release()
+            if not self._vseg_active:
+                self._idle_segs.append(self._vseg)
+                self._trim_idle_tail()
         if self._vidx is not None:
             self._vidx.flush()
+
+    def _trim_idle_tail(self) -> None:
+        """Delete idle-only segments beyond the newest ``idle_keep_segments`` and take their lines out of
+        the index, so the index always describes what is on disk. Never touches a segment that holds a
+        full-rate frame. Runs on the thread that owns the video state (segment roll, or stop)."""
+        dropped: set[int] = set()
+        while len(self._idle_segs) > self.idle_keep_segments:
+            seg = self._idle_segs.popleft()
+            try:
+                (self.dir / f"frames_{seg:03d}.mp4").unlink(missing_ok=True)
+            except OSError:
+                log.warning("could not delete idle segment %d", seg, exc_info=True)
+                continue  # its index lines stay: they still describe a file on disk
+            dropped.add(seg)
+        if not dropped:
+            return
+        self.idle_segments_dropped += len(dropped)
+        path = self.dir / FRAMES_IDX
+        reopen = self._vidx is not None
+        if self._vidx is not None:
+            self._vidx.close()
+            self._vidx = None
+        try:
+            names = {str(seg) for seg in dropped}
+            lines = path.read_text(encoding="ascii").splitlines()
+            keep = [ln for ln in lines if ln.split(",", 1)[0] not in names]
+            tmp = path.with_name(FRAMES_IDX + ".tmp")
+            with tmp.open("w", encoding="ascii") as f:
+                f.writelines(ln + "\n" for ln in keep)
+            tmp.replace(path)
+        except OSError:
+            # Readers skip frames whose segment file is gone, so a stale index is harmless.
+            log.warning("could not rewrite %s after dropping idle segments", FRAMES_IDX, exc_info=True)
+        finally:
+            if reopen:
+                self._vidx = path.open("a", encoding="ascii")
 
     # ------------------------------------------------------------------ audio
     def _write_audio(self, mono: np.ndarray, sr: int, ts_ns: int) -> None:

@@ -29,7 +29,7 @@ from deadbymapper.input.calibration import combine_spins, counts_per_360_from_si
 from deadbymapper.input.input_state import InputState
 from deadbymapper.input.keymap import VK, KeyMap
 from deadbymapper.localization.localizer import Localizer
-from deadbymapper.recording.recorder import SessionRecorder
+from deadbymapper.recording.recorder import IDLE_EVENT_GAP_NS, SessionRecorder
 from deadbymapper.recording.replayer import read_events, replay
 from deadbymapper.world.match_model import MatchModel
 
@@ -161,3 +161,38 @@ def test_record_and_replay_roundtrip(tmp_path):
     n = replay(tmp_path / "s1", bus2, ManualClock())
     assert n == 3 and seen == evts[:3]
     assert math.isfinite(1.0)
+
+
+def test_an_idle_session_keeps_a_thin_trail_of_ticks_and_every_input_event(tmp_path):
+    """Menus: 60 clock ticks a second say nothing (13 hours of main menu wrote 170 MB of them). While the
+    owner says the session is idle one tick every few seconds stays; input and state changes always do."""
+    bus = EventBus(synchronous=True)
+    rec = SessionRecorder(tmp_path, name="s1")
+    rec.attach(bus)
+    idle = [True]
+    rec.idle = lambda: idle[0]
+    step = 1_000_000_000 // 60
+    for i in range(600):  # 10 s in a menu
+        bus.publish(Tick(ts_ns=i * step))
+    bus.publish(KeyEvent(ts_ns=600 * step, vk=VK["W"], down=True))
+    bus.publish(MouseDelta(ts_ns=600 * step, dx=3, dy=0))
+    idle[0] = False
+    for i in range(600, 660):  # 1 s of a trial: everything
+        bus.publish(Tick(ts_ns=i * step))
+    rec.close()
+    back = list(read_events(tmp_path / "s1", skip_types=()))
+    menu_ticks = [e.ts_ns for e in back if isinstance(e, Tick) and e.ts_ns < 600 * step]
+    assert len(menu_ticks) == 2 and menu_ticks[1] - menu_ticks[0] >= IDLE_EVENT_GAP_NS
+    assert sum(isinstance(e, Tick) and e.ts_ns >= 600 * step for e in back) == 60
+    assert sum(isinstance(e, KeyEvent | MouseDelta) for e in back) == 2
+    assert rec.thinned == 598 and rec.count == 64
+
+
+def test_a_session_recorded_on_purpose_keeps_every_event(tmp_path):
+    bus = EventBus(synchronous=True)
+    rec = SessionRecorder(tmp_path, name="s1")  # --record: nobody set ``idle``
+    rec.attach(bus)
+    for i in range(120):
+        bus.publish(Tick(ts_ns=i * 1_000_000))
+    rec.close()
+    assert rec.count == 120 and rec.thinned == 0

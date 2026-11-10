@@ -96,7 +96,10 @@ class SessionData:
 
     @property
     def has_video(self) -> bool:
-        return bool(self.frames_index) and (self.dir / f"frames_{self.frames_index[0][0]:03d}.mp4").exists()
+        # first and last indexed segment: idle segments in between may have been dropped, and the raw
+        # media of a whole session is pruned in one go
+        segs = {f[0] for f in (*self.frames_index[:1], *self.frames_index[-1:])}
+        return any((self.dir / f"frames_{seg:03d}.mp4").exists() for seg in segs)
 
     @cached_property
     def audio_game_only(self) -> bool:

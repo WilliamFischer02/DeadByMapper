@@ -133,7 +133,7 @@
           "type": "boolean"
         },
         "keep_media_gb": {
-          "default": 20.0,
+          "default": 10.0,
           "title": "Keep Media Gb",
           "type": "number"
         }

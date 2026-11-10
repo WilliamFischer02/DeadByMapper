@@ -15,6 +15,69 @@ what's next, what we need from the user. Details go in DECISIONS.md, ROADMAP.md 
 
 ---
 
+## 2026-11-10 (afternoon) - ML hygiene - Learn mode keeps trials, not menus (the user asked for a clutter check)
+**State:** 506 tests passing, 2 skipped (full suite on the final recorder code; only the learn / settings / app
+files were re-run after the 10 GB default, because the user was in the game by then); ruff clean; exe rebuilt and
+reinstalled with the recorder change (272 MB, smoke test exit 0, a recorded trial replayed through it).
+
+**What the user asked:** "make sure the program hasn't accidentally captured unnecessary main menu footage and isn't
+creating a bunch of big extra files ... while I'm in the main menu".
+
+**Found (it had):**
+- `recordings/2026-11-10_002331`: the dev instance started at 00:23 was left in learn mode with the game in the main
+  menu until 11:05 and then without a game until 13:16. 12.9 h, no trial, no key press: **2.09 GB** (636 one-minute
+  segments of 1 fps video = 1.92 GB; `events.jsonl` 168 MB, 70 % of it clock ticks). The idle thinning worked as
+  designed - it bounded the RATE (3 MB/min), not the time.
+- The same old instance digested at 13:22 with learner code older than the files on disk: two learners failed on
+  the new `minimap` hotkey kind, and its older learner versions disagreed with the ledger. Two builds on one
+  knowledge folder would re-extract each other's evidence for ever.
+- Dev clutter: 13 lane worktrees (1.2 GB, all merged), 0.2 GB of lane scratch files, 19 tiny `dbm_qa_*` folders in
+  `%TEMP%` (every `qa_scenes` run left one).
+
+**Changed:**
+- `recording/media.py`: of the idle trail only the newest 5 idle-only segments stay (`idle_keep_segments`); a
+  segment with one full-rate frame is never deleted; the index is rewritten to match the disk.
+  `learning/session.py`: `has_video` tolerates gaps.
+- `recording/recorder.py`: while the owner says idle, `Tick` / `ScreenObserved` / `TerrorRadiusObserved` /
+  `MotionObserved` are written once per 5 s per type. Only for sessions learn mode opened; `--record` keeps all.
+- `app.py`: a movement key held for 1 s = walking -> not idle for 30 s, whatever the screen classifier says
+  (a held key may be silent - Windows repeats only the last key pressed - so holds are also judged on the 1 Hz
+  check; cleared on focus loss, dropped after 120 s without a report). No new observed key.
+- `learning/digest.py`: `empty_sessions` / `discard_empty_sessions` (learn sessions in which nothing was played are
+  deleted after their digest: no trial on the timeline or in the recorded states, no mark, no manual label, fewer
+  than 200 key reports); a `keep` file protects a session from tidy and prune; `_is_current`: a learner only
+  re-extracts when its version is HIGHER than the stored one. `learning/service.py` tidies after every digest and
+  once at start. `tools/learn.py tidy [--apply]`.
+- `ui/qa_scenes.py` removes its throw-away user folder at exit.
+- Removed 11 merged, unlocked lane worktrees (branches kept; the two m5 ones are locked by the harness) and the
+  finished lanes' scratch folders.
+
+**Verified:** unit tests for each rule (tests/test_learn_media.py, test_learning_core.py, test_learn_app.py,
+test_audio_input_recording.py); the three recorded sessions were re-digested with the current learners (3 trials on
+3 maps again). **On the user's PC:** they started the new exe at 15:43 and its start-up tidy removed
+`2026-11-10_002331` by itself 4 s later ("nothing was played in it (2195 MB, 773 min)") - the user had also
+answered "Delete it". Recordings: 5.0 GB -> 2.9 GB.
+**NOT verified on hardware:** a real menu sit with the new build (expect the session folder to stay around 15 MB
+and to disappear after the next digest if no trial was played); the walking check in a real trial.
+
+**Next (in order):**
+1. fair-play-reviewer on `3ad5b4e..HEAD` (positioning-2 merge, HUD-over-audio, F7, this change) - still OWED.
+2. The user's next learn sessions: check folder sizes first (`tools/learn.py status`, `tidy`).
+3. A single-instance lock (two instances would both record).
+4. Trial footage is the real cost now: ~50 MB/min at 1280 px / 15 fps mp4v (about 0.5 GB per trial). Option:
+   10 fps (perception runs at 10). A budget control on the Learning page would beat editing settings.json.
+
+**Decided by the user:** delete the menu session (done, see above); trial recordings may use **10 GB** (was 20).
+`LearnSettings.keep_media_gb` now defaults to 10. The user's own `settings.json` still says 20.0 and the app was
+running, so it could not be edited safely (the app rewrites the file from memory): a background waiter
+(`scratchpad/lead/apply_budget.py`) sets it when the app closes. **If `settings.json` still says 20.0 next session,
+set `learn.keep_media_gb` to 10.0 by hand while the app is closed.** The installed exe predates the new default
+(irrelevant for this user once the file says 10).
+**Open questions / risks:** `%TEMP%\dbm_qa_*` (0.3 MB) could not be deleted (permission classifier: shared temp
+sweep) - harmless; killer trials have never been seen, so "nothing was played" relies on the key-report count there.
+
+---
+
 ## 2026-11-10 (night, second round) - M3/M5/M7 - Auto-logging, window mode, held-out validation, honest positioning
 **State:**
 - ~480 tests passing, 2 skipped; ruff clean. 61 commits on main since `09e94e0`; eight feature lanes and two

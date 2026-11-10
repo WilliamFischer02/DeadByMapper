@@ -16,6 +16,7 @@ from deadbymapper.capture.base import FrameMailbox
 from deadbymapper.capture.frame import Frame
 from deadbymapper.core.bus import EventBus
 from deadbymapper.core.clock import ManualClock, MonotonicClock
+from deadbymapper.learning.session import SessionData
 from deadbymapper.recording.media import MediaRecorder, read_audio_index, read_frames_index
 
 cv2 = pytest.importorskip("cv2")
@@ -224,3 +225,83 @@ def test_audio_rate_change_starts_a_new_segment_and_drops_are_counted(tmp_path):
     assert {seg for seg, *_ in read_audio_index(tmp_path)} == {0, 1}
     with wave.open(str(tmp_path / "audio_001.wav"), "rb") as w:
         assert w.getframerate() == 44_100
+
+
+def test_menu_footage_is_a_short_rolling_tail_and_the_index_follows(tmp_path):
+    """A game left in a menu must not grow the recording: of the idle trail only the newest whole
+    segments stay, a segment holding even one full-rate frame is never deleted, and the index describes
+    exactly what is on disk."""
+    mailbox = FrameMailbox()
+    rec = MediaRecorder(
+        EventBus(synchronous=True),
+        MonotonicClock(),
+        tmp_path,
+        mailbox,
+        fps=10.0,
+        idle_fps=10.0,
+        max_width=160,
+        segment_s=1.0,
+        idle_keep_segments=2,
+    )
+    half = 500_000_000
+
+    def put(k: int) -> None:  # frame k at k * 0.5 s: two frames per one-second segment
+        before = rec.stats().frames
+        mailbox.put(Frame(ts_ns=k * half, image=_frame(k)))
+        assert _wait_for(lambda: rec.stats().frames > before)
+
+    rec.start()
+    try:
+        rec.idle = True
+        for k in range(10):  # segments 0..4: menu
+            put(k)
+        rec.idle = False
+        for k in range(10, 13):  # segment 5 and the first frame of segment 6: a trial
+            put(k)
+        rec.idle = True
+        for k in range(13, 24):  # the rest of segment 6, then segments 7..11: menu again
+            put(k)
+    finally:
+        rec.stop()
+    files = sorted(p.name for p in tmp_path.glob("frames_*.mp4"))
+    assert files == ["frames_005.mp4", "frames_006.mp4", "frames_010.mp4", "frames_011.mp4"]
+    assert rec.idle_segments_dropped == 8  # 0-4 and 7-9: menu segments that rolled out
+    idx = read_frames_index(tmp_path)
+    assert sorted({seg for seg, _i, _ts in idx}) == [5, 6, 10, 11] and len(idx) == 8
+    assert [ts for _seg, _i, ts in idx] == [k * half for k in (10, 11, 12, 13, 20, 21, 22, 23)]
+    assert not (tmp_path / "frames.idx.tmp").exists()
+    s = SessionData(tmp_path)
+    try:
+        assert s.has_video and len(list(s.iter_frames())) == 8
+        got = s.frame_at(0)  # before everything that is left: the nearest frame still on disk
+        assert got is not None and got[0] == 10 * half
+    finally:
+        s.close()
+
+
+def test_a_trial_is_never_trimmed_however_long_the_menus_around_it(tmp_path):
+    mailbox = FrameMailbox()
+    rec = MediaRecorder(
+        EventBus(synchronous=True),
+        MonotonicClock(),
+        tmp_path,
+        mailbox,
+        fps=10.0,
+        idle_fps=10.0,
+        max_width=160,
+        segment_s=1.0,
+        idle_keep_segments=0,
+    )
+    half = 500_000_000
+    rec.start()
+    try:
+        for k in range(40):
+            rec.idle = not 10 <= k < 30  # frames 10..29 (segments 5..14) are the trial
+            before = rec.stats().frames
+            mailbox.put(Frame(ts_ns=k * half, image=_frame(k)))
+            assert _wait_for(lambda b=before: rec.stats().frames > b)
+    finally:
+        rec.stop()
+    kept = sorted(int(p.stem.split("_")[1]) for p in tmp_path.glob("frames_*.mp4"))
+    assert kept == list(range(5, 15))  # with a zero tail not one menu segment stays, and every trial one does
+    assert [ts // half for _seg, _i, ts in read_frames_index(tmp_path)] == list(range(10, 30))

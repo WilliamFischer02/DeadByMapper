@@ -26,7 +26,26 @@ knowledge/ledger.json, metrics.json                                 provenance +
 ```
 - **Sessions** are private screen/audio captures. They never leave the PC, are git-ignored, and their
   raw media is pruned (oldest first) once every learner has seen them and the total exceeds
-  `settings.learn.keep_media_gb`. Events and evidence stay.
+  `settings.learn.keep_media_gb` (default 10 GB, about 20 trials at ~0.5 GB each). Events and evidence stay.
+- **Menus cost (almost) nothing.** Only trials teach anything, so outside them the recorder keeps as
+  little as it can without going blind:
+  - 20 s after the screen says menu / lobby the picture drops to 1 fps without sound, and of that trail
+    only the newest five one-minute segments stay on disk (`MediaRecorder.idle_keep_segments`): the
+    minutes before a load-in are what a missed trial start is diagnosed from, hours of main menu are
+    worth nothing. A segment that holds even one full-rate frame is never deleted.
+  - clock ticks and per-frame observations are written once every 5 s per type instead of 60+ times a
+    second (`recording/recorder.py`); input, state changes, marks and health lines are never thinned.
+  - a movement key held for a second is the player walking: the recorder goes back to full rate at once
+    and stays there for 30 s after the last step, whatever the screen classifier believes. A blind
+    detector can therefore not cost a trial's footage.
+  - a learn session in which nothing was played (no trial on the timeline or in the recorded states, no
+    mark, no manual label, fewer than 200 key reports) is deleted - folder and all - as soon as every
+    learner has looked at it (`digest.discard_empty_sessions`; the ledger keeps `discarded`). Sessions
+    made on purpose with `--record` are never touched.
+  - measured before this (2026-11-10): a game left in the main menu for 13 h with learn mode on wrote
+    2.1 GB (1.9 GB of 1 fps video, 170 MB of ticks). The same night now leaves about 15 MB while it
+    runs and nothing afterwards.
+- An empty file named `keep` in a session folder protects it from both pruning and tidying.
 - **Evidence** is the durable form of what a session taught us: timestamps, numbers, short labels,
   2-3 s audio snippets around a labelled cue. Never names, never full frames.
 - **Knowledge** is rebuilt from all evidence every time. So an improved algorithm re-learns from
@@ -72,6 +91,7 @@ uv run python tools/learn.py status              # knowledge, pending sessions, 
 uv run python tools/learn.py digest [<session>]  # digest now (the app does this by itself between trials)
 uv run python tools/learn.py rebuild             # re-aggregate from stored evidence
 uv run python tools/learn.py prune --keep-gb 5
+uv run python tools/learn.py tidy [--apply]      # sessions in which nothing was played: list / delete
 uv run python tools/session_media.py <session> --frames 30 --out <dir>   # look inside a session
 ```
 

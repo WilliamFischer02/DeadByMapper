@@ -74,7 +74,7 @@ class LearnService(Service):
         store: KnowledgeStore | None = None,
         learners: list[Learner] | None = None,
         root: Path | None = None,
-        keep_media_gb: float = 20.0,
+        keep_media_gb: float = 10.0,
         auto: bool = True,
         busy: Callable[[], bool] | None = None,
         poll_s: float = 5.0,
@@ -98,6 +98,7 @@ class LearnService(Service):
         self._levels: dict[str, float] = {}
         self._last_gain: tuple[str, ...] = ()
         self._failed: set[str] = set()  # sessions that raised: not retried until restart
+        self._tidied = False  # empty sessions left by an earlier run are looked for once
 
     # ------------------------------------------------------------------ lifecycle
     def start(self) -> None:
@@ -149,6 +150,9 @@ class LearnService(Service):
             return False
         pending = self._pending()
         if not pending:
+            if not self._tidied and not self.busy():
+                self._tidied = True
+                self._discard_empty()
             self._refresh("idle", "")
             return False
         if self.busy():
@@ -174,6 +178,7 @@ class LearnService(Service):
         pruned = dg.prune_media(self.store, self.keep_media_gb, self.learners, self.root, protect=protect)
         if pruned:
             log.info("pruned raw media of %d digested session(s)", len(pruned))
+        self._discard_empty()
         self._refresh("idle", "")
         self.set_health("ok", f"Learned from {session_dir.name} in {report.seconds:.0f} s")
         if self.on_digested is not None:
@@ -184,6 +189,15 @@ class LearnService(Service):
         if len(pending) > 1:
             self._wake.set()  # keep going
         return True
+
+    def _discard_empty(self) -> None:
+        """A session in which nothing was played (the game sat in a menu) is not worth a byte once the
+        learners have looked at it."""
+        protect = (self.active_session,) if self.active_session else ()
+        try:
+            dg.discard_empty_sessions(self.store, self.learners, self.root, protect=protect)
+        except OSError:
+            log.warning("could not tidy the recordings folder", exc_info=True)
 
     def _refresh(self, state: str, detail: str) -> None:
         ledger = self.store.ledger()

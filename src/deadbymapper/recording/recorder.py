@@ -17,13 +17,29 @@ from __future__ import annotations
 import json
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from .. import __version__
 from ..config.paths import recordings_dir
 from ..core.bus import EventBus
-from ..core.events import RECORD_SCHEMA_VERSION, Event, to_record
+from ..core.events import (
+    RECORD_SCHEMA_VERSION,
+    Event,
+    MotionObserved,
+    ScreenObserved,
+    TerrorRadiusObserved,
+    Tick,
+    to_record,
+)
+
+# Clock ticks and per-frame observations: 60+ lines a second that say nothing new while the player sits
+# in a menu (a game left in the main menu overnight wrote 170 MB of them). While the owner says the
+# session is idle, one line per type every few seconds is kept as a trail; input, state changes, marks
+# and health reports are never thinned.
+THINNED_WHILE_IDLE: tuple[type, ...] = (Tick, ScreenObserved, TerrorRadiusObserved, MotionObserved)
+IDLE_EVENT_GAP_NS = 5_000_000_000
 
 
 class SessionRecorder:
@@ -36,6 +52,10 @@ class SessionRecorder:
         self._f = (self.dir / "events.jsonl").open("w", encoding="utf-8")
         self._lock = threading.Lock()
         self.count = 0
+        self.thinned = 0
+        # Set by the owner (learn mode: "the recorder is idling in a menu"); None = record everything.
+        self.idle: Callable[[], bool] | None = None
+        self._idle_last: dict[type, int] = {}
         (self.dir / "meta.json").write_text(
             json.dumps(
                 {
@@ -62,6 +82,13 @@ class SessionRecorder:
         path.write_text(json.dumps(meta, indent=2), encoding="utf-8")
 
     def write(self, e: Event) -> None:
+        idle = self.idle
+        if idle is not None and isinstance(e, THINNED_WHILE_IDLE) and idle():
+            last = self._idle_last.get(type(e))
+            if last is not None and 0 <= e.ts_ns - last < IDLE_EVENT_GAP_NS:
+                self.thinned += 1
+                return
+            self._idle_last[type(e)] = e.ts_ns
         line = json.dumps(to_record(e), separators=(",", ":"))
         with self._lock:
             self._f.write(line + "\n")

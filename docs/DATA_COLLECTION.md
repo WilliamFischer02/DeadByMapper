@@ -35,6 +35,9 @@ uv run python -m deadbymapper --record          # dev
 - Sessions are written to `%LOCALAPPDATA%\DeadByMapper\recordings\<YYYY-MM-DD_HHMMSS>\`. They
   contain `meta.json`, `events.jsonl` and (M3+) an optional downscaled `frames.mp4` plus
   `frames.idx`.
+- Learn mode keeps trials, not menus: a few minutes of 1 fps picture before a trial loads, nothing of a
+  session in which no trial was played (docs/LEARNING.md, "Menus cost (almost) nothing"). To keep a
+  session no matter what, put an empty file named `keep` into its folder.
 - Recordings are **private and local**:
   - they are never committed (git-ignored);
   - they are never uploaded;

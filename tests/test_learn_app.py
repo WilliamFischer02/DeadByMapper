@@ -16,6 +16,8 @@ from deadbymapper.core.bus import EventBus
 from deadbymapper.core.clock import ManualClock
 from deadbymapper.core.events import (
     GenCounterObserved,
+    InputFocusChanged,
+    KeyEvent,
     MatchState,
     MatchStateChanged,
     PlayerStatus,
@@ -30,6 +32,7 @@ from deadbymapper.core.events import (
     to_record,
 )
 from deadbymapper.core.lifecycle import Service
+from deadbymapper.input.keymap import VK
 from deadbymapper.learning.session import SessionData
 from deadbymapper.world.map_registry import MapRegistry
 from deadbymapper.world.match_model import MatchModel
@@ -147,6 +150,69 @@ def test_menus_thin_out_to_an_idle_trail_only_while_detection_is_alive(monkeypat
 
 
 # --------------------------------------------------------------------------- trial cues in the match model
+def test_walking_keeps_the_recorder_at_full_rate_whatever_the_screen_says(monkeypatch):
+    """A blind screen detector must not cost a trial: a movement key held for a second is walking, and
+    while the player walks the recorder is not idle. Typing in a menu (taps) changes nothing."""
+    monkeypatch.setattr(app_mod.App, "_build_live", _fake_live)
+    app = App("live", Settings(), learn=True)
+    app.start()
+    try:
+        media = app.media
+        assert media is not None and app.recorder is not None and app.recorder.idle is not None
+        t0 = app.clock.now_ns()
+        s, ms = 1_000_000_000, 1_000_000
+        w = VK["W"]
+
+        def tick(at_s: int) -> None:
+            app.bus.publish(ScreenObserved(ts_ns=t0 + at_s * s - ms, screen="menu", confidence=0.9))
+            app.bus.publish(Tick(ts_ns=t0 + at_s * s))
+            assert _wait_for(lambda: app._idle_checked_ns == t0 + at_s * s)
+
+        app.bus.publish(MatchStateChanged(ts_ns=t0, state=MatchState.MENU))
+        tick(62)
+        assert media.idle is True and app.recorder.idle() is True  # menu: picture and events thin out
+        # typing a search word: six taps of W - nobody is walking
+        for i in range(6):
+            app.bus.publish(KeyEvent(ts_ns=t0 + 63 * s + i * 200 * ms, vk=w, down=True))
+            app.bus.publish(KeyEvent(ts_ns=t0 + 63 * s + i * 200 * ms + 80 * ms, vk=w, down=False))
+        # a press whose release is never seen because the game loses focus, and a tap long after it
+        app.bus.publish(KeyEvent(ts_ns=t0 + 65 * s, vk=w, down=True))
+        app.bus.publish(InputFocusChanged(ts_ns=t0 + 65 * s + 300 * ms, camera_control=False, reason="window focus"))
+        app.bus.publish(KeyEvent(ts_ns=t0 + 72 * s, vk=w, down=True))
+        app.bus.publish(KeyEvent(ts_ns=t0 + 72 * s + 80 * ms, vk=w, down=False))
+        tick(74)
+        assert media.idle is True
+        # W held: the keyboard repeats the key while it is down
+        for i in range(16):
+            app.bus.publish(KeyEvent(ts_ns=t0 + 75 * s + i * 100 * ms, vk=w, down=True))
+        assert _wait_for(lambda: media.idle is False)  # at once, not at the next tick
+        app.bus.publish(KeyEvent(ts_ns=t0 + 77 * s, vk=w, down=False))
+        tick(80)
+        assert media.idle is False and app.recorder.idle() is False  # walked a moment ago
+        tick(120)
+        assert media.idle is True  # long after the last step: a menu again
+        # W held under a sprint key: Windows repeats only the key pressed last, so W itself is silent
+        app.bus.publish(KeyEvent(ts_ns=t0 + 121 * s, vk=w, down=True))
+        for i in range(30):
+            app.bus.publish(KeyEvent(ts_ns=t0 + 121 * s + (i + 1) * 100 * ms, vk=VK["LSHIFT"], down=True))
+        tick(125)
+        assert media.idle is False
+        tick(160)
+        assert media.idle is False  # still held, still walking
+        app.bus.publish(KeyEvent(ts_ns=t0 + 161 * s, vk=w, down=False))
+        tick(200)
+        assert media.idle is True
+        # a hold that nothing ever ends (no release, no focus report) cannot keep the recorder awake for ever
+        app.bus.publish(KeyEvent(ts_ns=t0 + 201 * s, vk=w, down=True))
+        tick(203)
+        assert media.idle is False
+        tick(201 + 121)
+        tick(201 + 121 + 31)
+        assert media.idle is True and not app._move_held
+    finally:
+        app.stop()
+
+
 def _model() -> tuple[MatchModel, EventBus]:
     bus = EventBus(synchronous=True)
     model = MatchModel(MapRegistry.load(), ManualClock())

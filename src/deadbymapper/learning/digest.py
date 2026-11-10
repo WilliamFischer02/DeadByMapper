@@ -4,6 +4,10 @@
     rebuild()             re-aggregate every section from the stored evidence (no media needed)
     pending_sessions()    learn sessions on disk that have not been (fully) digested yet
     prune_media()         delete raw video/audio of digested sessions, oldest first, down to a budget
+    empty_sessions()      digested learn sessions in which nothing was played (menus only)
+    discard_empty_sessions()   ... and delete them: a menu teaches nothing and is not worth a byte
+
+A file named ``keep`` in a session folder protects it from both kinds of deletion.
 
 The ledger records, per session, which learner version extracted how many items, so a session is
 re-extracted exactly when a learner got better (version bump) and its media still exists.
@@ -12,6 +16,7 @@ re-extracted exactly when a learner got better (version bump) and its media stil
 from __future__ import annotations
 
 import logging
+import shutil
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -19,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from ..config.paths import recordings_dir
+from .labels import manual_labels
 from .learner import DigestInterrupted, Learner, LearnerContext, ordered
 from .session import SessionData
 from .store import KnowledgeStore
@@ -27,6 +33,11 @@ log = logging.getLogger(__name__)
 
 MEDIA_SUFFIXES = (".mp4", ".wav")
 HARD_CEILING_FACTOR = 2.0  # above this multiple of the media budget even undigested sessions are pruned
+KEEP_MARKER = "keep"  # a file with this name in a session folder: never prune or discard this session
+# Timeline items that do not mean a trial was played (see labels.py); every other kind does.
+_NEUTRAL_KINDS = ("eval", "terror")
+_MENU_STATES = ("menu", "lobby", "offline")
+MIN_PLAY_KEY_EVENTS = 200  # this many recorded key reports = somebody was playing, whatever the screen said
 
 
 @dataclass
@@ -54,6 +65,20 @@ def _has_media(session_dir: Path) -> bool:
     return any(p.suffix in MEDIA_SUFFIXES for p in session_dir.glob("*"))
 
 
+def _kept(session_dir: Path) -> bool:
+    return (session_dir / KEEP_MARKER).exists()
+
+
+def _is_current(prev: dict[str, Any] | None, ln: Learner) -> bool:
+    """Evidence written by this learner version - or by a NEWER one: an older build that shares the
+    knowledge folder (a dev checkout next to the installed app) must never re-extract downwards, or the
+    two builds overwrite each other's evidence for ever."""
+    if prev is None:
+        return False
+    version = prev.get("version")
+    return isinstance(version, int) and version >= ln.version
+
+
 def needs_digest(session_dir: Path, store: KnowledgeStore, learners: list[Learner]) -> bool:
     entry = store.ledger()["sessions"].get(session_dir.name)
     if entry is None:
@@ -63,8 +88,7 @@ def needs_digest(session_dir: Path, store: KnowledgeStore, learners: list[Learne
     if "audio_game_only" not in entry and any(getattr(ln, "game_audio_only", False) for ln in learners):
         return True  # digested before sound was vetted: one more (cheap) pass purges what must go
     for ln in learners:
-        prev = done.get(ln.name)
-        if prev is None or prev.get("version") != ln.version:
+        if not _is_current(done.get(ln.name), ln):
             if ln.needs_media and not media:
                 continue  # cannot improve on what we have
             return True
@@ -135,8 +159,7 @@ def digest_session(
                 session_evidence[ln.name] = []
                 report.skipped[ln.name] = "sound is not provably the game's own"
                 continue
-            prev = entry["learners"].get(ln.name)
-            current = prev is not None and prev.get("version") == ln.version
+            current = _is_current(entry["learners"].get(ln.name), ln)
             stored = store.evidence_doc(ln.name, session.id)
             # Better evidence upstream (a re-extracted timeline) makes what was derived from it stale:
             # the learners built on it re-extract too, even at an unchanged version.
@@ -268,7 +291,7 @@ def prune_media(
             ledger["sessions"][d.name]["media"] = False
         return freed
 
-    sessions = sorted(p for p in root.iterdir() if p.is_dir())
+    sessions = sorted(p for p in root.iterdir() if p.is_dir() and not _kept(p))
     for d in sessions:
         if total <= budget:
             break
@@ -287,3 +310,105 @@ def prune_media(
     if pruned:
         store.write_ledger(ledger)
     return pruned
+
+
+@dataclass(frozen=True, slots=True)
+class EmptySession:
+    session: str
+    bytes: int  # everything in its folder
+    duration_s: float
+
+
+def _played(session_dir: Path, store: KnowledgeStore) -> bool | None:
+    """Was anything played in this session? None while that cannot be judged (the screen timeline has
+    not looked at it). Every doubt counts as "played": a trial the detectors missed is exactly the
+    recording a developer needs, a menu is worth nothing."""
+    sid = session_dir.name
+    timeline = store.evidence_doc("trial_timeline", sid)
+    sessions = store.evidence_doc("sessions", sid)
+    if timeline is None or sessions is None:
+        return None
+    for item in timeline.get("items", []):
+        kind = item.get("kind")
+        if kind in _NEUTRAL_KINDS or (kind == "state" and item.get("state") in _MENU_STATES):
+            continue
+        return True  # a trial, a loading screen, a HUD reading, an interaction, a placed route ...
+    if any(item.get("kind") == "trial" for item in sessions.get("items", [])):
+        return True  # what the app believed live
+    if manual_labels(store, sid):
+        return True  # a person labelled it
+    keys = 0
+    try:
+        with (session_dir / "events.jsonl").open("rb") as f:
+            for line in f:
+                if b'"type":"User' in line or b'"type": "User' in line:
+                    return True  # a mark, a manual Start, a placed fix: the player did something
+                if b'"type":"KeyEvent"' in line or b'"type": "KeyEvent"' in line:
+                    keys += 1
+                    if keys >= MIN_PLAY_KEY_EVENTS:
+                        return True  # walking without a detected trial: keep it, a detector is blind
+    except OSError:
+        return None
+    return False
+
+
+def empty_sessions(
+    store: KnowledgeStore,
+    learners: list[Learner] | None = None,
+    root: Path | None = None,
+    *,
+    protect: tuple[str, ...] = (),
+) -> list[EmptySession]:
+    """Fully digested LEARN sessions in which nothing was played: no trial on the screen timeline, none
+    in the recorded match states, no mark, no manual label, next to no key presses. Typically the game
+    sat in a menu while learn mode was on. Sessions being recorded (``protect``), not digested yet,
+    recorded on purpose with ``--record`` (no ``learn`` flag), or holding a ``keep`` file never qualify."""
+    learners = learners if learners is not None else default_learners()
+    root = root or recordings_dir()
+    ledger = store.ledger()["sessions"]
+    out: list[EmptySession] = []
+    for d in sorted(p for p in root.iterdir() if p.is_dir()):
+        entry = ledger.get(d.name)
+        if d.name in protect or _kept(d) or entry is None or not entry.get("learn"):
+            continue
+        if not (d / "events.jsonl").exists() or needs_digest(d, store, learners):
+            continue
+        if _played(d, store) is not False:
+            continue
+        size = sum(p.stat().st_size for p in d.glob("*") if p.is_file())
+        out.append(EmptySession(d.name, size, float(entry.get("duration_s") or 0.0)))
+    return out
+
+
+def discard_empty_sessions(
+    store: KnowledgeStore,
+    learners: list[Learner] | None = None,
+    root: Path | None = None,
+    *,
+    protect: tuple[str, ...] = (),
+) -> list[EmptySession]:
+    """Delete the folders of ``empty_sessions()`` (picture, sound and events). Their evidence and
+    ledger entry stay, marked ``discarded``, so the knowledge base still knows they happened."""
+    root = root or recordings_dir()
+    found = empty_sessions(store, learners, root, protect=protect)
+    if not found:
+        return found
+    ledger = store.ledger()
+    gone: list[EmptySession] = []
+    for s in found:
+        try:
+            shutil.rmtree(root / s.session)
+        except OSError:
+            log.warning("could not remove the empty session %s", s.session, exc_info=True)
+            continue
+        ledger["sessions"][s.session].update({"media": False, "discarded": "nothing was played"})
+        gone.append(s)
+        log.info(
+            "removed session %s: nothing was played in it (%.0f MB, %.0f min)",
+            s.session,
+            s.bytes / 1e6,
+            s.duration_s / 60,
+        )
+    if gone:
+        store.write_ledger(ledger)
+    return gone

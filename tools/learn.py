@@ -5,8 +5,11 @@
     uv run python tools/learn.py digest <session>    # (re-)digest one session; --force re-extracts
     uv run python tools/learn.py rebuild             # re-aggregate all knowledge from stored evidence
     uv run python tools/learn.py prune --keep-gb 5   # drop raw media of digested sessions down to 5 GB
+    uv run python tools/learn.py tidy                # list sessions in which nothing was played (menus only)
+    uv run python tools/learn.py tidy --apply        # ... and delete them (the app does this by itself)
 
 Sessions are folders in %LOCALAPPDATA%\\DeadByMapper\\recordings (a name or a full path works).
+An empty file named ``keep`` in a session folder protects it from prune and tidy.
 """
 
 from __future__ import annotations
@@ -78,6 +81,8 @@ def main() -> int:
     sub.add_parser("rebuild")
     pr = sub.add_parser("prune")
     pr.add_argument("--keep-gb", type=float, required=True)
+    td = sub.add_parser("tidy")
+    td.add_argument("--apply", action="store_true", help="delete the listed sessions (default: only list them)")
     args = ap.parse_args()
 
     store = KnowledgeStore()
@@ -105,6 +110,19 @@ def main() -> int:
     if args.cmd == "prune":
         pruned = dg.prune_media(store, args.keep_gb, learners)
         print(f"pruned {len(pruned)} session(s); {dg.media_bytes() / 1e9:.2f} GB raw media left")
+        return 0
+    if args.cmd == "tidy":
+        found = (dg.discard_empty_sessions if args.apply else dg.empty_sessions)(store, learners)
+        for s in found:
+            verb = "removed" if args.apply else "nothing was played in"
+            print(f"{verb} {s.session}: {s.bytes / 1e6:.0f} MB, {s.duration_s / 60:.0f} min")
+        total = sum(s.bytes for s in found) / 1e9
+        if args.apply:
+            print(f"freed {total:.2f} GB; {dg.media_bytes() / 1e9:.2f} GB raw media left")
+        elif found:
+            print(f"{total:.2f} GB could be freed: run again with --apply")
+        else:
+            print("nothing to tidy (sessions that are not digested yet are never listed)")
         return 0
     return 2
 

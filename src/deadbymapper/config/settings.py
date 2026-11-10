@@ -84,7 +84,7 @@ class LearnSettings(_Base):
     video_width: int = 1280  # recorded (and analysed) frame width
     video_fps: float = 15.0
     auto_digest: bool = True  # digest a finished session in the background
-    keep_media_gb: float = 20.0  # raw video/audio budget; oldest digested sessions are pruned first
+    keep_media_gb: float = 10.0  # raw video/audio budget (about 20 trials); oldest digested sessions are pruned first
 
 
 class Settings(_Base):

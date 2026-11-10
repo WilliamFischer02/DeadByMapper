@@ -23,9 +23,11 @@ unless DBM_USER_DIR is set, so the real settings, recordings and overlays are ne
 from __future__ import annotations
 
 import argparse
+import atexit
 import itertools
 import math
 import os
+import shutil
 import sys
 import tempfile
 import time
@@ -67,7 +69,10 @@ def _env() -> None:
     if sys.platform == "win32":
         os.environ.setdefault("QT_QPA_FONTDIR", os.path.join(os.environ.get("SYSTEMROOT", r"C:\Windows"), "Fonts"))
     if not os.environ.get("DBM_USER_DIR"):
-        os.environ["DBM_USER_DIR"] = tempfile.mkdtemp(prefix="dbm_qa_")
+        # a throw-away user folder, removed again when the run ends (it used to pile up in %TEMP%)
+        scratch = tempfile.mkdtemp(prefix="dbm_qa_")
+        atexit.register(shutil.rmtree, scratch, ignore_errors=True)
+        os.environ["DBM_USER_DIR"] = scratch
 
 
 def make_reference_image(path: Path, w: int = 480, h: int = 480) -> None:
