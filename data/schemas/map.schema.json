@@ -176,6 +176,25 @@
           "minimum": 0,
           "title": "Opacity",
           "type": "number"
+        },
+        "calibrated": {
+          "default": false,
+          "description": "True only after an in-game check confirmed the registration (never set from pictures alone).",
+          "title": "Calibrated",
+          "type": "boolean"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Attribution for the image, shown in the UI.",
+          "title": "Source"
         }
       },
       "required": [

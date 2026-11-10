@@ -6,7 +6,7 @@
       "id": "autohaven_wreckers.azarovs_resting_place",
       "name": "Azarov's Resting Place",
       "realm": "Autohaven Wreckers",
-      "status": "stub",
+      "status": "partial",
       "available": true,
       "path": "autohaven_wreckers/azarovs_resting_place.json"
     },
@@ -14,7 +14,7 @@
       "id": "autohaven_wreckers.blood_lodge",
       "name": "Blood Lodge",
       "realm": "Autohaven Wreckers",
-      "status": "stub",
+      "status": "partial",
       "available": true,
       "path": "autohaven_wreckers/blood_lodge.json"
     },
@@ -22,7 +22,7 @@
       "id": "autohaven_wreckers.gas_heaven",
       "name": "Gas Heaven",
       "realm": "Autohaven Wreckers",
-      "status": "stub",
+      "status": "partial",
       "available": true,
       "path": "autohaven_wreckers/gas_heaven.json"
     },
@@ -30,7 +30,7 @@
       "id": "autohaven_wreckers.wreckers_yard",
       "name": "Wreckers' Yard",
       "realm": "Autohaven Wreckers",
-      "status": "stub",
+      "status": "partial",
       "available": true,
       "path": "autohaven_wreckers/wreckers_yard.json"
     },
@@ -38,7 +38,7 @@
       "id": "autohaven_wreckers.wretched_shop",
       "name": "Wretched Shop",
       "realm": "Autohaven Wreckers",
-      "status": "stub",
+      "status": "partial",
       "available": true,
       "path": "autohaven_wreckers/wretched_shop.json"
     },
@@ -46,7 +46,7 @@
       "id": "backwater_swamp.grim_pantry",
       "name": "Grim Pantry",
       "realm": "Backwater Swamp",
-      "status": "stub",
+      "status": "partial",
       "available": true,
       "path": "backwater_swamp/grim_pantry.json"
     },
@@ -54,7 +54,7 @@
       "id": "backwater_swamp.pale_rose",
       "name": "The Pale Rose",
       "realm": "Backwater Swamp",
-      "status": "stub",
+      "status": "partial",
       "available": true,
       "path": "backwater_swamp/pale_rose.json"
     },
@@ -62,7 +62,7 @@
       "id": "coldwind_farm.fractured_cowshed",
       "name": "Fractured Cowshed",
       "realm": "Coldwind Farm",
-      "status": "stub",
+      "status": "partial",
       "available": true,
       "path": "coldwind_farm/fractured_cowshed.json"
     },
@@ -70,7 +70,7 @@
       "id": "coldwind_farm.rancid_abattoir",
       "name": "Rancid Abattoir",
       "realm": "Coldwind Farm",
-      "status": "stub",
+      "status": "partial",
       "available": true,
       "path": "coldwind_farm/rancid_abattoir.json"
     },
@@ -78,7 +78,7 @@
       "id": "coldwind_farm.rotten_fields",
       "name": "Rotten Fields",
       "realm": "Coldwind Farm",
-      "status": "stub",
+      "status": "partial",
       "available": true,
       "path": "coldwind_farm/rotten_fields.json"
     },
@@ -86,7 +86,7 @@
       "id": "coldwind_farm.thompson_house",
       "name": "The Thompson House",
       "realm": "Coldwind Farm",
-      "status": "stub",
+      "status": "partial",
       "available": true,
       "path": "coldwind_farm/thompson_house.json"
     },
@@ -94,7 +94,7 @@
       "id": "coldwind_farm.torment_creek",
       "name": "Torment Creek",
       "realm": "Coldwind Farm",
-      "status": "stub",
+      "status": "partial",
       "available": true,
       "path": "coldwind_farm/torment_creek.json"
     },
@@ -102,7 +102,7 @@
       "id": "crotus_prenn_asylum.disturbed_ward",
       "name": "Disturbed Ward",
       "realm": "Crotus Prenn Asylum",
-      "status": "stub",
+      "status": "partial",
       "available": true,
       "path": "crotus_prenn_asylum/disturbed_ward.json"
     },
@@ -110,7 +110,7 @@
       "id": "crotus_prenn_asylum.father_campbells_chapel",
       "name": "Father Campbell's Chapel",
       "realm": "Crotus Prenn Asylum",
-      "status": "stub",
+      "status": "partial",
       "available": true,
       "path": "crotus_prenn_asylum/father_campbells_chapel.json"
     },
@@ -118,7 +118,7 @@
       "id": "dvarka_deepwood.nostromo_wreckage",
       "name": "Nostromo Wreckage",
       "realm": "Dvarka Deepwood",
-      "status": "stub",
+      "status": "partial",
       "available": true,
       "path": "dvarka_deepwood/nostromo_wreckage.json"
     },
@@ -126,7 +126,7 @@
       "id": "dvarka_deepwood.toba_landing",
       "name": "Toba Landing",
       "realm": "Dvarka Deepwood",
-      "status": "stub",
+      "status": "partial",
       "available": true,
       "path": "dvarka_deepwood/toba_landing.json"
     },
@@ -134,7 +134,7 @@
       "id": "forsaken_boneyard.dead_sands",
       "name": "Dead Sands",
       "realm": "Forsaken Boneyard",
-      "status": "stub",
+      "status": "partial",
       "available": true,
       "path": "forsaken_boneyard/dead_sands.json"
     },
@@ -142,7 +142,7 @@
       "id": "forsaken_boneyard.eyrie_of_crows",
       "name": "Eyrie of Crows",
       "realm": "Forsaken Boneyard",
-      "status": "stub",
+      "status": "partial",
       "available": true,
       "path": "forsaken_boneyard/eyrie_of_crows.json"
     },
@@ -158,7 +158,7 @@
       "id": "grave_of_glenvale.dead_dawg_saloon",
       "name": "Dead Dawg Saloon",
       "realm": "Grave of Glenvale",
-      "status": "stub",
+      "status": "partial",
       "available": true,
       "path": "grave_of_glenvale/dead_dawg_saloon.json"
     },
@@ -166,7 +166,7 @@
       "id": "haddonfield.lampkin_lane",
       "name": "Lampkin Lane",
       "realm": "Haddonfield",
-      "status": "stub",
+      "status": "partial",
       "available": false,
       "path": "haddonfield/lampkin_lane.json"
     },
@@ -182,7 +182,7 @@
       "id": "lerys_memorial_institute.treatment_theatre",
       "name": "Treatment Theatre",
       "realm": "Léry's Memorial Institute",
-      "status": "stub",
+      "status": "partial",
       "available": true,
       "path": "lerys_memorial_institute/treatment_theatre.json"
     },
@@ -190,7 +190,7 @@
       "id": "ormond.mount_ormond_resort",
       "name": "Mount Ormond Resort",
       "realm": "Ormond",
-      "status": "stub",
+      "status": "partial",
       "available": true,
       "path": "ormond/mount_ormond_resort.json"
     },
@@ -198,7 +198,7 @@
       "id": "ormond.ormond_lake_mine",
       "name": "Ormond Lake Mine",
       "realm": "Ormond",
-      "status": "stub",
+      "status": "partial",
       "available": true,
       "path": "ormond/ormond_lake_mine.json"
     },
@@ -230,7 +230,7 @@
       "id": "red_forest.mothers_dwelling",
       "name": "Mother's Dwelling",
       "realm": "Red Forest",
-      "status": "stub",
+      "status": "partial",
       "available": true,
       "path": "red_forest/mothers_dwelling.json"
     },
@@ -238,7 +238,7 @@
       "id": "red_forest.temple_of_purgation",
       "name": "The Temple of Purgation",
       "realm": "Red Forest",
-      "status": "stub",
+      "status": "partial",
       "available": true,
       "path": "red_forest/temple_of_purgation.json"
     },
@@ -262,7 +262,7 @@
       "id": "springwood.badham_preschool",
       "name": "Badham Preschool",
       "realm": "Springwood",
-      "status": "stub",
+      "status": "partial",
       "available": true,
       "path": "springwood/badham_preschool.json"
     },
@@ -278,7 +278,7 @@
       "id": "decimated_borgo.shattered_square",
       "name": "The Shattered Square",
       "realm": "The Decimated Borgo",
-      "status": "stub",
+      "status": "partial",
       "available": true,
       "path": "decimated_borgo/shattered_square.json"
     },
@@ -286,7 +286,7 @@
       "id": "macmillan_estate.coal_tower",
       "name": "Coal Tower",
       "realm": "The MacMillan Estate",
-      "status": "stub",
+      "status": "partial",
       "available": true,
       "path": "macmillan_estate/coal_tower.json"
     },
@@ -294,7 +294,7 @@
       "id": "macmillan_estate.groaning_storehouse",
       "name": "Groaning Storehouse",
       "realm": "The MacMillan Estate",
-      "status": "stub",
+      "status": "partial",
       "available": true,
       "path": "macmillan_estate/groaning_storehouse.json"
     },
@@ -302,7 +302,7 @@
       "id": "macmillan_estate.ironworks_of_misery",
       "name": "Ironworks of Misery",
       "realm": "The MacMillan Estate",
-      "status": "stub",
+      "status": "partial",
       "available": true,
       "path": "macmillan_estate/ironworks_of_misery.json"
     },
@@ -310,7 +310,7 @@
       "id": "macmillan_estate.shelter_woods",
       "name": "Shelter Woods",
       "realm": "The MacMillan Estate",
-      "status": "stub",
+      "status": "partial",
       "available": true,
       "path": "macmillan_estate/shelter_woods.json"
     },
@@ -318,7 +318,7 @@
       "id": "macmillan_estate.suffocation_pit",
       "name": "Suffocation Pit",
       "realm": "The MacMillan Estate",
-      "status": "stub",
+      "status": "partial",
       "available": true,
       "path": "macmillan_estate/suffocation_pit.json"
     },
@@ -334,7 +334,7 @@
       "id": "withered_isle.fallen_refuge",
       "name": "Fallen Refuge",
       "realm": "Withered Isle",
-      "status": "stub",
+      "status": "partial",
       "available": true,
       "path": "withered_isle/fallen_refuge.json"
     },
@@ -342,7 +342,7 @@
       "id": "withered_isle.freddy_fazbears_pizza",
       "name": "Freddy Fazbear's Pizza",
       "realm": "Withered Isle",
-      "status": "stub",
+      "status": "partial",
       "available": true,
       "path": "withered_isle/freddy_fazbears_pizza.json"
     },
@@ -350,7 +350,7 @@
       "id": "withered_isle.garden_of_joy",
       "name": "Garden of Joy",
       "realm": "Withered Isle",
-      "status": "stub",
+      "status": "partial",
       "available": true,
       "path": "withered_isle/garden_of_joy.json"
     },
@@ -358,7 +358,7 @@
       "id": "withered_isle.greenville_square",
       "name": "Greenville Square",
       "realm": "Withered Isle",
-      "status": "stub",
+      "status": "partial",
       "available": true,
       "path": "withered_isle/greenville_square.json"
     },
@@ -366,7 +366,7 @@
       "id": "yamaoka_estate.family_residence",
       "name": "Family Residence",
       "realm": "Yamaoka Estate",
-      "status": "stub",
+      "status": "partial",
       "available": true,
       "path": "yamaoka_estate/family_residence.json"
     },
@@ -374,7 +374,7 @@
       "id": "yamaoka_estate.sanctum_of_wrath",
       "name": "Sanctum of Wrath",
       "realm": "Yamaoka Estate",
-      "status": "stub",
+      "status": "partial",
       "available": true,
       "path": "yamaoka_estate/sanctum_of_wrath.json"
     }

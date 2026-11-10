@@ -3,7 +3,7 @@
   "id": "autohaven_wreckers.wretched_shop",
   "name": "Wretched Shop",
   "realm": "Autohaven Wreckers",
-  "status": "stub",
+  "status": "partial",
   "available": true,
   "kind": "outdoor",
   "modes": [
@@ -15,9 +15,74 @@
   "log_ids": [],
   "size_tiles_reported": 164.0,
   "size_tiles_2v8": null,
-  "width_m": null,
-  "height_m": null,
-  "bounds_polygon_m": null,
+  "width_m": 112.0,
+  "height_m": 112.0,
+  "bounds_polygon_m": [
+    [
+      112.0,
+      32.0
+    ],
+    [
+      96.0,
+      32.0
+    ],
+    [
+      96.0,
+      16.0
+    ],
+    [
+      80.0,
+      16.0
+    ],
+    [
+      80.0,
+      0.0
+    ],
+    [
+      16.0,
+      0.0
+    ],
+    [
+      16.0,
+      16.0
+    ],
+    [
+      0.0,
+      16.0
+    ],
+    [
+      0.0,
+      80.0
+    ],
+    [
+      16.0,
+      80.0
+    ],
+    [
+      16.0,
+      96.0
+    ],
+    [
+      32.0,
+      96.0
+    ],
+    [
+      32.0,
+      112.0
+    ],
+    [
+      96.0,
+      112.0
+    ],
+    [
+      96.0,
+      96.0
+    ],
+    [
+      112.0,
+      96.0
+    ]
+  ],
   "floors": [
     {
       "id": "ground",
@@ -31,7 +96,20 @@
   "exit_gates": [],
   "hatches": [],
   "survivor_spawns": [],
-  "overlay": null,
+  "overlay": {
+    "image": "autohaven_wreckers.wretched_shop.callouts.webp",
+    "px_to_m": [
+      0.057436,
+      0.0,
+      -1.148718,
+      0.0,
+      0.059353,
+      -17.568627
+    ],
+    "opacity": 0.85,
+    "calibrated": false,
+    "source": "Images by Lethia; callouts page by Zexov (based on Broosley and Evo's build) for Hens (https://hens333.com/callouts)"
+  },
   "sources": [
     {
       "title": "DBD Maps List 2026 (timesaver.gg) - sizes per DBD wiki",
@@ -42,8 +120,18 @@
       "title": "Dead by Daylight Wiki - Maps/Realms",
       "url": "https://deadbydaylight.wiki.gg/wiki/Map",
       "accessed": "2026-11-08"
+    },
+    {
+      "title": "Hens' Callouts - Wretched Shop",
+      "url": "https://hens333.com/callouts",
+      "accessed": "2026-11-09"
+    },
+    {
+      "title": "Wretched Shop I - Map Layout outline (WretchedShopOutline.png)",
+      "url": "https://deadbydaylight.wiki.gg/wiki/Wretched_Shop",
+      "accessed": "2026-11-09"
     }
   ],
   "verified_patch": null,
-  "notes": null
+  "notes": "[overlay registration] SOURCED: playable shape and tile area (164 sqT = 10496 m2) from the DBD Wiki Map Layout outline. DERIVED: bounds traced from that outline (rectilinear on a 4 m grid, area 164 sqT); bbox 112 x 112 m; overlay affine fitted to the callouts image by image processing (x/y scale diff 3.3%, IoU 0.993 against the wiki shape). The callouts image is drawn turned 90 deg clockwise relative to the wiki outline; the frame here follows the callouts image (wiki shape rotated to match). Orientation is the overlay image's as published - its relation to the in-game compass is UNVERIFIED. Not checked in game (overlay.calibrated=false). No generator/gate/hatch candidates (procedural; learned from play). Registered 2026-11-09 by tools/register_overlays.py."
 }

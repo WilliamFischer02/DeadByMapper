@@ -92,6 +92,11 @@ class Overlay(_Base):
         description="Affine a,b,c,d,e,f: x_m = a*px + b*py + c ; y_m = d*px + e*py + f"
     )
     opacity: float = Field(0.85, ge=0, le=1)
+    calibrated: bool = Field(
+        False,
+        description="True only after an in-game check confirmed the registration (never set from pictures alone).",
+    )
+    source: str | None = Field(None, description="Attribution for the image, shown in the UI.")
 
 
 class MapData(_Base):

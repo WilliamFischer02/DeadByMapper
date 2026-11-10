@@ -3,7 +3,7 @@
   "id": "withered_isle.freddy_fazbears_pizza",
   "name": "Freddy Fazbear's Pizza",
   "realm": "Withered Isle",
-  "status": "stub",
+  "status": "partial",
   "available": true,
   "kind": "outdoor",
   "modes": [
@@ -15,9 +15,58 @@
   "log_ids": [],
   "size_tiles_reported": 148.0,
   "size_tiles_2v8": null,
-  "width_m": null,
-  "height_m": null,
-  "bounds_polygon_m": null,
+  "width_m": 112.0,
+  "height_m": 96.0,
+  "bounds_polygon_m": [
+    [
+      0.0,
+      16.0
+    ],
+    [
+      0.0,
+      64.0
+    ],
+    [
+      16.0,
+      64.0
+    ],
+    [
+      16.0,
+      80.0
+    ],
+    [
+      32.0,
+      80.0
+    ],
+    [
+      32.0,
+      96.0
+    ],
+    [
+      112.0,
+      96.0
+    ],
+    [
+      112.0,
+      16.0
+    ],
+    [
+      96.0,
+      16.0
+    ],
+    [
+      96.0,
+      0.0
+    ],
+    [
+      16.0,
+      0.0
+    ],
+    [
+      16.0,
+      16.0
+    ]
+  ],
   "floors": [
     {
       "id": "ground",
@@ -31,7 +80,20 @@
   "exit_gates": [],
   "hatches": [],
   "survivor_spawns": [],
-  "overlay": null,
+  "overlay": {
+    "image": "withered_isle.freddy_fazbears_pizza.callouts.webp",
+    "px_to_m": [
+      0.063099,
+      0.0,
+      -6.562254,
+      0.0,
+      0.062663,
+      -25.754569
+    ],
+    "opacity": 0.85,
+    "calibrated": false,
+    "source": "Images by Lethia; callouts page by Zexov (based on Broosley and Evo's build) for Hens (https://hens333.com/callouts)"
+  },
   "sources": [
     {
       "title": "DBD Maps List 2026 (timesaver.gg) - sizes per DBD wiki",
@@ -42,8 +104,18 @@
       "title": "Dead by Daylight Wiki - Maps/Realms",
       "url": "https://deadbydaylight.wiki.gg/wiki/Map",
       "accessed": "2026-11-08"
+    },
+    {
+      "title": "Hens' Callouts - Freddy Fazbears Pizza",
+      "url": "https://hens333.com/callouts",
+      "accessed": "2026-11-09"
+    },
+    {
+      "title": "Freddy Fazbear's Pizza - Map Layout outline (FreddyFazbearsPizzaOutline.png)",
+      "url": "https://deadbydaylight.wiki.gg/wiki/Freddy_Fazbear%27s_Pizza",
+      "accessed": "2026-11-09"
     }
   ],
   "verified_patch": null,
-  "notes": null
+  "notes": "[overlay registration] SOURCED: playable shape and tile area (148 sqT = 9472 m2) from the DBD Wiki Map Layout outline. DERIVED: bounds traced from that outline (rectilinear on a 4 m grid, area 148 sqT); bbox 112 x 96 m; overlay affine fitted to the callouts image by image processing (x/y scale diff 0.7%, IoU 0.967 against the wiki shape). Orientation is the overlay image's as published - its relation to the in-game compass is UNVERIFIED. Not checked in game (overlay.calibrated=false). No generator/gate/hatch candidates (procedural; learned from play). Registered 2026-11-09 by tools/register_overlays.py."
 }

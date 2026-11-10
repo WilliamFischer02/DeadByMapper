@@ -3,7 +3,7 @@
   "id": "yamaoka_estate.sanctum_of_wrath",
   "name": "Sanctum of Wrath",
   "realm": "Yamaoka Estate",
-  "status": "stub",
+  "status": "partial",
   "available": true,
   "kind": "outdoor",
   "modes": [
@@ -16,9 +16,58 @@
   "log_ids": [],
   "size_tiles_reported": 156.0,
   "size_tiles_2v8": 192.0,
-  "width_m": null,
-  "height_m": null,
-  "bounds_polygon_m": null,
+  "width_m": 112.0,
+  "height_m": 112.0,
+  "bounds_polygon_m": [
+    [
+      16.0,
+      0.0
+    ],
+    [
+      16.0,
+      48.0
+    ],
+    [
+      32.0,
+      48.0
+    ],
+    [
+      32.0,
+      64.0
+    ],
+    [
+      0.0,
+      64.0
+    ],
+    [
+      0.0,
+      112.0
+    ],
+    [
+      96.0,
+      112.0
+    ],
+    [
+      96.0,
+      64.0
+    ],
+    [
+      80.0,
+      64.0
+    ],
+    [
+      80.0,
+      48.0
+    ],
+    [
+      112.0,
+      48.0
+    ],
+    [
+      112.0,
+      0.0
+    ]
+  ],
   "floors": [
     {
       "id": "ground",
@@ -32,7 +81,20 @@
   "exit_gates": [],
   "hatches": [],
   "survivor_spawns": [],
-  "overlay": null,
+  "overlay": {
+    "image": "yamaoka_estate.sanctum_of_wrath.callouts.webp",
+    "px_to_m": [
+      0.059797,
+      0.0,
+      -3.52803,
+      0.0,
+      0.059638,
+      -17.056443
+    ],
+    "opacity": 0.85,
+    "calibrated": false,
+    "source": "Images by Lethia; callouts page by Zexov (based on Broosley and Evo's build) for Hens (https://hens333.com/callouts)"
+  },
   "sources": [
     {
       "title": "DBD Maps List 2026 (timesaver.gg) - sizes per DBD wiki",
@@ -43,8 +105,18 @@
       "title": "Dead by Daylight Wiki - Maps/Realms",
       "url": "https://deadbydaylight.wiki.gg/wiki/Map",
       "accessed": "2026-11-08"
+    },
+    {
+      "title": "Hens' Callouts - Sanctum of Wrath",
+      "url": "https://hens333.com/callouts",
+      "accessed": "2026-11-09"
+    },
+    {
+      "title": "Sanctum of Wrath I - Map Layout outline (SanctumOfWrathOutline.png)",
+      "url": "https://deadbydaylight.wiki.gg/wiki/Sanctum_of_Wrath",
+      "accessed": "2026-11-09"
     }
   ],
   "verified_patch": null,
-  "notes": null
+  "notes": "[overlay registration] SOURCED: playable shape and tile area (156 sqT = 9984 m2) from the DBD Wiki Map Layout outline. DERIVED: bounds traced from that outline (rectilinear on a 4 m grid, area 156 sqT); bbox 112 x 112 m; overlay affine fitted to the callouts image by image processing (x/y scale diff 0.3%, IoU 0.996 against the wiki shape). Orientation is the overlay image's as published - its relation to the in-game compass is UNVERIFIED. Not checked in game (overlay.calibrated=false). No generator/gate/hatch candidates (procedural; learned from play). Registered 2026-11-09 by tools/register_overlays.py."
 }

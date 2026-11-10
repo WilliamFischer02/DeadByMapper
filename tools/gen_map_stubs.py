@@ -44,19 +44,19 @@ MAPS: list[tuple[str, str, float | None, float | None, str, dict]] = [
     (
         "Shelter Woods",
         "The MacMillan Estate",
-        None,
+        176,
         180,
         "outdoor",
-        {"notes": "Source lists 176 tiles marked 2v8 but calls it the 1v4 size - 1v4 size unclear."},
+        {"notes": "1v4 size 176 tiles per the DBD Wiki infobox (Shelter Woods I and II, checked 2026-11-09)."},
     ),
     ("Suffocation Pit", "The MacMillan Estate", 160, 184, "outdoor", {}),
     (
         "Azarov's Resting Place",
         "Autohaven Wreckers",
-        None,
+        176,
         184,
         "outdoor",
-        {"notes": "1v4 size unclear in source (176 listed as 2v8)."},
+        {"notes": "1v4 size 176 tiles per the DBD Wiki infobox (checked 2026-11-09)."},
     ),
     ("Blood Lodge", "Autohaven Wreckers", 156, None, "outdoor", {}),
     ("Gas Heaven", "Autohaven Wreckers", 156, 184, "outdoor", {}),
@@ -130,7 +130,17 @@ MAPS: list[tuple[str, str, float | None, float | None, str, dict]] = [
         },
     ),
     ("The Shattered Square", "The Decimated Borgo", 144, None, "outdoor", {}),
-    ("Forgotten Ruins", "The Decimated Borgo", 132, None, "outdoor", {}),
+    (
+        "Forgotten Ruins",
+        "The Decimated Borgo",
+        132,
+        None,
+        "outdoor",
+        {
+            "notes": "DBD Wiki: 92 tiles surface + 40 tiles dungeon (a second level below the surface; "
+            "checked 2026-11-09). Needs a dungeon floor before geometry can be authored."
+        },
+    ),
     ("Toba Landing", "Dvarka Deepwood", 136, None, "outdoor", {}),
     ("Nostromo Wreckage", "Dvarka Deepwood", 152, None, "outdoor", {}),
     (
@@ -156,7 +166,7 @@ MAPS: list[tuple[str, str, float | None, float | None, str, dict]] = [
     (
         "Lampkin Lane",
         "Haddonfield",
-        None,
+        132,
         None,
         "outdoor",
         {
@@ -292,7 +302,8 @@ def test_arena() -> dict:
 
 def write_json(path: Path, data: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    # newline="\n": the default text mode writes CRLF on Windows and dirties every file
+    path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
 
 
 def main() -> int:

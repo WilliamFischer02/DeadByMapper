@@ -31,7 +31,10 @@ Synthetic test map: `data/maps/_test/test_arena.json`. Index: `data/maps/_index.
 - `aliases[]`: the map name exactly as the game prints it in every language you play in (OCR matches
   these). `log_ids[]`: tokens the log uses for this map (filled after M3 log probing).
 - `floors[]`: `ground` plus e.g. `upper`; every candidate/structure names its floor.
-- `overlay`: personal reference image name + pixel->metre affine (never committed image).
+- `overlay`: personal reference image (`image`: file name in the overlays folder, never committed),
+  `px_to_m` (pixel -> metre affine, `x_m = a*px + b*py + c`, `y_m = d*px + e*py + f`), `opacity`,
+  `source` (attribution shown in the UI) and `calibrated` (false until an in-game check confirmed the
+  registration - never set from pictures alone).
 
 ## Tile type ids (for `tile_slots[].allowed`, extend as needed)
 `jungle_gym_lt` (L/T walls), `jungle_gym_long`, `jungle_gym_short`, `four_lane`, `shack`, `filler`,
@@ -51,8 +54,50 @@ recognised tile's walls/windows/pallet into its slot).
    Fix, then set `status: "verified"` and `verified_patch`.
 7. Commit the JSON only (never the image).
 
+## Reference overlays: fetch, register, preview (M4)
+The one network code path for map data is `tools/fetch_overlays.py` (never imported by the app; run by
+a person). It reads `data/overlays/sources.json` (URLs + attribution + licence notes, plus `sha256`,
+`size_px`, `fetched` written back after a download) and saves each image to
+`%LOCALAPPDATA%\DeadByMapper\overlays\<map_id>.<variant><ext>`. Generic User-Agent with nothing about
+the user, one request at a time, per-site minimum interval (>= 1 s; 5 s for hens333.com per its
+robots.txt), robots.txt honoured, 25 MB cap, magic-byte sniff + OpenCV decode before writing,
+atomic write. Flags: `--list`, `--only <map_id>`, `--variant <v>`, `--force`, `--dry-run`, `--no-record`.
+
+Variants in the manifest (Nov 2026):
+| variant | site | what it is | use |
+|---|---|---|---|
+| `callouts` | hens333.com/callouts (images by Lethia) | stylised outline, clock callouts 1-12, lettered landmark boxes; 2000x2200 px; some drawn turned 90/180 deg, some show pre-rework layouts | preferred overlay when it matches the wiki shape |
+| `outline` | DBD Wiki "Map Layout" (per map page) | rectilinear diagram on a 20 px/tile grid, edge lengths labelled in tiles/metres, tile area | source of the bounds; fallback overlay |
+| `official` | DBD Wiki (BHVR art from the Thai client) | official schematic with exit-gate marks; 22 maps; may predate reworks | reference only, not registered |
+| `outline_lower/_upper/_surface` | DBD Wiki | per-floor outlines of indoor maps | reference only (multi-floor not registered yet) |
+
+`tools/register_overlays.py` (local images only, no network) then, per single-floor map:
+1. traces the wiki outline's border (centre line) into a polygon;
+2. scales it so its area equals the wiki tile area and snaps vertices to a 4 m grid - accepted only if
+   the snapped area equals the wiki's EXACTLY (35 maps). Fallback for diagonal walls / quarter-tile
+   labels: the wiki's nominal 20 px/tile drawing scale, 1 m grid, area within 5 % (Nostromo Wreckage,
+   Toba Landing, Treatment Theatre - flagged in `notes`);
+3. segments the callouts image, tries the four 90-degree turns, and accepts it as the overlay if the
+   x/y scales agree within 5 % and IoU with the wiki shape >= 0.90; then the frame follows the
+   callouts image as published (the wiki shape is turned to match). Otherwise the outline is the overlay;
+4. writes `status: partial`, `width_m/height_m`, `bounds_polygon_m`, `overlay` (calibrated false),
+   `sources`, and a `notes` paragraph after the marker `[overlay registration]` that says what is
+   SOURCED and what is DERIVED. It never touches verified/synthetic maps or a calibrated overlay, and
+   never writes generator/gate/hatch candidates. Re-running is idempotent; stub notes are kept.
+
+**Orientation is not known.** The frame is the overlay image's as published; whether its "up" is the
+same for every map, or matches anything in game, is unverified until the M5 in-game check.
+
+`tools/overlay_preview.py <map_id> | --all [--sheet]` renders the warped overlay, bounds (red), bbox,
+8 m grid and a 32 m scale bar to `qa/screens/overlays/` (git-ignored; the PNG contains the third-party
+image - never commit or paste it). Look at every registration before committing.
+
 ## Per-patch checklist
 - New chapter map? Add it to `tools/gen_map_stubs.py` MAPS and run the tool.
 - Map reworked (BHVR patch notes "map update")? Drop status to `partial`, re-verify.
 - Map removed from the pool? `available: false` (keep the file for old recordings).
 - Renamed map or intro text changes? Update `aliases`.
+- Map reworked or new map: check its DBD Wiki page; add/refresh its `sources.json` entries, run
+  `tools/fetch_overlays.py --only <id> --force` (a `NOTE ... changed upstream` line means the image
+  changed), then `tools/register_overlays.py --only <id> --write` and `tools/overlay_preview.py <id>`.
+  A changed callouts image that no longer matches the wiki shape falls back to the outline overlay.

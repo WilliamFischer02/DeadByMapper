@@ -45,5 +45,5 @@
     }
   ],
   "verified_patch": null,
-  "notes": null
+  "notes": "DBD Wiki: 92 tiles surface + 40 tiles dungeon (a second level below the surface; checked 2026-11-09). Needs a dungeon floor before geometry can be authored."
 }

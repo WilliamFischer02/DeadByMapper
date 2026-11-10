@@ -1,0 +1,2086 @@
+{
+  "_doc": "Personal-reference map image sources for tools/fetch_overlays.py. URLs and attribution only - the images are never committed (ADR 0005). sha256/fetched/size_px are written by the tool after a successful download. 'primary' marks the image map JSON overlay.image refers to.",
+  "schema": 1,
+  "sites": {
+    "wiki_gg": {
+      "name": "Dead by Daylight Wiki (deadbydaylight.wiki.gg)",
+      "home": "https://deadbydaylight.wiki.gg/",
+      "licence": "Wiki page text CC BY-NC-SA 3.0 unless otherwise noted; outline images are community-made map diagrams of BHVR's game (see the File: page for the uploader). Personal reference only.",
+      "robots": "robots.txt (checked 2026-11-09): /images/ allowed for generic agents; File:/Special: pages, index.php/api.php, wget, Scrapy and AI-training crawlers disallowed; Content-Signal search=yes, ai-train=no, use=reference.",
+      "min_interval_s": 1.5
+    },
+    "hens333": {
+      "name": "Hens' Callouts (hens333.com/callouts)",
+      "home": "https://hens333.com/callouts",
+      "licence": "No licence or terms published on hens333.com. Personal reference only; do not redistribute.",
+      "robots": "robots.txt (checked 2026-11-09): all paths allowed except /cgi-bin/, Crawl-delay: 5.",
+      "min_interval_s": 5.0
+    }
+  },
+  "maps": {
+    "macmillan_estate.coal_tower": [
+      {
+        "variant": "callouts",
+        "site": "hens333",
+        "url": "https://hens333.com/img/dbd/callouts/McMillan/Coal%20Tower.webp",
+        "page_url": "https://hens333.com/callouts",
+        "title": "Hens' Callouts - Coal Tower",
+        "author": "Images by Lethia; callouts page by Zexov (based on Broosley and Evo's build) for Hens",
+        "licence": "No licence or terms published on hens333.com. Personal reference only; do not redistribute.",
+        "primary": true,
+        "sha256": "8732ee9e5d586dd04d0ccbd0d2ddc705922753d143db2c8d67ed50093885a85f",
+        "fetched": "2026-11-09",
+        "size_px": [
+          2000,
+          2200
+        ],
+        "note": "Stylised outline with clock-system callouts (1-12) and lettered landmark boxes (e.g. M, S - legend on the site)."
+      },
+      {
+        "variant": "outline",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/CoalTowerOutline.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/Coal_Tower",
+        "title": "Coal Tower I - Map Layout outline (CoalTowerOutline.png)",
+        "author": "Dead by Daylight Wiki contributors",
+        "licence": "Wiki page text CC BY-NC-SA 3.0 unless otherwise noted; outline images are community-made map diagrams of BHVR's game (see the File: page for the uploader). Personal reference only.",
+        "primary": false,
+        "sha256": "3b3d41083c2b0dfec64a7fa7d10e1b47e33f720ed314b079fbe6c612ae898a0a",
+        "fetched": "2026-11-09",
+        "size_px": [
+          448,
+          448
+        ],
+        "note": "Schematic outline with edge lengths labelled in tiles/metres and the wiki tile area."
+      },
+      {
+        "variant": "official",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/AltMapOutline_Ind_CoalTower.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/Coal_Tower",
+        "title": "Official map outline (AltMapOutline_Ind_CoalTower.png)",
+        "author": "Behaviour Interactive (via the Dead by Daylight Wiki)",
+        "licence": "Behaviour Interactive artwork (official map outline from the Thai client) hosted on the wiki. All rights BHVR. Personal reference only.",
+        "primary": false,
+        "sha256": "628fd0a5469374fe6e17713d25903fd46d8753000fefd074764d96469ee754dd",
+        "fetched": "2026-11-09",
+        "size_px": [
+          688,
+          688
+        ],
+        "note": "Official schematic incl. exit-gate marks; may predate later map reworks."
+      }
+    ],
+    "macmillan_estate.groaning_storehouse": [
+      {
+        "variant": "callouts",
+        "site": "hens333",
+        "url": "https://hens333.com/img/dbd/callouts/McMillan/Groaning%20Storehouse.webp",
+        "page_url": "https://hens333.com/callouts",
+        "title": "Hens' Callouts - Groaning Storehouse",
+        "author": "Images by Lethia; callouts page by Zexov (based on Broosley and Evo's build) for Hens",
+        "licence": "No licence or terms published on hens333.com. Personal reference only; do not redistribute.",
+        "primary": true,
+        "sha256": "96531867defddb251d90fea267aa872250f4140e2f51ffb2c98a3dca52668f2c",
+        "fetched": "2026-11-09",
+        "size_px": [
+          2000,
+          2200
+        ],
+        "note": "Stylised outline with clock-system callouts (1-12) and lettered landmark boxes (e.g. M, S - legend on the site)."
+      },
+      {
+        "variant": "outline",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/GroaningStorehouseOutline.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/Groaning_Storehouse",
+        "title": "Groaning Storehouse I - Map Layout outline (GroaningStorehouseOutline.png)",
+        "author": "Dead by Daylight Wiki contributors",
+        "licence": "Wiki page text CC BY-NC-SA 3.0 unless otherwise noted; outline images are community-made map diagrams of BHVR's game (see the File: page for the uploader). Personal reference only.",
+        "primary": false,
+        "sha256": "6764b6dc2ec4a668c2044e1d24eb7f51ebee05b23608aa5ccd299927745b8a0a",
+        "fetched": "2026-11-09",
+        "size_px": [
+          448,
+          448
+        ],
+        "note": "Schematic outline with edge lengths labelled in tiles/metres and the wiki tile area."
+      }
+    ],
+    "macmillan_estate.ironworks_of_misery": [
+      {
+        "variant": "callouts",
+        "site": "hens333",
+        "url": "https://hens333.com/img/dbd/callouts/McMillan/Ironworks%20Of%20Misery.webp",
+        "page_url": "https://hens333.com/callouts",
+        "title": "Hens' Callouts - Ironworks Of Misery",
+        "author": "Images by Lethia; callouts page by Zexov (based on Broosley and Evo's build) for Hens",
+        "licence": "No licence or terms published on hens333.com. Personal reference only; do not redistribute.",
+        "primary": true,
+        "sha256": "2daa4eb0f48391079074ac54823b150612f2da0bea7b33c1da45d335334f33ea",
+        "fetched": "2026-11-09",
+        "size_px": [
+          2000,
+          2200
+        ],
+        "note": "Stylised outline with clock-system callouts (1-12) and lettered landmark boxes (e.g. M, S - legend on the site)."
+      },
+      {
+        "variant": "outline",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/IronworksOfMiseryOutline.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/Ironworks_of_Misery",
+        "title": "Ironworks of Misery I - Map Layout outline (IronworksOfMiseryOutline.png)",
+        "author": "Dead by Daylight Wiki contributors",
+        "licence": "Wiki page text CC BY-NC-SA 3.0 unless otherwise noted; outline images are community-made map diagrams of BHVR's game (see the File: page for the uploader). Personal reference only.",
+        "primary": false,
+        "sha256": "105da3d0063d0f2384ea776685856a2e29e217435bc2eb4e33cf038c9af00535",
+        "fetched": "2026-11-09",
+        "size_px": [
+          448,
+          448
+        ],
+        "note": "Schematic outline with edge lengths labelled in tiles/metres and the wiki tile area."
+      },
+      {
+        "variant": "official",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/AltMapOutline_Ind_Foundry.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/Ironworks_of_Misery",
+        "title": "Official map outline (AltMapOutline_Ind_Foundry.png)",
+        "author": "Behaviour Interactive (via the Dead by Daylight Wiki)",
+        "licence": "Behaviour Interactive artwork (official map outline from the Thai client) hosted on the wiki. All rights BHVR. Personal reference only.",
+        "primary": false,
+        "sha256": "b5b346bf060e29d6144e3eab33a18678925f16a0a4acefb4dfc24d71dc4b98ee",
+        "fetched": "2026-11-09",
+        "size_px": [
+          688,
+          688
+        ],
+        "note": "Official schematic incl. exit-gate marks; may predate later map reworks."
+      }
+    ],
+    "macmillan_estate.shelter_woods": [
+      {
+        "variant": "callouts",
+        "site": "hens333",
+        "url": "https://hens333.com/img/dbd/callouts/McMillan/Shelter%20Woods.webp",
+        "page_url": "https://hens333.com/callouts",
+        "title": "Hens' Callouts - Shelter Woods",
+        "author": "Images by Lethia; callouts page by Zexov (based on Broosley and Evo's build) for Hens",
+        "licence": "No licence or terms published on hens333.com. Personal reference only; do not redistribute.",
+        "primary": true,
+        "sha256": "d70d3156e7d17053409972e9c4cbb48919045c1380dbbf4ba3fb278b9e2119cf",
+        "fetched": "2026-11-09",
+        "size_px": [
+          2000,
+          2200
+        ],
+        "note": "Stylised outline with clock-system callouts (1-12) and lettered landmark boxes (e.g. M, S - legend on the site)."
+      },
+      {
+        "variant": "outline",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/ShelterWoodsOutline.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/Shelter_Woods",
+        "title": "Shelter Woods I - Map Layout outline (ShelterWoodsOutline.png)",
+        "author": "Dead by Daylight Wiki contributors",
+        "licence": "Wiki page text CC BY-NC-SA 3.0 unless otherwise noted; outline images are community-made map diagrams of BHVR's game (see the File: page for the uploader). Personal reference only.",
+        "primary": false,
+        "sha256": "71a58b845b329df4f8a8cf1c3d2395b72af41ba0633d969cd0aad70a50bc01e3",
+        "fetched": "2026-11-09",
+        "size_px": [
+          448,
+          448
+        ],
+        "note": "Schematic outline with edge lengths labelled in tiles/metres and the wiki tile area."
+      }
+    ],
+    "macmillan_estate.suffocation_pit": [
+      {
+        "variant": "callouts",
+        "site": "hens333",
+        "url": "https://hens333.com/img/dbd/callouts/McMillan/Suffocation%20Pit.webp",
+        "page_url": "https://hens333.com/callouts",
+        "title": "Hens' Callouts - Suffocation Pit",
+        "author": "Images by Lethia; callouts page by Zexov (based on Broosley and Evo's build) for Hens",
+        "licence": "No licence or terms published on hens333.com. Personal reference only; do not redistribute.",
+        "primary": true,
+        "sha256": "0afb33194629d996b1749ca087578f020f363ed9d727608b203926c2ad0c3fc1",
+        "fetched": "2026-11-09",
+        "size_px": [
+          2000,
+          2200
+        ],
+        "note": "Stylised outline with clock-system callouts (1-12) and lettered landmark boxes (e.g. M, S - legend on the site)."
+      },
+      {
+        "variant": "outline",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/SuffocationPitOutline.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/Suffocation_Pit",
+        "title": "Suffocation Pit I - Map Layout outline (SuffocationPitOutline.png)",
+        "author": "Dead by Daylight Wiki contributors",
+        "licence": "Wiki page text CC BY-NC-SA 3.0 unless otherwise noted; outline images are community-made map diagrams of BHVR's game (see the File: page for the uploader). Personal reference only.",
+        "primary": false,
+        "sha256": "4968612fbfc02084fe5e77d8af05fbca84cc0c56f5e4ec2dd90f59a003cba1a8",
+        "fetched": "2026-11-09",
+        "size_px": [
+          448,
+          448
+        ],
+        "note": "Schematic outline with edge lengths labelled in tiles/metres and the wiki tile area."
+      },
+      {
+        "variant": "official",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/AltMapOutline_Ind_Mine.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/Suffocation_Pit",
+        "title": "Official map outline (AltMapOutline_Ind_Mine.png)",
+        "author": "Behaviour Interactive (via the Dead by Daylight Wiki)",
+        "licence": "Behaviour Interactive artwork (official map outline from the Thai client) hosted on the wiki. All rights BHVR. Personal reference only.",
+        "primary": false,
+        "sha256": "44a476a6c468e24b4acc9bc18c0fe46e3f89966491c8eb55334de20f2d559f96",
+        "fetched": "2026-11-09",
+        "size_px": [
+          688,
+          688
+        ],
+        "note": "Official schematic incl. exit-gate marks; may predate later map reworks."
+      }
+    ],
+    "autohaven_wreckers.azarovs_resting_place": [
+      {
+        "variant": "callouts",
+        "site": "hens333",
+        "url": "https://hens333.com/img/dbd/callouts/Azarovs/Azarovs%20Resting%20Place.webp",
+        "page_url": "https://hens333.com/callouts",
+        "title": "Hens' Callouts - Azarovs Resting Place",
+        "author": "Images by Lethia; callouts page by Zexov (based on Broosley and Evo's build) for Hens",
+        "licence": "No licence or terms published on hens333.com. Personal reference only; do not redistribute.",
+        "primary": true,
+        "sha256": "c3adad18e270c31258d4c3f2fcf09bf9fb58a2837305ff8c5fd4a79a88e76679",
+        "fetched": "2026-11-09",
+        "size_px": [
+          2000,
+          2200
+        ],
+        "note": "Stylised outline with clock-system callouts (1-12) and lettered landmark boxes (e.g. M, S - legend on the site)."
+      },
+      {
+        "variant": "outline",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/AzarovsRestingPlaceOutline.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/Azarov%27s_Resting_Place",
+        "title": "Azarov's Resting Place I - Map Layout outline (AzarovsRestingPlaceOutline.png)",
+        "author": "Dead by Daylight Wiki contributors",
+        "licence": "Wiki page text CC BY-NC-SA 3.0 unless otherwise noted; outline images are community-made map diagrams of BHVR's game (see the File: page for the uploader). Personal reference only.",
+        "primary": false,
+        "sha256": "5e5da3440e79ee995c6c454e6c0f222684faa8425a57857b68aadd6a4a0acdf8",
+        "fetched": "2026-11-09",
+        "size_px": [
+          448,
+          448
+        ],
+        "note": "Schematic outline with edge lengths labelled in tiles/metres and the wiki tile area."
+      }
+    ],
+    "autohaven_wreckers.blood_lodge": [
+      {
+        "variant": "callouts",
+        "site": "hens333",
+        "url": "https://hens333.com/img/dbd/callouts/Azarovs/Blood%20Lodge.webp",
+        "page_url": "https://hens333.com/callouts",
+        "title": "Hens' Callouts - Blood Lodge",
+        "author": "Images by Lethia; callouts page by Zexov (based on Broosley and Evo's build) for Hens",
+        "licence": "No licence or terms published on hens333.com. Personal reference only; do not redistribute.",
+        "primary": true,
+        "sha256": "0328a81a151b035354dd646e1e7595f64d95803511f2174400a8c64e5d2418ec",
+        "fetched": "2026-11-09",
+        "size_px": [
+          2000,
+          2200
+        ],
+        "note": "Stylised outline with clock-system callouts (1-12) and lettered landmark boxes (e.g. M, S - legend on the site)."
+      },
+      {
+        "variant": "outline",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/BloodLodgeOutline.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/Blood_Lodge",
+        "title": "Blood Lodge - Map Layout outline (BloodLodgeOutline.png)",
+        "author": "Dead by Daylight Wiki contributors",
+        "licence": "Wiki page text CC BY-NC-SA 3.0 unless otherwise noted; outline images are community-made map diagrams of BHVR's game (see the File: page for the uploader). Personal reference only.",
+        "primary": false,
+        "sha256": "9421afe4afab8881991608881d7d039454e4c2e89357d096f90856e764e316fa",
+        "fetched": "2026-11-09",
+        "size_px": [
+          448,
+          448
+        ],
+        "note": "Schematic outline with edge lengths labelled in tiles/metres and the wiki tile area."
+      },
+      {
+        "variant": "official",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/AltMapOutline_Jnk_Lodge.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/Blood_Lodge",
+        "title": "Official map outline (AltMapOutline_Jnk_Lodge.png)",
+        "author": "Behaviour Interactive (via the Dead by Daylight Wiki)",
+        "licence": "Behaviour Interactive artwork (official map outline from the Thai client) hosted on the wiki. All rights BHVR. Personal reference only.",
+        "primary": false,
+        "sha256": "6564e45b184aa2b9f692fd6657c405b362e29f2e49091ecf19ac91540810ca34",
+        "fetched": "2026-11-09",
+        "size_px": [
+          688,
+          688
+        ],
+        "note": "Official schematic incl. exit-gate marks; may predate later map reworks."
+      }
+    ],
+    "autohaven_wreckers.gas_heaven": [
+      {
+        "variant": "callouts",
+        "site": "hens333",
+        "url": "https://hens333.com/img/dbd/callouts/Azarovs/Gas%20Heaven.webp",
+        "page_url": "https://hens333.com/callouts",
+        "title": "Hens' Callouts - Gas Heaven",
+        "author": "Images by Lethia; callouts page by Zexov (based on Broosley and Evo's build) for Hens",
+        "licence": "No licence or terms published on hens333.com. Personal reference only; do not redistribute.",
+        "primary": true,
+        "sha256": "03eba1cd522aac5bca292faa8a47438fa306e442f1ef20f2e3a098b5c74e46a1",
+        "fetched": "2026-11-09",
+        "size_px": [
+          2000,
+          2200
+        ],
+        "note": "Stylised outline with clock-system callouts (1-12) and lettered landmark boxes (e.g. M, S - legend on the site)."
+      },
+      {
+        "variant": "outline",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/GasHeavenOutline.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/Gas_Heaven",
+        "title": "Gas Heaven I - Map Layout outline (GasHeavenOutline.png)",
+        "author": "Dead by Daylight Wiki contributors",
+        "licence": "Wiki page text CC BY-NC-SA 3.0 unless otherwise noted; outline images are community-made map diagrams of BHVR's game (see the File: page for the uploader). Personal reference only.",
+        "primary": false,
+        "sha256": "7e11b6ad8806fd4bffe4196a78521736988a7e95fd7341ba2f2b6a74991b21b3",
+        "fetched": "2026-11-09",
+        "size_px": [
+          448,
+          448
+        ],
+        "note": "Schematic outline with edge lengths labelled in tiles/metres and the wiki tile area."
+      },
+      {
+        "variant": "official",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/AltMapOutline_Jnk_GasStation.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/Gas_Heaven",
+        "title": "Official map outline (AltMapOutline_Jnk_GasStation.png)",
+        "author": "Behaviour Interactive (via the Dead by Daylight Wiki)",
+        "licence": "Behaviour Interactive artwork (official map outline from the Thai client) hosted on the wiki. All rights BHVR. Personal reference only.",
+        "primary": false,
+        "sha256": "a9123a72f61b7b7c0ccf20189381c9d744ab5c1d6b0136989e3a12c3a3f9783d",
+        "fetched": "2026-11-09",
+        "size_px": [
+          688,
+          688
+        ],
+        "note": "Official schematic incl. exit-gate marks; may predate later map reworks."
+      }
+    ],
+    "autohaven_wreckers.wreckers_yard": [
+      {
+        "variant": "callouts",
+        "site": "hens333",
+        "url": "https://hens333.com/img/dbd/callouts/Azarovs/Wreckers.webp",
+        "page_url": "https://hens333.com/callouts",
+        "title": "Hens' Callouts - Wreckers",
+        "author": "Images by Lethia; callouts page by Zexov (based on Broosley and Evo's build) for Hens",
+        "licence": "No licence or terms published on hens333.com. Personal reference only; do not redistribute.",
+        "primary": true,
+        "sha256": "30c3a04b8fdbf861c1e9a5a8dc9e69e8abcc192552a0fbca81032b2dfd161290",
+        "fetched": "2026-11-09",
+        "size_px": [
+          2000,
+          2200
+        ],
+        "note": "Stylised outline with clock-system callouts (1-12) and lettered landmark boxes (e.g. M, S - legend on the site)."
+      },
+      {
+        "variant": "outline",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/WreckersYardOutline.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/Wreckers%27_Yard",
+        "title": "Wreckers' Yard I - Map Layout outline (WreckersYardOutline.png)",
+        "author": "Dead by Daylight Wiki contributors",
+        "licence": "Wiki page text CC BY-NC-SA 3.0 unless otherwise noted; outline images are community-made map diagrams of BHVR's game (see the File: page for the uploader). Personal reference only.",
+        "primary": false,
+        "sha256": "a4d3776cdb3e3dfbf30a2d83c3cb1137e037edcd9355eae65f372c216d67e341",
+        "fetched": "2026-11-09",
+        "size_px": [
+          448,
+          448
+        ],
+        "note": "Schematic outline with edge lengths labelled in tiles/metres and the wiki tile area."
+      },
+      {
+        "variant": "official",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/AltMapOutline_Jnk_Scrapyard.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/Wreckers%27_Yard",
+        "title": "Official map outline (AltMapOutline_Jnk_Scrapyard.png)",
+        "author": "Behaviour Interactive (via the Dead by Daylight Wiki)",
+        "licence": "Behaviour Interactive artwork (official map outline from the Thai client) hosted on the wiki. All rights BHVR. Personal reference only.",
+        "primary": false,
+        "sha256": "3a7589c7ce3b4aa950a8033d058a8e3a8a62aed7e796c222fa7e69c3ae43ee03",
+        "fetched": "2026-11-09",
+        "size_px": [
+          688,
+          688
+        ],
+        "note": "Official schematic incl. exit-gate marks; may predate later map reworks."
+      }
+    ],
+    "autohaven_wreckers.wretched_shop": [
+      {
+        "variant": "callouts",
+        "site": "hens333",
+        "url": "https://hens333.com/img/dbd/callouts/Azarovs/Wretched%20Shop.webp",
+        "page_url": "https://hens333.com/callouts",
+        "title": "Hens' Callouts - Wretched Shop",
+        "author": "Images by Lethia; callouts page by Zexov (based on Broosley and Evo's build) for Hens",
+        "licence": "No licence or terms published on hens333.com. Personal reference only; do not redistribute.",
+        "primary": true,
+        "sha256": "f9a01e3afa7156dba3118e0ada4a655580ad55a3a75026b0021fb4860286e861",
+        "fetched": "2026-11-09",
+        "size_px": [
+          2000,
+          2200
+        ],
+        "note": "Stylised outline with clock-system callouts (1-12) and lettered landmark boxes (e.g. M, S - legend on the site)."
+      },
+      {
+        "variant": "outline",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/WretchedShopOutline.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/Wretched_Shop",
+        "title": "Wretched Shop I - Map Layout outline (WretchedShopOutline.png)",
+        "author": "Dead by Daylight Wiki contributors",
+        "licence": "Wiki page text CC BY-NC-SA 3.0 unless otherwise noted; outline images are community-made map diagrams of BHVR's game (see the File: page for the uploader). Personal reference only.",
+        "primary": false,
+        "sha256": "986921abc3cf0c2d1b2b94b403decae443324c01cc9e38df26dab5723e1450b7",
+        "fetched": "2026-11-09",
+        "size_px": [
+          448,
+          448
+        ],
+        "note": "Schematic outline with edge lengths labelled in tiles/metres and the wiki tile area."
+      }
+    ],
+    "coldwind_farm.fractured_cowshed": [
+      {
+        "variant": "callouts",
+        "site": "hens333",
+        "url": "https://hens333.com/img/dbd/callouts/Coldwind/Fractured%20Cowshed.webp",
+        "page_url": "https://hens333.com/callouts",
+        "title": "Hens' Callouts - Fractured Cowshed",
+        "author": "Images by Lethia; callouts page by Zexov (based on Broosley and Evo's build) for Hens",
+        "licence": "No licence or terms published on hens333.com. Personal reference only; do not redistribute.",
+        "primary": true,
+        "sha256": "c9db5cc5e35e7f366bbe80e175c0bb1c865e3fcdf486294ac1c130e2dcac2496",
+        "fetched": "2026-11-09",
+        "size_px": [
+          2000,
+          2200
+        ],
+        "note": "Stylised outline with clock-system callouts (1-12) and lettered landmark boxes (e.g. M, S - legend on the site)."
+      },
+      {
+        "variant": "outline",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/FracturedCowshedOutline.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/Fractured_Cowshed",
+        "title": "Fractured Cowshed - Map Layout outline (FracturedCowshedOutline.png)",
+        "author": "Dead by Daylight Wiki contributors",
+        "licence": "Wiki page text CC BY-NC-SA 3.0 unless otherwise noted; outline images are community-made map diagrams of BHVR's game (see the File: page for the uploader). Personal reference only.",
+        "primary": false,
+        "sha256": "e7d48e59061809e8137491d89d77ac2bfb26139e8005ea95b69e8e8de3dcfe7b",
+        "fetched": "2026-11-09",
+        "size_px": [
+          448,
+          448
+        ],
+        "note": "Schematic outline with edge lengths labelled in tiles/metres and the wiki tile area."
+      },
+      {
+        "variant": "official",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/AltMapOutline_Frm_Barn.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/Fractured_Cowshed",
+        "title": "Official map outline (AltMapOutline_Frm_Barn.png)",
+        "author": "Behaviour Interactive (via the Dead by Daylight Wiki)",
+        "licence": "Behaviour Interactive artwork (official map outline from the Thai client) hosted on the wiki. All rights BHVR. Personal reference only.",
+        "primary": false,
+        "sha256": "7ac5b8cab448511fc0d9ca5fd1237b584f583589757279d273bd435fdba87bd3",
+        "fetched": "2026-11-09",
+        "size_px": [
+          688,
+          688
+        ],
+        "note": "Official schematic incl. exit-gate marks; may predate later map reworks."
+      }
+    ],
+    "coldwind_farm.rancid_abattoir": [
+      {
+        "variant": "callouts",
+        "site": "hens333",
+        "url": "https://hens333.com/img/dbd/callouts/Coldwind/Rancid%20Abbatoir.webp",
+        "page_url": "https://hens333.com/callouts",
+        "title": "Hens' Callouts - Rancid Abbatoir",
+        "author": "Images by Lethia; callouts page by Zexov (based on Broosley and Evo's build) for Hens",
+        "licence": "No licence or terms published on hens333.com. Personal reference only; do not redistribute.",
+        "primary": true,
+        "sha256": "9556d79069b1a2a4818851891b392bb50b7120ddf598c37fd74c96141921a6de",
+        "fetched": "2026-11-09",
+        "size_px": [
+          2000,
+          2200
+        ],
+        "note": "Stylised outline with clock-system callouts (1-12) and lettered landmark boxes (e.g. M, S - legend on the site)."
+      },
+      {
+        "variant": "outline",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/RancidAbattoirOutline.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/Rancid_Abattoir",
+        "title": "Rancid Abattoir I - Map Layout outline (RancidAbattoirOutline.png)",
+        "author": "Dead by Daylight Wiki contributors",
+        "licence": "Wiki page text CC BY-NC-SA 3.0 unless otherwise noted; outline images are community-made map diagrams of BHVR's game (see the File: page for the uploader). Personal reference only.",
+        "primary": false,
+        "sha256": "b1b9ee1c734ee1cf8cf4ac13538109aba749002d9eb84beb47aa924b96ab08b4",
+        "fetched": "2026-11-09",
+        "size_px": [
+          448,
+          448
+        ],
+        "note": "Schematic outline with edge lengths labelled in tiles/metres and the wiki tile area."
+      },
+      {
+        "variant": "official",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/AltMapOutline_Frm_Slaughterhouse.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/Rancid_Abattoir",
+        "title": "Official map outline (AltMapOutline_Frm_Slaughterhouse.png)",
+        "author": "Behaviour Interactive (via the Dead by Daylight Wiki)",
+        "licence": "Behaviour Interactive artwork (official map outline from the Thai client) hosted on the wiki. All rights BHVR. Personal reference only.",
+        "primary": false,
+        "sha256": "ed4abba652c7c63223b7c41cb10cd4c9c325af4ee87b6630ff6d7d58a97c22bf",
+        "fetched": "2026-11-09",
+        "size_px": [
+          688,
+          688
+        ],
+        "note": "Official schematic incl. exit-gate marks; may predate later map reworks."
+      }
+    ],
+    "coldwind_farm.rotten_fields": [
+      {
+        "variant": "callouts",
+        "site": "hens333",
+        "url": "https://hens333.com/img/dbd/callouts/Coldwind/Rotten%20Fields.webp",
+        "page_url": "https://hens333.com/callouts",
+        "title": "Hens' Callouts - Rotten Fields",
+        "author": "Images by Lethia; callouts page by Zexov (based on Broosley and Evo's build) for Hens",
+        "licence": "No licence or terms published on hens333.com. Personal reference only; do not redistribute.",
+        "primary": true,
+        "sha256": "adec6b2780a5a8a2b3472e4d57e52b3e731742b367aec2e37a7ffedbfe9141cd",
+        "fetched": "2026-11-09",
+        "size_px": [
+          2000,
+          2200
+        ],
+        "note": "Stylised outline with clock-system callouts (1-12) and lettered landmark boxes (e.g. M, S - legend on the site)."
+      },
+      {
+        "variant": "outline",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/RottenFieldsOutline.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/Rotten_Fields",
+        "title": "Rotten Fields - Map Layout outline (RottenFieldsOutline.png)",
+        "author": "Dead by Daylight Wiki contributors",
+        "licence": "Wiki page text CC BY-NC-SA 3.0 unless otherwise noted; outline images are community-made map diagrams of BHVR's game (see the File: page for the uploader). Personal reference only.",
+        "primary": false,
+        "sha256": "cbe7165710267952c3842b4e3c9ba6cf94076230759ea93fad7e920ed97d6314",
+        "fetched": "2026-11-09",
+        "size_px": [
+          448,
+          448
+        ],
+        "note": "Schematic outline with edge lengths labelled in tiles/metres and the wiki tile area."
+      },
+      {
+        "variant": "official",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/AltMapOutline_Frm_Cornfield.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/Rotten_Fields",
+        "title": "Official map outline (AltMapOutline_Frm_Cornfield.png)",
+        "author": "Behaviour Interactive (via the Dead by Daylight Wiki)",
+        "licence": "Behaviour Interactive artwork (official map outline from the Thai client) hosted on the wiki. All rights BHVR. Personal reference only.",
+        "primary": false,
+        "sha256": "8af7b6820510065a1bcefa32c40c711bed749ecfb841596a4b81d1881a624ebc",
+        "fetched": "2026-11-09",
+        "size_px": [
+          688,
+          688
+        ],
+        "note": "Official schematic incl. exit-gate marks; may predate later map reworks."
+      }
+    ],
+    "coldwind_farm.thompson_house": [
+      {
+        "variant": "callouts",
+        "site": "hens333",
+        "url": "https://hens333.com/img/dbd/callouts/Coldwind/The%20Thompson%20House.webp",
+        "page_url": "https://hens333.com/callouts",
+        "title": "Hens' Callouts - The Thompson House",
+        "author": "Images by Lethia; callouts page by Zexov (based on Broosley and Evo's build) for Hens",
+        "licence": "No licence or terms published on hens333.com. Personal reference only; do not redistribute.",
+        "primary": true,
+        "sha256": "a9585aa63a83849f770bdc084762018311b5e557d111e1f2a857d9af01fe098e",
+        "fetched": "2026-11-09",
+        "size_px": [
+          2000,
+          2200
+        ],
+        "note": "Stylised outline with clock-system callouts (1-12) and lettered landmark boxes (e.g. M, S - legend on the site)."
+      },
+      {
+        "variant": "outline",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/TheThompsonHouseOutline.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/The_Thompson_House",
+        "title": "The Thompson House I - Map Layout outline (TheThompsonHouseOutline.png)",
+        "author": "Dead by Daylight Wiki contributors",
+        "licence": "Wiki page text CC BY-NC-SA 3.0 unless otherwise noted; outline images are community-made map diagrams of BHVR's game (see the File: page for the uploader). Personal reference only.",
+        "primary": false,
+        "sha256": "6d103fe69b3a0f7b422ecb390ddcc3dafb3b1c8de5db989ec60d182fc004f138",
+        "fetched": "2026-11-09",
+        "size_px": [
+          448,
+          448
+        ],
+        "note": "Schematic outline with edge lengths labelled in tiles/metres and the wiki tile area."
+      },
+      {
+        "variant": "official",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/AltMapOutline_Frm_Farmhouse.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/The_Thompson_House",
+        "title": "Official map outline (AltMapOutline_Frm_Farmhouse.png)",
+        "author": "Behaviour Interactive (via the Dead by Daylight Wiki)",
+        "licence": "Behaviour Interactive artwork (official map outline from the Thai client) hosted on the wiki. All rights BHVR. Personal reference only.",
+        "primary": false,
+        "sha256": "10e9d8e96cd4c98a844ec8ad664f9159b59e6e7747c8b58cda69410075313eac",
+        "fetched": "2026-11-09",
+        "size_px": [
+          688,
+          688
+        ],
+        "note": "Official schematic incl. exit-gate marks; may predate later map reworks."
+      }
+    ],
+    "coldwind_farm.torment_creek": [
+      {
+        "variant": "callouts",
+        "site": "hens333",
+        "url": "https://hens333.com/img/dbd/callouts/Coldwind/Torment%20Creek.webp",
+        "page_url": "https://hens333.com/callouts",
+        "title": "Hens' Callouts - Torment Creek",
+        "author": "Images by Lethia; callouts page by Zexov (based on Broosley and Evo's build) for Hens",
+        "licence": "No licence or terms published on hens333.com. Personal reference only; do not redistribute.",
+        "primary": false,
+        "sha256": "18f161813a4be1adb03231aa31c5011edeb2e82b184859e8b41e15c0a461035a",
+        "fetched": "2026-11-09",
+        "size_px": [
+          2000,
+          2200
+        ],
+        "note": "Stylised outline with clock-system callouts (1-12) and lettered landmark boxes (e.g. M, S - legend on the site)."
+      },
+      {
+        "variant": "outline",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/TormentCreekOutline.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/Torment_Creek",
+        "title": "Torment Creek I - Map Layout outline (TormentCreekOutline.png)",
+        "author": "Dead by Daylight Wiki contributors",
+        "licence": "Wiki page text CC BY-NC-SA 3.0 unless otherwise noted; outline images are community-made map diagrams of BHVR's game (see the File: page for the uploader). Personal reference only.",
+        "primary": true,
+        "sha256": "ac127fa421caa4231da3755594c978f07323e25ea6410017ed56b5a069207318",
+        "fetched": "2026-11-09",
+        "size_px": [
+          448,
+          448
+        ],
+        "note": "Schematic outline with edge lengths labelled in tiles/metres and the wiki tile area."
+      }
+    ],
+    "crotus_prenn_asylum.disturbed_ward": [
+      {
+        "variant": "callouts",
+        "site": "hens333",
+        "url": "https://hens333.com/img/dbd/callouts/Crotus%20Pen/Disturbed%20Ward.webp",
+        "page_url": "https://hens333.com/callouts",
+        "title": "Hens' Callouts - Disturbed Ward",
+        "author": "Images by Lethia; callouts page by Zexov (based on Broosley and Evo's build) for Hens",
+        "licence": "No licence or terms published on hens333.com. Personal reference only; do not redistribute.",
+        "primary": true,
+        "sha256": "9e62ab3a17a4d78018de474906cdd3e5bada42ef419b0a2ba8a4cc2d013bce6c",
+        "fetched": "2026-11-09",
+        "size_px": [
+          2000,
+          2200
+        ],
+        "note": "Stylised outline with clock-system callouts (1-12) and lettered landmark boxes (e.g. M, S - legend on the site)."
+      },
+      {
+        "variant": "outline",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/DisturbedWardOutline.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/Disturbed_Ward",
+        "title": "Disturbed Ward I - Map Layout outline (DisturbedWardOutline.png)",
+        "author": "Dead by Daylight Wiki contributors",
+        "licence": "Wiki page text CC BY-NC-SA 3.0 unless otherwise noted; outline images are community-made map diagrams of BHVR's game (see the File: page for the uploader). Personal reference only.",
+        "primary": false,
+        "sha256": "f65e95cf2e9158b9180d76cc4f4a89a282d696ffa17578c7bd8cb52ad2ec3e0f",
+        "fetched": "2026-11-09",
+        "size_px": [
+          448,
+          448
+        ],
+        "note": "Schematic outline with edge lengths labelled in tiles/metres and the wiki tile area."
+      },
+      {
+        "variant": "official",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/AltMapOutline_Asy_Asylum.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/Disturbed_Ward",
+        "title": "Official map outline (AltMapOutline_Asy_Asylum.png)",
+        "author": "Behaviour Interactive (via the Dead by Daylight Wiki)",
+        "licence": "Behaviour Interactive artwork (official map outline from the Thai client) hosted on the wiki. All rights BHVR. Personal reference only.",
+        "primary": false,
+        "sha256": "ddb61f604137158a36e84c215841abf3ce70f7a4591aff6841fa52d0abf7ee6e",
+        "fetched": "2026-11-09",
+        "size_px": [
+          688,
+          688
+        ],
+        "note": "Official schematic incl. exit-gate marks; may predate later map reworks."
+      }
+    ],
+    "crotus_prenn_asylum.father_campbells_chapel": [
+      {
+        "variant": "callouts",
+        "site": "hens333",
+        "url": "https://hens333.com/img/dbd/callouts/Crotus%20Pen/Father%20Campbells%20Chapel.webp",
+        "page_url": "https://hens333.com/callouts",
+        "title": "Hens' Callouts - Father Campbells Chapel",
+        "author": "Images by Lethia; callouts page by Zexov (based on Broosley and Evo's build) for Hens",
+        "licence": "No licence or terms published on hens333.com. Personal reference only; do not redistribute.",
+        "primary": true,
+        "sha256": "3ae3b5f091afa1701c97d8c9743a8d9b86d51292730ec02362174e9595069ac0",
+        "fetched": "2026-11-09",
+        "size_px": [
+          2000,
+          2200
+        ],
+        "note": "Stylised outline with clock-system callouts (1-12) and lettered landmark boxes (e.g. M, S - legend on the site)."
+      },
+      {
+        "variant": "outline",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/FatherCampbellsChapelOutline.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/Father_Campbell%27s_Chapel",
+        "title": "Father Campbell's Chapel I - Map Layout outline (FatherCampbellsChapelOutline.png)",
+        "author": "Dead by Daylight Wiki contributors",
+        "licence": "Wiki page text CC BY-NC-SA 3.0 unless otherwise noted; outline images are community-made map diagrams of BHVR's game (see the File: page for the uploader). Personal reference only.",
+        "primary": false,
+        "sha256": "df58cbb454cf2ea8ea12a0b812177c47f50aa9b0ee3c7c3cdfc62efad4190b7c",
+        "fetched": "2026-11-09",
+        "size_px": [
+          448,
+          448
+        ],
+        "note": "Schematic outline with edge lengths labelled in tiles/metres and the wiki tile area."
+      },
+      {
+        "variant": "official",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/AltMapOutline_Asy_Chapel.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/Father_Campbell%27s_Chapel",
+        "title": "Official map outline (AltMapOutline_Asy_Chapel.png)",
+        "author": "Behaviour Interactive (via the Dead by Daylight Wiki)",
+        "licence": "Behaviour Interactive artwork (official map outline from the Thai client) hosted on the wiki. All rights BHVR. Personal reference only.",
+        "primary": false,
+        "sha256": "4ccc1ba15228ab6a2ef98c9b3d9d701a2abf287d01f8fe550509511d309aba47",
+        "fetched": "2026-11-09",
+        "size_px": [
+          688,
+          688
+        ],
+        "note": "Official schematic incl. exit-gate marks; may predate later map reworks."
+      }
+    ],
+    "backwater_swamp.pale_rose": [
+      {
+        "variant": "callouts",
+        "site": "hens333",
+        "url": "https://hens333.com/img/dbd/callouts/Swamp/Pale%20Rose.webp",
+        "page_url": "https://hens333.com/callouts",
+        "title": "Hens' Callouts - Pale Rose",
+        "author": "Images by Lethia; callouts page by Zexov (based on Broosley and Evo's build) for Hens",
+        "licence": "No licence or terms published on hens333.com. Personal reference only; do not redistribute.",
+        "primary": true,
+        "sha256": "df789529fdffc8ecdccfab8fdcd16dc64d3ad2af1a8f416241641f0e6c5f3bdf",
+        "fetched": "2026-11-09",
+        "size_px": [
+          2000,
+          2200
+        ],
+        "note": "Stylised outline with clock-system callouts (1-12) and lettered landmark boxes (e.g. M, S - legend on the site)."
+      },
+      {
+        "variant": "outline",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/ThePaleRoseOutline.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/The_Pale_Rose",
+        "title": "The Pale Rose - Map Layout outline (ThePaleRoseOutline.png)",
+        "author": "Dead by Daylight Wiki contributors",
+        "licence": "Wiki page text CC BY-NC-SA 3.0 unless otherwise noted; outline images are community-made map diagrams of BHVR's game (see the File: page for the uploader). Personal reference only.",
+        "primary": false,
+        "sha256": "f314eb07046893bf98c7e6be685cb285f1564841550fe6fa286d0271c80210c3",
+        "fetched": "2026-11-09",
+        "size_px": [
+          448,
+          448
+        ],
+        "note": "Schematic outline with edge lengths labelled in tiles/metres and the wiki tile area."
+      },
+      {
+        "variant": "official",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/AltMapOutline_Swp_PaleRose.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/The_Pale_Rose",
+        "title": "Official map outline (AltMapOutline_Swp_PaleRose.png)",
+        "author": "Behaviour Interactive (via the Dead by Daylight Wiki)",
+        "licence": "Behaviour Interactive artwork (official map outline from the Thai client) hosted on the wiki. All rights BHVR. Personal reference only.",
+        "primary": false,
+        "sha256": "be64bf6161c7228bdaec161b7d011e1050ecc2675c70c3a97997ff16ea217195",
+        "fetched": "2026-11-09",
+        "size_px": [
+          688,
+          688
+        ],
+        "note": "Official schematic incl. exit-gate marks; may predate later map reworks."
+      }
+    ],
+    "backwater_swamp.grim_pantry": [
+      {
+        "variant": "callouts",
+        "site": "hens333",
+        "url": "https://hens333.com/img/dbd/callouts/Swamp/Grim%20Pantry.webp",
+        "page_url": "https://hens333.com/callouts",
+        "title": "Hens' Callouts - Grim Pantry",
+        "author": "Images by Lethia; callouts page by Zexov (based on Broosley and Evo's build) for Hens",
+        "licence": "No licence or terms published on hens333.com. Personal reference only; do not redistribute.",
+        "primary": true,
+        "sha256": "e8dd9210e5f37f66ae1c274343e0b6683173ffb19db7ccc1f339dc300e807034",
+        "fetched": "2026-11-09",
+        "size_px": [
+          2000,
+          2200
+        ],
+        "note": "Stylised outline with clock-system callouts (1-12) and lettered landmark boxes (e.g. M, S - legend on the site)."
+      },
+      {
+        "variant": "outline",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/GrimPantryOutline.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/Grim_Pantry",
+        "title": "Grim Pantry - Map Layout outline (GrimPantryOutline.png)",
+        "author": "Dead by Daylight Wiki contributors",
+        "licence": "Wiki page text CC BY-NC-SA 3.0 unless otherwise noted; outline images are community-made map diagrams of BHVR's game (see the File: page for the uploader). Personal reference only.",
+        "primary": false,
+        "sha256": "26770404b619a67f2e18973cb493c9203b890fab534b86f6edfb724cbfe098aa",
+        "fetched": "2026-11-09",
+        "size_px": [
+          448,
+          448
+        ],
+        "note": "Schematic outline with edge lengths labelled in tiles/metres and the wiki tile area."
+      }
+    ],
+    "lerys_memorial_institute.treatment_theatre": [
+      {
+        "variant": "callouts",
+        "site": "hens333",
+        "url": "https://hens333.com/img/dbd/callouts/Other/Lerys.webp",
+        "page_url": "https://hens333.com/callouts",
+        "title": "Hens' Callouts - Lerys",
+        "author": "Images by Lethia; callouts page by Zexov (based on Broosley and Evo's build) for Hens",
+        "licence": "No licence or terms published on hens333.com. Personal reference only; do not redistribute.",
+        "primary": false,
+        "sha256": "fde8aca483db672f28d0f1274c9d9d58e7fadf42982c9c05d139b29bed261ddd",
+        "fetched": "2026-11-09",
+        "size_px": [
+          2000,
+          2200
+        ],
+        "note": "Stylised outline with clock-system callouts (1-12) and lettered landmark boxes (e.g. M, S - legend on the site)."
+      },
+      {
+        "variant": "outline",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/TreatmentTheatreOutline.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/Treatment_Theatre",
+        "title": "Treatment Theatre - Map Layout outline (TreatmentTheatreOutline.png)",
+        "author": "Dead by Daylight Wiki contributors",
+        "licence": "Wiki page text CC BY-NC-SA 3.0 unless otherwise noted; outline images are community-made map diagrams of BHVR's game (see the File: page for the uploader). Personal reference only.",
+        "primary": true,
+        "sha256": "efcc96ad19f0d7e646e3f577aca0e70d75c5413a36b2229fa87433617edb9cc6",
+        "fetched": "2026-11-09",
+        "size_px": [
+          448,
+          448
+        ],
+        "note": "Schematic outline with edge lengths labelled in tiles/metres and the wiki tile area."
+      },
+      {
+        "variant": "official",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/AltMapOutline_Hos_Treatment.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/Treatment_Theatre",
+        "title": "Official map outline (AltMapOutline_Hos_Treatment.png)",
+        "author": "Behaviour Interactive (via the Dead by Daylight Wiki)",
+        "licence": "Behaviour Interactive artwork (official map outline from the Thai client) hosted on the wiki. All rights BHVR. Personal reference only.",
+        "primary": false,
+        "sha256": "bde5c683aca3a544de4032f03720edbd6f1f9ce5f1c04253f3ab9612661df5e3",
+        "fetched": "2026-11-09",
+        "size_px": [
+          688,
+          688
+        ],
+        "note": "Official schematic incl. exit-gate marks; may predate later map reworks."
+      }
+    ],
+    "red_forest.mothers_dwelling": [
+      {
+        "variant": "callouts",
+        "site": "hens333",
+        "url": "https://hens333.com/img/dbd/callouts/Red%20Forest/Mothers%20Dwelling.webp",
+        "page_url": "https://hens333.com/callouts",
+        "title": "Hens' Callouts - Mothers Dwelling",
+        "author": "Images by Lethia; callouts page by Zexov (based on Broosley and Evo's build) for Hens",
+        "licence": "No licence or terms published on hens333.com. Personal reference only; do not redistribute.",
+        "primary": false,
+        "sha256": "b27f4668be602a5bde74c49b45d3c17900e965655e40a5543a26b35edfb1881b",
+        "fetched": "2026-11-09",
+        "size_px": [
+          2000,
+          2200
+        ],
+        "note": "Stylised outline with clock-system callouts (1-12) and lettered landmark boxes (e.g. M, S - legend on the site)."
+      },
+      {
+        "variant": "outline",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/MothersDwellingOutline.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/Mother%27s_Dwelling",
+        "title": "Mother's Dwelling I - Map Layout outline (MothersDwellingOutline.png)",
+        "author": "Dead by Daylight Wiki contributors",
+        "licence": "Wiki page text CC BY-NC-SA 3.0 unless otherwise noted; outline images are community-made map diagrams of BHVR's game (see the File: page for the uploader). Personal reference only.",
+        "primary": true,
+        "sha256": "da790a9b8aff2278de53873ae41fe614a24dc0efd4e807075a71f69042409f94",
+        "fetched": "2026-11-09",
+        "size_px": [
+          448,
+          448
+        ],
+        "note": "Schematic outline with edge lengths labelled in tiles/metres and the wiki tile area."
+      }
+    ],
+    "red_forest.temple_of_purgation": [
+      {
+        "variant": "callouts",
+        "site": "hens333",
+        "url": "https://hens333.com/img/dbd/callouts/Red%20Forest/Temple%20of%20Purgation.webp",
+        "page_url": "https://hens333.com/callouts",
+        "title": "Hens' Callouts - Temple of Purgation",
+        "author": "Images by Lethia; callouts page by Zexov (based on Broosley and Evo's build) for Hens",
+        "licence": "No licence or terms published on hens333.com. Personal reference only; do not redistribute.",
+        "primary": false,
+        "sha256": "c8359da3f2d1c2f114a8c8aaf59e7db7273b4b3d2da40047ff8e530fdafea692",
+        "fetched": "2026-11-09",
+        "size_px": [
+          2000,
+          2200
+        ],
+        "note": "Stylised outline with clock-system callouts (1-12) and lettered landmark boxes (e.g. M, S - legend on the site)."
+      },
+      {
+        "variant": "outline",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/TheTempleOfPurgationOutline.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/The_Temple_of_Purgation",
+        "title": "The Temple of Purgation - Map Layout outline (TheTempleOfPurgationOutline.png)",
+        "author": "Dead by Daylight Wiki contributors",
+        "licence": "Wiki page text CC BY-NC-SA 3.0 unless otherwise noted; outline images are community-made map diagrams of BHVR's game (see the File: page for the uploader). Personal reference only.",
+        "primary": true,
+        "sha256": "082e454b8eb7101800a0a57714962044ad5c9e8ff9c6ebda03bfe1183bd8d9dc",
+        "fetched": "2026-11-09",
+        "size_px": [
+          448,
+          448
+        ],
+        "note": "Schematic outline with edge lengths labelled in tiles/metres and the wiki tile area."
+      }
+    ],
+    "springwood.badham_preschool": [
+      {
+        "variant": "callouts",
+        "site": "hens333",
+        "url": "https://hens333.com/img/dbd/callouts/Badham/Preschool1.webp",
+        "page_url": "https://hens333.com/callouts",
+        "title": "Hens' Callouts - Preschool1",
+        "author": "Images by Lethia; callouts page by Zexov (based on Broosley and Evo's build) for Hens",
+        "licence": "No licence or terms published on hens333.com. Personal reference only; do not redistribute.",
+        "primary": true,
+        "sha256": "4df325db9edfbbc92209fd3a164b1f5a943fe2e39d6b84b39daa3564c2018ca3",
+        "fetched": "2026-11-09",
+        "size_px": [
+          2000,
+          2200
+        ],
+        "note": "Stylised outline with clock-system callouts (1-12) and lettered landmark boxes (e.g. M, S - legend on the site)."
+      },
+      {
+        "variant": "outline",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/BadhamPreschoolOutline.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/Badham_Preschool",
+        "title": "Badham Preschool I - Map Layout outline (BadhamPreschoolOutline.png)",
+        "author": "Dead by Daylight Wiki contributors",
+        "licence": "Wiki page text CC BY-NC-SA 3.0 unless otherwise noted; outline images are community-made map diagrams of BHVR's game (see the File: page for the uploader). Personal reference only.",
+        "primary": false,
+        "sha256": "46c3508ac43c0dc4d4d15256a5932a27817d987076e6e95d85bda14bb71a581a",
+        "fetched": "2026-11-09",
+        "size_px": [
+          448,
+          448
+        ],
+        "note": "Schematic outline with edge lengths labelled in tiles/metres and the wiki tile area."
+      },
+      {
+        "variant": "official",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/AltMapOutline_Sub_Street.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/Badham_Preschool",
+        "title": "Official map outline (AltMapOutline_Sub_Street.png)",
+        "author": "Behaviour Interactive (via the Dead by Daylight Wiki)",
+        "licence": "Behaviour Interactive artwork (official map outline from the Thai client) hosted on the wiki. All rights BHVR. Personal reference only.",
+        "primary": false,
+        "sha256": "fcad6507f97a23743170aaf177537d5e9308a9c59449e9d12aaffc0f0720a910",
+        "fetched": "2026-11-09",
+        "size_px": [
+          688,
+          688
+        ],
+        "note": "Official schematic incl. exit-gate marks; may predate later map reworks."
+      }
+    ],
+    "gideon_meat_plant.game": [
+      {
+        "variant": "callouts",
+        "site": "hens333",
+        "url": "https://hens333.com/img/dbd/callouts/Other/The%20Game.webp",
+        "page_url": "https://hens333.com/callouts",
+        "title": "Hens' Callouts - The Game",
+        "author": "Images by Lethia; callouts page by Zexov (based on Broosley and Evo's build) for Hens",
+        "licence": "No licence or terms published on hens333.com. Personal reference only; do not redistribute.",
+        "primary": false,
+        "sha256": "46bdf546247cb42938d6ff899d90c7c1fcb7e9c8bc0dfa61e5af8cf0e11f4af3",
+        "fetched": "2026-11-09",
+        "size_px": [
+          2000,
+          2200
+        ],
+        "note": "Stylised outline with clock-system callouts (1-12) and lettered landmark boxes (e.g. M, S - legend on the site)."
+      },
+      {
+        "variant": "outline_upper",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/TheGameOutline_UpperFloor.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/The_Game",
+        "title": "The Game - Map Layout outline (TheGameOutline_UpperFloor.png)",
+        "author": "Dead by Daylight Wiki contributors",
+        "licence": "Wiki page text CC BY-NC-SA 3.0 unless otherwise noted; outline images are community-made map diagrams of BHVR's game (see the File: page for the uploader). Personal reference only.",
+        "primary": false,
+        "sha256": "0eee1e141c8ebc77719953936051148bec4a712cbee606cf93b5bc6724525606",
+        "fetched": "2026-11-09",
+        "size_px": [
+          360,
+          360
+        ],
+        "note": "Schematic outline with edge lengths labelled in tiles/metres and the wiki tile area."
+      },
+      {
+        "variant": "outline_lower",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/TheGameOutline_LowerFloor.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/The_Game",
+        "title": "The Game - Map Layout outline (TheGameOutline_LowerFloor.png)",
+        "author": "Dead by Daylight Wiki contributors",
+        "licence": "Wiki page text CC BY-NC-SA 3.0 unless otherwise noted; outline images are community-made map diagrams of BHVR's game (see the File: page for the uploader). Personal reference only.",
+        "primary": false,
+        "sha256": "3bbe079f5e89638469708e9d513cdd74f9ac41182bf19a73f4dce7ccf21eb26e",
+        "fetched": "2026-11-09",
+        "size_px": [
+          360,
+          360
+        ],
+        "note": "Schematic outline with edge lengths labelled in tiles/metres and the wiki tile area."
+      },
+      {
+        "variant": "official_lower",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/AltMapOutline_Fin_Hideout_down.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/The_Game",
+        "title": "Official map outline (AltMapOutline_Fin_Hideout_down.png)",
+        "author": "Behaviour Interactive (via the Dead by Daylight Wiki)",
+        "licence": "Behaviour Interactive artwork (official map outline from the Thai client) hosted on the wiki. All rights BHVR. Personal reference only.",
+        "primary": false,
+        "sha256": "ffa17afcd6a47734c45e45a11ef3db786fc1377931dd582f34ad270b7c512b32",
+        "fetched": "2026-11-09",
+        "size_px": [
+          688,
+          688
+        ],
+        "note": "Official schematic incl. exit-gate marks; may predate later map reworks."
+      },
+      {
+        "variant": "official_upper",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/AltMapOutline_Fin_Hideout_up.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/The_Game",
+        "title": "Official map outline (AltMapOutline_Fin_Hideout_up.png)",
+        "author": "Behaviour Interactive (via the Dead by Daylight Wiki)",
+        "licence": "Behaviour Interactive artwork (official map outline from the Thai client) hosted on the wiki. All rights BHVR. Personal reference only.",
+        "primary": false,
+        "sha256": "c5d0d2cb8889709079ebf09dd33713ef438d9d71c62268c525afe96261249f44",
+        "fetched": "2026-11-09",
+        "size_px": [
+          688,
+          688
+        ],
+        "note": "Official schematic incl. exit-gate marks; may predate later map reworks."
+      }
+    ],
+    "yamaoka_estate.family_residence": [
+      {
+        "variant": "callouts",
+        "site": "hens333",
+        "url": "https://hens333.com/img/dbd/callouts/Yamaoka/Family%20Residence.webp",
+        "page_url": "https://hens333.com/callouts",
+        "title": "Hens' Callouts - Family Residence",
+        "author": "Images by Lethia; callouts page by Zexov (based on Broosley and Evo's build) for Hens",
+        "licence": "No licence or terms published on hens333.com. Personal reference only; do not redistribute.",
+        "primary": true,
+        "sha256": "8fb48428e4a9644f2ca02830696806fbfa07c5f019f4d0f9dc720864184891d4",
+        "fetched": "2026-11-09",
+        "size_px": [
+          2000,
+          2200
+        ],
+        "note": "Stylised outline with clock-system callouts (1-12) and lettered landmark boxes (e.g. M, S - legend on the site)."
+      },
+      {
+        "variant": "outline",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/FamilyResidenceOutline.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/Family_Residence",
+        "title": "Family Residence I - Map Layout outline (FamilyResidenceOutline.png)",
+        "author": "Dead by Daylight Wiki contributors",
+        "licence": "Wiki page text CC BY-NC-SA 3.0 unless otherwise noted; outline images are community-made map diagrams of BHVR's game (see the File: page for the uploader). Personal reference only.",
+        "primary": false,
+        "sha256": "a7663c62a15a2360342f878416fdf2873e7b1d1d5a658eee880b248626ac6f50",
+        "fetched": "2026-11-09",
+        "size_px": [
+          448,
+          448
+        ],
+        "note": "Schematic outline with edge lengths labelled in tiles/metres and the wiki tile area."
+      },
+      {
+        "variant": "official",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/AltMapOutline_Hti_Manor.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/Family_Residence",
+        "title": "Official map outline (AltMapOutline_Hti_Manor.png)",
+        "author": "Behaviour Interactive (via the Dead by Daylight Wiki)",
+        "licence": "Behaviour Interactive artwork (official map outline from the Thai client) hosted on the wiki. All rights BHVR. Personal reference only.",
+        "primary": false,
+        "sha256": "f5d11b26f34c64b70d743e2b18214f77ded2a588791dfbce6be3668dbf43caeb",
+        "fetched": "2026-11-09",
+        "size_px": [
+          688,
+          688
+        ],
+        "note": "Official schematic incl. exit-gate marks; may predate later map reworks."
+      }
+    ],
+    "yamaoka_estate.sanctum_of_wrath": [
+      {
+        "variant": "callouts",
+        "site": "hens333",
+        "url": "https://hens333.com/img/dbd/callouts/Yamaoka/Sanctum%20of%20Wrath.webp",
+        "page_url": "https://hens333.com/callouts",
+        "title": "Hens' Callouts - Sanctum of Wrath",
+        "author": "Images by Lethia; callouts page by Zexov (based on Broosley and Evo's build) for Hens",
+        "licence": "No licence or terms published on hens333.com. Personal reference only; do not redistribute.",
+        "primary": true,
+        "sha256": "b65ec4265db4c6dd80957679a8fa49cca4805705c50fe30f294a4f0e64cc8d9d",
+        "fetched": "2026-11-09",
+        "size_px": [
+          2000,
+          2200
+        ],
+        "note": "Stylised outline with clock-system callouts (1-12) and lettered landmark boxes (e.g. M, S - legend on the site)."
+      },
+      {
+        "variant": "outline",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/SanctumOfWrathOutline.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/Sanctum_of_Wrath",
+        "title": "Sanctum of Wrath I - Map Layout outline (SanctumOfWrathOutline.png)",
+        "author": "Dead by Daylight Wiki contributors",
+        "licence": "Wiki page text CC BY-NC-SA 3.0 unless otherwise noted; outline images are community-made map diagrams of BHVR's game (see the File: page for the uploader). Personal reference only.",
+        "primary": false,
+        "sha256": "bbd0b408d7dfe3106ab99f408a17ff5382dfcf5c09d86dbf943a9b93ae537450",
+        "fetched": "2026-11-09",
+        "size_px": [
+          448,
+          448
+        ],
+        "note": "Schematic outline with edge lengths labelled in tiles/metres and the wiki tile area."
+      },
+      {
+        "variant": "official",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/AltMapOutline_Hti_Shrine.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/Sanctum_of_Wrath",
+        "title": "Official map outline (AltMapOutline_Hti_Shrine.png)",
+        "author": "Behaviour Interactive (via the Dead by Daylight Wiki)",
+        "licence": "Behaviour Interactive artwork (official map outline from the Thai client) hosted on the wiki. All rights BHVR. Personal reference only.",
+        "primary": false,
+        "sha256": "1fe59861acb268671a31157801a57fabcefccf9d176893319801efb3e3a6ccc8",
+        "fetched": "2026-11-09",
+        "size_px": [
+          688,
+          688
+        ],
+        "note": "Official schematic incl. exit-gate marks; may predate later map reworks."
+      }
+    ],
+    "ormond.mount_ormond_resort": [
+      {
+        "variant": "callouts",
+        "site": "hens333",
+        "url": "https://hens333.com/img/dbd/callouts/Ormond/Ormond.webp",
+        "page_url": "https://hens333.com/callouts",
+        "title": "Hens' Callouts - Ormond",
+        "author": "Images by Lethia; callouts page by Zexov (based on Broosley and Evo's build) for Hens",
+        "licence": "No licence or terms published on hens333.com. Personal reference only; do not redistribute.",
+        "primary": true,
+        "sha256": "d65242440b6d1a9d3956837f2ded043121e1e13628ea447bf319d341932bd9e0",
+        "fetched": "2026-11-09",
+        "size_px": [
+          2000,
+          2200
+        ],
+        "note": "Stylised outline with clock-system callouts (1-12) and lettered landmark boxes (e.g. M, S - legend on the site)."
+      },
+      {
+        "variant": "outline",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/MountOrmondResortOutline.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/Mount_Ormond_Resort",
+        "title": "Mount Ormond Resort I - Map Layout outline (MountOrmondResortOutline.png)",
+        "author": "Dead by Daylight Wiki contributors",
+        "licence": "Wiki page text CC BY-NC-SA 3.0 unless otherwise noted; outline images are community-made map diagrams of BHVR's game (see the File: page for the uploader). Personal reference only.",
+        "primary": false,
+        "sha256": "525659fc8a77c68f4a4011d3460d138cf94247ebd6c7d6c164bef72de3e67ace",
+        "fetched": "2026-11-09",
+        "size_px": [
+          448,
+          448
+        ],
+        "note": "Schematic outline with edge lengths labelled in tiles/metres and the wiki tile area."
+      },
+      {
+        "variant": "official",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/AltMapOutline_Kny_Cottage.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/Mount_Ormond_Resort",
+        "title": "Official map outline (AltMapOutline_Kny_Cottage.png)",
+        "author": "Behaviour Interactive (via the Dead by Daylight Wiki)",
+        "licence": "Behaviour Interactive artwork (official map outline from the Thai client) hosted on the wiki. All rights BHVR. Personal reference only.",
+        "primary": false,
+        "sha256": "102816ad0271c6ebe00c1498ccab5fb23acd5b4c64af992017c15dcd5083ca37",
+        "fetched": "2026-11-09",
+        "size_px": [
+          688,
+          688
+        ],
+        "note": "Official schematic incl. exit-gate marks; may predate later map reworks."
+      }
+    ],
+    "ormond.ormond_lake_mine": [
+      {
+        "variant": "callouts",
+        "site": "hens333",
+        "url": "https://hens333.com/img/dbd/callouts/Ormond/Ormond%20Lake%20Mine.webp",
+        "page_url": "https://hens333.com/callouts",
+        "title": "Hens' Callouts - Ormond Lake Mine",
+        "author": "Images by Lethia; callouts page by Zexov (based on Broosley and Evo's build) for Hens",
+        "licence": "No licence or terms published on hens333.com. Personal reference only; do not redistribute.",
+        "primary": true,
+        "sha256": "f3dc59c8525f877ca8e95afec22533b1738b8cf887579ff58d698e9ece190fe6",
+        "fetched": "2026-11-09",
+        "size_px": [
+          2000,
+          2200
+        ],
+        "note": "Stylised outline with clock-system callouts (1-12) and lettered landmark boxes (e.g. M, S - legend on the site)."
+      },
+      {
+        "variant": "outline",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/OrmondLakeMineOutline.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/Ormond_Lake_Mine",
+        "title": "Ormond Lake Mine - Map Layout outline (OrmondLakeMineOutline.png)",
+        "author": "Dead by Daylight Wiki contributors",
+        "licence": "Wiki page text CC BY-NC-SA 3.0 unless otherwise noted; outline images are community-made map diagrams of BHVR's game (see the File: page for the uploader). Personal reference only.",
+        "primary": false,
+        "sha256": "c2d5accefc9b49dd41fd38ac0e7bf2743c1a910cb4b7fb1662b22802ea99aeab",
+        "fetched": "2026-11-09",
+        "size_px": [
+          448,
+          448
+        ],
+        "note": "Schematic outline with edge lengths labelled in tiles/metres and the wiki tile area."
+      }
+    ],
+    "hawkins_national_laboratory.underground_complex": [
+      {
+        "variant": "callouts",
+        "site": "hens333",
+        "url": "https://hens333.com/img/dbd/callouts/Other/Hawkins.webp",
+        "page_url": "https://hens333.com/callouts",
+        "title": "Hens' Callouts - Hawkins",
+        "author": "Images by Lethia; callouts page by Zexov (based on Broosley and Evo's build) for Hens",
+        "licence": "No licence or terms published on hens333.com. Personal reference only; do not redistribute.",
+        "primary": false,
+        "sha256": "d2e66b2ebfa9e83040bef9105758ff294f4db02246155e77da446f7d4aed0520",
+        "fetched": "2026-11-09",
+        "size_px": [
+          2000,
+          2200
+        ],
+        "note": "Stylised outline with clock-system callouts (1-12) and lettered landmark boxes (e.g. M, S - legend on the site)."
+      },
+      {
+        "variant": "outline",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/TheUndergroundComplexOutline.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/The_Underground_Complex",
+        "title": "The Underground Complex - Map Layout outline (TheUndergroundComplexOutline.png)",
+        "author": "Dead by Daylight Wiki contributors",
+        "licence": "Wiki page text CC BY-NC-SA 3.0 unless otherwise noted; outline images are community-made map diagrams of BHVR's game (see the File: page for the uploader). Personal reference only.",
+        "primary": false,
+        "sha256": "0cc374dfbe9698ce7793007d8aed490889b8b02230ea6246126c28199c3fd243",
+        "fetched": "2026-11-09",
+        "size_px": [
+          550,
+          420
+        ],
+        "note": "Schematic outline with edge lengths labelled in tiles/metres and the wiki tile area."
+      }
+    ],
+    "grave_of_glenvale.dead_dawg_saloon": [
+      {
+        "variant": "callouts",
+        "site": "hens333",
+        "url": "https://hens333.com/img/dbd/callouts/Other/Dead%20Dawg%20Saloon.webp",
+        "page_url": "https://hens333.com/callouts",
+        "title": "Hens' Callouts - Dead Dawg Saloon",
+        "author": "Images by Lethia; callouts page by Zexov (based on Broosley and Evo's build) for Hens",
+        "licence": "No licence or terms published on hens333.com. Personal reference only; do not redistribute.",
+        "primary": true,
+        "sha256": "0ad751fb21910c08d270a6f6397fa0c1cc7cda50dc5cf6b38736581e9ebec431",
+        "fetched": "2026-11-09",
+        "size_px": [
+          2000,
+          2200
+        ],
+        "note": "Stylised outline with clock-system callouts (1-12) and lettered landmark boxes (e.g. M, S - legend on the site)."
+      },
+      {
+        "variant": "outline",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/DeadDawgSaloonOutline.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/Dead_Dawg_Saloon",
+        "title": "Dead Dawg Saloon I - Map Layout outline (DeadDawgSaloonOutline.png)",
+        "author": "Dead by Daylight Wiki contributors",
+        "licence": "Wiki page text CC BY-NC-SA 3.0 unless otherwise noted; outline images are community-made map diagrams of BHVR's game (see the File: page for the uploader). Personal reference only.",
+        "primary": false,
+        "sha256": "0108b1eeb9a5ae780c38bc72dd38b995b108f1c4064513a6319ee93ba8fcbbd1",
+        "fetched": "2026-11-09",
+        "size_px": [
+          448,
+          448
+        ],
+        "note": "Schematic outline with edge lengths labelled in tiles/metres and the wiki tile area."
+      },
+      {
+        "variant": "official",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/AltMapOutline_Ukr_Saloon.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/Dead_Dawg_Saloon",
+        "title": "Official map outline (AltMapOutline_Ukr_Saloon.png)",
+        "author": "Behaviour Interactive (via the Dead by Daylight Wiki)",
+        "licence": "Behaviour Interactive artwork (official map outline from the Thai client) hosted on the wiki. All rights BHVR. Personal reference only.",
+        "primary": false,
+        "sha256": "3eccad6c41d59dd6b4dfa31fb872addc78566103936c194a6f2ff10469aa770b",
+        "fetched": "2026-11-09",
+        "size_px": [
+          688,
+          688
+        ],
+        "note": "Official schematic incl. exit-gate marks; may predate later map reworks."
+      }
+    ],
+    "silent_hill.midwich_elementary_school": [
+      {
+        "variant": "callouts",
+        "site": "hens333",
+        "url": "https://hens333.com/img/dbd/callouts/Other/Midwich.gif",
+        "page_url": "https://hens333.com/callouts",
+        "title": "Hens' Callouts - Midwich",
+        "author": "Images by Lethia; callouts page by Zexov (based on Broosley and Evo's build) for Hens",
+        "licence": "No licence or terms published on hens333.com. Personal reference only; do not redistribute.",
+        "primary": false,
+        "sha256": "f408fdb0f4bc1e64cc377440689eb62a2d2495cbc9c4e02f4934bdaa7e821505",
+        "fetched": "2026-11-09",
+        "size_px": [
+          2000,
+          2000
+        ],
+        "note": "Stylised outline with clock-system callouts (1-12) and lettered landmark boxes (e.g. M, S - legend on the site)."
+      },
+      {
+        "variant": "outline_lower",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/MidwichElementarySchoolOutline_LowerFloor.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/Midwich_Elementary_School",
+        "title": "Midwich Elementary School - Map Layout outline (MidwichElementarySchoolOutline_LowerFloor.png)",
+        "author": "Dead by Daylight Wiki contributors",
+        "licence": "Wiki page text CC BY-NC-SA 3.0 unless otherwise noted; outline images are community-made map diagrams of BHVR's game (see the File: page for the uploader). Personal reference only.",
+        "primary": false,
+        "sha256": "a25f9df4c743de9cb9fb0fd46f46f8096b8f6884c4897af707119528839e9b34",
+        "fetched": "2026-11-09",
+        "size_px": [
+          480,
+          480
+        ],
+        "note": "Schematic outline with edge lengths labelled in tiles/metres and the wiki tile area."
+      },
+      {
+        "variant": "outline_upper",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/MidwichElementarySchoolOutline_UpperFloors.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/Midwich_Elementary_School",
+        "title": "Midwich Elementary School - Map Layout outline (MidwichElementarySchoolOutline_UpperFloors.png)",
+        "author": "Dead by Daylight Wiki contributors",
+        "licence": "Wiki page text CC BY-NC-SA 3.0 unless otherwise noted; outline images are community-made map diagrams of BHVR's game (see the File: page for the uploader). Personal reference only.",
+        "primary": false,
+        "sha256": "9364cedff128a368079cd8b045f8d8c63174d128e689727968507438a2720405",
+        "fetched": "2026-11-09",
+        "size_px": [
+          480,
+          480
+        ],
+        "note": "Schematic outline with edge lengths labelled in tiles/metres and the wiki tile area."
+      }
+    ],
+    "raccoon_city.raccoon_city_police_station": [
+      {
+        "variant": "outline_lower",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/RaccoonCityPoliceStationOutline_LowerFloor.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/Raccoon_City_Police_Station",
+        "title": "Raccoon City Police Station - Map Layout outline (RaccoonCityPoliceStationOutline_LowerFloor.png)",
+        "author": "Dead by Daylight Wiki contributors",
+        "licence": "Wiki page text CC BY-NC-SA 3.0 unless otherwise noted; outline images are community-made map diagrams of BHVR's game (see the File: page for the uploader). Personal reference only.",
+        "primary": false,
+        "sha256": "f1e1a26b12722e50a8459d67867ae81c7a707103ebce589a34350b7376ac973e",
+        "fetched": "2026-11-09",
+        "size_px": [
+          650,
+          550
+        ],
+        "note": "Schematic outline with edge lengths labelled in tiles/metres and the wiki tile area."
+      },
+      {
+        "variant": "outline_upper",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/RaccoonCityPoliceStationOutline_UpperFloor.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/Raccoon_City_Police_Station",
+        "title": "Raccoon City Police Station - Map Layout outline (RaccoonCityPoliceStationOutline_UpperFloor.png)",
+        "author": "Dead by Daylight Wiki contributors",
+        "licence": "Wiki page text CC BY-NC-SA 3.0 unless otherwise noted; outline images are community-made map diagrams of BHVR's game (see the File: page for the uploader). Personal reference only.",
+        "primary": false,
+        "sha256": "a670c7063aaf695eb0c4f6a49ab8ecbab62d2c81ac8490aa9f63e624ff96823a",
+        "fetched": "2026-11-09",
+        "size_px": [
+          650,
+          550
+        ],
+        "note": "Schematic outline with edge lengths labelled in tiles/metres and the wiki tile area."
+      }
+    ],
+    "raccoon_city.raccoon_city_police_station_east_wing": [
+      {
+        "variant": "callouts",
+        "site": "hens333",
+        "url": "https://hens333.com/img/dbd/callouts/Raccoon%20City/Rpd%20East%20Wing.webp",
+        "page_url": "https://hens333.com/callouts",
+        "title": "Hens' Callouts - Rpd East Wing",
+        "author": "Images by Lethia; callouts page by Zexov (based on Broosley and Evo's build) for Hens",
+        "licence": "No licence or terms published on hens333.com. Personal reference only; do not redistribute.",
+        "primary": false,
+        "sha256": "80eae7cd01d6a14f0d3886569b8c5ae82b82e3ca724110bb04665cc19ca9cef9",
+        "fetched": "2026-11-09",
+        "size_px": [
+          2000,
+          2200
+        ],
+        "note": "Stylised outline with clock-system callouts (1-12) and lettered landmark boxes (e.g. M, S - legend on the site)."
+      },
+      {
+        "variant": "outline_lower",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/RaccoonCityPoliceStationEastWingOutline_LowerFloor.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/Raccoon_City_Police_Station_East_Wing",
+        "title": "Raccoon City Police Station East Wing - Map Layout outline (RaccoonCityPoliceStationEastWingOutline_LowerFloor.png)",
+        "author": "Dead by Daylight Wiki contributors",
+        "licence": "Wiki page text CC BY-NC-SA 3.0 unless otherwise noted; outline images are community-made map diagrams of BHVR's game (see the File: page for the uploader). Personal reference only.",
+        "primary": false,
+        "sha256": "4c69c653107269793e5eabc12ddff6e16a060ad1437a6180d6b7f5f1b9a84be8",
+        "fetched": "2026-11-09",
+        "size_px": [
+          650,
+          550
+        ],
+        "note": "Schematic outline with edge lengths labelled in tiles/metres and the wiki tile area."
+      },
+      {
+        "variant": "outline_upper",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/RaccoonCityPoliceStationEastWingOutline_UpperFloor.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/Raccoon_City_Police_Station_East_Wing",
+        "title": "Raccoon City Police Station East Wing - Map Layout outline (RaccoonCityPoliceStationEastWingOutline_UpperFloor.png)",
+        "author": "Dead by Daylight Wiki contributors",
+        "licence": "Wiki page text CC BY-NC-SA 3.0 unless otherwise noted; outline images are community-made map diagrams of BHVR's game (see the File: page for the uploader). Personal reference only.",
+        "primary": false,
+        "sha256": "4a0d9502a5254d448b1c2ed0ebf9298971f3ef56687c525161ab256f665b84fd",
+        "fetched": "2026-11-09",
+        "size_px": [
+          650,
+          550
+        ],
+        "note": "Schematic outline with edge lengths labelled in tiles/metres and the wiki tile area."
+      }
+    ],
+    "raccoon_city.raccoon_city_police_station_west_wing": [
+      {
+        "variant": "callouts",
+        "site": "hens333",
+        "url": "https://hens333.com/img/dbd/callouts/Raccoon%20City/Rpd%20West%20Wing.webp",
+        "page_url": "https://hens333.com/callouts",
+        "title": "Hens' Callouts - Rpd West Wing",
+        "author": "Images by Lethia; callouts page by Zexov (based on Broosley and Evo's build) for Hens",
+        "licence": "No licence or terms published on hens333.com. Personal reference only; do not redistribute.",
+        "primary": false,
+        "sha256": "dd3f43437753679f50f06b2026b55b36a8b708fab9bfc0f881d78c153ecce041",
+        "fetched": "2026-11-09",
+        "size_px": [
+          2000,
+          2200
+        ],
+        "note": "Stylised outline with clock-system callouts (1-12) and lettered landmark boxes (e.g. M, S - legend on the site)."
+      },
+      {
+        "variant": "outline_lower",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/RaccoonCityPoliceStationWestWingOutline_LowerFloor.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/Raccoon_City_Police_Station_West_Wing",
+        "title": "Raccoon City Police Station West Wing - Map Layout outline (RaccoonCityPoliceStationWestWingOutline_LowerFloor.png)",
+        "author": "Dead by Daylight Wiki contributors",
+        "licence": "Wiki page text CC BY-NC-SA 3.0 unless otherwise noted; outline images are community-made map diagrams of BHVR's game (see the File: page for the uploader). Personal reference only.",
+        "primary": false,
+        "sha256": "65ebfacb8535a2a042d8adc80ce23847cf04814f984c89637b20d4ba2edc30cb",
+        "fetched": "2026-11-09",
+        "size_px": [
+          650,
+          550
+        ],
+        "note": "Schematic outline with edge lengths labelled in tiles/metres and the wiki tile area."
+      },
+      {
+        "variant": "outline_upper",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/RaccoonCityPoliceStationWestWingOutline_UpperFloor.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/Raccoon_City_Police_Station_West_Wing",
+        "title": "Raccoon City Police Station West Wing - Map Layout outline (RaccoonCityPoliceStationWestWingOutline_UpperFloor.png)",
+        "author": "Dead by Daylight Wiki contributors",
+        "licence": "Wiki page text CC BY-NC-SA 3.0 unless otherwise noted; outline images are community-made map diagrams of BHVR's game (see the File: page for the uploader). Personal reference only.",
+        "primary": false,
+        "sha256": "7dba0b626a8a003e14411d2b259c21e22d16d9da82e469adfded2697b3bc87eb",
+        "fetched": "2026-11-09",
+        "size_px": [
+          650,
+          550
+        ],
+        "note": "Schematic outline with edge lengths labelled in tiles/metres and the wiki tile area."
+      }
+    ],
+    "forsaken_boneyard.dead_sands": [
+      {
+        "variant": "callouts",
+        "site": "hens333",
+        "url": "https://hens333.com/img/dbd/callouts/Boneyard/Dead%20Sands.webp",
+        "page_url": "https://hens333.com/callouts",
+        "title": "Hens' Callouts - Dead Sands",
+        "author": "Images by Lethia; callouts page by Zexov (based on Broosley and Evo's build) for Hens",
+        "licence": "No licence or terms published on hens333.com. Personal reference only; do not redistribute.",
+        "primary": true,
+        "sha256": "b276431b5e036eb8ec669cd521df91f421a2ee6b6fef97ad35092ff90fcd95ac",
+        "fetched": "2026-11-09",
+        "size_px": [
+          2000,
+          2200
+        ],
+        "note": "Stylised outline with clock-system callouts (1-12) and lettered landmark boxes (e.g. M, S - legend on the site)."
+      },
+      {
+        "variant": "outline",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/DeadSandsOutline.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/Dead_Sands",
+        "title": "Dead Sands - Map Layout outline (DeadSandsOutline.png)",
+        "author": "Dead by Daylight Wiki contributors",
+        "licence": "Wiki page text CC BY-NC-SA 3.0 unless otherwise noted; outline images are community-made map diagrams of BHVR's game (see the File: page for the uploader). Personal reference only.",
+        "primary": false,
+        "sha256": "12f18f7a750a0994a05ff14c8a0613f2279c7af5adf09458101d1ebef99af8ad",
+        "fetched": "2026-11-09",
+        "size_px": [
+          448,
+          448
+        ],
+        "note": "Schematic outline with edge lengths labelled in tiles/metres and the wiki tile area."
+      }
+    ],
+    "forsaken_boneyard.eyrie_of_crows": [
+      {
+        "variant": "callouts",
+        "site": "hens333",
+        "url": "https://hens333.com/img/dbd/callouts/Boneyard/Eyrie%20of%20Crows.webp",
+        "page_url": "https://hens333.com/callouts",
+        "title": "Hens' Callouts - Eyrie of Crows",
+        "author": "Images by Lethia; callouts page by Zexov (based on Broosley and Evo's build) for Hens",
+        "licence": "No licence or terms published on hens333.com. Personal reference only; do not redistribute.",
+        "primary": true,
+        "sha256": "40befad9e89069f3369ddff9f0a4c336156ef453803fa7027ca16c444e00e7e2",
+        "fetched": "2026-11-09",
+        "size_px": [
+          2000,
+          2200
+        ],
+        "note": "Stylised outline with clock-system callouts (1-12) and lettered landmark boxes (e.g. M, S - legend on the site)."
+      },
+      {
+        "variant": "outline",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/EyrieOfCrowsOutline.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/Eyrie_of_Crows",
+        "title": "Eyrie of Crows - Map Layout outline (EyrieOfCrowsOutline.png)",
+        "author": "Dead by Daylight Wiki contributors",
+        "licence": "Wiki page text CC BY-NC-SA 3.0 unless otherwise noted; outline images are community-made map diagrams of BHVR's game (see the File: page for the uploader). Personal reference only.",
+        "primary": false,
+        "sha256": "8a7d277ce5779a741b52a4ea75312a40b5da3222a960e4576b42192f89da36aa",
+        "fetched": "2026-11-09",
+        "size_px": [
+          448,
+          448
+        ],
+        "note": "Schematic outline with edge lengths labelled in tiles/metres and the wiki tile area."
+      }
+    ],
+    "withered_isle.garden_of_joy": [
+      {
+        "variant": "callouts",
+        "site": "hens333",
+        "url": "https://hens333.com/img/dbd/callouts/Other/Garden%20of%20Joy.webp",
+        "page_url": "https://hens333.com/callouts",
+        "title": "Hens' Callouts - Garden of Joy",
+        "author": "Images by Lethia; callouts page by Zexov (based on Broosley and Evo's build) for Hens",
+        "licence": "No licence or terms published on hens333.com. Personal reference only; do not redistribute.",
+        "primary": true,
+        "sha256": "c49d520d957637293347f6488077389c4d9668b0a146e8fc025ca7ddc5d173dd",
+        "fetched": "2026-11-09",
+        "size_px": [
+          2000,
+          2200
+        ],
+        "note": "Stylised outline with clock-system callouts (1-12) and lettered landmark boxes (e.g. M, S - legend on the site)."
+      },
+      {
+        "variant": "outline",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/GardenOfJoyOutline.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/Garden_of_Joy",
+        "title": "Garden of Joy - Map Layout outline (GardenOfJoyOutline.png)",
+        "author": "Dead by Daylight Wiki contributors",
+        "licence": "Wiki page text CC BY-NC-SA 3.0 unless otherwise noted; outline images are community-made map diagrams of BHVR's game (see the File: page for the uploader). Personal reference only.",
+        "primary": false,
+        "sha256": "cbcb521f1c86dff3689242f50f122ee77e670bc4e327a5bc9586f52131a915a4",
+        "fetched": "2026-11-09",
+        "size_px": [
+          448,
+          448
+        ],
+        "note": "Schematic outline with edge lengths labelled in tiles/metres and the wiki tile area."
+      }
+    ],
+    "withered_isle.greenville_square": [
+      {
+        "variant": "callouts",
+        "site": "hens333",
+        "url": "https://hens333.com/img/dbd/callouts/Other/Greenville%20Square.webp",
+        "page_url": "https://hens333.com/callouts",
+        "title": "Hens' Callouts - Greenville Square",
+        "author": "Images by Lethia; callouts page by Zexov (based on Broosley and Evo's build) for Hens",
+        "licence": "No licence or terms published on hens333.com. Personal reference only; do not redistribute.",
+        "primary": true,
+        "sha256": "8c7ca7321f2d4257dee482ce0cf5a0beb2932a484802ab7c7f7546310e2d7c22",
+        "fetched": "2026-11-09",
+        "size_px": [
+          2000,
+          2200
+        ],
+        "note": "Stylised outline with clock-system callouts (1-12) and lettered landmark boxes (e.g. M, S - legend on the site)."
+      },
+      {
+        "variant": "outline",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/GreenvilleSquareOutline.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/Greenville_Square",
+        "title": "Greenville Square - Map Layout outline (GreenvilleSquareOutline.png)",
+        "author": "Dead by Daylight Wiki contributors",
+        "licence": "Wiki page text CC BY-NC-SA 3.0 unless otherwise noted; outline images are community-made map diagrams of BHVR's game (see the File: page for the uploader). Personal reference only.",
+        "primary": false,
+        "sha256": "ce0fbd6470ff862a8de5f45f7c21b2c6da98c39c085f665e6f51acd0608f5d59",
+        "fetched": "2026-11-09",
+        "size_px": [
+          448,
+          448
+        ],
+        "note": "Schematic outline with edge lengths labelled in tiles/metres and the wiki tile area."
+      }
+    ],
+    "withered_isle.freddy_fazbears_pizza": [
+      {
+        "variant": "callouts",
+        "site": "hens333",
+        "url": "https://hens333.com/img/dbd/callouts/Other/Freddy%20Fazbears%20Pizza.webp",
+        "page_url": "https://hens333.com/callouts",
+        "title": "Hens' Callouts - Freddy Fazbears Pizza",
+        "author": "Images by Lethia; callouts page by Zexov (based on Broosley and Evo's build) for Hens",
+        "licence": "No licence or terms published on hens333.com. Personal reference only; do not redistribute.",
+        "primary": true,
+        "sha256": "21a9a37dc8a30ceabe0c89b3f82c5fe4c2aca931d25fc42d1766e3e722b319ae",
+        "fetched": "2026-11-09",
+        "size_px": [
+          2000,
+          2200
+        ],
+        "note": "Stylised outline with clock-system callouts (1-12) and lettered landmark boxes (e.g. M, S - legend on the site)."
+      },
+      {
+        "variant": "outline",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/FreddyFazbearsPizzaOutline.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/Freddy_Fazbear%27s_Pizza",
+        "title": "Freddy Fazbear's Pizza - Map Layout outline (FreddyFazbearsPizzaOutline.png)",
+        "author": "Dead by Daylight Wiki contributors",
+        "licence": "Wiki page text CC BY-NC-SA 3.0 unless otherwise noted; outline images are community-made map diagrams of BHVR's game (see the File: page for the uploader). Personal reference only.",
+        "primary": false,
+        "sha256": "41ff0bfb5bb7910d56ad01808265f462ff2f0ca0545457a2c7a8391b8c83dc39",
+        "fetched": "2026-11-09",
+        "size_px": [
+          448,
+          448
+        ],
+        "note": "Schematic outline with edge lengths labelled in tiles/metres and the wiki tile area."
+      }
+    ],
+    "withered_isle.fallen_refuge": [
+      {
+        "variant": "callouts",
+        "site": "hens333",
+        "url": "https://hens333.com/img/dbd/callouts/Other/Fallen%20Refuge.webp",
+        "page_url": "https://hens333.com/callouts",
+        "title": "Hens' Callouts - Fallen Refuge",
+        "author": "Images by Lethia; callouts page by Zexov (based on Broosley and Evo's build) for Hens",
+        "licence": "No licence or terms published on hens333.com. Personal reference only; do not redistribute.",
+        "primary": true,
+        "sha256": "a397cea6c9c91178b8b09cd049dfd221808efa49582ac60159c55a78338672ab",
+        "fetched": "2026-11-09",
+        "size_px": [
+          1600,
+          2200
+        ],
+        "note": "Stylised outline with clock-system callouts (1-12) and lettered landmark boxes (e.g. M, S - legend on the site)."
+      },
+      {
+        "variant": "outline",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/FallenRefugeOutline.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/Fallen_Refuge",
+        "title": "Fallen Refuge - Map Layout outline (FallenRefugeOutline.png)",
+        "author": "Dead by Daylight Wiki contributors",
+        "licence": "Wiki page text CC BY-NC-SA 3.0 unless otherwise noted; outline images are community-made map diagrams of BHVR's game (see the File: page for the uploader). Personal reference only.",
+        "primary": false,
+        "sha256": "af914676943f039603d04cb8ac33eebedba87555cc118bc3393684b40e4708d6",
+        "fetched": "2026-11-09",
+        "size_px": [
+          448,
+          448
+        ],
+        "note": "Schematic outline with edge lengths labelled in tiles/metres and the wiki tile area."
+      }
+    ],
+    "decimated_borgo.shattered_square": [
+      {
+        "variant": "callouts",
+        "site": "hens333",
+        "url": "https://hens333.com/img/dbd/callouts/Borgo/Shattered%20Square.webp",
+        "page_url": "https://hens333.com/callouts",
+        "title": "Hens' Callouts - Shattered Square",
+        "author": "Images by Lethia; callouts page by Zexov (based on Broosley and Evo's build) for Hens",
+        "licence": "No licence or terms published on hens333.com. Personal reference only; do not redistribute.",
+        "primary": true,
+        "sha256": "2b2a6f2947ba2ed701c5a9dc3f08aa4e3a3d71a8f77a568bfb5f862e6cdc55b8",
+        "fetched": "2026-11-09",
+        "size_px": [
+          2000,
+          2200
+        ],
+        "note": "Stylised outline with clock-system callouts (1-12) and lettered landmark boxes (e.g. M, S - legend on the site)."
+      },
+      {
+        "variant": "outline",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/TheShatteredSquareOutline.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/The_Shattered_Square",
+        "title": "The Shattered Square - Map Layout outline (TheShatteredSquareOutline.png)",
+        "author": "Dead by Daylight Wiki contributors",
+        "licence": "Wiki page text CC BY-NC-SA 3.0 unless otherwise noted; outline images are community-made map diagrams of BHVR's game (see the File: page for the uploader). Personal reference only.",
+        "primary": false,
+        "sha256": "5c117c3d0fe4da69198022f6e003a0b41f035f9df891569eeedd5e2d3e073b18",
+        "fetched": "2026-11-09",
+        "size_px": [
+          448,
+          448
+        ],
+        "note": "Schematic outline with edge lengths labelled in tiles/metres and the wiki tile area."
+      }
+    ],
+    "decimated_borgo.forgotten_ruins": [
+      {
+        "variant": "callouts",
+        "site": "hens333",
+        "url": "https://hens333.com/img/dbd/callouts/Borgo/Forgotten%20Ruins.webp",
+        "page_url": "https://hens333.com/callouts",
+        "title": "Hens' Callouts - Forgotten Ruins",
+        "author": "Images by Lethia; callouts page by Zexov (based on Broosley and Evo's build) for Hens",
+        "licence": "No licence or terms published on hens333.com. Personal reference only; do not redistribute.",
+        "primary": false,
+        "sha256": "d4afcc7382b7bb006db5d3945155d16c35aa780d97348ae66dd0e0324a21f4c9",
+        "fetched": "2026-11-09",
+        "size_px": [
+          2000,
+          2200
+        ],
+        "note": "Stylised outline with clock-system callouts (1-12) and lettered landmark boxes (e.g. M, S - legend on the site)."
+      },
+      {
+        "variant": "outline_surface",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/ForgottenRuinsOutline_Surface.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/Forgotten_Ruins",
+        "title": "Forgotten Ruins - Map Layout outline (ForgottenRuinsOutline_Surface.png)",
+        "author": "Dead by Daylight Wiki contributors",
+        "licence": "Wiki page text CC BY-NC-SA 3.0 unless otherwise noted; outline images are community-made map diagrams of BHVR's game (see the File: page for the uploader). Personal reference only.",
+        "primary": false,
+        "sha256": "b9677e602cdde6c9920c2929405e65347b02b90b495acfc2a6e745ad679c2fc1",
+        "fetched": "2026-11-09",
+        "size_px": [
+          448,
+          448
+        ],
+        "note": "Schematic outline with edge lengths labelled in tiles/metres and the wiki tile area."
+      }
+    ],
+    "dvarka_deepwood.toba_landing": [
+      {
+        "variant": "callouts",
+        "site": "hens333",
+        "url": "https://hens333.com/img/dbd/callouts/Dvarka%20Deepwood/Toba%20Landing.webp",
+        "page_url": "https://hens333.com/callouts",
+        "title": "Hens' Callouts - Toba Landing",
+        "author": "Images by Lethia; callouts page by Zexov (based on Broosley and Evo's build) for Hens",
+        "licence": "No licence or terms published on hens333.com. Personal reference only; do not redistribute.",
+        "primary": true,
+        "sha256": "5e31620d52fd8994d28edbf114741fbe8b8bb2728b3e34fd0e66d1588db5ed1f",
+        "fetched": "2026-11-09",
+        "size_px": [
+          2000,
+          2200
+        ],
+        "note": "Stylised outline with clock-system callouts (1-12) and lettered landmark boxes (e.g. M, S - legend on the site)."
+      },
+      {
+        "variant": "outline",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/TobaLandingOutline.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/Toba_Landing",
+        "title": "Toba Landing - Map Layout outline (TobaLandingOutline.png)",
+        "author": "Dead by Daylight Wiki contributors",
+        "licence": "Wiki page text CC BY-NC-SA 3.0 unless otherwise noted; outline images are community-made map diagrams of BHVR's game (see the File: page for the uploader). Personal reference only.",
+        "primary": false,
+        "sha256": "89b184aba30f38ceb8e752d510442e4fd1ff5359e4ce770619cf90f7608a00bc",
+        "fetched": "2026-11-09",
+        "size_px": [
+          448,
+          448
+        ],
+        "note": "Schematic outline with edge lengths labelled in tiles/metres and the wiki tile area."
+      }
+    ],
+    "dvarka_deepwood.nostromo_wreckage": [
+      {
+        "variant": "callouts",
+        "site": "hens333",
+        "url": "https://hens333.com/img/dbd/callouts/Dvarka%20Deepwood/Nostromo%20Wreckage.webp",
+        "page_url": "https://hens333.com/callouts",
+        "title": "Hens' Callouts - Nostromo Wreckage",
+        "author": "Images by Lethia; callouts page by Zexov (based on Broosley and Evo's build) for Hens",
+        "licence": "No licence or terms published on hens333.com. Personal reference only; do not redistribute.",
+        "primary": false,
+        "sha256": "93619bba1c174ddeb9cb82f38a7adf62e3d1acae50da7c884d1981f753226cb9",
+        "fetched": "2026-11-09",
+        "size_px": [
+          2000,
+          2200
+        ],
+        "note": "Stylised outline with clock-system callouts (1-12) and lettered landmark boxes (e.g. M, S - legend on the site)."
+      },
+      {
+        "variant": "outline",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/NostromoWreckageOutline.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/Nostromo_Wreckage",
+        "title": "Nostromo Wreckage - Map Layout outline (NostromoWreckageOutline.png)",
+        "author": "Dead by Daylight Wiki contributors",
+        "licence": "Wiki page text CC BY-NC-SA 3.0 unless otherwise noted; outline images are community-made map diagrams of BHVR's game (see the File: page for the uploader). Personal reference only.",
+        "primary": true,
+        "sha256": "b80091e0dbf08f17d789a3b2c162bf6fc09c82eba07125c4871854b2d2cbf712",
+        "fetched": "2026-11-09",
+        "size_px": [
+          448,
+          448
+        ],
+        "note": "Schematic outline with edge lengths labelled in tiles/metres and the wiki tile area."
+      }
+    ],
+    "sleepless_district.tricksters_delusion": [
+      {
+        "variant": "callouts",
+        "site": "hens333",
+        "url": "https://hens333.com/img/dbd/callouts/Sleepless%20District/Tricksters%20Delusion.webp",
+        "page_url": "https://hens333.com/callouts",
+        "title": "Hens' Callouts - Tricksters Delusion",
+        "author": "Images by Lethia; callouts page by Zexov (based on Broosley and Evo's build) for Hens",
+        "licence": "No licence or terms published on hens333.com. Personal reference only; do not redistribute.",
+        "primary": false,
+        "sha256": "15b77d01286840263cbc3c30df36f01003b303f5f242bab31d7beda6b2f01c56",
+        "fetched": "2026-11-09",
+        "size_px": [
+          2000,
+          2200
+        ],
+        "note": "Stylised outline with clock-system callouts (1-12) and lettered landmark boxes (e.g. M, S - legend on the site)."
+      }
+    ],
+    "haddonfield.lampkin_lane": [
+      {
+        "variant": "callouts",
+        "site": "hens333",
+        "url": "https://hens333.com/img/dbd/callouts/Other/Haddonfield.webp",
+        "page_url": "https://hens333.com/callouts",
+        "title": "Hens' Callouts - Haddonfield",
+        "author": "Images by Lethia; callouts page by Zexov (based on Broosley and Evo's build) for Hens",
+        "licence": "No licence or terms published on hens333.com. Personal reference only; do not redistribute.",
+        "primary": false,
+        "sha256": "e8cea48130069d16d00c630bfd1caa8dac940e31276305a96f1a672c1d6cd837",
+        "fetched": "2026-11-09",
+        "size_px": [
+          2000,
+          2200
+        ],
+        "note": "Stylised outline with clock-system callouts (1-12) and lettered landmark boxes (e.g. M, S - legend on the site)."
+      },
+      {
+        "variant": "outline",
+        "site": "wiki_gg",
+        "url": "https://deadbydaylight.wiki.gg/images/LampkinLaneOutline.png",
+        "page_url": "https://deadbydaylight.wiki.gg/wiki/Lampkin_Lane",
+        "title": "Lampkin Lane - Map Layout outline (LampkinLaneOutline.png)",
+        "author": "Dead by Daylight Wiki contributors",
+        "licence": "Wiki page text CC BY-NC-SA 3.0 unless otherwise noted; outline images are community-made map diagrams of BHVR's game (see the File: page for the uploader). Personal reference only.",
+        "primary": true,
+        "sha256": "6f5f884bfa0e03b33c39a143dbae80d86e43251d28d7680ba0c187b07a0f1374",
+        "fetched": "2026-11-09",
+        "size_px": [
+          448,
+          448
+        ],
+        "note": "Schematic outline with edge lengths labelled in tiles/metres and the wiki tile area."
+      }
+    ]
+  }
+}
