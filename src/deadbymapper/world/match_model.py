@@ -21,6 +21,7 @@ from ..core.events import (
     MapIdentified,
     MatchState,
     MatchStateChanged,
+    ObjectSighted,
     PlayerStatus,
     PlayerStatusObserved,
     PoseEstimate,
@@ -47,6 +48,15 @@ CUE_DEDUPE_S = 4.0  # a generator heard (audio) and seen (HUD counter) within th
 # within 15 s is the same death. The same sensor repeating itself always uses CUE_DEDUPE_S.
 CUE_CROSS_SOURCE_S = {TrialCue.SURVIVOR_SACRIFICED: 15.0}
 TERROR_FRESH_S = 3.0  # a terror-radius source that has been silent this long no longer counts
+# Interactions that reveal where an object is (the player is standing at it).
+DISCOVERABLE = {
+    InteractionKind.GENERATOR: "generator",
+    InteractionKind.EXIT_GATE: "exit_gate",
+    InteractionKind.CHEST: "chest",
+    InteractionKind.TOTEM: "totem",
+}
+SIGHTABLE = frozenset({"generator", "exit_gate"})  # ObjectSighted kinds worth remembering
+DISCOVERY_MERGE_M = 6.0  # same kind within this distance (route frame) = the same object again
 CUE_HISTORY = 8
 
 
@@ -83,6 +93,22 @@ class TerrorView:
 
 
 @dataclass(frozen=True, slots=True)
+class DiscoveredView:
+    """An object the player found during this trial: they worked on it (``touched``) or it was
+    recognised on their screen (``seen``). Coordinates are metres in the trial's ROUTE frame - the
+    same dead-reckoned frame as ``Localizer.rel_path`` - so a discovery is remembered from the first
+    second and lands on the map together with the route once the pose is known."""
+
+    kind: str  # "generator" | "exit_gate" | "hook" | "chest" | "totem"
+    rx: float
+    ry: float
+    state: str  # "seen" | "touched" | "completed" (generators)
+    visits: int
+    first_ns: int
+    last_ns: int
+
+
+@dataclass(frozen=True, slots=True)
 class CueView:
     cue: str  # TrialCue value
     ts_ns: int
@@ -112,6 +138,9 @@ class MatchSnapshot:
     active_interaction: InteractionKind | None = None
     match_elapsed_s: float = 0.0
     notes: tuple[str, ...] = field(default_factory=tuple)
+    # What the player has found this trial, in ROUTE coordinates (see DiscoveredView). The UI maps
+    # them through the current pose hypothesis exactly like the trail.
+    discovered: tuple[DiscoveredView, ...] = ()
 
 
 class MatchModel:
@@ -131,6 +160,8 @@ class MatchModel:
         self._gen_change_ns: int | None = None  # when gens_remaining last dropped (cue de-duplication)
         self._cue_ns: dict[tuple[TrialCue, str], int] = {}  # last time each (cue, source) was reported
         self._terror_obs: dict[TrSource, TerrorRadiusObserved] = {}  # latest observation per sensor
+        self._discovered: list[DiscoveredView] = []
+        self._active_discovery: int | None = None  # index of the generator being repaired right now
 
     # ------------------------------------------------------------------ wiring
     def attach(self, bus: EventBus) -> None:
@@ -143,6 +174,7 @@ class MatchModel:
         bus.subscribe(GenCounterObserved, self._on_gen_counter)
         bus.subscribe(TerrorRadiusObserved, self._on_terror)
         bus.subscribe(TrialCueObserved, self._on_cue)
+        bus.subscribe(ObjectSighted, self._on_object)
         bus.subscribe(KillerTerrorRadiusSet, self._on_tr_set)
         bus.subscribe(UserMarkGenerator, self._on_user_mark)
         bus.subscribe(UserMark, self._on_hotkey_mark)
@@ -194,7 +226,10 @@ class MatchModel:
             self._cue_ns = {}
             self._terror_obs = {}
             self._terror_ns = None
+            self._discovered = []
+            self._active_discovery = None
             self._publish(
+                discovered=(),
                 gens_remaining=None if e.role == Role.KILLER else GENS_TO_POWER_GATES,
                 gens_counter_seen=False,
                 gates_powered=False,
@@ -234,6 +269,14 @@ class MatchModel:
 
     def _on_interaction(self, e: InteractionObserved) -> None:
         self._publish(active_interaction=e.kind if e.active else None)
+        if e.active and e.kind in DISCOVERABLE:
+            # "I started working on it" IS the discovery: log it where the player stands, in route
+            # coordinates, whether or not the map knows a candidate there.
+            rel = self._rel_pose()
+            if rel is not None:
+                self._active_discovery = self._discover(DISCOVERABLE[e.kind], rel[0], rel[1], e.ts_ns, "touched")
+        elif not e.active and e.kind == InteractionKind.GENERATOR:
+            self._active_discovery = None
         if e.kind != InteractionKind.GENERATOR:
             if e.kind == InteractionKind.EXIT_GATE and e.active:
                 self._associate_gate()
@@ -242,6 +285,52 @@ class MatchModel:
             self._active_gen = None
             return
         self._active_gen = self._touch_nearest_gen()
+
+    def _on_object(self, e: ObjectSighted) -> None:
+        """Something recognised on screen (vision): remember where it is so the player does not have
+        to - the classic case is an exit gate seen in passing. Needs a range to be placed."""
+        if e.kind not in SIGHTABLE or e.range_m is None or e.confidence < 0.5:
+            return
+        rel = self._rel_pose()
+        if rel is None or rel[2] is None:
+            return
+        h = math.radians(rel[2] + e.bearing_deg)
+        self._discover(e.kind, rel[0] + math.sin(h) * e.range_m, rel[1] - math.cos(h) * e.range_m, e.ts_ns, "seen")
+
+    def _rel_pose(self) -> tuple[float, float, float | None] | None:
+        """The player's position (and camera heading) in the trial's ROUTE frame - the dead-reckoned
+        frame that exists from the first step, long before the route is placed on the map."""
+        p = self._snap.pose
+        if p is None or self._snap.match_state != MatchState.IN_MATCH:
+            return None
+        if p.relative:
+            if not (math.isfinite(p.x) and math.isfinite(p.y)):
+                return None
+            return (p.x, p.y, p.heading_deg)
+        if p.rel_xy is None:
+            return None
+        heading = None if p.heading_deg is None or p.psi_deg is None else p.heading_deg - p.psi_deg
+        return (p.rel_xy[0], p.rel_xy[1], heading)
+
+    def _discover(self, kind: str, rx: float, ry: float, ts_ns: int, how: str) -> int:
+        """Add or refresh a discovered object; returns its index. Objects of one kind closer than
+        DISCOVERY_MERGE_M are the same object seen again (a touch upgrades a sighting)."""
+        for i, d in enumerate(self._discovered):
+            if d.kind == kind and math.hypot(d.rx - rx, d.ry - ry) < DISCOVERY_MERGE_M:
+                state = d.state if how == "seen" else ("completed" if d.state == "completed" else "touched")
+                self._discovered[i] = replace(d, state=state, visits=d.visits + 1, last_ns=ts_ns)
+                self._publish(discovered=tuple(self._discovered))
+                return i
+        self._discovered.append(DiscoveredView(kind, round(rx, 2), round(ry, 2), how, 1, ts_ns, ts_ns))
+        self._publish(discovered=tuple(self._discovered))
+        return len(self._discovered) - 1
+
+    def _complete_active_discovery(self) -> None:
+        i = self._active_discovery
+        if i is not None and i < len(self._discovered) and self._discovered[i].kind == "generator":
+            self._discovered[i] = replace(self._discovered[i], state="completed")
+            self._publish(discovered=tuple(self._discovered))
+        self._active_discovery = None
 
     def _on_hotkey_mark(self, e: UserMark) -> None:
         # F9/F10: the player says "I'm at one" - confirm it spawned, but do not start an interaction
@@ -319,6 +408,7 @@ class MatchModel:
             self._publish(survivors_lost=min(self._snap.survivors_lost + 1, 4))
 
     def _complete_active_gen(self) -> None:
+        self._complete_active_discovery()  # the generator being repaired when the count dropped is done
         if self._active_gen is None:
             return
         g = self._gens[self._active_gen]

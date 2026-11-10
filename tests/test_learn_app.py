@@ -100,13 +100,14 @@ def test_live_learn_mode_records_one_session_per_trial_and_digests_it(monkeypatc
         app.bus.publish(UserTrialControl(ts_ns=app.clock.now_ns(), action="stop"))
         # back in the menus after a trial: the session is closed, a fresh one opens, the old one is digested
         assert _wait_for(lambda: app.recorder is not None and app.recorder.dir != first and app.media is not None)
-        assert _wait_for(lambda: first.name in app.digest.store.ledger()["sessions"], 10.0)
+        assert _wait_for(lambda: first.name in app.digest.store.ledger()["sessions"], 30.0)
         s = SessionData(first)
         try:
             assert s.meta["learn"] is True and len(s.frames_index) >= 6 and len(s.trials) == 1
         finally:
             s.close()
-        assert _wait_for(lambda: app.snapshot().learn.trials_learned == 1)
+        # every learner runs on the session before the view refreshes: generous on a busy machine
+        assert _wait_for(lambda: app.snapshot().learn.trials_learned == 1, 30.0)
         assert any("1 trials" in line for line in app.snapshot().learn.last_gain)
 
         app.set_learn(False)
@@ -252,6 +253,53 @@ def test_terror_sources_are_fused_and_uncalibrated_ones_never_claim_a_distance()
     bus.publish(TerrorRadiusObserved(ts_ns=40 * S, tier=2, confidence=0.9, source=TrSource.SIM))
     t = model.snapshot().terror
     assert t is not None and t.calibrated is True and (round(t.inner_m, 1), round(t.outer_m, 1)) == (10.7, 21.3)
+
+
+def test_generators_and_gates_are_logged_where_the_player_works_on_or_sees_them():
+    from deadbymapper.core.events import (
+        InteractionKind,
+        InteractionObserved,
+        ObjectSighted,
+        PoseEstimate,
+        PoseStatus,
+    )
+
+    model, bus = _model()
+
+    def at(t: int, x: float, y: float, heading: float = 0.0) -> None:
+        bus.publish(PoseEstimate(ts_ns=t * S, status=PoseStatus.NO_MAP, x=x, y=y, heading_deg=heading, relative=True))
+
+    at(10, 12.0, -30.0)
+    bus.publish(InteractionObserved(ts_ns=10 * S, kind=InteractionKind.GENERATOR, active=True))
+    (gen,) = model.snapshot().discovered
+    assert (gen.kind, gen.rx, gen.ry, gen.state, gen.visits) == ("generator", 12.0, -30.0, "touched", 1)
+    # leaving and coming back to the same generator is one object, visited twice
+    bus.publish(InteractionObserved(ts_ns=20 * S, kind=InteractionKind.GENERATOR, active=False))
+    at(40, 13.5, -31.0)
+    bus.publish(InteractionObserved(ts_ns=40 * S, kind=InteractionKind.GENERATOR, active=True))
+    assert len(model.snapshot().discovered) == 1 and model.snapshot().discovered[0].visits == 2
+    # the HUD count drops while the player is on it: that generator is done
+    bus.publish(GenCounterObserved(ts_ns=41 * S, remaining=5))
+    bus.publish(GenCounterObserved(ts_ns=60 * S, remaining=4))
+    assert model.snapshot().discovered[0].state == "completed"
+    # an exit gate recognised on screen 20 m straight ahead while facing east (route heading 90)
+    at(70, 50.0, 0.0, heading=90.0)
+    bus.publish(ObjectSighted(ts_ns=70 * S, kind="exit_gate", bearing_deg=0.0, range_m=20.0, confidence=0.8))
+    gate = model.snapshot().discovered[1]
+    assert (gate.kind, gate.state) == ("exit_gate", "seen") and abs(gate.rx - 70.0) < 1e-6 and abs(gate.ry) < 1e-6
+    # ... and when the player later opens it, the sighting becomes a touched gate, not a second one
+    at(120, 69.0, 1.0, heading=90.0)
+    bus.publish(InteractionObserved(ts_ns=120 * S, kind=InteractionKind.EXIT_GATE, active=True))
+    found = model.snapshot().discovered
+    assert len(found) == 2 and found[1].state == "touched" and found[1].visits == 2
+    # weak or range-less sightings are not logged; a new trial starts clean
+    bus.publish(ObjectSighted(ts_ns=130 * S, kind="exit_gate", bearing_deg=90.0, range_m=None, confidence=0.9))
+    bus.publish(ObjectSighted(ts_ns=131 * S, kind="exit_gate", bearing_deg=180.0, range_m=30.0, confidence=0.3))
+    assert len(model.snapshot().discovered) == 2
+    bus.publish(MatchStateChanged(ts_ns=200 * S, state=MatchState.POST_MATCH))
+    assert len(model.snapshot().discovered) == 2  # still there for the review
+    bus.publish(MatchStateChanged(ts_ns=300 * S, state=MatchState.IN_MATCH, role=Role.SURVIVOR))
+    assert model.snapshot().discovered == ()
 
 
 def test_manual_labels_merge_per_owner_files(tmp_path):

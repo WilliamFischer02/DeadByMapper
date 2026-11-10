@@ -1,0 +1,74 @@
+"""Placing a trial's route on the map - the contract between the dashboard and map learning.
+
+A recorded trial yields a ROUTE: the dead-reckoned path with the stops where the player worked on
+something. Its shape is right; where it sits on the map (offset + rotation) is unknown until either
+the automatic alignment is confident or the player drops it onto the map once, after the trial.
+Every placed route turns its stops into landmark observations in map coordinates
+(``learning/learners/map_layout.py``), which is what makes later trials lock on by themselves.
+
+    trial_routes(store, registry)   routes that can be shown / placed (newest first)
+    place_trial(store, ...)         the player's placement -> an ``alignment`` manual label + re-learn
+    unplace_trial(store, ...)       undo it
+
+The label is ``{"kind": "alignment", "trial": i, "x0": m, "y0": m, "psi_deg": deg}`` in
+``knowledge/labels/<session>.review.json`` (owner "review"; schema in ``learning/labels.py``):
+the route's origin (the spawn) sits at (x0, y0) metres on the map and the route is turned clockwise
+by psi_deg.  map = R(psi_deg) @ route_point + (x0, y0),  with +y down and headings clockwise.
+
+UI rules: placing happens OUTSIDE a trial (dashboard), never in the pane, and is always optional.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from ..world.map_registry import MapRegistry
+from .store import KnowledgeStore
+
+REVIEW_OWNER = "review"
+
+
+@dataclass(frozen=True, slots=True)
+class RouteStop:
+    x: float  # metres, route frame
+    y: float
+    what: str  # "generator" | "exit_gate" | "heal" | "hook" | "interact?" ... (player-facing kinds)
+    seconds: float
+
+
+@dataclass(frozen=True, slots=True)
+class TrialRoute:
+    session: str  # session folder name
+    trial: int  # index inside the session
+    map_id: str
+    started_unix: float | None  # when the session was recorded (for "today 23:40" labels)
+    duration_s: float
+    length_m: float
+    route: tuple[tuple[float, float], ...]  # metres, route frame (origin = spawn, +y down), thinned for display
+    stops: tuple[RouteStop, ...]
+    # (x0, y0, psi_deg) proposed by the automatic alignment and how much to trust it (0..1); None when
+    # it has no opinion. The UI pre-positions the route there; the player confirms or drags.
+    suggestion: tuple[float, float, float] | None = None
+    suggestion_confidence: float = 0.0
+    placed: tuple[float, float, float] | None = None  # the player's placement, if any
+    auto_placed: bool = False  # True: learning already uses this trial through a confident automatic alignment
+
+
+def trial_routes(store: KnowledgeStore, registry: MapRegistry, *, limit: int = 20) -> list[TrialRoute]:
+    """Trials whose route can be drawn on their map (the map is known and has an outline)."""
+    from ..localization.layout_learning import routes_for_placement  # implemented by the localization lane
+
+    return routes_for_placement(store, registry, limit=limit)
+
+
+def place_trial(store: KnowledgeStore, session: str, trial: int, x0: float, y0: float, psi_deg: float) -> None:
+    """Record the player's placement and re-learn the map layout from all evidence."""
+    from ..localization.layout_learning import apply_placement
+
+    apply_placement(store, session, trial, (float(x0), float(y0), float(psi_deg) % 360.0))
+
+
+def unplace_trial(store: KnowledgeStore, session: str, trial: int) -> None:
+    from ..localization.layout_learning import apply_placement
+
+    apply_placement(store, session, trial, None)

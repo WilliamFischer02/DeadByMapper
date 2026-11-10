@@ -88,6 +88,20 @@ REDERIVED_IN_MEDIA_REPLAY: tuple[type, ...] = (
 
 
 @dataclass(frozen=True, slots=True)
+class CalibrationView:
+    """Mouse turn rate as the localizer uses it, and where the number comes from."""
+
+    source: str = "placeholder"  # "settings" (typed in by the player) | "learned" | "placeholder" | "simulator"
+    deg_per_count: float = 0.0
+    counts_per_turn: float = 0.0  # mouse counts for a full 360 degrees
+    rel_sigma: float | None = None  # relative 1-sigma of a learned value (0.15 = +-15 %)
+    settled: bool = False  # learned AND tight enough to stop worrying about
+    trials: int = 0  # trials the learned value is based on
+    game_sensitivity: str = ""  # the game's mouse sensitivity / FOV this value belongs to
+    game_fov: str = ""
+
+
+@dataclass(frozen=True, slots=True)
 class AppSnapshot:
     version: str
     mode: str
@@ -101,6 +115,7 @@ class AppSnapshot:
     ambiguous_maps: tuple[str, ...] = ()
     map_counts: dict[str, int] = field(default_factory=dict)
     learn: LearnView = field(default_factory=LearnView)
+    calibration: CalibrationView = field(default_factory=CalibrationView)
 
 
 def _recorded_game_settings(session_dir: Path) -> dict[str, str]:
@@ -178,6 +193,7 @@ class App:
         )
         self.localizer.attach(self.bus)
         self.turn_rate_source = "simulator" if mode == "demo" else "placeholder"
+        self._calibration = CalibrationView()
         self._apply_turn_rate()
         self.map_identifier = MapIdentifier(self.registry, self.clock)
         self.map_identifier.attach(self.bus)
@@ -210,6 +226,7 @@ class App:
             keep_media_gb=settings.learn.keep_media_gb,
             auto=mode == "live" and settings.learn.auto_digest,
             busy=self._trial_in_progress,
+            on_digested=self._on_knowledge_changed,
         )
         self.services.add(self.digest)
         self._learn_state = MatchState.OFFLINE
@@ -236,11 +253,9 @@ class App:
         """Mouse turn rate for the next trial: the player's explicit setting wins, then what learn mode
         measured for the current sensitivity / field of view, then the (rough) placeholder."""
         if self.mode == "demo":
-            return
-        explicit = self.settings.input.survivor_deg_per_count
-        if explicit is not None:
-            self.localizer.set_turn_rate(explicit)
-            self.turn_rate_source = "settings"
+            self._calibration = CalibrationView(
+                "simulator", self.localizer.dpc, 360.0 / self.localizer.dpc, settled=True
+            )
             return
         gs = self._game_settings
         if gs is None:
@@ -251,12 +266,54 @@ class App:
             except Exception:
                 gs = {}
         learned = learned_turn_rate(self.knowledge, gs)
-        if learned is not None:
+        entry: dict[str, object] = {}
+        try:
+            from .learning.learners.mouse_yaw import settings_key
+
+            found = self.knowledge.section("mouse_yaw").get("by_settings", {}).get(settings_key(gs), {})
+            entry = found if isinstance(found, dict) else {}
+        except Exception:
+            log.debug("no learned turn-rate details", exc_info=True)
+        explicit = self.settings.input.survivor_deg_per_count
+        if explicit is not None:
+            self.localizer.set_turn_rate(explicit)
+            self.turn_rate_source = "settings"
+        elif learned is not None:
             self.localizer.set_turn_rate(learned[0], learned[1])
             self.turn_rate_source = "learned"
         else:
             self.localizer.set_turn_rate(None)
             self.turn_rate_source = "placeholder"
+        dpc = self.localizer.dpc
+        self._calibration = CalibrationView(
+            source=self.turn_rate_source,
+            deg_per_count=dpc,
+            counts_per_turn=360.0 / dpc if dpc > 0 else 0.0,
+            rel_sigma=learned[1] if learned is not None and self.turn_rate_source == "learned" else None,
+            settled=self.turn_rate_source == "settings" or bool(entry.get("settled")),
+            trials=int(entry.get("trials", 0) or 0),  # type: ignore[call-overload]
+            game_sensitivity=str(gs.get("SurvivorMouseSensitivity", "")),
+            game_fov=str(gs.get("FieldOfView", "")),
+        )
+
+    def set_turn_rate_override(self, deg_per_count: float | None) -> None:
+        """The calibration page: the player types a turn rate in (or clears it to use the learned one).
+        Persisted; applied now unless a trial is running (then from the next trial)."""
+        from .config.settings import save_settings
+
+        value = None if deg_per_count is None or deg_per_count <= 0 else float(deg_per_count)
+        self.settings.input.survivor_deg_per_count = value
+        try:
+            save_settings(self.settings)
+        except OSError:
+            log.exception("could not persist the mouse turn rate")
+        if self.model.snapshot().match_state != MatchState.IN_MATCH:
+            self._apply_turn_rate()
+
+    def _on_knowledge_changed(self) -> None:
+        """A digest finished (digest thread): show the new numbers now, use them from the next trial."""
+        if self.model.snapshot().match_state != MatchState.IN_MATCH:
+            self._apply_turn_rate()
 
     def _build_replay(self) -> None:
         """A recorded session as the sensors. With picture/sound in the session (learn mode) the whole
@@ -626,4 +683,5 @@ class App:
             ambiguous_maps=amb,
             map_counts=self.map_counts(),
             learn=self.learn_view(),
+            calibration=self._calibration,
         )

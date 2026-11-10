@@ -78,6 +78,7 @@ class LearnService(Service):
         auto: bool = True,
         busy: Callable[[], bool] | None = None,
         poll_s: float = 5.0,
+        on_digested: Callable[[], None] | None = None,
     ) -> None:
         super().__init__(bus, clock)
         self.store = store or KnowledgeStore()
@@ -87,6 +88,7 @@ class LearnService(Service):
         self.auto = auto
         self.busy = busy or (lambda: False)
         self.poll_s = poll_s
+        self.on_digested = on_digested  # called on the digest thread after knowledge was rebuilt
         self.active_session: str | None = None  # being recorded right now - never digested or pruned
         self._stop = threading.Event()
         self._wake = threading.Event()
@@ -174,6 +176,11 @@ class LearnService(Service):
             log.info("pruned raw media of %d digested session(s)", len(pruned))
         self._refresh("idle", "")
         self.set_health("ok", f"Learned from {session_dir.name} in {report.seconds:.0f} s")
+        if self.on_digested is not None:
+            try:
+                self.on_digested()
+            except Exception:
+                log.exception("on_digested callback failed")
         if len(pending) > 1:
             self._wake.set()  # keep going
         return True
