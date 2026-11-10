@@ -77,9 +77,13 @@ when the session ended.
 7. **lead:** the learned generator SOUND fired once in a trial without any completed generator (in-sample false
    alarm). The HUD counter now overrules audio generator / gates cues whenever it is being read; the audio lane
    should raise the publishing bar (examples from >= 2 sessions) or its threshold before trusting it without HUD.
+8. **lead:** a follow-up fair-play review is OWED for everything after review 2: the `m5/positioning-2` merge, the
+   HUD-over-audio rule and the F7 key (one more observed key, added on the user's explicit request; the key set is
+   now pinned by `test_the_observed_key_set_is_exactly_the_documented_one`). Run it before the next milestone closes.
 
-**Needs from the user:** normal trials (ideally some ending with the player opening a gate); eyes on the pane; a
-yes/no on an in-game hotkey for the minimap toggle (a new observed key needs explicit consent).
+**Needs from the user:** normal trials (ideally some ending with the player opening a gate); eyes on the pane.
+The hotkey question is ANSWERED: the user asked for F7 on 2026-11-10 (morning) - implemented as a command key
+(show / hide the minimap, gated like every other key, never a `UserMark`), exe rebuilt with it.
 
 **Open questions / risks:**
 - Exit-gate-opened is inferred from the End Game Collapse bar, which also starts when the killer closes the hatch.

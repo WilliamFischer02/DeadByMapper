@@ -120,6 +120,7 @@ class AppSnapshot:
     map_counts: dict[str, int] = field(default_factory=dict)
     learn: LearnView = field(default_factory=LearnView)
     calibration: CalibrationView = field(default_factory=CalibrationView)
+    pane_toggles: int = 0  # presses of the in-game minimap key so far (the UI bridge acts on the change)
 
 
 def _fov(game_settings: dict[str, str]) -> float:
@@ -225,6 +226,7 @@ class App:
         self._proc: GameProcessChanged | None = None
         self._win: GameWindowChanged | None = None
         self._ambiguous: tuple[str, ...] = ()
+        self._pane_toggles = 0  # in-game minimap key presses (request_pane_toggle)
         self.bus.subscribe(ServiceHealth, self._on_health)
         self.bus.subscribe(GameProcessChanged, self._on_proc)
         self.bus.subscribe(GameWindowChanged, self._on_win)
@@ -449,7 +451,7 @@ class App:
         from .input.raw_input import RawInputListener
 
         LogParser.load().attach(self.bus, self.clock)
-        HotkeyMapper(self.keymap).attach(self.bus)
+        HotkeyMapper(self.keymap, commands={"minimap": self.request_pane_toggle}).attach(self.bus)
         # Always capture at the learn width: detectors tuned on learn recordings then see the same
         # pixels in normal mode, and learn mode can be switched on and off without re-attaching.
         width = max(self.settings.capture.analysis_width, self.settings.learn.video_width)
@@ -756,4 +758,12 @@ class App:
             map_counts=self.map_counts(),
             learn=self.learn_view(),
             calibration=self._calibration,
+            pane_toggles=self._pane_toggles,
         )
+
+    def request_pane_toggle(self) -> None:
+        """The in-game minimap key (F7 by default) was pressed. Called on the bus dispatcher thread,
+        so it only counts: the UI bridge sees the count change in its next snapshot (30 Hz) and flips
+        the pane on the Qt thread."""
+        with self._lock:
+            self._pane_toggles += 1

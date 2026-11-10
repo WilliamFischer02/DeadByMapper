@@ -40,6 +40,7 @@ VK = {
     "W": 0x57,
     "X": 0x58,
     "Z": 0x5A,
+    "F7": 0x76,
     "F8": 0x77,
     "F9": 0x78,
     "F10": 0x79,
@@ -75,7 +76,11 @@ class Action(enum.StrEnum):
     MATCH_DETAILS = "match_details"
 
 
-HOTKEY_KINDS = ("generator", "exit_gate", "note")
+# DeadByMapper's own keys. Every one of them widens what the app observes while the game is focused,
+# so a new kind needs the user's explicit OK (docs/FAIR_PLAY.md "Not a keylogger", docs/DECISIONS.md).
+MARK_KINDS = ("generator", "exit_gate", "note")  # -> UserMark events (landmark fix + recording label)
+COMMAND_KINDS = ("minimap",)  # -> an app command, never an event of its own (F7: show / hide the minimap)
+HOTKEY_KINDS = (*MARK_KINDS, *COMMAND_KINDS)
 # Raw Input resolves generic modifiers to left/right codes; a binding to the generic code covers both.
 _GENERIC_MODIFIERS = {0x10: (0xA0, 0xA1), 0x11: (0xA2, 0xA3), 0x12: (0xA4, 0xA5)}
 
@@ -89,7 +94,7 @@ class KeyMap:
     bindings: dict[Action, set[int]] = field(default_factory=dict)
     sprint_toggle: bool = False
     crouch_toggle: bool = False
-    hotkeys: dict[int, str] = field(default_factory=dict)  # vk -> UserMark kind (DeadByMapper's own keys)
+    hotkeys: dict[int, str] = field(default_factory=dict)  # vk -> one of HOTKEY_KINDS (DeadByMapper's own keys)
 
     @classmethod
     def load(cls, path: Path | None = None, overrides: dict[str, list[int]] | None = None) -> KeyMap:

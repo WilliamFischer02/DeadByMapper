@@ -402,6 +402,66 @@ def test_pane_mode_on_off_auto_drives_the_pane_and_persists(qt, live):
 
 
 @pytest.mark.gui
+def test_the_in_game_minimap_key_flips_the_pane(qt, live):
+    """F7: counted by the app on the bus thread, applied by the bridge on the Qt thread. Up -> Off;
+    hidden -> Auto when a trial is running (Auto shows it), else On."""
+    from deadbymapper.config.settings import load_settings
+    from deadbymapper.core.events import KeyEvent, MatchState, MatchStateChanged
+    from deadbymapper.input.hotkeys import HotkeyMapper
+    from deadbymapper.input.keymap import VK
+    from deadbymapper.ui.bridge import AppBridge
+    from deadbymapper.ui.pane_window import install_pane_window
+
+    # the live wiring (App._build_live is stubbed out in this fixture): the key -> the app's counter
+    HotkeyMapper(live.keymap, commands={"minimap": live.request_pane_toggle}).attach(live.bus)
+
+    def press() -> None:
+        now = live.clock.now_ns()
+        _publish(live, KeyEvent(ts_ns=now, vk=VK["F7"], down=True), KeyEvent(ts_ns=now + 1, vk=VK["F7"], down=False))
+
+    press()  # pressed before the UI exists: never applied late
+    bridge = AppBridge(live)
+    engine, warnings = _load(bridge)
+    ctl = install_pane_window(qt, bridge, live.settings.ui)
+    pane = _window(qt, PANE)
+    _pump(qt, bridge, 3)
+    assert bridge.paneHotkey == "F7"
+    assert bridge.paneMode == "auto" and not pane.isVisible()
+    press()  # in the menus: nothing to follow, so "show" means always on
+    _pump(qt, bridge, 3)
+    assert bridge.paneMode == "on" and pane.isVisible()
+    press()
+    _pump(qt, bridge, 3)
+    assert bridge.paneMode == "off" and not pane.isVisible()
+    _publish(live, MatchStateChanged(ts_ns=live.clock.now_ns(), state=MatchState.IN_MATCH))
+    _pump(qt, bridge, 5)
+    assert bridge.mode == "match" and not pane.isVisible()  # off stays off into the trial
+    press()  # in a trial: back to automatic, which shows it
+    _pump(qt, bridge, 3)
+    assert bridge.paneMode == "auto" and pane.isVisible()
+    press()
+    _pump(qt, bridge, 3)
+    assert bridge.paneMode == "off" and not pane.isVisible()
+    press()
+    press()  # two presses inside one refresh cancel out
+    bridge.refresh()
+    assert bridge.paneMode == "off"
+    press()
+    _pump(qt, bridge, 3)
+    # a pane WINDOW closed with its X (hidden until the next trial) comes back on the key as well
+    bridge.dismissPane()
+    _pump(qt, bridge, 3)
+    assert bridge.paneMode == "auto" and not pane.isVisible()
+    press()
+    _pump(qt, bridge, 3)
+    assert bridge.paneMode == "auto" and pane.isVisible()
+    bridge.flush()
+    assert load_settings().ui.pane_mode == "auto"  # remembered like a click on the switch
+    assert warnings == []
+    del ctl, engine
+
+
+@pytest.mark.gui
 def test_window_mode_flips_flags_and_keeps_its_own_geometry(qt, live):
     from PySide6.QtCore import Qt
 

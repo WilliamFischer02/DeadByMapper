@@ -246,15 +246,16 @@ Item {
         x: own.x; width: own.width
         y: own.height + page.gap
         height: page.height - y
-        eyebrow: "Fallback keys"
-        title: "Only when detection misses one"
+        eyebrow: "Keys in the game"
+        title: "Minimap key and fallbacks"
         Column {
             width: parent.width
             spacing: 8
             Repeater {
                 model: [
-                    { key: bridge.genHotkey, what: "I'm at a generator" },
-                    { key: bridge.gateHotkey, what: "I'm at an exit gate" },
+                    { key: bridge.paneHotkey, what: "Show or hide the minimap" },
+                    { key: bridge.genHotkey, what: "I'm at a generator (if detection misses it)" },
+                    { key: bridge.gateHotkey, what: "I'm at an exit gate (if detection misses it)" },
                     { key: bridge.noteHotkey, what: "Note this moment (find it in a recording)" }
                 ]
                 Row {

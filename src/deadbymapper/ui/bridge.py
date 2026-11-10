@@ -545,6 +545,7 @@ class AppBridge(QObject):
         self._pane_window = norm_pane_window(ui.pane_window)
         self._dismissed = False  # window mode closed by the player: hidden until the next trial
         self._pane_visible = False
+        self._pane_toggles_seen = app.snapshot().pane_toggles  # in-game minimap key: act on NEW presses only
         self._prev_mode = "idle"
         self._routes = RoutesJob(app.knowledge, app.registry)
         self._s: dict[str, Any] = {
@@ -608,6 +609,11 @@ class AppBridge(QObject):
             self.refreshRoutes()  # back in the menus: the trial just played may be placeable now
         self._set("mode", mode, self.modeChanged)
         self._update_pane_visible()
+        presses = snap.pane_toggles - self._pane_toggles_seen
+        if presses:  # the in-game minimap key, counted on the bus thread, applied here on the Qt thread
+            self._pane_toggles_seen = snap.pane_toggles
+            if presses % 2:  # two presses inside one tick cancel out
+                self.togglePane()
         self._update_click_through()
         self._set("learn", learn_view_dict(snap.learn), self.learnChanged)
         self._set("calibration", calibration_view_dict(snap.calibration), self.calibrationChanged)
@@ -940,6 +946,7 @@ class AppBridge(QObject):
     genHotkey = Property(str, lambda self: self._hotkey_name("generator"), constant=True)
     gateHotkey = Property(str, lambda self: self._hotkey_name("exit_gate"), constant=True)
     noteHotkey = Property(str, lambda self: self._hotkey_name("note"), constant=True)
+    paneHotkey = Property(str, lambda self: self._hotkey_name("minimap"), constant=True)  # show / hide the minimap
 
     def _hotkey_name(self, kind: str) -> str:
         from ..input.keymap import VK_NAME
@@ -1011,6 +1018,18 @@ class AppBridge(QObject):
     def cyclePaneMode(self) -> None:
         """Rail button: Auto -> On -> Off -> Auto."""
         self.setPaneMode(PANE_MODES[(PANE_MODES.index(self._pane_mode) + 1) % len(PANE_MODES)])
+
+    @Slot()
+    def togglePane(self) -> None:
+        """The in-game minimap key (F7 by default): flip the pane. Up -> Off. Hidden -> Auto when Auto
+        shows it right now (a trial is running), else On. A shortcut to the Auto / On / Off switch and
+        nothing more: the dashboard shows the result and it is remembered like a click."""
+        if self._pane_visible:
+            self.setPaneMode("off")
+        elif pane_visible("auto", self._s["mode"]):
+            self.setPaneMode("auto")
+        else:
+            self.setPaneMode("on")
 
     @Slot(str)
     def setPaneWindow(self, value: str) -> None:

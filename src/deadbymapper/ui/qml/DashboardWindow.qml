@@ -69,7 +69,7 @@ Window {
         if (dash.inTrial && !bridge.map.id) return "Reading the map name from the intro. Pick it by hand only if it stays unknown."
         if (dash.inTrial && dash.mapStatus === "stub") return "No layout for this map yet: the pane follows your breadcrumb trail."
         if (dash.inTrial) return "The pane is up. Press Stop trial when you are back in the lobby."
-        if (bridge.paneMode === "off") return "The minimap is switched off. The button at the bottom of the rail turns it back on."
+        if (bridge.paneMode === "off") return "The minimap is switched off. " + (bridge.paneHotkey ? bridge.paneHotkey + " in the game or the" : "The") + " button at the bottom of the rail turns it back on."
         if (!link.running) return "Start Dead by Daylight. The pane appears by itself when a trial loads."
         return "Ready. Trials, the map and your HUD are detected by themselves when a trial loads."
     }
@@ -97,9 +97,10 @@ Window {
     readonly property int routesWaiting: (bridge.routes && bridge.routes.waiting) || 0
     function paneTip() {
         var pm = bridge.paneMode
-        if (pm === "on") return "Minimap: always on · click to switch it off"
-        if (pm === "off") return "Minimap: off · click for automatic (shown in trials)"
-        return "Minimap: automatic, shown in trials · click to keep it always on"
+        var key = bridge.paneHotkey ? " · " + bridge.paneHotkey + " in the game shows / hides it" : ""
+        if (pm === "on") return "Minimap: always on · click to switch it off" + key
+        if (pm === "off") return "Minimap: off · click for automatic (shown in trials)" + key
+        return "Minimap: automatic, shown in trials · click to keep it always on" + key
     }
     Rectangle {
         id: rail

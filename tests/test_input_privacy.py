@@ -12,7 +12,7 @@ from deadbymapper.core.bus import EventBus
 from deadbymapper.core.events import Event, GameWindowChanged, KeyEvent, UserMark
 from deadbymapper.input import rawparse as rp
 from deadbymapper.input.hotkeys import HotkeyMapper
-from deadbymapper.input.keymap import VK, KeyMap
+from deadbymapper.input.keymap import VK, VK_NAME, KeyMap
 from deadbymapper.input.privacy import MOUSE_RECHECK_S, InputGate
 from deadbymapper.input.raw_input import RawInputProcessor
 
@@ -29,10 +29,78 @@ def _gate(foreground: dict[str, int | None], now: dict[str, float]) -> InputGate
 
 def test_allowed_keys_cover_movement_modifiers_and_hotkeys_only():
     allowed = KeyMap.load().allowed_vks()
-    for name in ("W", "A", "S", "D", "LSHIFT", "RSHIFT", "LCONTROL", "SPACE", "E", "ESCAPE", "TAB", "F8", "F9", "F10"):
+    names = ("W", "A", "S", "D", "LSHIFT", "RSHIFT", "LCONTROL", "SPACE", "E", "ESCAPE", "TAB", "F7", "F8", "F9", "F10")
+    for name in names:
         assert VK[name] in allowed, name
     for vk in (ord("P"), ord("Q"), ord("1"), 0x0D, VK["LBUTTON"]):  # text keys, Enter, mouse buttons
         assert vk not in allowed
+
+
+def test_the_observed_key_set_is_exactly_the_documented_one():
+    """Widening what the app observes while the game is focused needs the user's explicit OK
+    (docs/FAIR_PLAY.md, docs/DECISIONS.md). This test is the tripwire: a new key fails it, and whoever
+    adds the key must be able to point at that OK. F7 (minimap) was added on request on 2026-11-10."""
+    km = KeyMap.load()
+    assert {VK_NAME[vk]: kind for vk, kind in km.hotkeys.items()} == {
+        "F7": "minimap",
+        "F8": "note",
+        "F9": "generator",
+        "F10": "exit_gate",
+    }
+    game = {
+        "W",
+        "A",
+        "S",
+        "D",
+        "SHIFT",
+        "LSHIFT",
+        "RSHIFT",
+        "CONTROL",
+        "LCONTROL",
+        "RCONTROL",
+        "SPACE",
+        "E",
+        "ESCAPE",
+        "TAB",
+    }
+    assert {VK_NAME[vk] for vk in km.allowed_vks()} == game | {"F7", "F8", "F9", "F10"}
+
+
+def test_the_minimap_key_runs_its_command_and_never_becomes_a_mark():
+    bus = EventBus(synchronous=True)
+    marks: list[UserMark] = []
+    bus.subscribe(UserMark, marks.append)
+    presses: list[int] = []
+    HotkeyMapper(KeyMap.load(), commands={"minimap": lambda: presses.append(1)}).attach(bus)
+    for down in (True, True, True, False, True, False):  # held (auto-repeat), released, pressed again
+        bus.publish(KeyEvent(ts_ns=1, vk=VK["F7"], down=down))
+    assert len(presses) == 2 and marks == []
+    bus.publish(KeyEvent(ts_ns=2, vk=VK["F9"], down=True))  # the mark keys are untouched
+    assert [m.kind for m in marks] == ["generator"] and len(presses) == 2
+
+
+def test_the_minimap_key_without_a_command_does_nothing_and_a_failing_command_is_contained():
+    bus = EventBus(synchronous=True)
+    marks: list[UserMark] = []
+    bus.subscribe(UserMark, marks.append)
+    HotkeyMapper(KeyMap.load()).attach(bus)  # replay / tools: nobody to tell
+    bus.publish(KeyEvent(ts_ns=1, vk=VK["F7"], down=True))
+    assert marks == []
+
+    def boom() -> None:
+        raise RuntimeError("ui gone")
+
+    bus2 = EventBus(synchronous=True)
+    HotkeyMapper(KeyMap.load(), commands={"minimap": boom}).attach(bus2)
+    bus2.publish(KeyEvent(ts_ns=1, vk=VK["F7"], down=True))  # must not raise into the dispatcher
+
+
+def test_the_minimap_key_is_gated_like_every_other_key():
+    fg: dict[str, int | None] = {"hwnd": GAME}
+    g = _gate(fg, {"t": 0.0})
+    assert g.allow_key(VK["F7"])
+    fg["hwnd"] = OTHER  # alt-tabbed: F7 in another app is none of our business
+    assert not g.allow_key(VK["F7"])
 
 
 def test_keys_outside_the_game_or_not_needed_are_dropped():

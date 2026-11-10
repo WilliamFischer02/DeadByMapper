@@ -11,7 +11,7 @@ were published, the gate's dropped count, process CPU %, whether the DBD window 
 NAMES of allowed keys seen in the last second.
 
 PRIVACY (docs/FAIR_PLAY.md "Not a keylogger"): the probe only names keys that passed ``InputGate`` -
-i.e. keys in ``KeyMap.allowed_vks()`` (bound game actions + F8/F9/F10) pressed while the game window
+i.e. keys in ``KeyMap.allowed_vks()`` (bound game actions + F7/F8/F9/F10) pressed while the game window
 (or, with --self, this console) is foreground. Everything else is a count, never a key, never text.
 The probe never sends, injects or blocks input (the bench feeds pre-built byte buffers to the parser).
 """

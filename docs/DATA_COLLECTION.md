@@ -39,7 +39,7 @@ uv run python -m deadbymapper --record          # dev
   - they are never committed (git-ignored);
   - they are never uploaded;
   - they are deleted whenever the user wants.
-- Only gated input is recorded: movement/action keys and app hotkeys, and only while DBD is
+- Only gated input is recorded: movement/action keys and app hotkeys (F7 minimap, F8/F9/F10 marks), and only while DBD is
   foreground (docs/FAIR_PLAY.md, "Not a keylogger").
 - First look at a session:
   `uv run python tools/recording_info.py <session> --marks`.

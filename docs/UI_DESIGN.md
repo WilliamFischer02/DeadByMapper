@@ -181,7 +181,7 @@ Maps = a folded map, Minimap = the pane window (crossed out when hidden).
 Nothing on the dashboard tells the player to press Start trial, pick a map or use a hotkey as the
 normal path: trials, the map and the HUD are detected from the screen. Start trial is an outlined
 button captioned FALLBACK (primary only in the demo, where it is the restart), the map field reads
-"Detected at the intro" until a map is known, and the keys are "Fallback keys if detection misses one".
+"Detected at the intro" until a map is known, and the mark keys are "Fallback keys if detection misses one" (the minimap key, F7, is named separately).
 
 ### Routes (optional, only ever outside a trial)
 Recent trials from `learning.placement.trial_routes` on the left (map, when, length, duration, a
@@ -253,6 +253,8 @@ The dashboard may be denser, but still uses the same tokens and type ramp:
 - **Drag from the dot**: heading fix. **Long-press a generator**: mark it completed or not spawned.
 - **Hold Alt over the pane** to make it interactive while click-through is on (configurable).
   Release to return to click-through.
+- **F7 in the game** shows or hides the minimap (a shortcut to the Auto / On / Off switch: up -> Off,
+  hidden -> Auto in a trial, else On). It is the only key that is part of normal use.
 - **Fallback hotkeys** work without touching the pane - generators and gates are logged by
   themselves when you work on them; these are for when detection misses one:
   - F9 = I'm at a generator;

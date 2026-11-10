@@ -25,9 +25,9 @@ require it, stop and ask. The fair-play-reviewer agent audits every milestone.
 | Learn mode (`learning/`, `recording/media*.py`) | Sessions (picture + game audio + gated input) -> evidence -> knowledge, auto-digested between trials, raw media pruned. Learners are auto-discovered from `learning/learners/`. docs/LEARNING.md. |
 | Map data | 38 of 47 real maps are `partial`: real metric outline from the wiki's tile-layout diagrams + a registered community callout schematic (user's private overlays folder, never in git). No generator/gate candidates - they are learned from play. 9 multi-floor/unsourced maps stay `stub`. |
 | Localization | Authored maps: particle filter + path matcher (bench unchanged, 0 % false-LOCKED). Real maps (outline only): global search with a turn-scale bank, whole-trial batch alignment, learned spots from placed routes; honest but slow - on the three recorded trials the pane says NO FIX / SEARCHING, never LOCKED. Mouse turn rate is learned from play (settled after 3 trials). Benches: `tools/bench_localization.py`, `bench_global.py`, `bench_learning.py`. |
-| UI | See-through pane (opacity setting), trial states (loading / in trial / gates powered / escaped / died), heartbeat meter without a fix, reference underlay, found objects (generators worked on, remembered exit gates), icon rail (Live / Routes / Learning / Calibrate / Maps), minimap Auto/On/Off, overlay or normal-window mode (`ui/pane_window.py`), calibration page, routes page (place a trial's route on its map). Rendered offscreen only so far - needs the user's eyes on the real display. |
+| UI | See-through pane (opacity setting), trial states (loading / in trial / gates powered / escaped / died), heartbeat meter without a fix, reference underlay, found objects (generators worked on, remembered exit gates), icon rail (Live / Routes / Learning / Calibrate / Maps), minimap Auto/On/Off (F7 in the game flips it), overlay or normal-window mode (`ui/pane_window.py`), calibration page, routes page (place a trial's route on its map). Rendered offscreen only so far - needs the user's eyes on the real display. |
 | Simulator, `--demo`, `--replay` | Demo exercises loading, cues, gates, escape. `--replay <learn session>` runs the WHOLE live pipeline on the recorded picture and sound. |
-| Packaging | exe build + installer verified in M1; not rebuilt since the learn-mode work. |
+| Packaging | exe build + installer (`packaging/build.ps1`): rebuilt and reinstalled 2026-11-10 with the learn-mode work and the F7 key; a recorded trial was replayed through the installed exe (frozen OCR, learned audio, `qwebp.dll` all work). |
 
 ## 2. Commands (Windows, from repo root; Claude Code's shell is Git Bash - these work there too)
 ```
@@ -135,6 +135,9 @@ quit, tell me the folder name." Recordings land in `%LOCALAPPDATA%\DeadByMapper\
 - Particle-filter "stuck" handling must be a shared gate, not per-particle coin flips (biases speed).
 - Raw Input INPUTSINK is system-wide: never bypass `InputGate` (input/privacy.py) - it is what keeps
   `--record` from logging keystrokes typed in other apps.
+- The observed key set (game binds + F7 minimap, F8/F9/F10 marks) is pinned by a test in
+  `tests/test_input_privacy.py`; a new key needs the user's explicit OK first (F7 has it, 2026-11-10).
+  F7 is a command (`HotkeyMapper(commands=...)` -> `App.request_pane_toggle`), never a `UserMark`.
 - F9/F10 hotkey marks are landmark fixes AND labels; the localizer de-duplicates a mark and a perceived
   interaction within 3 s. In replay, marks come from the recording (HotkeyMapper is live-only).
 - Choose the HEAVIEST cluster for the estimate, not the densest bin; keep hysteresis between clusters.

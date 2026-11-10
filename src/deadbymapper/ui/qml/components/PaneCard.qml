@@ -20,7 +20,9 @@ Card {
         if (bridge.genHotkey) out.push(bridge.genHotkey + " generator")
         if (bridge.gateHotkey) out.push(bridge.gateHotkey + " exit gate")
         if (bridge.noteHotkey) out.push(bridge.noteHotkey + " note")
-        return out.length ? "Fallback keys if detection misses one: " + out.join(" · ") : ""
+        var fallback = out.length ? "Fallback keys if detection misses one: " + out.join(" · ") : ""
+        var toggle = bridge.paneHotkey ? bridge.paneHotkey + " in the game shows or hides the minimap. " : ""
+        return toggle + fallback
     }
 
     component Label: Text {
@@ -133,7 +135,7 @@ Card {
             visible: text !== ""
             width: parent.width
             wrapMode: Text.WordWrap
-            maximumLineCount: 2
+            maximumLineCount: 3  // the minimap key + the fallback keys: three lines in the real (wider) font
             elide: Text.ElideRight
             text: pc.keys()
             color: theme.textMute
