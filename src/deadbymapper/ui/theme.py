@@ -10,7 +10,11 @@ from __future__ import annotations
 OKABE_ITO = {
     # surfaces
     "bg": "#0B0E13",
-    "bgPane": "#EB0B0E13",  # 92% - solid enough to read over any scene, no blur (crisp by rule)
+    # Pane glass: this base colour at ``bridge.paneOpacity`` (settings.ui.pane_opacity, live) behind the
+    # header/footer, and at ``paneOpacity * paneViewportK`` behind the map, so the game shows through.
+    # Flat alpha only - no blur, no acrylic (crisp by rule). Markers and text are never translucent.
+    "paneBase": "#0B0E13",
+    "paneViewportK": 0.6,
     "surface": "#121821",
     "surface2": "#18202B",
     "surface2Clear": "#0018202B",  # `surface2` at 0 % - list-edge fade inside popups
@@ -25,13 +29,16 @@ OKABE_ITO = {
     "textMute": "#6E7886",
     # map layer (desaturated so semantic markers pop pre-attentively)
     "mapFill": "#131A23",
+    "mapFillGlass": "#24131A23",  # `mapFill` at 14 %: tints the playable area on the see-through pane
     "mapStroke": "#2C3846",
     "structFill": "#222C39",
+    "structFillGlass": "#B3222C39",  # `structFill` at 70 %: obstacles stay readable over bright scenes
     "structStroke": "#3A4859",
     "tileStroke": "#2A3542",
     "grid": "#09FFFFFF",
     "gridMajor": "#13FFFFFF",
     "trail": "#66F2F5F8",
+    "route": "#B3F2F5F8",  # post-match route, 70 % (the whole trial, drawn bolder than the live trail)
     # semantic markers
     "player": "#F2F5F8",
     "gen": "#E69F00",  # orange   - generator (diamond)
@@ -58,6 +65,11 @@ OKABE_ITO = {
     "selection": "#6656B4E9",  # text selection in inputs, `gate` at 40 %
     "demoFill": "#2456B4E9",
     "demoStroke": "#7356B4E9",
+    "gateEdge": "#B356B4E9",  # pane border once the exit gates are powered, `gate` at 70 %
+    "meterTrack": "#40F2F5F8",  # unlit heartbeat-meter segment, 25 % (shows "1 of 3", not just red)
+    "rec": "#E5484D",  # learn-mode recording dot (header only, 6 px)
+    "focusRing": "#56B4E9",  # keyboard focus outline on dashboard controls
+    "pressed": "#D9DEE4",  # primary button while pressed (between `player` and `white`)
     # chrome
     "rail": "#0D1117",
     "brandTile": "#151C26",

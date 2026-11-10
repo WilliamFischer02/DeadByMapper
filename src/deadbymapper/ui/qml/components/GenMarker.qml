@@ -51,6 +51,19 @@ Item {
     Shape {
         anchors.fill: parent
         preferredRendererType: Shape.CurveRenderer
+        // dark keyline under the hollow (candidate) diamond: it stays readable when a bright game
+        // scene shows through the see-through pane; invisible over dark scenes
+        ShapePath {
+            strokeWidth: g.genState === "candidate" ? 3 : 0
+            strokeColor: g.genState === "candidate" ? theme.onLight : "transparent"
+            fillColor: "transparent"
+            joinStyle: ShapePath.MiterJoin
+            startX: g.size / 2; startY: 0.75
+            PathLine { x: g.size - 0.75; y: g.size / 2 }
+            PathLine { x: g.size / 2; y: g.size - 0.75 }
+            PathLine { x: 0.75; y: g.size / 2 }
+            PathLine { x: g.size / 2; y: 0.75 }
+        }
         ShapePath {
             strokeWidth: g.genState === "candidate" ? 1.5 : 1
             strokeColor: g.genState === "candidate" ? Qt.rgba(g.fill.r, g.fill.g, g.fill.b, 0.80) : Qt.darker(g.fill, 1.7)
