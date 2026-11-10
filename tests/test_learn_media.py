@@ -96,8 +96,13 @@ def test_audio_is_written_as_wav_at_the_source_rate_through_the_pipeline_raw_tap
     try:
         t = np.arange(480, dtype=np.float32) / 48_000.0
         tone = (0.5 * np.sin(2 * np.pi * 1000.0 * t)).astype(np.float32)
-        for i in range(100):  # 1 s in 10 ms blocks
-            pipeline.process_block(AudioBlock(ts_ns=(i + 1) * 10_000_000, mono=tone))
+        # blocks NOT tagged as the game's own stream (device loopback, any fallback) never reach storage
+        for i in range(20):
+            pipeline.process_block(AudioBlock(ts_ns=1 + i, mono=tone))
+        time.sleep(0.2)
+        assert rec.stats().audio_s == 0.0
+        for i in range(100):  # 1 s in 10 ms blocks captured from the game's own stream
+            pipeline.process_block(AudioBlock(ts_ns=(i + 1) * 10_000_000, mono=tone, game_only=True))
         assert _wait_for(lambda: rec.stats().audio_s >= 0.999)
     finally:
         rec.stop()

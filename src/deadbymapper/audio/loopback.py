@@ -156,6 +156,7 @@ class LoopbackHeartbeatService(Service):
         self._endpoint: str | None = None
         self._endpoint_checked_ns = 0
         self._info: SourceInfo | None = None
+        self._game_stream = False  # the current source is the game's own stream (process loopback)
         self._last_health: tuple[str, str] | None = None
 
     def set_health(self, status: str, detail: str = "") -> None:
@@ -218,8 +219,10 @@ class LoopbackHeartbeatService(Service):
     def _publish(self, obs: TerrorRadiusObserved) -> None:
         self.bus.publish(obs)
 
-    def _sink(self, mono: np.ndarray, flags: int) -> None:  # audio thread: copy + enqueue only
-        self.queue.put(AudioBlock(self.clock.now_ns(), mono, flags))
+    def _sink(self, mono: np.ndarray, flags: int, game_only: bool = False) -> None:
+        """Audio thread: copy + enqueue only. ``game_only`` is bound per source when it is opened, so
+        every block carries where it was captured from, whatever is switched afterwards."""
+        self.queue.put(AudioBlock(self.clock.now_ns(), mono, flags, game_only))
 
     # ------------------------------------------------------------------ threads
     def _analysis_loop(self) -> None:
@@ -309,8 +312,11 @@ class LoopbackHeartbeatService(Service):
 
     def _open(self, choice: ModeChoice, now_ns: int) -> None:
         src = self._factory(choice, self.device_name)
+        # Only a process-loopback request for a known pid yields the game's own audio; everything
+        # else (device loopback, fallbacks) is tagged not-game-only at the source.
+        from_game = choice.mode == "process" and choice.pid is not None
         try:
-            info = src.open(self._sink)
+            info = src.open(lambda mono, flags, _g=from_game: self._sink(mono, flags, _g))
         except Exception as exc:
             with contextlib.suppress(Exception):
                 src.close()
@@ -335,10 +341,15 @@ class LoopbackHeartbeatService(Service):
         self._retry_at_ns = 0
         if info.kind == "process":
             self._process_failures = 0
+        # Order matters for ``game_only`` (read lock-free on the analysis thread): describe the new
+        # source BEFORE it becomes the current one, so there is no moment in which a device stream is
+        # current while the description still says "process".
+        self._info = info
+        self._game_stream = from_game and info.kind == "process"
+        self.queue.clear()  # blocks of the previous source must not be judged by the new one
         self._source = src
         self._choice = choice
         self._reason = choice.reason
-        self.queue.clear()
         self.pipeline.set_source_rate(info.sample_rate)
         if info.kind == "device" and not self.device_name:
             try:
@@ -346,7 +357,6 @@ class LoopbackHeartbeatService(Service):
             except Exception:
                 self._endpoint = None
             self._endpoint_checked_ns = now_ns
-        self._info = info
         if info.kind == "process":
             self.set_health("ok", f"process loopback: {info.name}, {info.sample_rate} Hz")
         else:
@@ -357,6 +367,7 @@ class LoopbackHeartbeatService(Service):
             )
 
     def _close_source(self) -> None:
+        self._game_stream = False
         src, self._source = self._source, None
         if src is not None:
             with contextlib.suppress(Exception):
@@ -368,8 +379,7 @@ class LoopbackHeartbeatService(Service):
         """True while the audio being analysed is the game's own (process loopback, or a replay of a
         recording made that way) - never while device loopback is mixing in other apps. Lock-free:
         it is read on the audio analysis thread for every block (learn-mode recording gate)."""
-        info = self._info
-        return self._source is not None and info is not None and info.kind == "process"
+        return self._source is not None and bool(getattr(self, "_game_stream", False))
 
     def status(self) -> AudioStatus:
         with self._lock:

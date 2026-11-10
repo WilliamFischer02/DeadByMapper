@@ -94,8 +94,9 @@ class HeartbeatPipeline:
             if block.flags:
                 self._xruns += 1
             self._src_sq.append((float(np.dot(x, x)), int(x.size)))
-            for raw_tap in self.raw_taps:
-                raw_tap(x, self._sr or OUT_SR, block.ts_ns)
+            if block.game_only:  # storage taps never see audio that could contain other apps
+                for raw_tap in self.raw_taps:
+                    raw_tap(x, self._sr or OUT_SR, block.ts_ns)
             y = self._resampler.process(x)
             self._feed16k(y, block.ts_ns)
             self._fed_until_ns = block.ts_ns

@@ -14,7 +14,7 @@ Item {
     property int tier: 0
     property bool chase: false
     property real bpm: 0
-    property bool calibrated: true
+    property bool calibrated: false   // fail safe: presence only unless told otherwise
     readonly property int lit: chase || !calibrated ? 3 : Math.max(0, Math.min(3, tier))
     readonly property int gap: calibrated || chase ? 4 : 0   // uncalibrated: one continuous bar
     readonly property int segW: Math.floor((width - 2 * gap) / 3)

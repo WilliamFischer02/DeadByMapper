@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import threading
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -112,8 +114,13 @@ def load_settings(path: Path | None = None) -> Settings:
         return Settings()
 
 
+_SAVE_LOCK = threading.Lock()
+
+
 def save_settings(settings: Settings, path: Path | None = None) -> None:
+    """Atomic and serialised: the UI saves from several worker threads (slider, learn switch, turn rate)."""
     path = path or settings_path()
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(settings.model_dump_json(indent=2), encoding="utf-8")
-    tmp.replace(path)
+    with _SAVE_LOCK:
+        tmp = path.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
+        tmp.write_text(settings.model_dump_json(indent=2), encoding="utf-8")
+        tmp.replace(path)

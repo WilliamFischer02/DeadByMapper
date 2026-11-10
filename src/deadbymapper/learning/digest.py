@@ -60,6 +60,8 @@ def needs_digest(session_dir: Path, store: KnowledgeStore, learners: list[Learne
         return True
     done = entry.get("learners", {})
     media = _has_media(session_dir)
+    if "audio_game_only" not in entry and any(getattr(ln, "game_audio_only", False) for ln in learners):
+        return True  # digested before sound was vetted: one more (cheap) pass purges what must go
     for ln in learners:
         prev = done.get(ln.name)
         if prev is None or prev.get("version") != ln.version:
@@ -113,10 +115,25 @@ def digest_session(
     session_evidence: dict[str, list[dict[str, Any]]] = {}
     touched: list[Learner] = []
     changed: set[str] = set()  # learners whose evidence for this session was re-extracted in this run
+    # Sound may only be learned from - or kept as evidence of - when it is provably the game's own
+    # (docs/FAIR_PLAY.md). events.jsonl outlives the media, so this can be judged for old sessions too.
+    game_audio = session.audio_game_only
+    entry["audio_game_only"] = game_audio
     try:
         for ln in learners:
             if should_stop is not None and should_stop():
                 report.skipped[ln.name] = "interrupted"
+                continue
+            if getattr(ln, "game_audio_only", False) and not game_audio:
+                had = store.evidence_doc(ln.name, session.id)
+                if had is None or had.get("items") or had.get("version") != ln.version:
+                    store.clear_evidence(ln.name, session.id)  # snippets included
+                    store.write_evidence(ln.name, session.id, ln.version, [])
+                    entry["learners"][ln.name] = {"version": ln.version, "items": 0}
+                    touched.append(ln)  # re-aggregate without this session
+                    changed.add(ln.name)
+                session_evidence[ln.name] = []
+                report.skipped[ln.name] = "sound is not provably the game's own"
                 continue
             prev = entry["learners"].get(ln.name)
             current = prev is not None and prev.get("version") == ln.version

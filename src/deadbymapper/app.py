@@ -68,6 +68,9 @@ TEST_MAP_ID = "test_realm.test_arena"
 DETECTION_ALIVE_NS = 15_000_000_000  # a screen observation this recent = automatic detection is working
 IDLE_AFTER_NS = 20_000_000_000  # menus are recorded at full rate this long before thinning out
 STORED_VIDEO_MASK = ("survivor_names",)  # hud regions blacked out in stored learn video (other players' names)
+# The same column as measured at 1920x1080 / HUD 100 %, a little padded: used when the regions file
+# cannot be read, so stored video is never left unmasked.
+DEFAULT_NAME_MASK = ((0.090, 0.370, 0.135, 0.340),)
 
 # Observations the live pipeline produces itself when a replayed session carries picture and sound;
 # their recorded copies are skipped so each moment is seen once (by today's detectors).
@@ -203,6 +206,9 @@ class App:
         )
         self.localizer.attach(self.bus)
         self.turn_rate_source = "simulator" if mode == "demo" else "placeholder"
+        # The turn rate is set from three threads (bus dispatcher at trial start, digest worker, the
+        # calibration page's worker): one lock keeps value, source and view consistent.
+        self._turn_rate_lock = threading.RLock()
         self._calibration = CalibrationView()
         self._apply_turn_rate()
         self.map_identifier = MapIdentifier(self.registry, self.clock)
@@ -260,6 +266,10 @@ class App:
             self._build_replay()
 
     def _apply_turn_rate(self) -> None:
+        with self._turn_rate_lock:
+            self._apply_turn_rate_locked()
+
+    def _apply_turn_rate_locked(self) -> None:
         """Mouse turn rate for the next trial: the player's explicit setting wins, then what learn mode
         measured for the current sensitivity / field of view, then the (rough) placeholder."""
         if self.mode == "demo":
@@ -317,7 +327,7 @@ class App:
             save_settings(self.settings)
         except OSError:
             log.exception("could not persist the mouse turn rate")
-        if self.model.snapshot().match_state != MatchState.IN_MATCH:
+        if not self._trial_in_progress():  # loading counts: the trial's breadcrumb starts there
             self._apply_turn_rate()
 
     def _gate_models(self) -> list:
@@ -332,7 +342,7 @@ class App:
 
     def _on_knowledge_changed(self) -> None:
         """A digest finished (digest thread): show the new numbers now, use them from the next trial."""
-        if self.model.snapshot().match_state != MatchState.IN_MATCH:
+        if not self._trial_in_progress():
             self._apply_turn_rate()
             perception = getattr(self, "perception", None)
             if perception is not None:
@@ -589,23 +599,28 @@ class App:
 
     def _stored_video_mask(self) -> tuple[tuple[float, float, float, float], ...]:
         """Rectangles blacked out in stored learn video: the in-trial column of other players' names.
-        No detector reads it (it is a ``never_ocr`` region), so nothing is lost by not keeping it."""
+        No detector reads it (it is a ``never_ocr`` region), so nothing is lost by not keeping it.
+        Never fails open: if the regions or the HUD scale cannot be read, the measured default
+        rectangle (HUD scale 100 %) is used - video is not stored unmasked."""
+        hud = 1.0
         try:
-            from .capture.regions import load_regions
             from .gamelink.game_config import read_perception_settings
 
             hud = float(read_perception_settings().get("HudScaleFactor", "100") or 100) / 100.0
+        except Exception:
+            log.warning("HUD scale unreadable - masking names at the default HUD scale", exc_info=True)
+        try:
+            from .capture.regions import load_regions
+
             regions = load_regions()
             out = []
             for name in STORED_VIDEO_MASK:
-                r = regions.get(name)
-                if r is not None:
-                    r = r.scaled(hud)
-                    out.append((r.x, r.y, r.w, r.h))
+                r = regions[name].scaled(hud)
+                out.append((r.x, r.y, r.w, r.h))
             return tuple(out)
         except Exception:
-            log.exception("could not build the name mask for stored video - recording unmasked")
-            return ()
+            log.exception("name regions unreadable - masking the default name column")
+            return DEFAULT_NAME_MASK
 
     def _stop_learn_capture(self) -> None:
         with self._learn_lock:

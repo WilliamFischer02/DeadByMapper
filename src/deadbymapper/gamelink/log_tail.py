@@ -13,7 +13,9 @@ from __future__ import annotations
 
 import codecs
 import logging
+import math
 import os
+from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 
@@ -38,6 +40,7 @@ def _detect_encoding(head: bytes) -> tuple[str, int]:
 
 SNIFF_BYTES = 4096
 GARBAGE_LIMIT = 0.05  # share of undecodable / control characters above which a file is not a text log
+EXOTIC_LIMIT = 0.30  # share of characters beyond Latin Extended above which it is not an engine log
 
 
 def _text_ok(text: str) -> bool:
@@ -45,13 +48,36 @@ def _text_ok(text: str) -> bool:
     if not text:
         return True
     bad = sum(1 for ch in text if ch == "\ufffd" or (ord(ch) < 32 and ch not in "\t\r\n"))
-    return bad / len(text) <= GARBAGE_LIMIT
+    if bad / len(text) > GARBAGE_LIMIT:
+        return False
+    # An engine log is overwhelmingly Latin text. Random bytes read as UTF-16 are valid code points
+    # from all over Unicode - too short for an entropy estimate, but unmistakable by where they land.
+    exotic = sum(1 for ch in text if ord(ch) > 0x24F)
+    return exotic / len(text) <= EXOTIC_LIMIT
+
+
+ENTROPY_LIMIT_BITS = 7.0  # bits per byte; text logs sit near 3-5, ciphertext at 8
+ENTROPY_MIN_BYTES = 256  # below this the estimate is meaningless
+
+
+def _bytes_ok(data: bytes) -> bool:
+    """Encoding-independent check on the RAW bytes: high byte entropy is not a text log, whatever a
+    decoder makes of it (random bytes after a UTF-16 BOM decode to mostly valid code points)."""
+    sample = data[:SNIFF_BYTES]
+    if len(sample) < ENTROPY_MIN_BYTES:
+        return True
+    n = len(sample)
+    entropy = -sum(c / n * math.log2(c / n) for c in Counter(sample).values())
+    return entropy < ENTROPY_LIMIT_BITS
 
 
 def looks_like_text(head: bytes, encoding: str = "utf-8") -> bool:
-    """True if ``head`` decodes to ordinary text. Empty input is vacuously text: callers that must
-    not trust an empty FILE (``LogTailer``) treat that case as undecided themselves."""
-    return _text_ok(head.decode(encoding, errors="replace")) if head else True
+    """True if ``head`` is ordinary text: low byte entropy AND it decodes cleanly. Empty input is
+    vacuously text: callers that must not trust an empty FILE (``LogTailer``) treat that case as
+    undecided themselves."""
+    if not head:
+        return True
+    return _bytes_ok(head) and _text_ok(head.decode(encoding, errors="replace"))
 
 
 def _identity(st: os.stat_result) -> tuple[int, int, float]:
@@ -130,7 +156,7 @@ class LogTailer:
             data = f.read(min(st.st_size - self._pos, self.max_read))
         self._pos += len(data)
         fresh = self._decoder.decode(data)
-        if not _text_ok(fresh):
+        if not (_bytes_ok(data) and _text_ok(fresh)):
             # Second line of defence: a file that started as text (or slipped past the head check)
             # turned into something else. Drop the chunk unpublished and stop reading this file.
             self.readable = False

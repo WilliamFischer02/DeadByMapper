@@ -108,14 +108,20 @@ class SessionData:
             return media.get("audio_source") == "process"
         from ..core.events import ServiceHealth
 
-        seen_process = False
+        first_process_ns: int | None = None
         for e in self.events_of(ServiceHealth):
             if e.service != "audio.heartbeat":
                 continue
             if e.detail.startswith("device loopback"):
                 return False
-            seen_process = seen_process or e.detail.startswith("process loopback")
-        return seen_process
+            if first_process_ns is None and e.detail.startswith("process loopback"):
+                first_process_ns = e.ts_ns
+        if first_process_ns is None:
+            return False  # nothing vouches for where the sound came from
+        # Sound recorded before the first "process loopback" report cannot be vouched for either (the
+        # service may have been on a device fallback before this recording began).
+        first_audio_ns = self.audio_index[0][3] if self.audio_index else None
+        return first_audio_ns is None or first_audio_ns >= first_process_ns
 
     @property
     def has_audio(self) -> bool:

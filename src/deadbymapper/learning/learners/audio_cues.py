@@ -57,6 +57,7 @@ class _Data:
 class AudioCuesLearner:
     name = "audio_cues"
     version = 2  # 2: labels delivered twice (timeline + manual file) are counted once
+    game_audio_only = True  # the digest purges this learner's evidence for sessions that are not game-only
     requires: tuple[str, ...] = ("trial_timeline",)  # its HUD-derived moments label the sounds
     needs_media = True
     title = "Trial sounds"

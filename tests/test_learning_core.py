@@ -360,3 +360,93 @@ def test_digest_worker_waits_for_the_trial_to_end_and_reports_what_it_learned(tm
     assert svc.step() is False  # "b" is the active session
     svc.active_session = None
     assert svc.step() is True and svc.view().sessions_digested == 2
+
+
+def _health_session(root: Path, name: str, details: list[tuple[float, str]], *, audio_from_s: float = 0.6) -> Path:
+    """A legacy session (no audio_source in meta) whose audio service reported ``details`` over time."""
+    from deadbymapper.core.events import ServiceHealth
+
+    d = make_session(root, name)
+    s = 1_000_000_000
+    lines = [
+        json.dumps(to_record(ServiceHealth(ts_ns=int(t * s), service="audio.heartbeat", status="ok", detail=text)))
+        for t, text in details
+    ]
+    with (d / "events.jsonl").open("a", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+    idx = [
+        ln
+        for ln in (d / "audio.idx").read_text(encoding="ascii").splitlines()
+        if int(ln.split(",")[3]) >= audio_from_s * s
+    ]
+    (d / "audio.idx").write_text("\n".join(idx) + "\n", encoding="ascii")
+    return d
+
+
+def test_only_sessions_whose_sound_is_provably_the_games_own_count_as_game_only(tmp_path):
+    root = tmp_path / "rec"
+    plain = SessionData(make_session(root, "no_evidence"))
+    assert plain.audio_game_only is False  # nothing says where the sound came from: do not trust it
+    marked = make_session(root, "marked")
+    (marked / "meta.json").write_text(
+        json.dumps({"learn": True, "media": {"audio_source": "process"}}), encoding="utf-8"
+    )
+    assert SessionData(marked).audio_game_only is True
+    (marked / "meta.json").write_text(
+        json.dumps({"learn": True, "media": {"audio_source": "device"}}), encoding="utf-8"
+    )
+    assert SessionData(marked).audio_game_only is False
+    ok = _health_session(root, "legacy_process", [(0.1, "process loopback: Dead by Daylight (pid 1), 48000 Hz")])
+    assert SessionData(ok).audio_game_only is True
+    mixed = _health_session(
+        root,
+        "legacy_mixed",
+        [
+            (0.1, "process loopback: Dead by Daylight (pid 1), 48000 Hz"),
+            (1.0, "device loopback: Speakers (captures ALL)"),
+        ],
+    )
+    assert SessionData(mixed).audio_game_only is False
+    # sound recorded BEFORE the first "process loopback" report cannot be vouched for
+    late = _health_session(root, "legacy_late", [(1.5, "process loopback: Dead by Daylight (pid 1), 48000 Hz")])
+    assert SessionData(late).audio_game_only is False
+
+
+def test_audio_evidence_of_a_session_that_is_not_game_only_is_purged_even_after_its_media_is_gone(tmp_path):
+    """Evidence written before the game-only rule existed must not keep feeding the models."""
+
+    class Snippets(CountingLearner):
+        name = "snips"
+        game_audio_only = True
+
+        def extract(self, session: SessionData, ctx: LearnerContext) -> list[dict[str, Any]]:
+            assert ctx.sidecar_dir is not None
+            (ctx.sidecar_dir / "clip.npy").write_bytes(b"raw audio")
+            return [{"bright": 1}]
+
+    root = tmp_path / "rec"
+    store = KnowledgeStore(tmp_path / "know")
+    ln = Snippets()
+    good = _health_session(root, "good", [(0.1, "process loopback: Dead by Daylight (pid 1), 48000 Hz")])
+    bad = make_session(root, "bad")  # nothing vouches for its sound
+    # as an older build would have left it: evidence for both, media of "bad" already pruned
+    for d in (good, bad):
+        store.write_evidence("snips", d.name, 1, [{"bright": 1}])
+        (store.evidence_dir("snips", d.name) / "clip.npy").write_bytes(b"raw audio")
+    ledger = store.ledger()
+    for d in (good, bad):
+        ledger["sessions"][d.name] = {"learners": {"snips": {"version": 1, "items": 1}}}
+    store.write_ledger(ledger)
+    for p in bad.glob("*"):
+        if p.suffix in dg.MEDIA_SUFFIXES:
+            p.unlink()
+
+    assert {p.name for p in dg.pending_sessions(store, [ln], root)} == {"good", "bad"}  # not yet vetted
+    for d in (good, bad):
+        dg.digest_session(d, store, [ln])
+    assert store.evidence_doc("snips", "bad")["items"] == []
+    assert not (store.evidence_dir("snips", "bad") / "clip.npy").exists()
+    assert store.evidence_doc("snips", "good")["items"] == [{"bright": 1}]
+    assert store.section("snips")["bright"] == 1  # the model was rebuilt without the purged session
+    assert dg.pending_sessions(store, [ln], root) == []  # vetted once, not re-checked every poll
+    assert store.ledger()["sessions"]["bad"]["audio_game_only"] is False

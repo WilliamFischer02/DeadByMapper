@@ -85,6 +85,33 @@ def test_service_publishes_nothing_for_a_log_created_empty_then_encrypted(tmp_pa
     assert isinstance(seen[0], ServiceHealth) and seen[0].status == "disabled"
 
 
+def test_ciphertext_behind_a_utf16_bom_is_not_text(tmp_path):
+    """Random bytes decoded as UTF-16 are almost all valid code points, so 'does it decode' is not
+    enough: about 1 launch in 32,000 an encrypted log starts with FF FE."""
+    import codecs
+
+    assert not looks_like_text(os.urandom(4096), "utf-16-le")
+    assert not looks_like_text(os.urandom(64), "utf-16-le")  # too short for entropy: caught by where it lands
+    assert looks_like_text("LogInit: Display: café – ok\r\n".encode("utf-16-le") * 20, "utf-16-le")
+    for first_write in (os.urandom(1 << 16), os.urandom(120)):
+        log = tmp_path / f"bom_{len(first_write)}.log"
+        log.write_bytes(codecs.BOM_UTF16_LE + first_write)
+        t = LogTailer(log, start_at_end=False)
+        assert t.poll() == [] and t.readable is False
+    # the BOM arrives alone first, the ciphertext afterwards
+    log = tmp_path / "bom_then_garbage.log"
+    log.write_bytes(codecs.BOM_UTF16_LE)
+    t = LogTailer(log, start_at_end=False)
+    assert t.poll() == [] and t.readable is None
+    with log.open("ab") as f:
+        f.write(os.urandom(8192))
+    assert t.poll() == [] and t.readable is False
+    # and a real UTF-16 log is still read
+    log = tmp_path / "utf16.log"
+    log.write_bytes(codecs.BOM_UTF16_LE + "LogInit: one\r\nLogInit: two\r\n".encode("utf-16-le"))
+    assert LogTailer(log, start_at_end=False).poll() == ["LogInit: one", "LogInit: two"]
+
+
 def test_a_recreated_plain_log_is_read_again(tmp_path):
     log = tmp_path / "DeadByDaylight.log"
     log.write_bytes(os.urandom(8192))

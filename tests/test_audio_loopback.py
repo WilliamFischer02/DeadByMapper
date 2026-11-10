@@ -496,3 +496,40 @@ def test_process_retry_backs_off_when_it_keeps_failing():
     gaps = np.diff(attempts)
     assert len(attempts) == 3 and gaps[0] == pytest.approx(30.5, abs=0.6) and gaps[1] == pytest.approx(60.5, abs=0.6)
     assert h.svc.status().mode == "device"
+
+
+def test_blocks_are_tagged_game_only_at_capture_and_a_device_fallback_never_is():
+    """Learn mode stores sound only from the game's own stream. The tag is decided where a block is
+    captured, so switching sources (process loopback fails -> device fallback) cannot leak a block."""
+    h = Harness("auto", process_retry_s=30.0)
+    seen: list[tuple[float, bool]] = []
+    h.svc.pipeline.raw_taps.append(lambda mono, sr, ts: seen.append((float(mono[0]), True)))
+    assert h.svc.game_only is False  # nothing open
+    h.svc._on_process(GameProcessChanged(ts_ns=1, running=True, pid=4242))
+    h.tick()
+    process = h.opened[-1]
+    assert process.kind == "process" and h.svc.game_only is True
+    process.sink(np.full(480, 0.25, np.float32), 0)
+    blk = h.svc.queue.get(timeout=0)
+    assert blk is not None and blk.game_only is True
+    h.svc.pipeline.process_block(blk)
+    assert seen == [(0.25, True)]
+
+    # the game's stream dies and process loopback cannot be reopened: device loopback takes over
+    process.is_alive = False
+    h.fail_process = "HRESULT 0x80070005"
+    h.tick()
+    h.tick()
+    device = h.opened[-1]
+    assert device.kind == "device" and h.svc.game_only is False
+    # a late callback of the OLD process source after the switch is still a game block ...
+    process.sink(np.full(480, 0.5, np.float32), 0)
+    late = h.svc.queue.get(timeout=0)
+    assert late is not None and late.game_only is True
+    # ... and every block of the device source is refused by the storage taps
+    device.sink(np.full(480, 0.75, np.float32), 0)
+    dev_blk = h.svc.queue.get(timeout=0)
+    assert dev_blk is not None and dev_blk.game_only is False
+    h.svc.pipeline.process_block(dev_blk)
+    assert seen == [(0.25, True)]
+    assert AudioBlock(ts_ns=0, mono=np.zeros(1, np.float32)).game_only is False  # the default fails closed

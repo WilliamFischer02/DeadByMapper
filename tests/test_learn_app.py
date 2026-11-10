@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 
 import numpy as np
+import pytest
 
 import deadbymapper.app as app_mod
 from deadbymapper.app import App
@@ -325,3 +326,41 @@ def test_killer_trials_do_not_assume_a_generator_count():
     model.attach(bus)
     bus.publish(MatchStateChanged(ts_ns=0, state=MatchState.IN_MATCH, role=Role.KILLER))
     assert model.snapshot().gens_remaining is None
+
+
+def test_stored_video_is_never_left_unmasked(monkeypatch):
+    """If the regions file or the game's settings cannot be read, the default name column is masked."""
+    import deadbymapper.capture.regions as regions_mod
+    from deadbymapper.gamelink import game_config
+
+    monkeypatch.setattr(app_mod.App, "_build_live", _fake_live)
+    app = App("live", Settings())
+    normal = app._stored_video_mask()
+    assert len(normal) == 1 and 0.05 < normal[0][0] < 0.15  # the measured name column
+    monkeypatch.setattr(game_config, "read_perception_settings", lambda *a, **k: (_ for _ in ()).throw(OSError("ini")))
+    assert app._stored_video_mask() == normal  # HUD scale unreadable: default scale, still masked
+    monkeypatch.setattr(regions_mod, "load_regions", lambda *a, **k: (_ for _ in ()).throw(ValueError("regions")))
+    assert app._stored_video_mask() == app_mod.DEFAULT_NAME_MASK
+    x, y, w, h = app_mod.DEFAULT_NAME_MASK[0]
+    nx, ny, nw, nh = normal[0]
+    assert x <= nx and y <= ny and x + w >= nx + nw and y + h >= ny + nh  # the fallback covers the real one
+
+
+def test_turn_rate_changes_wait_for_the_trial_to_end_including_loading(monkeypatch):
+    monkeypatch.setattr(app_mod.App, "_build_live", lambda self: None)
+    app = App("live", Settings())
+    app.start()
+    try:
+        app.set_turn_rate_override(0.05)
+        assert _wait_for(lambda: app.snapshot().calibration.source == "settings")
+        assert abs(app.localizer.dpc - 0.05) < 1e-12
+        app.bus.publish(MatchStateChanged(ts_ns=app.clock.now_ns(), state=MatchState.LOADING))
+        assert _wait_for(lambda: app.snapshot().match.match_state == MatchState.LOADING)
+        app.set_turn_rate_override(0.09)  # typed in while a trial is loading: not applied mid-trial
+        assert abs(app.localizer.dpc - 0.05) < 1e-12
+        app.bus.publish(MatchStateChanged(ts_ns=app.clock.now_ns(), state=MatchState.MENU))
+        app.bus.publish(MatchStateChanged(ts_ns=app.clock.now_ns(), state=MatchState.LOADING))  # the next trial
+        assert _wait_for(lambda: abs(app.localizer.dpc - 0.09) < 1e-12)
+        assert app.snapshot().calibration.counts_per_turn == pytest.approx(4000.0)
+    finally:
+        app.stop()

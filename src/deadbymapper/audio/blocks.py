@@ -59,6 +59,10 @@ class AudioBlock:
     ts_ns: int  # arrival time (callback), from the app's monotonic clock
     mono: np.ndarray  # float32, source sample rate
     flags: int = 0  # backend status flags (xrun / discontinuity), 0 = clean
+    # True only for blocks captured from the game's OWN stream (process loopback). Decided when the
+    # block is captured, not when it is processed: learn mode may store a block only if this is True
+    # (a device-loopback block can carry any app's audio). Default False = fail closed.
+    game_only: bool = False
 
 
 class BlockQueue:

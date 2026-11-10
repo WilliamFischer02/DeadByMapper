@@ -40,6 +40,7 @@ TARGET_S = 1800.0  # 30 min of labelled in-trial audio = well established
 class HeartbeatLearner:
     name = "heartbeat"
     version = 2  # 2: overlapping trial spans no longer label a second twice
+    game_audio_only = True  # the digest purges this learner's evidence for sessions that are not game-only
     requires: tuple[str, ...] = ("trial_timeline",)  # its visual-heart intervals label the audio
     needs_media = True
     title = "Terror radius sound"
