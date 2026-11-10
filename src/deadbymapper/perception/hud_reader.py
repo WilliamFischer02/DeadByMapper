@@ -123,11 +123,11 @@ class GenCounterReader:
                 if prev is not None and prev > 0 and self.value == 0:
                     out.append(
                         TrialCueObserved(
-                            ts_ns=ts_ns,
+                            ts_ns=self._cand_ns,  # the first read showing the gates icon
                             cue=TrialCue.EXIT_GATES_POWERED,
                             confidence=0.7,
                             source="hud",
-                            detail="counter 0",
+                            detail="counter 0" if r.source != "icon" else "exit icon",
                         )
                     )
         if self.value is not None and not out and ts_ns - self._last_pub_ns >= self.keepalive_ns:
@@ -178,9 +178,11 @@ class CollapseBarReader:
         self._first_ns = 0
         self.seen = False
         self.last_score = 0.0
+        self.seen_ns: int | None = None
 
     def reset(self) -> None:
         self._hits, self.seen, self.last_score = 0, False, 0.0
+        self.seen_ns = None
 
     def update(self, image_bgr: np.ndarray, ts_ns: int) -> list[TrialCueObserved]:
         if self.seen:
@@ -195,6 +197,7 @@ class CollapseBarReader:
         if self._hits < self.agree:
             return []
         self.seen = True
+        self.seen_ns = self._first_ns
         return [
             TrialCueObserved(
                 ts_ns=self._first_ns,

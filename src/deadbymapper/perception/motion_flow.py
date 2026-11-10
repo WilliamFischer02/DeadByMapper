@@ -127,7 +127,8 @@ def yaw_shift(a: np.ndarray, b: np.ndarray) -> tuple[float, float]:
 
     h, w = a.shape
     win = cv2.createHanningWindow((w, h), cv2.CV_32F)
-    (gx, _), gresp = cv2.phaseCorrelate(a, b, win)
+    # copies: cv2.phaseCorrelate was seen to alter non-contiguous input views in place
+    (gx, _), gresp = cv2.phaseCorrelate(np.array(a, np.float32), np.array(b, np.float32), win)
     best = (float(gx), float(gresp))
     if gresp >= 0.5 and abs(gx) < 0.15 * w:
         return best  # clear small-shift peak: done (the common case, and the cheap one)
@@ -138,8 +139,14 @@ def yaw_shift(a: np.ndarray, b: np.ndarray) -> tuple[float, float]:
         pb = b[:, d : d + ov] if d >= 0 else b[:, :ov]
         win2 = cv2.createHanningWindow((ov, h), cv2.CV_32F)
         (dx, _), r = cv2.phaseCorrelate(np.ascontiguousarray(pa), np.ascontiguousarray(pb), win2)
-        if r > best[1] and abs(dx) < ov / 3:
-            best = (d + float(dx), float(r))
+        if abs(dx) < ov / 3:
+            refined = (d + float(dx), float(r))
+            # both agree: the stronger peak wins; they disagree: a clear signature match (ncc > 0.5)
+            # refined over the overlap beats a whole-band peak that lost the overlap
+            if abs(refined[0] - best[0]) <= 4.0:
+                best = max(best, refined, key=lambda x: x[1])
+            elif ncc > 0.5 and r >= 0.15:
+                best = refined
     return best
 
 
@@ -226,7 +233,10 @@ class FlowMotionEstimator:
         self.samples += 1
         yaw_rate = None if not math.isfinite(s.yaw_deg) else s.yaw_deg / dt
         return MotionObserved(
-            ts_ns=ts_ns, translating_prob=round(s.translating_prob, 4), yaw_rate_dps=yaw_rate, quality=round(s.quality, 3)
+            ts_ns=ts_ns,
+            translating_prob=round(s.translating_prob, 4),
+            yaw_rate_dps=yaw_rate,
+            quality=round(s.quality, 3),
         )
 
     def measure(self, prev: np.ndarray, cur: np.ndarray, dt: float, ts_ns: int = 0) -> FlowSample:
@@ -241,9 +251,7 @@ class FlowMotionEstimator:
         hh, ww = cur.shape
         init = np.zeros((hh, ww, 2), np.float32)
         init[..., 0] = shift
-        flow = cv2.calcOpticalFlowFarneback(
-            prev, cur, init, 0.5, 3, 13, 2, 5, 1.1, cv2.OPTFLOW_USE_INITIAL_FLOW
-        )
+        flow = cv2.calcOpticalFlowFarneback(prev, cur, init, 0.5, 3, 13, 2, 5, 1.1, cv2.OPTFLOW_USE_INITIAL_FLOW)
         keep = self._keep
         u, v = flow[..., 0][keep], flow[..., 1][keep]
         ru, rv = u - float(np.median(u)), v - float(np.median(v))

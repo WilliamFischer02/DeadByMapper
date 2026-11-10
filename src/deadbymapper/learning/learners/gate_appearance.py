@@ -1,0 +1,169 @@
+"""gate_appearance (vision lane): what an exit gate looks like on THIS player's screen.
+
+Positives come for free: while the player opens an exit gate (an ``interaction`` item with
+``what == "exit_gate"`` in the trial_timeline evidence - a manual label, or the language-free
+inference in perception/exit_gate.py) the camera is held on the switch box and the gate. ``extract``
+samples frames inside that span and keeps the ORB keypoints that stay put (the static scene in front
+of the camera) as a binary sidecar: descriptors + positions, never pixels.
+
+``aggregate`` intersects harvests from DIFFERENT sessions (exit_gate.intersect_harvests): what
+survives is the gate's own appearance, not the scenery around one gate spot. One harvest is not
+enough - the sighter stays silent until two sessions agree.
+
+Live use: ``load_gate_models(store)`` -> ``PerceptionPipeline(..., gate_models=...)``.
+"""
+
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from ..learner import LearnerContext
+from ..session import SessionData
+
+log = logging.getLogger(__name__)
+
+SECTION = "gate_appearance"
+MODEL_FILE = "gate_model.npz"
+VIEW_EVERY_S = 0.5
+MAX_VIEWS = 16
+EDGE_S = (2.0, 1.0)  # skip the first / last seconds of the opening (walking up, letting go)
+
+
+def _trial_map(timeline: list[dict[str, Any]], t_ns: int) -> str:
+    for t in timeline:
+        if t.get("kind") == "trial" and int(t.get("start_ns", 0)) <= t_ns <= int(t.get("end_ns", 0)):
+            return str(t.get("map_id") or "")
+    return ""
+
+
+class GateAppearanceLearner:
+    name = SECTION
+    title = "Recognising exit gates"
+    version = 1
+    requires: tuple[str, ...] = ("trial_timeline",)
+    needs_media = True
+
+    # ------------------------------------------------------------------ extract
+    def extract(self, session: SessionData, ctx: LearnerContext) -> list[dict[str, Any]]:
+        timeline = ctx.evidence_of("trial_timeline")
+        spans = [
+            i
+            for i in timeline
+            if i.get("kind") == "interaction"
+            and i.get("what") == "exit_gate"
+            and int(i["t1_ns"]) - int(i["t0_ns"]) >= int((EDGE_S[0] + EDGE_S[1] + 2.0) * 1e9)
+        ]
+        if not spans or not session.has_video:
+            return []
+        import cv2
+
+        from ...perception.exit_gate import HARVEST_ROI, orb_keypoints, stable_keypoints
+
+        cv2.setNumThreads(1)
+        out_dir = ctx.sidecar_dir or ctx.store.evidence_dir(self.name, session.id)
+        items: list[dict[str, Any]] = []
+        for k, it in enumerate(spans):
+            a = int(it["t0_ns"]) + int(EDGE_S[0] * 1e9)
+            b = int(it["t1_ns"]) - int(EDGE_S[1] * 1e9)
+            views = []
+            for _ts, img in session.iter_frames(a, b, every_s=VIEW_EVERY_S):
+                ctx.checkpoint()
+                views.append(orb_keypoints(img, HARVEST_ROI))
+                if len(views) >= MAX_VIEWS:
+                    break
+            kp = stable_keypoints(views, min_views=max(3, len(views) // 2))
+            if len(kp) < 10:
+                items.append({"kind": "gate_harvest", "t0_ns": a, "t1_ns": b, "points": len(kp), "file": ""})
+                continue
+            fname = f"gate_{k:02d}.npz"
+            np.savez_compressed(out_dir / fname, pts=kp.pts, size=kp.size, desc=kp.desc)
+            items.append(
+                {
+                    "kind": "gate_harvest",
+                    "t0_ns": a,
+                    "t1_ns": b,
+                    "map_id": _trial_map(timeline, a),
+                    "points": len(kp),
+                    "views": len(views),
+                    "file": fname,
+                    "source": it.get("source") or it.get("detail") or "timeline",
+                }
+            )
+        return items
+
+    # ------------------------------------------------------------------ aggregate
+    def aggregate(self, evidence: list[dict[str, Any]], ctx: LearnerContext) -> dict[str, Any]:
+        from ...perception.exit_gate import GateModel, Keypoints, intersect_harvests
+
+        harvests: list[tuple[str, str, Keypoints]] = []
+        for e in evidence:
+            if e.get("kind") != "gate_harvest" or not e.get("file"):
+                continue
+            sess = str(e.get("_session", ""))
+            path = Path(ctx.store.evidence_dir(self.name, sess)) / str(e["file"])
+            try:
+                with np.load(path) as z:
+                    m = GateModel.from_arrays({k: z[k] for k in ("pts", "size", "desc")})
+            except (OSError, ValueError, KeyError):
+                log.warning("gate_appearance: missing sidecar %s", path)
+                continue
+            harvests.append((sess, str(e.get("map_id", "")), m.kp))
+        model = intersect_harvests(harvests)
+        directory = ctx.store.section_dir(SECTION)
+        if model is not None:
+            np.savez_compressed(directory / MODEL_FILE, **model.to_arrays())
+        else:
+            (directory / MODEL_FILE).unlink(missing_ok=True)
+        return {
+            "harvests": len(harvests),
+            "sessions": len({s for s, _m, _k in harvests}),
+            "model_points": len(model.kp) if model else 0,
+            "model_sessions": model.sessions if model else [],
+            "model_file": MODEL_FILE if model else "",
+            "maps": sorted({m for _s, m, _k in harvests if m}),
+        }
+
+    # ------------------------------------------------------------------ evaluate / describe
+    def evaluate(self, evidence: list[dict[str, Any]], knowledge: dict[str, Any]) -> dict[str, float]:
+        return {
+            "gate_harvests": float(knowledge.get("harvests", 0)),
+            "gate_model_points": float(knowledge.get("model_points", 0)),
+        }
+
+    def describe(self, knowledge: dict[str, Any]) -> list[str]:
+        n = int(knowledge.get("harvests", 0))
+        if not n:
+            return []
+        if knowledge.get("model_points"):
+            return [f"Recognises exit gates on screen (learned from {n} gate openings)"]
+        return [f"Saw you open {n} exit gate{'s' if n != 1 else ''} - needs one more trial to recognise them"]
+
+    def level(self, knowledge: dict[str, Any]) -> float:
+        return 1.0 if knowledge.get("model_points") else min(0.4, 0.2 * int(knowledge.get("harvests", 0)))
+
+
+def load_gate_models(store) -> list:
+    """The learned gate appearance for the live pipeline ([] until two sessions agree)."""
+    from ...perception.exit_gate import GateModel
+
+    k = store.section(SECTION)
+    if not k.get("model_file"):
+        return []
+    path = store.root / SECTION / str(k["model_file"])
+    try:
+        with np.load(path) as z:
+            return [
+                GateModel.from_arrays(
+                    {key: z[key] for key in ("pts", "size", "desc")}, sessions=list(k.get("model_sessions", []))
+                )
+            ]
+    except (OSError, ValueError, KeyError):
+        log.warning("gate_appearance: model file unreadable: %s", path)
+        return []
+
+
+LEARNERS = [GateAppearanceLearner()]
