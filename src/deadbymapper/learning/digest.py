@@ -112,6 +112,7 @@ def digest_session(
     media = _has_media(session_dir)
     session_evidence: dict[str, list[dict[str, Any]]] = {}
     touched: list[Learner] = []
+    changed: set[str] = set()  # learners whose evidence for this session was re-extracted in this run
     try:
         for ln in learners:
             if should_stop is not None and should_stop():
@@ -120,7 +121,10 @@ def digest_session(
             prev = entry["learners"].get(ln.name)
             current = prev is not None and prev.get("version") == ln.version
             stored = store.evidence_doc(ln.name, session.id)
-            if current and not force and stored is not None:
+            # Better evidence upstream (a re-extracted timeline) makes what was derived from it stale:
+            # the learners built on it re-extract too, even at an unchanged version.
+            stale = bool((set(ln.requires) | set(getattr(ln, "uses", ()))) & changed)
+            if current and not force and stored is not None and not stale:
                 session_evidence[ln.name] = stored.get("items", [])
                 continue
             if ln.needs_media and not media:
@@ -156,6 +160,7 @@ def digest_session(
             entry["learners"][ln.name] = {"version": ln.version, "items": len(items)}
             report.extracted[ln.name] = len(items)
             touched.append(ln)
+            changed.add(ln.name)
     finally:
         session.close()
     entry["digested_unix"] = time.time()

@@ -62,6 +62,9 @@ class Learner(Protocol):
     name: str  # knowledge section + evidence folder
     version: int  # bump when extract() changes: sessions whose media still exists are re-extracted
     requires: tuple[str, ...]  # learners whose evidence for the same session must exist first
+    # Optional attribute ``uses: tuple[str, ...]``: soft dependencies - read through
+    # ``ctx.evidence_of`` when present. Either kind of dependency being re-extracted re-extracts this
+    # learner for that session as well (better labels upstream = better evidence downstream).
     needs_media: bool  # False: events.jsonl is enough (works after the media was pruned)
 
     def extract(self, session: SessionData, ctx: LearnerContext) -> list[dict[str, Any]]: ...
@@ -91,6 +94,11 @@ def ordered(learners: list[Learner]) -> list[Learner]:
         state[name] = 1
         for req in by_name[name].requires:
             visit(req, (*chain, name))
+        # Optional ``uses``: learners this one reads WHEN they exist. They run first and their fresh
+        # evidence makes this learner re-extract, but a missing one is not an error.
+        for soft in getattr(by_name[name], "uses", ()):
+            if soft in by_name:
+                visit(soft, (*chain, name))
         state[name] = 2
         out.append(by_name[name])
 

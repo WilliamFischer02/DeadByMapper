@@ -276,6 +276,35 @@ def test_a_long_extraction_yields_to_a_trial_and_is_retried_later(tmp_path):
     _ = should_stop
 
 
+def test_better_evidence_upstream_re_extracts_what_was_built_on_it(tmp_path):
+    """A learner version bump re-extracts that learner AND the learners that depend on it (hard
+    ``requires`` or soft ``uses``), even though their own version did not change."""
+
+    class Soft(CountingLearner):
+        name = "soft_user"
+        needs_media = False
+        uses = ("bright", "not_installed")
+
+        def extract(self, session: SessionData, ctx: LearnerContext) -> list[dict[str, Any]]:
+            self.extract_calls += 1
+            return [{"bright": ctx.evidence_of("bright")[0]["v"]}]
+
+    store = KnowledgeStore(tmp_path / "know")
+    a = make_session(tmp_path / "rec", "a")
+    bright, hard, soft = CountingLearner(), DependentLearner(), Soft()
+    learners = [soft, hard, bright]
+    assert next(ln.name for ln in ordered(learners)) == "bright"  # soft users run after what they read
+    dg.digest_session(a, store, learners)
+    assert store.evidence_doc("soft_user", "a")["items"] == [{"bright": 1}]
+    assert dg.digest_session(a, store, learners).extracted == {}  # nothing changed: nothing re-done
+
+    bright.version = 2
+    report = dg.digest_session(a, store, learners)
+    assert set(report.extracted) == {"bright", "after_bright", "soft_user"}
+    assert store.evidence_doc("soft_user", "a")["items"] == [{"bright": 2}]
+    assert soft.extract_calls == 2
+
+
 def test_learner_ordering_rejects_unknown_requirements_and_cycles():
     class A(CountingLearner):
         name, requires = "a", ("b",)
