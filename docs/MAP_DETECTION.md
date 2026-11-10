@@ -46,9 +46,91 @@ Code: `perception/pipeline.py` (one frame in, events out - the same code live an
 | Visual Terror Radius heart | largest saturated bright-red blob in `heart_search` (around the 3rd-person character); its area pulses with the beat | presence windows match the frames where the heart is visible; beat 70-120 bpm typical with a 5 s window, unstable during hook/carry camera shots; **tier is presence-only (1) with confidence 0.35** - no justified mapping from glow/size to terror-radius thirds |
 
 Not verified / not done: killer HUD (`in_match_killer` is never output), pause/TAB overlay
-(`menu_overlay` stays False), the skill-check ring, exit gates, chests, totems, hatch, escape screens
-("ESCAPED" is kept `verified: false`), generator completions (the counter never changed), HUD scales
-other than 100 %, other languages.
+(`menu_overlay` stays False), the skill-check ring, chests, hatch, HUD scales other than 100 %, other
+languages. (Generator completions, gates powered, the collapse timer, ESCAPED, totems: see round two.)
+
+## Round two: held-out validation on `2026-11-09_225642` (nothing was tuned on it first)
+
+80 min session: 45 min of menus / store / lobby, then trial A on **Ormond Lake Mine** (2727-3368 s,
+player sacrificed) and trial B on **Freddy Fazbear's Pizza** (3478-4023 s, player escaped through an
+exit gate a teammate opened). Times are seconds since the first frame. Ground truth = contact sheets of
+name-free crops (counter, portrait column, top bar) and 320 px thumbnails, checked by eye.
+
+| Item | Before (round-one code) | After (this round) | Truth (eye-checked) |
+|---|---|---|---|
+| trials / false trials in 45 min of menus | 2 / 0 | 2 / 0 | 2 / 0 |
+| map title | both matched, 2nd agreeing read 0.6 / 0.8 s after the intro | same | intro text "ORMOND LAKE MINE" (realm line not read) and "FREDDY FAZBEAR'S PIZZA" / "WITHERED ISLE" (OCR drops the apostrophe) |
+| counter drops (A: 5>4>3>2>1, B: 5>4>3>2>1>gates) | 8 of 9, latency 0.06-0.25 s except one 6 s late (A 2>1) and the gates step missing | **9 of 9**; latency vs. the first frame showing the new value: 0.06, 0.04, 0.18, 0.00 / 0.00, **0.84**, 0.19, 0.28, 0.14 s | swaps are instant (one frame) |
+| gates powered | never (there is no "0": digit + generator icon are replaced by an exit-door icon) | `EXIT_GATES_POWERED` + counter 0 at 3940.1 s | 3940.0 s |
+| exit gate opened (End Game Collapse timer at the top) | - | `EXIT_GATE_OPENED` (hud, "collapse timer") at 3975.9 s | bar first visible 3976 s; teammate at the gate lever from ~3956 s |
+| own outcome | A dead, B "?" | A dead, B **escaped** (ESCAPED now verified, 4023.2 s) | A sacrificed, B escaped |
+| teammate hooks | 9 cues, 1 duplicate (3998 s) | 8 cues, all true; 0 missed in a 6 s portrait sweep | 8 (4 + 4) |
+| own status | A: healthy/injured/healed, downed, carried, hooked, dead (tally); B: 2 hooks, escaped "?" | same + B escaped | matches the portrait sweep; A's death shows at 3364-3366 s, reported 3367.9 s from the result screen |
+| teammate sacrifices | 0 | 0 | 0 (nobody died besides the player) |
+| actions | one repair split into 7 pieces (3815-3869 s), MEND SELF and CLEANSE TOTEM not read | 3815.7-3869.4 one repair (the progress BAR keeps a running action alive through label misses), MEND SELF 2925-2936 s and CLEANSE TOTEM 3504-3520 s read | same |
+
+Counter latency: 8 of 9 changes are stamped <= 0.28 s after the swap; the late one (B 4>3, +0.84 s)
+had the semi-transparent digit over sunlit planks for ~0.8 s (unreadable reads are skipped, never
+guessed). The reader now runs at 4 Hz and needs 3 agreeing reads for the first value, 4 for a drop.
+
+New HUD facts measured on this session (regions in hud_regions.default.json, all `calibrated`):
+- `gen_icon`: light-pixel fraction (top-hat) >= 0.31 on all 1047 frames with generators left, ~0 after
+  the gates are powered; `gates_icon`: the exit-door icon then sits where the digit was.
+- `collapse_bar`: thin straight light line across the top centre; score max 0.155 on 1537 trial frames
+  without it (both sessions), min 0.805 with it. It appears when an exit gate is opened (or when the
+  killer closes the hatch - same look), turns from grey to orange later.
+- action progress bar (`prompt_reader.progress_bar_score`): flat unsaturated track + white hand icon;
+  median 0.98 inside read actions, 0.01 far from any.
+
+## Exit gates (what the footage shows, and what is built)
+
+Evidence (2026-11-09_225642, trial B): gates powered 3940.0 s; a teammate pulls the lever of a gate
+(wooden double gate in a stone wall, the switch box with small lights to its right) 3956-3957 s, seen
+from ~3-6 m; the collapse timer starts 3976 s (the gate opened); the player runs to that gate
+4010-4013 s and through its corridor (X-braced wooden walls, wall lamps, red-lit floor) 4015-4020 s;
+ESCAPED 4023 s. Trial A ended before any gate was powered. **No recorded trial has the player opening
+a gate**, so the opening label (probably "OPEN ...") is unknown and is NOT in prompts.en.json.
+
+Built (perception/exit_gate.py, learning/learners/gate_appearance.py):
+1. Opening inference, language-free: gates powered + a progress bar with no verified label for >= 12 s
+   (a gate takes 20 s) + the collapse timer appearing <= 4 s after it ends -> `InteractionObserved(
+   EXIT_GATE)` start/stop, confidence 0.7. Any verified label during the run (BEING HEALED, HEAL,
+   CLEANSE TOTEM) discards it: in trial B a 15.5 s "being healed" bar ended 0.5 s before the
+   teammate's gate started the timer. Only the FIRST gate can be confirmed this way. Synthetic only.
+2. Appearance learner: ORB keypoints that stay put while the player holds a gate lever (descriptors +
+   positions, no pixels) -> evidence sidecars; the model is the keypoint set two DIFFERENT sessions
+   agree on (scenery of one gate spot does not survive). Silent until then.
+3. Sighter (1 Hz in trial, only with a model): RANSAC similarity of model -> frame keypoints, >= 14
+   inliers on 2 consecutive checks -> `ObjectSighted("exit_gate", bearing, range, conf)`. Bearing from
+   the matched x through the horizontal FOV (setting 95 = horizontal); range = 3.5 m / scale - 2.5 m
+   (camera boom and stand-off are estimates: expect +-40 %).
+
+Needed to switch it on: two trials (different sessions) in which the PLAYER opens an exit gate
+(generators done, hold the lever until the gate opens) - ideally the first gate of the trial, so the
+collapse timer confirms it. One escape through that gate in the same trial is a bonus.
+
+## Optical flow (MotionObserved) on real frames
+
+`perception/motion_flow.py`, live from the pipeline on every in-trial HUD frame (10 Hz live). Grey frame
+at 160 px -> cylinder for the horizontal FOV -> yaw by phase correlation of the band above the
+character (coarse column-signature search for fast turns) -> Farneback flow initialised with that yaw;
+the residual after removing the global (yaw, pitch) motion is the translation signal.
+
+| | train 2026-11-09_222643 | held-out 225642 A | held-out 225642 B |
+|---|---|---|---|
+| translating_prob AUC (keys held vs none, carried/hooked/downed excluded) | 0.957 | 0.947 | 0.971 |
+| at p >= 0.5: TPR / FPR | 0.96 / 0.10 | 0.94 / 0.15 | 0.88 / 0.05 |
+| turning frame pairs (>= 20 counts) with a yaw reported | 54 % | 47 % | 51 % |
+| deg/count, Huber / weighted median of yaw / counts | 0.069 / 0.078 | 0.083 / 0.087 | 0.070 / 0.075 |
+| correlation of per-pair yaw with counts | 0.54 | 0.85 | 0.59 |
+
+Reference: the localization lane's learned turn rate 0.0785-0.0806 deg/count. Per trial the flow slope
+is within about +-10 % of it; single frame pairs are noisy (median abs error ~2.1-2.5 deg per 0.13 s
+pair) - aggregate many. A yaw rate is only reported for a clear phase-correlation peak (>= 0.5); fast
+flicks (> ~200 deg/s at 10 Hz) come back as `None`. Known misses: slow crouch-walking through
+featureless snow reads as standing still (225642, 2977-2979 s). No "W into a wall" moment was found in
+the footage, so that case is only covered by the synthetic test (no parallax -> low probability).
+Cost: 1.9 ms per analysed frame (on the pipeline's 720p grey) -> ~2 % of one core at 10 Hz.
 
 Privacy: every OCR goes through `perception/screen_text.TextSpotter`, which refuses regions marked
 `privacy: never_ocr` (name column, name plate) and returns only whitelisted phrases; the progress label

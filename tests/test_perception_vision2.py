@@ -516,3 +516,29 @@ def test_regions_for_round_two_exist_and_are_calibrated():
     raw = load_regions(Path(__file__).resolve().parent.parent / "data/game/hud_regions.default.json")
     for name in ("gen_icon", "gates_icon", "collapse_bar"):
         assert name in raw and raw[name].calibrated
+
+
+def test_perception_service_passes_fov_and_learned_gate_models():
+    from deadbymapper.capture.base import FrameMailbox
+    from deadbymapper.core.bus import EventBus
+    from deadbymapper.core.clock import ManualClock
+    from deadbymapper.perception.ocr import NullOcr
+    from deadbymapper.perception.service import PerceptionService
+    from deadbymapper.world.map_registry import MapRegistry
+
+    kp = Keypoints(np.random.rand(30, 2).astype(np.float32), np.ones(30, np.float32), np.zeros((30, 32), np.uint8))
+    models: list[GateModel] = []
+    svc = PerceptionService(
+        EventBus(),
+        ManualClock(),
+        FrameMailbox(),
+        MapRegistry.load(),
+        ocr_factory=NullOcr,
+        hfov_deg=100.0,
+        gate_models=lambda: list(models),
+    )
+    svc.step(_noise(0), 0)
+    assert svc.pipeline is not None and svc.pipeline.flow is not None
+    assert svc.pipeline.flow.hfov == 100.0 and not svc.pipeline.gate_sighter.active
+    models.append(GateModel(kp))
+    assert svc.reload_gate_models() == 1 and svc.pipeline.gate_sighter.active
