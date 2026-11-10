@@ -1,13 +1,18 @@
-"""Interaction detection: prompt / progress-label text -> InteractionObserved start/stop events.
+"""Interaction detection: progress-bar label text -> InteractionObserved start/stop events.
 
-STATUS: logic implemented (keyword table + debounced start/stop); the pixels->text step is
-pluggable and unverified. M3 work for the vision agent:
-  * calibrate ROIs (interaction_prompt, progress_bar, skill_check) per resolution/HUD scale,
-  * build a cheap "is there a prompt at all" gate (template / brightness) so OCR runs <= 5 Hz,
-  * add the skill-check ring detector as a second, language-independent repair/heal signal,
-  * verify every keyword in data/game/prompts.<lang>.json against captured screenshots.
-Ambiguous keywords (e.g. one word shared by gates and chests) are resolved from context or
-dropped - a wrong landmark is worse than none (it pulls the particle filter to the wrong place).
+Verified on the user's learn recording 2026-11-09_222643 (1920x1080, HUD 100 %, English): while an
+action is HAPPENING the game prints its label just above the action progress bar (``progress_label``
+region, bottom centre): REPAIR, HEAL, UNHOOK, SEAL PORTAL; and for the player's own state RECOVER
+(downed), WIGGLE (carried), BEING HEALED (+ a teammate's name). The context prompt below it ("[SPACE]
+HIDE") only OFFERS an action and never produces an interaction event.
+
+``ProgressReader`` OCRs the label region at <= ``hz`` (default 3 Hz, ~3-6 ms per read with Windows OCR)
+through the privacy-safe ``TextSpotter`` (only whitelisted phrases come back - a teammate's name in
+"BEING HEALED BY <name>" never leaves the OCR call). ``PromptInterpreter`` debounces reads into
+start/stop events: 2 agreeing reads start, 3 misses stop (~1 s at 3 Hz).
+
+Not done yet: the skill-check ring as a language-independent second signal (needs a ring detector
+verified on frames), exit-gate / chest / totem labels (not seen in the recording yet).
 """
 
 from __future__ import annotations
@@ -16,8 +21,12 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
+import numpy as np
+
+from ..capture.regions import Region
 from ..config.paths import data_dir
 from ..core.events import InteractionKind, InteractionObserved
+from .screen_text import TextSpotter, UiStrings, normalise
 
 
 @dataclass(frozen=True, slots=True)
@@ -25,11 +34,15 @@ class PromptEntry:
     keyword: str
     kind: str
     verified: bool
+    where: str = "progress"
 
 
 def load_prompts(lang: str = "en", path: Path | None = None) -> list[PromptEntry]:
     raw = json.loads((path or data_dir() / "game" / f"prompts.{lang}.json").read_text(encoding="utf-8"))
-    return [PromptEntry(e["keyword"].upper(), e["kind"], bool(e.get("verified"))) for e in raw["entries"]]
+    return [
+        PromptEntry(normalise(e["keyword"]), e["kind"], bool(e.get("verified")), e.get("where", "progress"))
+        for e in raw["entries"]
+    ]
 
 
 class PromptInterpreter:
@@ -38,24 +51,30 @@ class PromptInterpreter:
     def __init__(
         self, entries: list[PromptEntry], *, start_frames: int = 2, stop_frames: int = 3, verified_only: bool = False
     ) -> None:
-        self.entries = [e for e in entries if e.verified or not verified_only]
+        self.entries = [e for e in entries if (e.verified or not verified_only) and e.where == "progress"]
         self.start_frames, self.stop_frames = start_frames, stop_frames
         self.active: InteractionKind | None = None
+        self.detail = ""
         self._cand: InteractionKind | None = None
         self._hits = 0
         self._misses = 0
 
     def classify(self, text: str) -> InteractionKind | None:
-        words = set(text.upper().replace(":", " ").split())
+        padded = f" {normalise(text)} "
         for e in sorted(self.entries, key=lambda e: -len(e.keyword)):
-            if e.keyword in words:
+            if f" {e.keyword} " in padded:
                 if e.kind.startswith("ambiguous"):
                     return None
                 return InteractionKind(e.kind)
         return None
 
-    def feed(self, texts: list[str], ts_ns: int, *, progress_visible: bool) -> list[InteractionObserved]:
-        """``progress_visible``: an interaction progress bar is on screen (the action is happening,
+    def reset(self) -> None:
+        self.active, self._cand, self._hits, self._misses = None, None, 0, 0
+
+    def feed(
+        self, texts: list[str], ts_ns: int, *, progress_visible: bool, detail: str = ""
+    ) -> list[InteractionObserved]:
+        """``progress_visible``: an interaction progress label/bar is on screen (the action is happening,
         not merely offered). A prompt alone only means 'near'; we emit on progress."""
         kind = None
         if progress_visible:
@@ -72,10 +91,53 @@ class PromptInterpreter:
             self._misses += 1
         else:
             self._misses = 0
-        if self.active is None and self._cand is not None and self._hits >= self.start_frames:
-            self.active = self._cand
-            out.append(InteractionObserved(ts_ns=ts_ns, kind=self.active, active=True))
+        if self.active is not None and kind is not None and kind != self.active and self._hits >= self.start_frames:
+            out.append(InteractionObserved(ts_ns=ts_ns, kind=self.active, active=False, detail=self.detail))
+            self.active = None
+        if self.active is None and self._cand is not None and self._hits >= self.start_frames and kind is not None:
+            self.active, self.detail = self._cand, detail
+            out.append(InteractionObserved(ts_ns=ts_ns, kind=self.active, active=True, detail=detail))
         elif self.active is not None and self._misses >= self.stop_frames:
-            out.append(InteractionObserved(ts_ns=ts_ns, kind=self.active, active=False))
+            out.append(InteractionObserved(ts_ns=ts_ns, kind=self.active, active=False, detail=self.detail))
             self.active, self._cand, self._hits = None, None, 0
         return out
+
+
+@dataclass(frozen=True, slots=True)
+class ProgressRead:
+    ts_ns: int
+    phrases: tuple[str, ...]  # whitelisted phrases only
+    status_cue: str  # "downed" | "carried" | "being_healed" | ""
+
+
+class ProgressReader:
+    """Label OCR at <= ``hz`` -> (InteractionObserved events, own-status cue)."""
+
+    def __init__(self, region: Region, spotter: TextSpotter, strings: UiStrings, *, hz: float = 3.0) -> None:
+        self.region = region
+        self.spotter = spotter
+        self.strings = strings
+        self.period_ns = int(1e9 / hz)
+        entries = [PromptEntry(k, v, True) for k, v in strings.interactions.items()]
+        entries += [PromptEntry(k, "heal", True) for k, s in strings.status_cues.items() if s == "being_healed"]
+        self.interp = PromptInterpreter(entries, start_frames=2, stop_frames=4)
+        self._last_ns = -(10**18)
+        self.last: ProgressRead | None = None
+
+    def reset(self) -> None:
+        self.interp.reset()
+        self.last = None
+
+    def due(self, ts_ns: int) -> bool:
+        return ts_ns - self._last_ns >= self.period_ns
+
+    def update(self, image_bgr: np.ndarray, ts_ns: int) -> tuple[list[InteractionObserved], str]:
+        if not self.due(ts_ns):
+            return [], ""
+        self._last_ns = ts_ns
+        phrases = self.spotter.phrases(image_bgr, self.region, self.strings.progress_vocab, binarize_fallback=True)
+        cue = next((self.strings.status_cues[p] for p in phrases if p in self.strings.status_cues), "")
+        self.last = ProgressRead(ts_ns, phrases, cue)
+        detail = "being_healed" if cue == "being_healed" else ""
+        events = self.interp.feed(list(phrases), ts_ns, progress_visible=bool(phrases), detail=detail)
+        return events, cue

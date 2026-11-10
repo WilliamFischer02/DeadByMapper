@@ -1,16 +1,28 @@
 {
-  "_doc": "Interaction prompt / progress-label keywords -> InteractionKind. HYPOTHESES ONLY: confirm every string against captured screenshots at the player's HUD scale and language before setting verified=true. Ambiguous words (e.g. a word shared by chests and gates) must be resolved with context (prompt position, progress-bar label, HUD state), never guessed.",
+  "_doc": "On-screen strings (English UI) -> meaning. ONLY strings actually read with OCR on the user's own recording are listed (session 2026-11-09_222643, 1920x1080, HUD 100 %, UI 100 %, language en; `verified_on` gives the session time in seconds). Matching is on whole uppercase words/phrases. 'where': progress = the label above the action progress bar (the action is HAPPENING), prompt = the context prompt under it (the action is merely OFFERED). Strings in these regions can contain other players' names (e.g. 'BEING HEALED BY <name>'): readers only ever return the whitelisted phrases below, never the raw text. Add a string only after reading it on a captured frame; keep verified=false otherwise.",
   "language": "en",
   "entries": [
-    {"keyword": "REPAIR", "kind": "generator", "verified": false},
-    {"keyword": "REPAIRING", "kind": "generator", "verified": false},
-    {"keyword": "HIDE", "kind": "locker", "verified": false},
-    {"keyword": "VAULT", "kind": "window", "verified": false},
-    {"keyword": "UNHOOK", "kind": "hook", "verified": false},
-    {"keyword": "HEAL", "kind": "heal", "verified": false},
-    {"keyword": "CLEANSE", "kind": "totem", "verified": false},
-    {"keyword": "BLESS", "kind": "totem", "verified": false},
-    {"keyword": "SEARCH", "kind": "chest", "verified": false},
-    {"keyword": "OPEN", "kind": "ambiguous:exit_gate|chest", "verified": false}
+    {"keyword": "REPAIR",      "kind": "generator", "where": "progress", "verified": true, "verified_on": "305.9 352.3 375.8 631.3"},
+    {"keyword": "HEAL",        "kind": "heal",      "where": "progress", "verified": true, "verified_on": "435.6 440.4 530.0"},
+    {"keyword": "UNHOOK",      "kind": "hook",      "where": "progress", "verified": true, "verified_on": "419.0"},
+    {"keyword": "SEAL PORTAL", "kind": "other",     "where": "progress", "verified": true, "verified_on": "456.9 458.0", "note": "killer-power object (portal) a survivor can seal"},
+    {"keyword": "HIDE",        "kind": "locker",    "where": "prompt",   "verified": true, "verified_on": "292.0", "note": "'[SPACE] HIDE' near a locker - an offer, not an action"}
+  ],
+  "status_cues": [
+    {"keyword": "RECOVER",      "status": "downed",  "where": "progress", "verified": true, "verified_on": "552.4 719.8", "note": "the player is on the ground recovering"},
+    {"keyword": "WIGGLE",       "status": "carried", "where": "progress", "verified": true, "verified_on": "475.0 561.4 725.2", "note": "the player is carried by the killer"},
+    {"keyword": "BEING HEALED", "status": "being_healed", "where": "progress", "verified": true, "verified_on": "598.8", "note": "followed by a teammate's NAME - only the phrase is kept"}
+  ],
+  "screen_text": [
+    {"text": "PLAY",               "region": "menu_button",   "screen": "menu",  "verified": true, "verified_on": "173.8 756.3"},
+    {"text": "READY",              "region": "menu_button",   "screen": "lobby", "verified": true, "verified_on": "47.5 137.5 214.2"},
+    {"text": "CANCEL",             "region": "menu_button",   "screen": "lobby", "verified": true, "verified_on": "179.0 216.3", "note": "matchmaking / un-ready"},
+    {"text": "BACK",               "region": "menu_back",     "screen": "menu",  "verified": true, "verified_on": "45.9 180.1 756.3"},
+    {"text": "SPECTATE",           "region": "tally_buttons", "screen": "tally", "verified": true, "verified_on": "750.6"},
+    {"text": "CONTINUE",           "region": "tally_buttons", "screen": "tally", "verified": true, "verified_on": "750.6"},
+    {"text": "MATCH RESULT",       "region": "match_result",  "screen": "tally", "verified": true, "verified_on": "747.6"},
+    {"text": "SACRIFICED",         "region": "match_result",  "screen": "tally", "status": "dead", "verified": true, "verified_on": "747.6 748.7"},
+    {"text": "ESCAPED",            "region": "match_result",  "screen": "tally", "status": "escaped", "verified": false, "note": "assumed counterpart of SACRIFICED - not seen yet"},
+    {"text": "MATCH DETAILS",      "region": "match_details_hint", "screen": "intro", "verified": true, "verified_on": "267.1 271.9 277.8"}
   ]
 }

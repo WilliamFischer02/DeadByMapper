@@ -35,6 +35,11 @@ class Region:
     h: float
     anchor: str = "top_left"
     calibrated: bool = False
+    privacy: str = ""  # "never_ocr": other players' names live here - never OCR, crop or store it
+
+    @property
+    def never_ocr(self) -> bool:
+        return self.privacy == "never_ocr"
 
     def scaled(self, hud_scale: float) -> Region:
         if hud_scale == 1.0:
@@ -42,7 +47,9 @@ class Region:
         ax, ay = _ANCHORS[self.anchor]
         nx = ax + (self.x - ax) * hud_scale
         ny = ay + (self.y - ay) * hud_scale
-        return Region(self.name, nx, ny, self.w * hud_scale, self.h * hud_scale, self.anchor, self.calibrated)
+        return Region(
+            self.name, nx, ny, self.w * hud_scale, self.h * hud_scale, self.anchor, self.calibrated, self.privacy
+        )
 
     def to_pixels(self, width: int, height: int) -> tuple[int, int, int, int]:
         x0 = int(round(min(max(self.x, 0.0), 1.0) * width))
@@ -60,6 +67,15 @@ class Region:
 def load_regions(path: Path | None = None) -> dict[str, Region]:
     raw = json.loads((path or data_dir() / "game" / "hud_regions.default.json").read_text(encoding="utf-8"))
     return {
-        name: Region(name, r["x"], r["y"], r["w"], r["h"], r.get("anchor", "top_left"), bool(r.get("calibrated")))
+        name: Region(
+            name,
+            r["x"],
+            r["y"],
+            r["w"],
+            r["h"],
+            r.get("anchor", "top_left"),
+            bool(r.get("calibrated")),
+            str(r.get("privacy", "")),
+        )
         for name, r in raw["regions"].items()
     }

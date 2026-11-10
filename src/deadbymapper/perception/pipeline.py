@@ -1,0 +1,197 @@
+"""PerceptionPipeline: one frame in, typed observations out - the same code live and offline.
+
+``process(image, ts_ns)`` runs the cheap screen classifier on every call and schedules the expensive
+readers by state (all rates are maxima; each reader also self-throttles on ``ts_ns``):
+
+    state            readers
+    intro / early    map title OCR (4 Hz, stops after 3 agreeing reads)
+    in_match         gen counter (2 Hz), progress label OCR (3 Hz), portraits (2 Hz), heart (every call)
+    tally / result   match-result words (from the classifier's text anchors) -> own DEAD / ESCAPED
+
+A trial starts at the first intro / in-match reading after a non-trial screen and ends at a confirmed
+tally / menu / lobby reading; readers are reset at trial start. Nothing here touches the bus - the
+caller (PerceptionService live, the trial_timeline learner offline) publishes ``FrameResult.events``.
+"""
+
+from __future__ import annotations
+
+import time
+from collections import defaultdict
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from ..capture.regions import Region, load_regions
+from ..core.events import (
+    Event,
+    InteractionObserved,
+    MapCandidate,
+    PlayerStatus,
+    PlayerStatusObserved,
+)
+from ..world.map_registry import MapRegistry
+from .digits import GlyphDigitReader
+from .heart import HeartSample, VisualHeartReader
+from .hud_reader import GenCounterReader, PortraitTracker
+from .map_title import MapTitleReader
+from .ocr import OcrBackend
+from .prompt_reader import ProgressReader
+from .screen_features import analysis_gray
+from .screen_text import TextSpotter, UiStrings, load_ui_strings
+from .state_classifier import ScreenClassifier, ScreenReading
+
+TRIAL_LABELS = ("intro", "in_match")
+END_LABELS = ("tally", "menu", "lobby")
+TITLE_WINDOW_S = 15.0  # read the title during the intro and the first seconds of the trial
+
+
+@dataclass
+class StageStats:
+    calls: dict[str, int] = field(default_factory=lambda: defaultdict(int))
+    ms: dict[str, float] = field(default_factory=lambda: defaultdict(float))
+
+    def add(self, stage: str, ms: float) -> None:
+        self.calls[stage] += 1
+        self.ms[stage] += ms
+
+    def summary(self) -> dict[str, tuple[int, float]]:
+        """stage -> (calls, mean ms per call)."""
+        return {k: (self.calls[k], self.ms[k] / max(self.calls[k], 1)) for k in sorted(self.calls)}
+
+
+@dataclass(frozen=True, slots=True)
+class FrameResult:
+    reading: ScreenReading
+    events: list[Event]
+    heart: HeartSample | None = None
+    in_trial: bool = False
+
+
+class PerceptionPipeline:
+    def __init__(
+        self,
+        registry: MapRegistry,
+        ocr: OcrBackend | None = None,
+        *,
+        regions: dict[str, Region] | None = None,
+        strings: UiStrings | None = None,
+        hud_scale: float = 1.0,
+        heart_enabled: bool = True,
+    ) -> None:
+        base = regions or load_regions()
+        regs = {k: v.scaled(hud_scale) for k, v in base.items()}
+        self.regions = regs
+        self.spotter = TextSpotter(ocr)
+        self.strings = strings or load_ui_strings("en")
+        self.classifier = ScreenClassifier(base, self.spotter, self.strings, hud_scale=hud_scale)
+        self.digits = GlyphDigitReader(ocr)
+        self.gens = GenCounterReader(regs["gen_counter"], self.digits)
+        self.portraits = PortraitTracker(hud_scale=hud_scale)
+        self.progress = ProgressReader(regs["progress_label"], self.spotter, self.strings)
+        self.title = MapTitleReader(regs["intro_map_title"], self.spotter, registry)
+        self.heart = VisualHeartReader(regs["heart_search"]) if heart_enabled else None
+        self.stats = StageStats()
+        self.in_trial = False
+        self.trial_start_ns: int | None = None
+        self.trial_index = -1
+        self._end_votes = 0
+        self._last_gens_ns = -(10**18)
+        self._last_portrait_ns = -(10**18)
+        self._title_votes: dict[str, int] = defaultdict(int)
+        self._result_published = False
+
+    # ------------------------------------------------------------------ helpers
+    def _timed(self, stage: str, fn, *args):
+        t0 = time.perf_counter()
+        try:
+            return fn(*args)
+        finally:
+            self.stats.add(stage, (time.perf_counter() - t0) * 1000.0)
+
+    def _start_trial(self, ts_ns: int) -> None:
+        self.in_trial = True
+        self.trial_start_ns = ts_ns
+        self.trial_index += 1
+        self._end_votes = 0
+        self.gens.reset()
+        self.portraits.reset()
+        self.progress.reset()
+        self.title.reset()
+        self._title_votes.clear()
+        self._result_published = False
+        if self.heart is not None:
+            self.heart.reset()
+
+    def _end_trial(self, ts_ns: int, out: list[Event]) -> None:
+        if self.progress.interp.active is not None:
+            out.append(
+                InteractionObserved(
+                    ts_ns=ts_ns, kind=self.progress.interp.active, active=False, detail=self.progress.interp.detail
+                )
+            )
+            self.progress.interp.reset()
+        if self.heart is not None and self.heart.present:
+            self.heart.reset()
+        self.in_trial = False
+
+    # ------------------------------------------------------------------ main entry
+    def process(self, image_bgr: np.ndarray, ts_ns: int) -> FrameResult:
+        out: list[Event] = []
+        gray = self._timed("gray", analysis_gray, image_bgr)
+        reading: ScreenReading = self._timed("classify", lambda: self.classifier.read(image_bgr, ts_ns, gray=gray))
+        label = reading.label
+        if label in TRIAL_LABELS and not self.in_trial:
+            self._start_trial(ts_ns)
+        elif self.in_trial and label in END_LABELS:
+            self._end_votes += 1
+            if self._end_votes >= 2:
+                self._end_trial(ts_ns, out)
+        elif label in TRIAL_LABELS:
+            self._end_votes = 0
+
+        # own result (tally screens right after the trial)
+        status = self.classifier.last_result_status
+        if status and not self._result_published and self.trial_index >= 0 and label in ("tally", "unknown"):
+            self._result_published = True
+            st = PlayerStatus.DEAD if status == "dead" else PlayerStatus.ESCAPED
+            out.append(
+                PlayerStatusObserved(ts_ns=ts_ns, status=st, confidence=0.95 if st == PlayerStatus.DEAD else 0.7)
+            )
+            self.portraits.force_own(st.value)
+
+        heart: HeartSample | None = None
+        if self.in_trial:
+            age_s = (ts_ns - (self.trial_start_ns or ts_ns)) / 1e9
+            # --- map title (intro + first seconds)
+            if (label == "intro" or age_s <= TITLE_WINDOW_S) and max(self._title_votes.values(), default=0) < 3:
+                cands: list[MapCandidate] = self._timed("title_ocr", self.title.update, image_bgr, ts_ns)
+                if cands:
+                    self._title_votes[cands[0].map_id] += 1
+                out.extend(cands)
+            if label == "in_match":
+                # --- generator counter
+                if ts_ns - self._last_gens_ns >= 500_000_000:
+                    self._last_gens_ns = ts_ns
+                    out.extend(self._timed("gen_counter", self.gens.update, image_bgr, ts_ns))
+                # --- progress label (interactions + own-status cues)
+                if self.progress.due(ts_ns):
+                    events, cue = self._timed("progress_ocr", self.progress.update, image_bgr, ts_ns)
+                    out.extend(events)
+                    if cue in ("downed", "carried") and self.portraits.states[0] != cue:
+                        self.portraits.force_own(cue)
+                        out.append(
+                            PlayerStatusObserved(
+                                ts_ns=ts_ns,
+                                status=PlayerStatus.DOWNED if cue == "downed" else PlayerStatus.CARRIED,
+                                confidence=0.85,
+                            )
+                        )
+                # --- portraits (own status + teammates' hooks / deaths)
+                if ts_ns - self._last_portrait_ns >= 500_000_000:
+                    self._last_portrait_ns = ts_ns
+                    out.extend(self._timed("portraits", self.portraits.update, image_bgr, ts_ns))
+            # --- visual terror-radius heart (needs a steady sample rate for the beat)
+            if self.heart is not None and label in ("in_match", "unknown"):
+                heart, tr = self._timed("heart", self.heart.update, image_bgr, ts_ns)
+                out.extend(tr)
+        return FrameResult(reading, out, heart, self.in_trial)

@@ -1,25 +1,248 @@
-"""HUD readers: generator counter, own survivor status (healthy/injured/downed/hooked...).
+"""HUD readers: generator counter, survivor portraits (own status + teammates), match result.
 
-STATUS: interface + plan only (M3/M5).
-  * Gen counter: digit templates captured at the player's HUD scale (0-7), matched in the
-    calibrated ``gen_counter`` ROI; publish GenCounterObserved only on change, debounced 2 reads.
-  * Own status: the player's portrait is the bottom-most (verify) in ``survivor_status``; classify
-    state icons (injured, dying, hooked, carried) with templates. Publish PlayerStatusObserved.
-These matter for localization: hooked/carried/downed change the motion model.
+All measured on the user's learn recording 2026-11-09_222643 (1920x1080, HUD 100 %); see
+docs/MAP_DETECTION.md "Perception on real frames" for what was and was not verified.
+
+Generator counter
+    ``gen_counter`` region -> :class:`~.digits.GlyphDigitReader`. The first value needs 2 agreeing
+    reads, a drop 3 (it can never be undone); within a trial the counter can only go DOWN (a read
+    above the current value is ignored), and each accepted change publishes ``GenCounterObserved``
+    (+ a keep-alive every 15 s). Reaching 0 from above also yields ``TrialCue.EXIT_GATES_POWERED``
+    (source "hud") - UNVERIFIED: the recording never showed a completed generator.
+
+Portraits
+    Slot 0 (top) is the player (verified: its icon followed the player's own downed -> carried -> hooked
+    sequence twice). Each slot is classified from colour statistics of the portrait disc only (the name
+    column is never looked at):
+      face (skin-tone pixels)  -> healthy, or injured when red slash pixels are present;
+      light glyph, no face     -> downed (wide), hooked (tall), carried (compact), dead (large skull).
+    Glyph classes were separated on that one recording (glyph light-pixel fraction / bounding aspect:
+    downed asp ~2.9; carried asp ~1.0, frac 0.043-0.056; hooked asp ~0.77, frac ~0.031; dead (skull)
+    frac 0.061-0.070). Own-status changes need 3 agreeing reads and a plausible transition.
+    Teammates (slots 1-3): a slot turning hooked -> ``TrialCue.SURVIVOR_HOOKED``; turning dead ->
+    ``TrialCue.SURVIVOR_SACRIFICED`` - only what the HUD shows every player.
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 import numpy as np
 
-from ..core.events import GenCounterObserved, PlayerStatusObserved
+from ..capture.regions import Region
+from ..core.events import GenCounterObserved, PlayerStatus, PlayerStatusObserved, TrialCue, TrialCueObserved
+from .digits import GlyphDigitReader
+
+# ------------------------------------------------------------------ generator counter
 
 
 class GenCounterReader:
-    def read(self, image_bgr: np.ndarray, ts_ns: int) -> GenCounterObserved | None:
-        raise NotImplementedError("M3: digit templates in calibrated gen_counter ROI")
+    """Crop -> debounced, monotonic generator counter. ``update`` returns the events to publish."""
+
+    def __init__(self, region: Region, digits: GlyphDigitReader, *, agree: int = 2, keepalive_s: float = 15.0) -> None:
+        self.region = region
+        self.digits = digits
+        self.agree = agree
+        self.keepalive_ns = int(keepalive_s * 1e9)
+        self.value: int | None = None
+        self._cand: int | None = None
+        self._hits = 0
+        self._cand_ns = 0
+        self._last_pub_ns = 0
+        self.reads = 0
+        self.unreadable = 0
+
+    def reset(self) -> None:
+        self.value, self._cand, self._hits = None, None, 0
+
+    def update(self, image_bgr: np.ndarray, ts_ns: int) -> list[GenCounterObserved | TrialCueObserved]:
+        self.reads += 1
+        r = self.digits.read(self.region.crop(image_bgr))
+        out: list[GenCounterObserved | TrialCueObserved] = []
+        if r.value is None:
+            self.unreadable += 1
+        elif self.value is not None and r.value > self.value:
+            pass  # gens never come back within a trial: a misread
+        else:
+            if r.value == self._cand:
+                self._hits += 1
+            else:
+                self._cand, self._hits, self._cand_ns = r.value, 1, ts_ns
+            # the first value needs `agree` reads; a DROP needs one more (it can never be undone)
+            need = self.agree if self.value is None else self.agree + 1
+            if self._hits >= need and self._cand != self.value:
+                prev, self.value = self.value, self._cand
+                # stamped with the first read showing the new value (closest to the real change)
+                out.append(GenCounterObserved(ts_ns=self._cand_ns, remaining=int(self.value)))
+                self._last_pub_ns = ts_ns
+                if prev is not None and prev > 0 and self.value == 0:
+                    out.append(
+                        TrialCueObserved(
+                            ts_ns=ts_ns,
+                            cue=TrialCue.EXIT_GATES_POWERED,
+                            confidence=0.7,
+                            source="hud",
+                            detail="counter 0",
+                        )
+                    )
+        if self.value is not None and not out and ts_ns - self._last_pub_ns >= self.keepalive_ns:
+            out.append(GenCounterObserved(ts_ns=ts_ns, remaining=int(self.value)))
+            self._last_pub_ns = ts_ns
+        return out
 
 
-class OwnStatusReader:
-    def read(self, image_bgr: np.ndarray, ts_ns: int) -> PlayerStatusObserved | None:
-        raise NotImplementedError("M5: status-icon templates in calibrated survivor_status ROI")
+# ------------------------------------------------------------------ portraits
+
+SLOT_X = 0.0688
+SLOT_YS = (0.4194, 0.5014, 0.5833, 0.6653)
+SLOT_R_H = 0.034  # half size of the portrait crop, fraction of client height (stays left of the names)
+
+GLYPH_STATES = ("downed", "carried", "hooked", "dead")
+
+
+@dataclass(frozen=True, slots=True)
+class SlotReading:
+    state: str  # "healthy" | "injured" | "downed" | "carried" | "hooked" | "dead" | "empty"
+    skin: float
+    red: float
+    light: float
+    aspect: float
+
+
+def slot_crop(image_bgr: np.ndarray, slot: int, hud_scale: float = 1.0) -> np.ndarray:
+    h, w = image_bgr.shape[:2]
+    cx = SLOT_X * hud_scale * w
+    cy = (1.0 - (1.0 - SLOT_YS[slot]) * hud_scale) * h
+    r = SLOT_R_H * hud_scale * h
+    return image_bgr[int(cy - r) : int(cy + r), int(cx - r) : int(cx + r)]
+
+
+def classify_slot(crop_bgr: np.ndarray) -> SlotReading:
+    import cv2
+
+    if crop_bgr.size == 0:
+        return SlotReading("empty", 0, 0, 0, 0)
+    hsv = cv2.cvtColor(crop_bgr, cv2.COLOR_BGR2HSV)
+    hh, ss, vv = hsv[..., 0], hsv[..., 1], hsv[..., 2]
+    skin = float(np.mean((hh >= 5) & (hh <= 22) & (ss > 50) & (ss < 170) & (vv > 90)))
+    red = float(np.mean(((hh < 8) | (hh > 170)) & (ss > 140) & (vv > 100)))
+    light_m = ((vv > 140) & (ss < 70)).astype(np.uint8)
+    light = float(light_m.mean())
+    aspect = fill = solidity = 0.0
+    n, lab, st, _ = cv2.connectedComponentsWithStats(light_m)
+    if n > 1:
+        k = 1 + int(np.argmax(st[1:, cv2.CC_STAT_AREA]))
+        x0, y0 = int(st[k, cv2.CC_STAT_LEFT]), int(st[k, cv2.CC_STAT_TOP])
+        bw, bh = int(st[k, cv2.CC_STAT_WIDTH]), int(st[k, cv2.CC_STAT_HEIGHT])
+        aspect = bw / max(bh, 1)
+        fill = float(st[k, cv2.CC_STAT_AREA]) / max(bw * bh, 1)
+        comp = (lab[y0 : y0 + bh, x0 : x0 + bw] == k).astype(np.uint8)
+        filled = comp.copy()
+        contours, _ = cv2.findContours(comp, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        cv2.drawContours(filled, contours, -1, 1, -1)
+        solidity = float(comp.sum()) / max(float(filled.sum()), 1.0)  # < 1 when the glyph has holes
+    if skin >= 0.035:
+        state = "injured" if red >= 0.02 else "healthy"
+    elif light >= 0.015:
+        # glyph shapes measured on the reference session (largest light component, 720p crop):
+        # downed 29x8 (wide); skull 16x17, fill ~0.48, holes (solidity <= 0.86); carried 17x17,
+        # fill ~0.37, solid (>= 0.97); hooked 17x22 / 12x18, fill ~0.21
+        if aspect >= 1.8:
+            state = "downed"
+        elif solidity < 0.92 and fill >= 0.40:
+            state = "dead"
+        elif fill < 0.30:
+            state = "hooked"
+        else:
+            state = "carried"
+    else:
+        state = "empty"
+    return SlotReading(state, skin, red, light, aspect)
+
+
+_STATUS = {
+    "healthy": PlayerStatus.HEALTHY,
+    "injured": PlayerStatus.INJURED,
+    "downed": PlayerStatus.DOWNED,
+    "carried": PlayerStatus.CARRIED,
+    "hooked": PlayerStatus.HOOKED,
+    "dead": PlayerStatus.DEAD,
+}
+# plausible next states of the player's own status (anything else is treated as a misread)
+_NEXT = {
+    None: set(_STATUS),
+    "healthy": {"injured", "downed"},
+    "injured": {"healthy", "downed"},
+    "downed": {"injured", "healthy", "carried", "dead"},
+    "carried": {"hooked", "injured", "downed"},
+    "hooked": {"injured", "dead", "healthy"},
+    "dead": set(),
+}
+
+
+class PortraitTracker:
+    """Debounced per-slot states -> PlayerStatusObserved (slot 0) and TrialCueObserved (teammates)."""
+
+    def __init__(self, *, agree: int = 3, hud_scale: float = 1.0) -> None:
+        self.agree = agree
+        self.hud_scale = hud_scale
+        self.states: list[str | None] = [None] * len(SLOT_YS)
+        self._cand: list[tuple[str | None, int]] = [(None, 0)] * len(SLOT_YS)
+        self.hooks = 0  # times the player was hooked this trial (hook stages)
+
+    def reset(self) -> None:
+        self.states = [None] * len(SLOT_YS)
+        self._cand = [(None, 0)] * len(SLOT_YS)
+        self.hooks = 0
+
+    def force_own(self, state: str) -> None:
+        """A stronger source (progress label, result screen) fixed the player's own state."""
+        self.states[0] = state
+        self._cand[0] = (state, self.agree)
+
+    def update(self, image_bgr: np.ndarray, ts_ns: int) -> list[PlayerStatusObserved | TrialCueObserved]:
+        out: list[PlayerStatusObserved | TrialCueObserved] = []
+        for slot in range(len(SLOT_YS)):
+            r = classify_slot(slot_crop(image_bgr, slot, self.hud_scale))
+            if r.state == "empty":
+                continue
+            cand, n = self._cand[slot]
+            n = n + 1 if r.state == cand else 1
+            self._cand[slot] = (r.state, n)
+            prev = self.states[slot]
+            if n < self.agree or r.state == prev:
+                continue
+            if slot == 0:
+                if r.state not in _NEXT.get(prev, set(_STATUS)):
+                    continue
+                self.states[0] = r.state
+                if r.state == "hooked":
+                    self.hooks += 1
+                out.append(PlayerStatusObserved(ts_ns=ts_ns, status=_STATUS[r.state], confidence=0.7))
+            else:
+                if prev == "dead":
+                    continue  # a dead teammate stays dead
+                self.states[slot] = r.state
+                if prev is None:
+                    continue  # first sighting, not a change
+                if r.state == "hooked":
+                    out.append(
+                        TrialCueObserved(
+                            ts_ns=ts_ns,
+                            cue=TrialCue.SURVIVOR_HOOKED,
+                            confidence=0.6,
+                            source="hud",
+                            detail=f"slot {slot}",
+                        )
+                    )
+                elif r.state == "dead":
+                    out.append(
+                        TrialCueObserved(
+                            ts_ns=ts_ns,
+                            cue=TrialCue.SURVIVOR_SACRIFICED,
+                            confidence=0.6,
+                            source="hud",
+                            detail=f"slot {slot}",
+                        )
+                    )
+        return out
