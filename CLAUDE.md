@@ -20,12 +20,12 @@ require it, stop and ask. The fair-play-reviewer agent audits every milestone.
 | Core (events, bus, clock, geometry, lifecycle) | Implemented + tested. `core/events.py` is THE contract. |
 | Game link | Process/window tracking verified on hardware. **The game's log is ENCRYPTED and is never decrypted** - the log tail reports `disabled`; map and trial state come from the screen. |
 | Capture, raw input, audio loopback | Verified on the user's PC (M1). Capture/analysis width is 1280 px in every mode. |
-| Perception (`perception/`) | Runs on real frames: screen state, map name from the intro title (OCR), HUD generator counter, action labels (repair/heal/unhook), own status incl. hook stages and death, teammates' hooks/sacrifices, Visual Terror Radius heart. Verified on ONE recorded survivor trial (1920x1080, HUD 100, en). No optical flow yet. |
+| Perception (`perception/`) | Runs on real frames: screen state, map name from the intro title (OCR), HUD generator counter incl. the gates-powered icon, action labels (repair/heal/mend/cleanse/unhook), own status incl. hook stages, death and escape, teammates' hooks/sacrifices, exit-gate-opened (collapse timer), Visual Terror Radius heart, optical flow (`MotionObserved`). Verified on 3 recorded survivor trials, two of them held out (1920x1080, HUD 100, en). Exit-gate SIGHTING needs two sessions in which the player opens a gate (appearance is learned, silent until then). Killer HUD, TAB overlay, other HUD scales/languages: never seen. |
 | Audio (`audio/`) | Learned cue detector (hook scream; sacrifice from 3 examples; generator/gates need trials where gens get done) and a learned "terror radius audible" model labelled by the visual heart. Distance tiers are NOT calibrated - the UI says "near", never metres. |
 | Learn mode (`learning/`, `recording/media*.py`) | Sessions (picture + game audio + gated input) -> evidence -> knowledge, auto-digested between trials, raw media pruned. Learners are auto-discovered from `learning/learners/`. docs/LEARNING.md. |
 | Map data | 38 of 47 real maps are `partial`: real metric outline from the wiki's tile-layout diagrams + a registered community callout schematic (user's private overlays folder, never in git). No generator/gate candidates - they are learned from play. 9 multi-floor/unsourced maps stay `stub`. |
 | Localization | Particle filter + path matcher tested in simulation; see docs/HANDOFF.md for what runs on real maps. Bench: `tools/bench_localization.py`. |
-| UI | See-through pane (opacity setting), trial states (loading / in trial / gates powered / escaped / died), heartbeat meter without a fix, reference underlay, Learning card with the Normal / Learn switch. Rendered offscreen only so far - needs the user's eyes on the real display. |
+| UI | See-through pane (opacity setting), trial states (loading / in trial / gates powered / escaped / died), heartbeat meter without a fix, reference underlay, found objects (generators worked on, remembered exit gates), icon rail (Live / Routes / Learning / Calibrate / Maps), minimap Auto/On/Off, overlay or normal-window mode (`ui/pane_window.py`), calibration page, routes page (place a trial's route on its map). Rendered offscreen only so far - needs the user's eyes on the real display. |
 | Simulator, `--demo`, `--replay` | Demo exercises loading, cues, gates, escape. `--replay <learn session>` runs the WHOLE live pipeline on the recorded picture and sound. |
 | Packaging | exe build + installer verified in M1; not rebuilt since the learn-mode work. |
 
@@ -155,3 +155,13 @@ quit, tell me the folder name." Recordings land in `%LOCALAPPDATA%\DeadByMapper\
   files directly must de-duplicate (a doubled trial span counts every second twice).
 - A learn-mode recording that idles in menus costs ~20 MB/min at full rate; the recorder thins to
   1 fps without sound, but only while screen perception is demonstrably alive.
+- Quit only through `bridge.requestQuit()`: the minimap window answers a close by hiding, and Qt
+  cancels `QGuiApplication.quit()` when a visible window vetoes its close - the app would live on
+  with no window. The dashboard's X, `--screenshot` and the exit-request file all use that path.
+- To stop a running instance from a shell (e.g. to start a newer build while the user plays):
+  create `%LOCALAPPDATA%\DeadByMapper\quit.request` - it exits as cleanly as the X button and
+  finalises the recording. Never kill the process (the open video segment and WAV would be cut).
+- Learners: long extractions call `ctx.checkpoint()` (the digest yields to a trial); a learner
+  whose upstream evidence was re-extracted is re-extracted too (`requires` / soft `uses`); bump
+  `version` whenever `extract` output changes.
+- Sound is stored and learned ONLY from process loopback (`audio.game_only`); never relax that.
