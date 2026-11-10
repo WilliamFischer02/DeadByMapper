@@ -38,6 +38,8 @@ DIFF_MIN_GAP_M = 12.0  # ... so "a different generator" cannot explain a gap bel
 P_SAME_PRIOR = 0.8  # ASSUMPTION: a repair that some plausible turn scale brings within the gate is a return
 DIFFERENT_DISC_M = 40.0  # "a different generator" places the gap uniformly in this disc
 MIN_CLOSURE_PATH_M = 30.0  # shorter loops carry no information about k
+SAME_VISIT_M = 5.0  # a repair start this close (route length) to the previous one continues that visit
+ASSOC_SIGMAS = 1.0  # only turn scales within 1 sigma of the estimate may make an association (no long shots)
 FLOW_MIN_RATE_DPS = 25.0
 FLOW_MAX_RATE_DPS = 300.0
 FLOW_SIGMA_FRAC = 0.25  # one flow sample's relative noise
@@ -66,6 +68,7 @@ class TurnScaleEstimator:
         self._flow_den = 0.0
         self._flow_n = 0
         self.closures = 0
+        self.closure_log: list[tuple[float, float, float, float]] = []  # (path m, gap at mean k, min gap, k there)
         self.reset_path()
 
     def reset_path(self) -> None:
@@ -91,8 +94,10 @@ class TurnScaleEstimator:
     def repair(self) -> bool:
         """The player started repairing a generator here. Returns True when it closed a loop."""
         closed = False
+        if self.stops and self.length - self.stops[-1][2] < SAME_VISIT_M:
+            return False  # resumed the same repair without walking off: the same visit, not a loop
         mu, sd = self.mean(), self.std()
-        plausible = np.abs(self.k - mu) <= 2.0 * sd + 1e-9
+        plausible = np.abs(self.k - mu) <= ASSOC_SIGMAS * sd + 1e-9
         for sx, sy, slen, sbreak in self.stops:
             path = self.length - slen
             carried = self.break_m - sbreak
@@ -109,6 +114,15 @@ class TurnScaleEstimator:
             self.logp += ll - float(np.max(ll))
             self.logp -= float(np.max(self.logp))
             self.closures += 1
+            i_min = int(np.argmin(np.where(plausible, gap, np.inf)))
+            self.closure_log.append(
+                (
+                    round(path, 1),
+                    round(float(gap[np.argmin(np.abs(self.k - mu))]), 1),
+                    round(float(gap[i_min]), 1),
+                    round(float(self.k[i_min]), 3),
+                )
+            )
             closed = True
         self.stops.append((self.x.copy(), self.y.copy(), self.length, self.break_m))
         return closed

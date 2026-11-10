@@ -202,6 +202,24 @@ def test_exit_gate_fields_prefer_the_outline(arena):
     assert on[0] - off[0] > 1.5
 
 
+def test_turn_scale_bank_spans_an_unsettled_calibration_and_samples_each_scale(arena):
+    from deadbymapper.localization.grid_feed import KBankFeeder
+
+    occ = Occupancy.from_map(strip_landmarks(arena))
+    assert len(KBankFeeder(occ, 1.0, 0.02).slices) == 1  # settled: one grid
+    bank = KBankFeeder(occ, 1.0, 0.15)
+    assert len(bank.slices) == 7 and bank.ks.min() == pytest.approx(0.7) and bank.ks.max() == pytest.approx(1.3)
+    for _ in range(100):  # 50 m straight: queued work runs <= 2 slices per tick
+        bank.step(0.0, 0.0, 0.5)
+        bank.tick()
+    bank.flush_all()
+    assert all(f.pending == 0 for f in bank.slices)
+    w = bank.weights()
+    assert w.sum() == pytest.approx(1.0) and w.argmax() == 3  # straight line: no scale is preferred
+    x, y, psi, k = bank.sample(500, np.random.default_rng(0))
+    assert len(x) == 500 and set(np.round(k, 3)) <= set(np.round(bank.ks, 3))
+
+
 # =========================================================================== localizer behaviour
 def _run(m, events, *, dpc=DPC, rel_sigma=None, n=1500, seed=0):
     clock = ManualClock()

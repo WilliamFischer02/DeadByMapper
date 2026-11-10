@@ -22,7 +22,9 @@ Survivors move relative to the camera. With yaw_rel = counts x deg_per_count:
 - `k` ~ 1 = yaw-scale correction absorbing calibration error;
 - `s` ~ 1 = speed-scale correction absorbing haste/hindered;
 - gait from keys + perceived status: LOCKED while interacting/hooked/in a locker, CRAWL when downed,
-  CARRIED = unknown direction (persistent random heading per particle), IDLE with no keys.
+  CARRIED = unknown direction (persistent random heading per particle; the breadcrumb stands still,
+  wiggle keys are not movement; the outline grid diffuses by carry speed x duration when it ends),
+  IDLE with no keys.
 - **Stuck gate:** optical flow publishes `translating_prob`; below 0.35 nobody moves (holding W into a
   wall). It is a shared decision, never a per-particle coin flip (that biases every particle's speed).
 - Input only counts while the camera is controlled (`InputFocusChanged`: window focus, menu overlays).
@@ -65,6 +67,9 @@ later fixes (60-80 % if the filter disagrees or the fix is inconsistent: "sensor
 | CONVERGING | best cluster >= 40 % mass, sigma <= 6 m | dot + halo, trail |
 | LOCKED | >= 75 % mass and sigma <= 3 m | crisp dot + heading cone + trail |
 | LOST | was locked, sigma > 12 m | halo grows, next landmark re-locks |
+
+On maps located through the outline (no or only learned candidates) LOCKED additionally needs the
+outline grid to put >= 75 % of its mass within 5 m of the dot - the filter alone may not claim it.
 
 ## Simulator benchmarks
 **Landmark path** (tools/bench_localization.py, 50 seeds, Test Arena, authored candidates, 1.5 % yaw
@@ -149,8 +154,13 @@ particles' yaw-scale prior (`Localizer(deg_per_count_rel_sigma=...)`: k ~ N(1, s
   minor. Being carried / hooked late in the trial is not yet known to the localizer from this
   recording (no PlayerStatusObserved) - the vision lane's statuses will lock motion there.
 - **Loop closure**: interaction stops at 14 s and 357-362 s show the same generator (79-101 ORB
-  inliers, every other stop pair 0-36; verified by eye). The route puts them 13.7 m apart after 565 m:
-  **~2.4 % drift** (+-0.5 %, the standing spots differ by a metre or two: repair vs. heal).
+  inliers, every other stop pair 0-36; verified by eye). Round 1 read the 13.7 m gap after 565 m as
+  ~2.4 % drift. **Correction (round 2):** the HUD statuses now known for this trial show the player
+  was downed + CARRIED twice between the two stops (198-209 s and 285-291 s, 10.8 s and 6.1 s), so
+  the gap includes two unknown carry displacements (up to ~40 m and ~22 m) - it is not a drift
+  measurement. With carries frozen (no route motion while carried) the gap is 14.1 m at 0.0806
+  deg/count, 2.4 m at 0.090 and 31 m at the learned 0.1017: no conclusion about the turn rate is
+  possible from this pair, and the online closure model skips loops across a carry > 14 m.
 - Input-only "interact held without moving" stops include heals, not only repairs.
 
 ## Global localization from the map outline (maps with bounds, no or only learned landmarks)
