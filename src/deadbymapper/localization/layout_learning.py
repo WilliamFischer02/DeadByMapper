@@ -1,50 +1,135 @@
-"""Learning a map's landmarks (generator / exit-gate spots) from many trials' routes.
+"""Learning a map's landmarks (generator / exit-gate spots) from many trials' routes - and placing them.
 
-Each trial's route lives in its own trial frame (unknown start position and heading offset). We:
-  1. align every trial to the map with the start-pose grid (global_match.align_route): the outline and
-     solid structures, and from the 2nd iteration on also the candidates learned so far (stops must
-     land on them) - or take the player's explicit alignment label when there is one;
-  2. move each confidently aligned trial's interaction stops into the map frame;
-  3. cluster the stops across trials (weighted by alignment confidence) into candidates with a visit
-     count, a trial count and a sigma.
-Alignment improves as candidates appear, candidates improve as more trials align: more play ->
-more and tighter landmarks -> faster lock on the next trial (tools/bench_learning.py measures it).
+Each trial's route lives in its own trial frame (unknown start position and heading offset). Per map:
+  1. every finished trial is BATCH-aligned to the outline (localization/batch_align.py: forward-backward
+     smoothing over the whole route, turn scale searched, carries modelled) - done once per trial at
+     extraction time, the start-pose posterior is kept as a small sidecar;
+  2. a trial is placed by (in order of trust) the player's ``alignment`` label (any owner; the review
+     screen's wins), its own confident batch alignment, the outline + the spots learned from OTHER
+     trials (leave-one-out, so a trial can never confirm itself), or a JOINT alignment with other
+     trials through shared repair stops - only when the registrations are loop-consistent
+     (A->B->C->A composes to identity) or, for a pair, when the outline independently agrees;
+  3. stops of placed trials are clustered into candidates with visit / trial counts and a sigma.
+More play -> more and tighter spots -> faster lock on the next trial (tools/bench_learning.py).
+
+The placement backend (``routes_for_placement`` / ``apply_placement``, called by learning/placement.py)
+lives here too: it shows each trial's route the way the alignment saw it and writes the player's
+placement as an ``alignment`` label, then re-learns the map at once.
 """
 
 from __future__ import annotations
 
+import json
 import math
+import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 from numpy.typing import NDArray
 
 from ..world.map_model import ExitGateCandidate, MapData, SpawnCandidate
-from .global_match import BASE_TOL_M, DRIFT_FRAC, align_route, outside_distance
+from .batch_align import align_trial, view
+from .global_match import LOGP_FLOOR, POS_STEP_M, PSI_STEP_DEG, StartPoseGrid
 from .measurements import EXIT_GATE_STANDOFF_M, GENERATOR_STANDOFF_M
 from .occupancy import Occupancy
 from .path_matcher import LandmarkSet
+from .track import Route, TrackSamples, integrate, thin_route
+
+if TYPE_CHECKING:
+    from ..learning.placement import TrialRoute
+    from ..learning.store import KnowledgeStore
+    from ..world.map_registry import MapRegistry
 
 F64 = NDArray[np.float64]
 
-ALIGN_MAX_LEN_M = 260.0  # beyond this the anchored route has drifted too far to constrain the start
 ALIGN_MIN_CONF = 0.75  # best-mode mass needed to use a trial's stops (0.45 let wrong alignments form spots)
 CLUSTER_RADIUS_M = 5.0
 COREG_TOL_M = 3.0  # stops of two trials at the same spawn spot agree within this after registration
 COREG_MIN_INLIERS = 3  # two points always fit a rigid transform; three shared spots are evidence
+JOINT_PAIR_MIN_CONF = 0.85  # a lone pair (no loop to check) must be confirmed this strongly by the outline
+LOOP_TOL_M = 3.0
+LOOP_TOL_DEG = 6.0
 MIN_SIGMA_M = 1.5
 KINDS = ("generator", "exit_gate")
+INPUT_ONLY_CONF = 0.6  # x the stop's own 0.5: "interact held without moving" may be a heal / chest / totem
+CARRY_TRUST = 0.5  # rigid placements: stops after each carry count this much less (the route frame broke)
+STOP_DRIFT_FRAC = 0.02  # rigid placement from the start pose: a stop's error grows ~2 % of the route to it
+CONFIRM_MIN_CONF = 0.4  # below ALIGN_MIN_CONF a trial may still CONFIRM existing spots (never create one)
+CONFIRM_RADIUS_M = 3.0
+SPOT_LANDMARK_SIGMA_M = 1.5  # floor of a learned spot's sigma as a landmark (the clustering spread is used above it)
+EXPECTED_GEN_SPOTS = 14  # ASSUMPTION (unverified), same as localizer.EXPECTED_GEN_SPOTS
+SUGGEST_SHAPE_CONF = 0.3  # the batch turn scale shapes the displayed route from this confidence on
+POST_Q = 6.0  # start posteriors are stored as uint8: 1/6 nat steps, 0..42 nats below the best
+BATCH_VERSION = 1
 
 
+# =========================================================================== data
 @dataclass
 class TrackInput:
-    """One trial: relative route + its stops (relative position, path length at the stop, kind)."""
+    """One trial (legacy / simulator form): relative route + its stops (relative position, path length
+    at the stop, kind, confidence). ``data`` carries the raw input when available (new engine)."""
 
     key: str  # stable id, e.g. "<session>#<trial>"
     xy: F64  # (N, 2) relative route samples
     length: F64  # (N,) cumulative path length
-    stops: list[tuple[tuple[float, float], float, str, float]]  # (rel xy, path len, kind, confidence)
+    stops: list[tuple[tuple[float, float], float, str, float]]
     alignment: tuple[float, float, float] | None = None  # manual (x0, y0, psi_deg): map = (x0,y0) + R(psi) rel
+    data: TrialData | None = None
+
+
+@dataclass
+class TrialData:
+    """Everything map learning needs about one trial, re-integrable at any turn rate."""
+
+    key: str
+    samples: TrackSamples
+    stops: list[dict[str, Any]]  # trial_tracks stop dicts: t0_s, t1_s, what, conf
+    dpc: float  # deg/count the route is integrated with by default (current knowledge)
+    k_sigma: float = 0.05  # relative uncertainty of dpc
+    statuses: list[tuple[float, str]] = field(default_factory=list)
+    manual: tuple[float, float, float, float | None] | None = None  # player's (x0, y0, psi, dpc used)
+    batch: dict[str, Any] | None = None  # evidence item of the batch alignment
+    start_logp: F64 | None = None  # (H, P) smoothed start-pose log posterior (map grid geometry)
+    _routes: dict[float, Route] = field(default_factory=dict, repr=False)
+
+    def route(self, dpc: float | None = None) -> Route:
+        d = round(float(self.dpc if dpc is None else dpc), 7)
+        r = self._routes.get(d)
+        if r is None:
+            r = self._routes[d] = integrate(self.samples, d, statuses=self.statuses)
+            if len(self._routes) > 16:
+                self._routes.pop(next(iter(self._routes)))
+        return r
+
+    def learn_stops(self, route: Route) -> list[tuple[int, str, float, float]]:
+        """(sample index, kind, confidence, t0_s) of stops that can become spots."""
+        out = []
+        for s in self.stops:
+            k = stop_kind(str(s.get("what", "")))
+            if k is None:
+                continue
+            i = int(np.clip(np.searchsorted(route.t_s, float(s.get("t0_s", 0.0))), 0, len(route.t_s) - 1))
+            out.append((i, k[0], k[1] * float(s.get("conf", 1.0)), float(s.get("t0_s", 0.0))))
+        return out
+
+    @property
+    def aligned_dpc(self) -> float:
+        """The turn rate the trial's best alignment used (the shape that fits the map best)."""
+        if self.manual is not None and self.manual[3]:
+            return float(self.manual[3])
+        if self.batch is not None and float(self.batch.get("conf", 0.0)) >= SUGGEST_SHAPE_CONF:
+            return float(self.batch.get("dpc", self.dpc))
+        return self.dpc
+
+
+def stop_kind(what: str) -> tuple[str, float] | None:
+    if what in KINDS:
+        return what, 1.0
+    if what == "interact?":
+        return "generator", INPUT_ONLY_CONF
+    return None
 
 
 @dataclass
@@ -53,7 +138,8 @@ class Alignment:
     y0: float
     psi: float
     conf: float
-    source: str  # "outline" | "outline+landmarks" | "manual"
+    source: str  # "manual" | "outline" | "outline+spots" | "joint (n trials)"
+    dpc: float | None = None  # turn rate the route was integrated with for this alignment
 
     def apply(self, rel: tuple[float, float]) -> tuple[float, float]:
         r = math.radians(self.psi)
@@ -76,61 +162,25 @@ class Candidate:
 @dataclass
 class LayoutResult:
     candidates: list[Candidate]
-    alignments: dict[str, Alignment]
+    alignments: dict[str, Alignment]  # every trial the learner has an opinion about (any confidence)
 
 
-def _landmarks(cands: list[Candidate], kind: str) -> LandmarkSet | None:
-    sel = [c for c in cands if c.kind == kind]
-    if not sel:
-        return None
-    standoff = GENERATOR_STANDOFF_M if kind == "generator" else EXIT_GATE_STANDOFF_M
-    return LandmarkSet(
-        np.array([[c.x, c.y] for c in sel]), np.array([max(c.sigma, MIN_SIGMA_M) for c in sel]), standoff
-    )
-
-
-def align_track(
-    occ: Occupancy, outside: NDArray[np.float32], tr: TrackInput, cands: list[Candidate] | None
-) -> Alignment | None:
-    if tr.alignment is not None:
-        x0, y0, psi = tr.alignment
-        return Alignment(x0, y0, psi, 1.0, "manual")
-    if len(tr.xy) < 2:
-        return None
-    # anchor at the first sample
-    rel0 = (float(tr.xy[0, 0]), float(tr.xy[0, 1]))
-    stops = []
-    if cands:
-        for rel, plen, kind, _conf in tr.stops:
-            lm = _landmarks(cands, kind)
-            if lm is not None and plen <= ALIGN_MAX_LEN_M:
-                stops.append(((rel[0], rel[1]), plen, lm))
-    # the grid is anchored at the trial-frame origin = the route's first sample (integrate() starts at 0, 0)
-    g = align_route(occ, tr.xy, tr.length, stops=stops, max_len_m=ALIGN_MAX_LEN_M, outside=outside)
-    modes = g.modes(rel0, n=2, radius_m=6.0)
-    if not modes:
-        return None
-    best = modes[0]
-    x0, y0, psi, _ = g.best()
-    return Alignment(x0, y0, psi, best.mass, "outline+landmarks" if stops else "outline")
-
-
+# =========================================================================== clustering
 def cluster_stops(
     points: list[tuple[str, float, float, float, str]], radius_m: float = CLUSTER_RADIUS_M
 ) -> list[Candidate]:
     """points: (kind, x, y, weight, trial key). Greedy weighted clustering per kind."""
     out: list[Candidate] = []
     for kind in KINDS:
-        pts = [p for p in points if p[0] == kind]
+        pts = [p for p in points if p[0] == kind and p[3] > 0.0]
         if not pts:
             continue
         xy = np.array([[p[1], p[2]] for p in pts])
         w = np.array([p[3] for p in pts])
         keys = [p[4] for p in pts]
         alive = np.ones(len(pts), dtype=bool)
+        d2 = ((xy[:, None, :] - xy[None, :, :]) ** 2).sum(-1)
         while alive.any():
-            # seed at the point with the most weighted neighbours
-            d2 = ((xy[:, None, :] - xy[None, :, :]) ** 2).sum(-1)
             nb = ((d2 <= radius_m**2) & alive[None, :] & alive[:, None]) * w[None, :]
             score = np.where(alive, nb.sum(1), -1.0)
             i = int(np.argmax(score))
@@ -138,6 +188,9 @@ def cluster_stops(
             for _ in range(3):
                 c = np.average(xy[members], axis=0, weights=w[members])
                 members = alive & (((xy - c) ** 2).sum(1) <= radius_m**2)
+                if not members.any():
+                    members = alive & (d2[i] <= radius_m**2)
+                    break
             ww = w[members]
             c = np.average(xy[members], axis=0, weights=ww)
             spread = (
@@ -162,7 +215,24 @@ def cluster_stops(
     return out
 
 
-# --------------------------------------------------------------------------- trial-to-trial registration
+def _landmarks(cands: list[Candidate], kind: str) -> LandmarkSet | None:
+    sel = [c for c in cands if c.kind == kind]
+    if not sel:
+        return None
+    standoff = GENERATOR_STANDOFF_M if kind == "generator" else EXIT_GATE_STANDOFF_M
+    return LandmarkSet(
+        np.array([[c.x, c.y] for c in sel]),
+        np.array([max(c.sigma, SPOT_LANDMARK_SIGMA_M) for c in sel]),
+        standoff,
+    )
+
+
+def p_unknown_for(cands: list[Candidate]) -> float:
+    n = sum(1 for c in cands if c.kind == "generator")
+    return 1.0 - min(0.9, max(0.1, n / EXPECTED_GEN_SPOTS))
+
+
+# =========================================================================== rigid transforms
 Rigid = tuple[float, float, float]  # (theta_deg, tx, ty): p' = R(theta) p + t, R = [[c, -s], [s, c]]
 
 
@@ -178,15 +248,15 @@ def _compose(outer: Rigid, inner: Rigid) -> Rigid:
     return ((outer[0] + inner[0]) % 360.0, float(t[0]), float(t[1]))
 
 
-def _stop_points(tr: TrackInput, kind: str = "generator", merge_m: float = 2.5) -> F64:
-    """Distinct stop positions of one kind (repeat repairs of one spot merged)."""
-    pts: list[tuple[float, float]] = []
-    for rel, _plen, k, conf in tr.stops:
-        if k != kind or conf < 0.5:
-            continue
-        if all(math.hypot(rel[0] - q[0], rel[1] - q[1]) > merge_m for q in pts):
-            pts.append(rel)
-    return np.array(pts, dtype=np.float64).reshape(-1, 2)
+def _invert(T: Rigid) -> Rigid:
+    r = math.radians(-T[0])
+    c, s = math.cos(r), math.sin(r)
+    return ((-T[0]) % 360.0, -(c * T[1] - s * T[2]), -(s * T[1] + c * T[2]))
+
+
+def _rigid_error(T: Rigid) -> tuple[float, float]:
+    """(translation m, rotation deg) of a transform that should be the identity."""
+    return math.hypot(T[1], T[2]), abs((T[0] + 180.0) % 360.0 - 180.0)
 
 
 def register_pair(a: F64, b: F64, *, tol_m: float = COREG_TOL_M) -> tuple[Rigid, int, float] | None:
@@ -224,122 +294,349 @@ def register_pair(a: F64, b: F64, *, tol_m: float = COREG_TOL_M) -> tuple[Rigid,
     return best
 
 
-def co_register(tracks: list[TrackInput], *, min_inliers: int = COREG_MIN_INLIERS) -> list[dict[str, Rigid]]:
-    """Groups of trials registered into a common frame (one dict trial key -> transform into the
-    group's root frame per group; singletons are omitted)."""
-    pts = {t.key: _stop_points(t) for t in tracks}
-    keys = [t.key for t in tracks if len(pts[t.key]) >= min_inliers]
-    edges: dict[str, dict[str, Rigid]] = {k: {} for k in keys}
+def _reg_points(td: TrialData, merge_m: float = 2.5) -> F64:
+    """Distinct, confidently labelled generator stops in the route frame of the trial's alignment dpc."""
+    r = td.route(td.aligned_dpc)
+    pts: list[tuple[float, float]] = []
+    for i, kind, conf, _t in td.learn_stops(r):
+        if kind != "generator" or conf < 0.8:
+            continue
+        p = (float(r.x[i]), float(r.y[i]))
+        if all(math.hypot(p[0] - q[0], p[1] - q[1]) > merge_m for q in pts):
+            pts.append(p)
+    return np.array(pts, dtype=np.float64).reshape(-1, 2)
+
+
+# =========================================================================== dense start posteriors
+def quantize_logp(logp: F64) -> NDArray[np.uint8]:
+    lp = np.asarray(logp, dtype=np.float64)
+    return np.clip(np.round(-(lp - float(np.max(lp))) * POST_Q), 0, 255).astype(np.uint8)
+
+
+def dequantize_logp(q: NDArray[np.uint8]) -> F64:
+    return -q.astype(np.float64) / POST_Q
+
+
+def _lookup(template: StartPoseGrid, lp: F64, x: F64, y: F64, psi: F64) -> F64:
+    """Start-pose log posterior ``lp`` (template geometry) at arbitrary poses (nearest cell / psi bin)."""
+    ix = np.floor(x / template.pos_step).astype(np.int64)
+    iy = np.floor(y / template.pos_step).astype(np.int64)
+    inside = (ix >= 0) & (ix < template.gcols) & (iy >= 0) & (iy < template.grows)
+    dense = np.where(inside, iy * template.gcols + ix, 0)
+    h = np.where(inside, template._snap[dense], -1)
+    step = float(template.psi[1] - template.psi[0])
+    j = np.round(np.mod(psi, 360.0) / step).astype(np.int64) % template.psi.size
+    out = np.full(x.shape, -LOGP_FLOOR)
+    ok = h >= 0
+    out[ok] = lp[h[ok], j[ok]]
+    return out
+
+
+def _compose_start(template: StartPoseGrid, T: Rigid) -> tuple[F64, F64, F64]:
+    """For every start pose A of the template grid (H, P): the start pose of a trial whose route frame
+    maps into A's route frame by T (rel_a = T(rel_b)):  B = (x0 + R(psi) t, psi + theta)."""
+    c = template.c[None, :]
+    s = template.s[None, :]
+    bx = template.x0[:, None] + c * T[1] - s * T[2]
+    by = template.y0[:, None] + s * T[1] + c * T[2]
+    bpsi = np.broadcast_to(template.psi[None, :] + T[0], bx.shape)
+    return bx, by, bpsi
+
+
+def _top(template: StartPoseGrid, lp: F64) -> tuple[Alignment, list] | None:
+    v = view(template, lp.astype(np.float32), (0.0, 0.0))
+    modes = v.modes((0.0, 0.0), n=3, radius_m=6.0)
+    if not modes:
+        return None
+    md = modes[0]
+    return Alignment(md.x, md.y, md.psi_deg, md.mass, "outline"), modes
+
+
+def spots_loglik(template: StartPoseGrid, td: TrialData, dpc: float, cands: list[Candidate], area: float) -> F64:
+    """Log-likelihood over start poses that this trial's stops sit on learned spots (rigid route from
+    the start pose; the tolerance grows with the route length to each stop)."""
+    v = view(template, np.zeros_like(template.logp), (0.0, 0.0))
+    v.drift_frac = STOP_DRIFT_FRAC  # the route shape is turn-scale corrected: ~2 % drift, not the online 4 %
+    r = td.route(dpc)
+    pu = p_unknown_for(cands)
+    n_carry = 0
+    for i, kind, conf, _t in td.learn_stops(r):
+        lm = _landmarks(cands, kind)
+        if lm is None:
+            continue
+        n_carry = sum(1 for c in r.carries if c.i1 <= i)
+        if n_carry:
+            continue  # beyond a carry the rigid route no longer holds
+        v.add_landmark((float(r.x[i]), float(r.y[i])), float(r.length[i]), lm, conf, p_unknown=pu, area_m2=area)
+    return v.logp.astype(np.float64)
+
+
+# =========================================================================== per-trial batch (extraction)
+def batch_trial(
+    occ: Occupancy,
+    td: TrialData,
+    spots: list[Candidate] | None = None,
+    *,
+    checkpoint: Callable[[], None] | None = None,
+) -> tuple[dict[str, Any], F64 | None] | None:
+    """Batch-align one trial (seconds). ``spots``: learned spots of OTHER trials (stops must land on them).
+    Returns the evidence item and the dense start-pose log posterior."""
+    base = td.route()
+    if len(base.length) < 2 or base.length[-1] < 10.0:
+        return None
+    stops = td.learn_stops(base)
+    spot_list = [c for c in (spots or []) if c.kind in KINDS]
+    pu = p_unknown_for(spot_list) if spot_list else None
+
+    def landmarks_at(route: Route) -> list[tuple[int, LandmarkSet]]:
+        out = []
+        for i, kind, _conf, _t in stops:
+            lm = _landmarks(spot_list, kind)
+            if lm is not None:
+                out.append((i, lm))
+        return out
+
+    al = align_trial(
+        occ,
+        None,
+        lambda k: td.route(td.dpc * k),
+        [(i, kind) for i, kind, _c, _t in stops],
+        k_prior_sigma=td.k_sigma,
+        landmarks_at=landmarks_at if spot_list else None,
+        p_unknown=pu,
+        checkpoint=checkpoint,
+    )
+    if al is None:
+        return None
+    t_of = {i: t for i, _k, _c, t in stops}
+    item = {
+        "kind": "batch",
+        "version": BATCH_VERSION,
+        "dpc_base": td.dpc,
+        "k": round(al.k, 4),
+        "k_sigma": round(al.k_sigma, 4),
+        "dpc": td.dpc * al.k,
+        "x0": round(al.x0, 2),
+        "y0": round(al.y0, 2),
+        "psi": round(al.psi, 2),
+        "conf": round(al.conf, 4),
+        "modes": [[round(m.x, 2), round(m.y, 2), round(m.psi_deg, 1), round(m.mass, 4)] for m in al.modes],
+        "stops": [
+            {
+                "t0_s": t_of.get(f.index, 0.0),
+                "what": f.kind,
+                "x": round(f.x, 2),
+                "y": round(f.y, 2),
+                "mass": round(f.mass, 3),
+            }
+            for f in al.stops
+        ],
+        "k_evidence": [[round(k, 4), round(e, 2)] for k, e in al.k_evidence],
+        "points": al.n_points,
+        "spots_used": len(spot_list),
+        "grid": [POS_STEP_M, PSI_STEP_DEG],
+    }
+    return item, al.start_logp
+
+
+# =========================================================================== learning a map
+def _rigid_points(td: TrialData, al: Alignment, *, weight: float = 1.0) -> list[tuple[str, float, float, float, str]]:
+    r = td.route(al.dpc or td.dpc)
+    out = []
+    for i, kind, conf, _t in td.learn_stops(r):
+        x, y = al.apply((float(r.x[i]), float(r.y[i])))
+        drift = STOP_DRIFT_FRAC * float(r.length[i])
+        n_carry = sum(1 for c in r.carries if c.i1 <= i)
+        w = weight * conf * (CARRY_TRUST**n_carry) / (1.0 + (drift / 3.0) ** 2)
+        out.append((kind, x, y, w, td.key))
+    return out
+
+
+def _batch_points(td: TrialData) -> list[tuple[str, float, float, float, str]]:
+    assert td.batch is not None
+    conf_by_t = {round(t, 2): c for _i, _k, c, t in td.learn_stops(td.route())}
+    out = []
+    for s in td.batch.get("stops", []):
+        kind = str(s.get("what", ""))
+        if kind not in KINDS:
+            continue
+        c = conf_by_t.get(round(float(s.get("t0_s", 0.0)), 2), 0.6)
+        out.append((kind, float(s["x"]), float(s["y"]), c * float(s.get("mass", 0.0)), td.key))
+    return out
+
+
+def _joint_groups(template: StartPoseGrid, trials: list[TrialData]) -> list[tuple[dict[str, Rigid], float, Alignment]]:
+    """Groups of trials registered through shared stops whose joint outline posterior is confident.
+    Returns (key -> transform into the root's route frame, confidence, root's start alignment)."""
+    usable = [t for t in trials if t.start_logp is not None]
+    pts = {t.key: _reg_points(t) for t in usable}
+    keys = [t.key for t in usable if len(pts[t.key]) >= COREG_MIN_INLIERS]
+    by = {t.key: t for t in usable}
+    edges: dict[tuple[str, str], tuple[Rigid, float]] = {}  # (a, b) -> (T b->a, joint conf)
     for i, ka in enumerate(keys):
         for kb in keys[i + 1 :]:
             got = register_pair(pts[ka], pts[kb])
-            if got is None or got[1] < min_inliers or got[2] > 0.6 * COREG_TOL_M:
+            if got is None or got[1] < COREG_MIN_INLIERS or got[2] > 0.5 * COREG_TOL_M:
                 continue
-            T = got[0]  # kb -> ka
-            r = math.radians(-T[0])  # inverse: ka -> kb
-            c, s = math.cos(r), math.sin(r)
-            inv: Rigid = ((-T[0]) % 360.0, -(c * T[1] - s * T[2]), -(s * T[1] + c * T[2]))
-            edges[ka][kb] = T
-            edges[kb][ka] = inv
-    groups: list[dict[str, Rigid]] = []
+            T = got[0]
+            bx, by_, bpsi = _compose_start(template, T)
+            joint = by[ka].start_logp + _lookup(template, by[kb].start_logp, bx, by_, bpsi)  # type: ignore[operator]
+            top = _top(template, joint)
+            if top is None or top[0].conf < ALIGN_MIN_CONF:
+                continue
+            edges[(ka, kb)] = (T, top[0].conf)
+            edges[(kb, ka)] = (_invert(T), top[0].conf)
+    # loop consistency: every triangle of registrations must compose to the identity
+    bad: set[tuple[str, str]] = set()
+    for a in keys:
+        for b in keys:
+            for c in keys:
+                if len({a, b, c}) < 3 or (a, b) not in edges or (b, c) not in edges or (c, a) not in edges:
+                    continue
+                loop = _compose(edges[(a, b)][0], _compose(edges[(b, c)][0], edges[(c, a)][0]))
+                dm, dd = _rigid_error(loop)
+                if dm > LOOP_TOL_M or dd > LOOP_TOL_DEG:
+                    bad |= {(a, b), (b, a), (b, c), (c, b), (c, a), (a, c)}
+    good = {e: v for e, v in edges.items() if e not in bad}
+    adj: dict[str, list[str]] = {}
+    for a, b in good:
+        adj.setdefault(a, []).append(b)
+    groups: list[tuple[dict[str, Rigid], float, Alignment]] = []
     seen: set[str] = set()
-    for root in sorted(keys, key=lambda k: -len(edges[k])):
-        if root in seen or not edges[root]:
+    for root in sorted(adj, key=lambda k: -len(adj[k])):
+        if root in seen:
             continue
         frame: dict[str, Rigid] = {root: (0.0, 0.0, 0.0)}
         queue = [root]
         seen.add(root)
         while queue:
             u = queue.pop(0)
-            for v, T_uv in edges[u].items():  # T_uv maps v's frame into u's frame
+            for v in adj.get(u, []):
                 if v in seen:
                     continue
-                frame[v] = _compose(frame[u], T_uv)
+                frame[v] = _compose(frame[u], good[(u, v)][0])  # v's route frame -> root's route frame
                 seen.add(v)
                 queue.append(v)
-        groups.append(frame)
+        if len(frame) < 2:
+            continue
+        joint = np.array(by[root].start_logp, dtype=np.float64)
+        for k, T in frame.items():
+            if k == root:
+                continue
+            bx, by_, bpsi = _compose_start(template, T)
+            joint = joint + _lookup(template, by[k].start_logp, bx, by_, bpsi)  # type: ignore[arg-type]
+        top = _top(template, joint)
+        if top is None:
+            continue
+        need = ALIGN_MIN_CONF if len(frame) >= 3 else JOINT_PAIR_MIN_CONF
+        if top[0].conf >= need:
+            groups.append((frame, top[0].conf, top[0]))
     return groups
 
 
-def align_group(
-    occ: Occupancy,
-    outside: NDArray[np.float32],
-    tracks: dict[str, TrackInput],
-    frame: dict[str, Rigid],
-    *,
-    step_m: float = 2.0,
-) -> dict[str, Alignment]:
-    """Align a registered group to the map in one go: every member's route (in the group frame)
-    must stay walkable. Tolerance per point grows with the distance along the route from the
-    member's nearest stop (registration is anchored at the stops)."""
-    from .global_match import StartPoseGrid
-
-    g = StartPoseGrid(occ, outside=outside)
-    tol0 = BASE_TOL_M + 0.5 * g.pos_step
-    for key, T in frame.items():
-        tr = tracks[key]
-        stop_len = np.array([plen for _rel, plen, k, conf in tr.stops if k == "generator" and conf >= 0.5])
-        q = _apply(T, tr.xy)
-        nxt = 0.0
-        for i in range(len(tr.xy)):
-            L = float(tr.length[i])
-            if nxt > L:
-                continue
-            nxt = L + step_m
-            from_stop = float(np.min(np.abs(stop_len - L))) if stop_len.size else L
-            g.add_point((float(q[i, 0]), float(q[i, 1])), 0.0, tol_m=min(tol0 + DRIFT_FRAC * from_stop, 8.0))
-    modes = g.modes((0.0, 0.0), n=2, radius_m=6.0)
-    if not modes:
-        return {}
-    x0, y0, psi, _ = g.best()
-    to_map: Rigid = (psi, x0, y0)
-    out: dict[str, Alignment] = {}
-    for key, T in frame.items():
-        th, tx, ty = _compose(to_map, T)
-        out[key] = Alignment(tx, ty, th, modes[0].mass, f"outline, {len(frame)} trials co-registered")
-    return out
-
-
-def learn_layout(
-    m: MapData, tracks: list[TrackInput], *, iterations: int = 3, coregister: bool = False
-) -> LayoutResult:
-    """``coregister`` (off by default): on the Test Arena, chance 3-stop matches between trials chained
-    into a confidently WRONG group alignment (conf 0.89, every member misaligned) - it needs
-    loop-consistency checks before it may run unattended."""
+def learn_map(m: MapData, trials: list[TrialData], *, iterations: int = 2) -> LayoutResult:
     occ = Occupancy.from_map(m)
     if occ is None:
         return LayoutResult([], {})
-    outside = outside_distance(occ)
-    by_key = {t.key: t for t in tracks}
-    group_al: dict[str, Alignment] = {}
-    if coregister:
-        for frame in co_register([t for t in tracks if t.alignment is None]):
-            group_al.update(align_group(occ, outside, by_key, frame))
-    cands: list[Candidate] = []
+    template = StartPoseGrid(occ)
+    area = occ.free_area_m2
+    for td in trials:  # stored posteriors from another map version / grid: unusable
+        if td.start_logp is not None and td.start_logp.shape != template.logp.shape:
+            td.start_logp = None
     aligns: dict[str, Alignment] = {}
-    for it in range(iterations):
-        aligns = {}
-        pts: list[tuple[str, float, float, float, str]] = []
-        for tr in tracks:
-            al = align_track(occ, outside, tr, cands if it > 0 else None)
-            ga = group_al.get(tr.key)
-            if ga is not None and (al is None or ga.conf >= al.conf):
-                al = ga
-            if al is None:
+    points: dict[str, list[tuple[str, float, float, float, str]]] = {}
+    opinions: dict[str, Alignment] = {}  # also low-confidence ones (placement suggestions)
+    confirming: dict[str, list[tuple[str, float, float, float, str]]] = {}
+    for td in trials:
+        if td.manual is not None:
+            x0, y0, psi, dpc = td.manual
+            al = Alignment(x0, y0, psi, 1.0, "manual", dpc or td.dpc)
+            aligns[td.key] = al
+            points[td.key] = _rigid_points(td, al)
+        elif td.batch is not None:
+            b = td.batch
+            al = Alignment(
+                float(b["x0"]), float(b["y0"]), float(b["psi"]), float(b["conf"]), "outline", float(b["dpc"])
+            )
+            opinions[td.key] = al
+            if al.conf >= ALIGN_MIN_CONF:
+                aligns[td.key] = al
+                points[td.key] = _batch_points(td)
+    for _ in range(iterations):
+        changed = False
+        # leave-one-out: the outline + spots learned from OTHER placed trials
+        for td in trials:
+            if td.key in aligns or td.start_logp is None:
                 continue
-            aligns[tr.key] = al
-            if al.conf < ALIGN_MIN_CONF:
+            others = cluster_stops([p for k, ps in points.items() if k != td.key for p in ps])
+            others = [c for c in others if c.weight >= 0.3]
+            if not others:
                 continue
-            for rel, _plen, kind, conf in tr.stops:
-                if kind in KINDS:
-                    x, y = al.apply(rel)
-                    pts.append((kind, x, y, al.conf * conf, tr.key))
-        new = cluster_stops(pts)
-        # a spot seen in one trial only is kept (it may be real) but weighs little as a landmark
-        if new == cands:
+            dpc = float(td.batch["dpc"]) if td.batch else td.dpc
+            top = _top(template, td.start_logp + spots_loglik(template, td, dpc, others, area))
+            if top is None:
+                continue
+            al = top[0]
+            al.source, al.dpc = "outline+spots", dpc
+            if al.conf > opinions.get(td.key, Alignment(0, 0, 0, 0.0, "")).conf:
+                opinions[td.key] = al
+            if al.conf >= ALIGN_MIN_CONF:
+                aligns[td.key] = al
+                points[td.key] = _rigid_points(td, al)
+                changed = True
+            elif al.conf >= CONFIRM_MIN_CONF:
+                # not sure enough to place the trial, but its stops that land ON spots other trials made
+                # confirm those spots (can never create one): a chance match only re-counts a real spot
+                conf_pts = [
+                    (kind, x, y, w * al.conf, key)
+                    for kind, x, y, w, key in _rigid_points(td, al)
+                    if any(c.kind == kind and math.hypot(c.x - x, c.y - y) <= CONFIRM_RADIUS_M for c in others)
+                ]
+                if conf_pts and confirming.get(td.key) != conf_pts:
+                    confirming[td.key] = conf_pts
+                    changed = True
+        # joint alignment of trials through shared stops (loop-checked)
+        for frame, conf, root_al in _joint_groups(template, trials):
+            by = {t.key: t for t in trials}
+            root = next(k for k, T in frame.items() if T == (0.0, 0.0, 0.0))
+            to_map: Rigid = (root_al.psi, root_al.x0, root_al.y0)
+            for k, T in frame.items():
+                if k in aligns:
+                    continue
+                th, tx, ty = _compose(to_map, T)
+                td = by[k]
+                al = Alignment(tx, ty, th, conf, f"joint ({len(frame)} trials)", td.aligned_dpc)
+                opinions[k] = al
+                aligns[k] = al
+                points[k] = _rigid_points(td, al)
+                changed = True
+            _ = root
+        if not changed:
             break
-        cands = new
-    return LayoutResult(cands, aligns)
+    cands = cluster_stops([p for ps in [*points.values(), *confirming.values()] for p in ps])
+    out = dict(opinions)
+    out.update(aligns)
+    return LayoutResult(cands, out)
+
+
+def learn_layout(m: MapData, tracks: list[TrackInput], *, iterations: int = 2) -> LayoutResult:
+    """Simulator / bench entry: tracks built by sim/learning_sim.track_from_sim (with ``data``)."""
+    occ = Occupancy.from_map(m)
+    if occ is None:
+        return LayoutResult([], {})
+    trials = []
+    for tr in tracks:
+        if tr.data is None:
+            raise ValueError("learn_layout needs TrackInput.data (raw input) - use sim.learning_sim.track_from_sim")
+        td = tr.data
+        if tr.alignment is not None and td.manual is None:
+            td.manual = (*tr.alignment, td.dpc)
+        if td.batch is None and td.manual is None:
+            got = batch_trial(occ, td)
+            if got is not None:
+                td.batch, td.start_logp = got
+        trials.append(td)
+    return learn_map(m, trials, iterations=iterations)
 
 
 def candidates_to_json(cands: list[Candidate]) -> list[dict[str, object]]:
@@ -352,9 +649,31 @@ def candidates_to_json(cands: list[Candidate]) -> list[dict[str, object]]:
             "visits": c.visits,
             "trials": c.trials,
             "weight": round(c.weight, 3),
+            "members": c.members,
         }
         for c in cands
     ]
+
+
+def candidates_from_json(items: list[dict[str, Any]]) -> list[Candidate]:
+    out = []
+    for c in items:
+        try:
+            out.append(
+                Candidate(
+                    str(c.get("kind", "generator")),
+                    float(c["x"]),
+                    float(c["y"]),
+                    float(c.get("sigma", 3.0)),
+                    int(c.get("visits", 1)),
+                    int(c.get("trials", 1)),
+                    float(c.get("weight", 1.0)),
+                    list(c.get("members", [])),
+                )
+            )
+        except (KeyError, TypeError, ValueError):
+            continue
+    return out
 
 
 def merge_learned(
@@ -367,7 +686,7 @@ def merge_learned(
     gens = list(m.generators)
     gates = list(m.exit_gates)
     for i, c in enumerate(learned):
-        if int(c.get("trials", 0)) < min_trials:
+        if int(c.get("trials", 0)) < min_trials:  # type: ignore[call-overload]
             continue
         x, y = float(c["x"]), float(c["y"])  # type: ignore[arg-type]
         sigma = max(float(c.get("sigma", 3.0)), MIN_SIGMA_M)  # type: ignore[arg-type]
@@ -380,3 +699,273 @@ def merge_learned(
         elif c.get("kind") == "exit_gate":
             gates.append(ExitGateCandidate(id=f"learned_e{i}", pos_m=(x, y), sigma_m=sigma, note=note))
     return m.model_copy(update={"generators": gens, "exit_gates": gates})
+
+
+# =========================================================================== knowledge-store adapters
+def trial_data_from_track(
+    t: dict[str, Any], yaw_knowledge: dict[str, Any], *, session: str | None = None
+) -> TrialData | None:
+    samples = TrackSamples.from_json(t["samples"])
+    if len(samples.t_ms) < 2:
+        return None
+    entry = yaw_knowledge.get("by_settings", {}).get(t.get("settings", ""), {})
+    if entry.get("usable") and entry.get("deg_per_count"):
+        dpc = float(entry["deg_per_count"])
+        k_sigma = float(entry.get("rel_sigma") or 0.1)
+    else:
+        dpc = float(t.get("dpc_used") or 0.04)
+        k_sigma = 0.1 if t.get("dpc_source") in ("learned", "this_session") else 0.25
+    sess = session or str(t.get("_session", ""))
+    statuses = [(float(s["t_s"]), str(s["status"])) for s in t.get("statuses", []) if "t_s" in s and s.get("status")]
+    return TrialData(
+        f"{sess}#{t.get('trial', 0)}",
+        samples,
+        list(t.get("stops", [])),
+        dpc,
+        k_sigma,
+        statuses,
+    )
+
+
+def alignment_labels(store: KnowledgeStore, session: str) -> dict[int, tuple[float, float, float, float | None]]:
+    """trial -> the player's (x0, y0, psi_deg, dpc) from EVERY label owner; the review screen wins."""
+    from ..learning.placement import REVIEW_OWNER
+
+    root = store.root / "labels"
+    files = sorted([root / f"{session}.json", *root.glob(f"{session}.*.json")])
+    files.sort(key=lambda p: p.name == f"{session}.{REVIEW_OWNER}.json")  # review last = wins
+    out: dict[int, tuple[float, float, float, float | None]] = {}
+    for path in files:
+        if not path.exists():
+            continue
+        try:
+            items = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        for it in items if isinstance(items, list) else []:
+            if not isinstance(it, dict) or it.get("kind") != "alignment":
+                continue
+            try:
+                out[int(it["trial"])] = (
+                    float(it["x0"]),
+                    float(it["y0"]),
+                    float(it["psi_deg"]) % 360.0,
+                    float(it["dpc"]) if it.get("dpc") else None,
+                )
+            except (KeyError, TypeError, ValueError):
+                continue
+    return out
+
+
+def load_start_posterior(store: KnowledgeStore, learner: str, session: str, trial: int) -> F64 | None:
+    path = store.root / "evidence" / learner / session / f"start_{trial}.npz"
+    if not path.exists():
+        return None
+    try:
+        with np.load(path) as z:
+            return dequantize_logp(z["q"])
+    except (OSError, ValueError, KeyError):
+        return None
+
+
+def save_start_posterior(directory: Any, trial: int, logp: F64) -> None:
+    np.savez_compressed(directory / f"start_{trial}.npz", q=quantize_logp(logp))
+
+
+def map_trials(store: KnowledgeStore, map_id: str, *, learner: str = "map_layout") -> list[TrialData]:
+    """Every stored trial of one map with its labels, batch alignment and start posterior."""
+    yaw = store.section("mouse_yaw")
+    batches = {
+        f"{e.get('_session')}#{e.get('trial')}": e
+        for e in store.evidence(learner)
+        if e.get("kind") == "batch" and e.get("map_id") == map_id
+    }
+    labels: dict[str, dict[int, tuple[float, float, float, float | None]]] = {}
+    out = []
+    for t in store.evidence("trial_tracks"):
+        if t.get("kind") != "track" or t.get("map_id") != map_id:
+            continue
+        td = trial_data_from_track(t, yaw)
+        if td is None:
+            continue
+        sess = str(t.get("_session", ""))
+        if sess not in labels:
+            labels[sess] = alignment_labels(store, sess)
+        td.manual = labels[sess].get(int(t.get("trial", 0)))
+        td.batch = batches.get(td.key)
+        if td.batch is not None:
+            td.start_logp = load_start_posterior(store, learner, sess, int(t.get("trial", 0)))
+        out.append(td)
+    return out
+
+
+def layout_entry(m: MapData, trials: list[TrialData]) -> dict[str, Any]:
+    """The ``map_layout`` knowledge entry of one map."""
+    res = learn_map(m, trials)
+    cands = candidates_to_json(res.candidates)
+    return {
+        "trials": len(trials),
+        "aligned": sum(1 for a in res.alignments.values() if a.conf >= ALIGN_MIN_CONF),
+        "alignments": {
+            k: {
+                "conf": round(a.conf, 3),
+                "source": a.source,
+                "x0": round(a.x0, 2),
+                "y0": round(a.y0, 2),
+                "psi": round(a.psi, 2),
+                "dpc": a.dpc,
+            }
+            for k, a in res.alignments.items()
+        },
+        "generators": [c for c in cands if c["kind"] == "generator"],
+        "exit_gates": [c for c in cands if c["kind"] == "exit_gate"],
+    }
+
+
+# =========================================================================== placement backend
+def _ledger_started(store: KnowledgeStore) -> dict[str, float | None]:
+    out = {}
+    for sid, entry in store.ledger().get("sessions", {}).items():
+        v = entry.get("started_unix") if isinstance(entry, dict) else None
+        out[sid] = float(v) if isinstance(v, (int, float)) else None
+    return out
+
+
+def _display_dpc(td: TrialData) -> float:
+    return td.aligned_dpc
+
+
+def routes_for_placement(store: KnowledgeStore, registry: MapRegistry, *, limit: int = 20) -> list[TrialRoute]:
+    """Trials whose route can be drawn on their map (map known, outline known), newest first.
+
+    The route is drawn at the turn rate its alignment used (the player's placement, else the batch
+    alignment's corrected turn scale when it has any confidence, else the learned turn rate)."""
+    from ..learning.placement import RouteStop, TrialRoute
+
+    section = store.section("map_layout").get("by_map", {})
+    started = _ledger_started(store)
+    tracks = [t for t in store.evidence("trial_tracks") if t.get("kind") == "track" and t.get("map_id")]
+    tracks.sort(key=lambda t: (str(t.get("_session", "")), int(t.get("trial", 0))), reverse=True)
+    trials_by_map: dict[str, dict[str, TrialData]] = {}
+    out: list[TrialRoute] = []
+    for t in tracks:
+        if len(out) >= limit:
+            break
+        map_id = str(t["map_id"])
+        if map_id not in registry or not registry.get(map_id).has_geometry:
+            continue
+        if map_id not in trials_by_map:
+            trials_by_map[map_id] = {td.key: td for td in map_trials(store, map_id)}
+        key = f"{t.get('_session', '')}#{t.get('trial', 0)}"
+        td = trials_by_map[map_id].get(key)
+        if td is None:
+            continue
+        dpc = _display_dpc(td)
+        r = td.route(dpc)
+        xy = thin_route(np.stack([r.x, r.y], axis=1))
+        stops = []
+        for s in td.stops:
+            what = str(s.get("what", ""))
+            if what in ("", "idle"):
+                continue
+            i = int(np.clip(np.searchsorted(r.t_s, float(s.get("t0_s", 0.0))), 0, len(r.t_s) - 1))
+            secs = max(float(s.get("t1_s", s.get("t0_s", 0.0))) - float(s.get("t0_s", 0.0)), 0.0)
+            stops.append(RouteStop(round(float(r.x[i]), 2), round(float(r.y[i]), 2), what, round(secs, 1)))
+        info = section.get(map_id, {}).get("alignments", {}).get(key)
+        suggestion = None
+        conf = 0.0
+        auto = False
+        if info and info.get("source") != "manual":
+            same_shape = info.get("dpc") is None or abs(float(info["dpc"]) / dpc - 1.0) < 1e-3
+            if same_shape:
+                suggestion = (float(info["x0"]), float(info["y0"]), float(info["psi"]) % 360.0)
+                conf = float(info.get("conf", 0.0))
+                auto = conf >= ALIGN_MIN_CONF
+        elif td.batch is not None and abs(float(td.batch.get("dpc", dpc)) / dpc - 1.0) < 1e-3:
+            b = td.batch
+            suggestion = (float(b["x0"]), float(b["y0"]), float(b["psi"]) % 360.0)
+            conf = float(b.get("conf", 0.0))
+        sess = str(t.get("_session", ""))
+        out.append(
+            TrialRoute(
+                session=sess,
+                trial=int(t.get("trial", 0)),
+                map_id=map_id,
+                started_unix=started.get(sess),
+                duration_s=float(t.get("duration_s", r.t_s[-1] if len(r.t_s) else 0.0)),
+                length_m=round(float(r.length[-1]), 1),
+                route=tuple((round(float(x), 2), round(float(y), 2)) for x, y in xy),
+                stops=tuple(stops),
+                suggestion=suggestion,
+                suggestion_confidence=round(min(max(conf, 0.0), 1.0), 3),
+                placed=(td.manual[0], td.manual[1], td.manual[2]) if td.manual is not None else None,
+                auto_placed=auto,
+            )
+        )
+    return out
+
+
+def apply_placement(
+    store: KnowledgeStore, session: str, trial: int, placement: tuple[float, float, float] | None
+) -> None:
+    """Write (or remove, ``None``) the player's placement of one trial and re-learn that map now."""
+    from ..learning.labels import write_manual_labels
+    from ..learning.placement import REVIEW_OWNER
+
+    path = store.root / "labels" / f"{session}.{REVIEW_OWNER}.json"
+    try:
+        items = json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+    except (OSError, ValueError):
+        items = []
+    items = [
+        i for i in (items if isinstance(items, list) else [])
+        if not (isinstance(i, dict) and i.get("kind") == "alignment" and int(i.get("trial", -1)) == int(trial))
+    ]  # fmt: skip
+    track = next(
+        (
+            t
+            for t in store.evidence("trial_tracks")
+            if t.get("kind") == "track" and t.get("_session") == session and int(t.get("trial", -1)) == int(trial)
+        ),
+        None,
+    )
+    map_id = str(track.get("map_id")) if track is not None and track.get("map_id") else None
+    if placement is not None:
+        dpc = None
+        if map_id is not None:
+            td = next((x for x in map_trials(store, map_id) if x.key == f"{session}#{trial}"), None)
+            if td is not None:
+                td.manual = None  # the shape the route was SHOWN with before this placement
+                dpc = _display_dpc(td)
+        x0, y0, psi = placement
+        items.append(
+            {
+                "kind": "alignment",
+                "trial": int(trial),
+                "x0": round(float(x0), 3),
+                "y0": round(float(y0), 3),
+                "psi_deg": round(float(psi) % 360.0, 3),
+                "dpc": dpc,
+                "placed_unix": round(time.time(), 1),
+            }
+        )
+    write_manual_labels(store, session, items, owner=REVIEW_OWNER)
+    if map_id is not None:
+        relearn_map(store, map_id)
+
+
+def relearn_map(store: KnowledgeStore, map_id: str) -> None:
+    """Re-aggregate the ``map_layout`` knowledge of one map now (other maps untouched)."""
+    from ..world.map_registry import MapRegistry
+
+    registry = MapRegistry.load()
+    if map_id not in registry or not registry.get(map_id).has_geometry:
+        return
+    section = store.section("map_layout")
+    by_map = dict(section.get("by_map", {}))
+    by_map[map_id] = layout_entry(registry.get(map_id), map_trials(store, map_id))
+    section["by_map"] = by_map
+    meta = dict(section.get("_meta", {}))
+    meta["relearned_unix"] = time.time()
+    section["_meta"] = meta
+    store.write_section("map_layout", section)

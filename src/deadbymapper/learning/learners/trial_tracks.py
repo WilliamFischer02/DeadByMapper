@@ -1,11 +1,13 @@
 """Learner: the routes the player walked and where they stopped - durable raw material for map learning.
 
-extract   one ``track`` item per survivor trial: input samples at 20 Hz (cumulative yaw counts + key
-          bitmask, see localization/track.py) so the route can be RE-INTEGRATED whenever the mouse-yaw
-          calibration improves; the stops (>= 2 s without movement keys) with what they were when the
-          vision lane's ``trial_timeline`` evidence says so (soft dependency: falls back to input-only
-          evidence, i.e. interact held without moving); status changes (hooked / carried) when known;
-          the trial's map id. No media needed.
+extract   one ``track`` item per survivor trial (trial windows from ``trial_timeline``, so menu time is
+          never analysed): input samples at 20 Hz (cumulative yaw counts + key bitmask, see
+          localization/track.py) so the route can be RE-INTEGRATED whenever the mouse-yaw calibration
+          improves; the stops (>= 2 s without movement keys) labelled from the timeline's action labels
+          (else input-only: interact held without moving); the player's own HUD status changes
+          (downed / carried / hooked / dead: integration stops or crawls there, carries break the
+          route); recorded optical-flow ``translating_prob`` when the session has it (stuck against a
+          wall is not motion); the trial's map id. No media needed.
 aggregate per map: trials, minutes, metres walked, interaction stops
 evaluate  counts only (map alignment quality is the map_layout learner's job)
 """
@@ -16,6 +18,7 @@ from typing import Any
 
 import numpy as np
 
+from ...core.events import MotionObserved
 from ...localization.input_trace import InputTrace
 from ...localization.track import TRACK_HZ, find_stops, integrate, sample_trace
 from ..learner import LearnerContext
@@ -53,10 +56,25 @@ def _label_stop(t0_ns: int, t1_ns: int, timeline: list[dict[str, Any]]) -> tuple
     return best
 
 
+def _flow_column(session: SessionData, start_ns: int, end_ns: int, t_ms: np.ndarray) -> np.ndarray | None:
+    """Recorded optical-flow translating probability, sample-and-hold at the track's samples (0..100),
+    or None when the session has none in this trial."""
+    ev = session.events_of(MotionObserved, start_ns, end_ns)
+    if len(ev) < 10:
+        return None
+    ts = np.array([e.ts_ns for e in ev], dtype=np.int64)
+    tp = np.array([e.translating_prob for e in ev], dtype=np.float64)
+    q = start_ns + t_ms.astype(np.int64) * 1_000_000
+    i = np.searchsorted(ts, q, side="right") - 1
+    stale = (i < 0) | (q - ts[np.clip(i, 0, None)] > 600_000_000)  # localizer.FLOW_STALE_S
+    out = np.where(stale, 1.0, tp[np.clip(i, 0, None)])
+    return np.round(np.clip(out, 0.0, 1.0) * 100).astype(np.uint8)
+
+
 class TrialTracksLearner:
     name = NAME
-    version = 1
-    requires: tuple[str, ...] = ()  # trial_timeline is used when present (soft dependency)
+    version = 2  # 2: trial windows + statuses from trial_timeline (hard dependency), flow column
+    requires: tuple[str, ...] = ("trial_timeline",)
     needs_media = False
     title = "Routes walked"
 
@@ -70,8 +88,17 @@ class TrialTracksLearner:
         trials = {t.index: t for t in session.trials}
         tl_trials = {int(it.get("index", -1)): it for it in timeline if it.get("kind") == "trial"}
         for index, start, end in trial_windows(session, ctx):
+            ctx.checkpoint()
             samples = sample_trace(trace, start, end, TRACK_HZ)
-            route = integrate(samples, dpc)
+            tp = _flow_column(session, start, end, samples.t_ms)
+            if tp is not None:
+                samples.tp = tp
+            statuses_ts = [
+                (round((int(it["t_ns"]) - start) / 1e9, 2), str(it.get("status")))
+                for it in timeline
+                if it.get("kind") == "status" and start <= int(it.get("t_ns", -1)) <= end and it.get("status")
+            ]
+            route = integrate(samples, dpc, statuses=statuses_ts)
             stops = []
             for st in find_stops(samples):
                 t0 = start + int(st.t0_s * 1e9)
@@ -96,11 +123,7 @@ class TrialTracksLearner:
                         "len_m": round(float(route.length[st.i0]), 1),
                     }
                 )
-            statuses = [
-                {"t_s": round((int(it["t_ns"]) - start) / 1e9, 2), "status": it.get("status")}
-                for it in timeline
-                if it.get("kind") == "status" and start <= int(it.get("t_ns", -1)) <= end
-            ]
+            statuses = [{"t_s": t_s, "status": st} for t_s, st in statuses_ts]
             tl = tl_trials.get(index, {})
             map_id = tl.get("map_id") or (trials[index].map_id if index in trials else None)
             items.append(

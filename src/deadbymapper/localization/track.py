@@ -13,15 +13,14 @@ from __future__ import annotations
 
 import base64
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 from numpy.typing import NDArray
 
 from ..core.events import PlayerStatus
-from ..input.input_state import InputSnapshot
 from .input_trace import InputTrace
-from .motion_model import Gait, SurvivorSpeeds, command_from_input
+from .motion_model import SurvivorSpeeds
 
 I64 = NDArray[np.int64]
 F64 = NDArray[np.float64]
@@ -29,6 +28,7 @@ F64 = NDArray[np.float64]
 K_FWD, K_BACK, K_LEFT, K_RIGHT, K_SPRINT, K_CROUCH, K_M1, K_CONTROL = (1 << i for i in range(8))
 TRACK_HZ = 20.0
 STOP_MIN_S = 2.0
+STUCK_GATE = 0.35  # particle_filter.MOVING_GATE: below this translating probability nobody moves
 INTERACT_M1_FRAC = 0.6  # a stop with interact held most of the time looks like an interaction
 
 
@@ -37,19 +37,25 @@ class TrackSamples:
     t_ms: I64  # ms since the trial start
     yaw: I64  # cumulative yaw counts since the trial start
     keys: I64  # bitmask (K_*)
+    # recorded optical-flow translating probability x 100 (uint8), None when the session had none
+    tp: NDArray[np.uint8] | None = None
 
     def to_json(self) -> dict[str, str]:
-        """Compact form: base64 little-endian int32 columns (t_ms and yaw delta-encoded), uint8 keys."""
+        """Compact form: base64 little-endian int32 columns (t_ms and yaw delta-encoded), uint8 keys
+        (and uint8 ``tp`` when present)."""
 
         def b64(a: NDArray[np.generic]) -> str:
             return base64.b64encode(np.ascontiguousarray(a).tobytes()).decode("ascii")
 
-        return {
+        out = {
             "enc": "b64-delta-v1",
             "t_ms": b64(np.diff(self.t_ms, prepend=0).astype("<i4")),
             "yaw": b64(np.diff(self.yaw, prepend=0).astype("<i4")),
             "keys": b64(self.keys.astype(np.uint8)),
         }
+        if self.tp is not None:
+            out["tp"] = b64(np.asarray(self.tp, dtype=np.uint8))
+        return out
 
     @classmethod
     def from_json(cls, d: dict[str, object]) -> TrackSamples:
@@ -62,6 +68,7 @@ class TrackSamples:
                 np.cumsum(unb64(d["t_ms"], "<i4").astype(np.int64)),
                 np.cumsum(unb64(d["yaw"], "<i4").astype(np.int64)),
                 unb64(d["keys"], "u1").astype(np.int64),
+                unb64(d["tp"], "u1").copy() if d.get("tp") else None,
             )
         return cls(
             np.asarray(d["t_ms"], np.int64), np.asarray(d["yaw"], np.int64), np.asarray(d["keys"], np.int64)
@@ -95,6 +102,19 @@ def sample_trace(trace: InputTrace, start_ns: int, end_ns: int, hz: float = TRAC
 
 
 @dataclass
+class Carry:
+    """The killer carried the player: the route frame does not follow (direction unknown)."""
+
+    i0: int  # first sample of the carry
+    i1: int  # first sample after it (the player is on their own feet / on a hook again)
+    seconds: float
+
+    def radius_m(self, speeds: SurvivorSpeeds | None = None) -> float:
+        """Farthest the carry can have moved the player (killer carry speed x duration)."""
+        return (speeds or SurvivorSpeeds()).carried * self.seconds
+
+
+@dataclass
 class Route:
     t_s: F64
     x: F64
@@ -102,6 +122,41 @@ class Route:
     length: F64  # cumulative path length (m)
     moving: NDArray[np.bool_]
     gait: list[str]
+    carries: list[Carry] = field(default_factory=list)
+
+
+# status codes per sample (vectorised integrate)
+ST_FREE, ST_LOCKED, ST_CARRIED, ST_DOWNED = 0, 1, 2, 3
+_STATUS_CODE = {
+    PlayerStatus.HOOKED: ST_LOCKED,
+    PlayerStatus.IN_LOCKER: ST_LOCKED,
+    PlayerStatus.DEAD: ST_LOCKED,
+    PlayerStatus.ESCAPED: ST_LOCKED,
+    PlayerStatus.CARRIED: ST_CARRIED,
+    PlayerStatus.DOWNED: ST_DOWNED,
+}
+
+
+def status_series(t_s: F64, changes: list[tuple[float, str]] | None) -> NDArray[np.int8]:
+    """Per-sample status code from status changes ``[(t_s, status value), ...]`` (sample-and-hold;
+    unknown values count as free). Same mapping as motion_model.command_from_input."""
+    out = np.zeros(len(t_s), dtype=np.int8)
+    if not changes:
+        return out
+    ch = sorted((float(t), str(s)) for t, s in changes)
+    times = np.array([t for t, _ in ch])
+    codes = np.array([_STATUS_CODE.get(_status(s), ST_FREE) for _, s in ch], dtype=np.int8)
+    idx = np.searchsorted(times, t_s, side="right") - 1
+    ok = idx >= 0
+    out[ok] = codes[idx[ok]]
+    return out
+
+
+def _status(value: str) -> PlayerStatus:
+    try:
+        return PlayerStatus(value)
+    except ValueError:
+        return PlayerStatus.UNKNOWN
 
 
 def integrate(
@@ -111,39 +166,80 @@ def integrate(
     *,
     locked: NDArray[np.bool_] | None = None,
     speed_scale: float = 1.0,
+    statuses: list[tuple[float, str]] | None = None,
 ) -> Route:
-    """Dead-reckon the route (same model as the live localizer). ``locked`` marks samples where the
-    character cannot move (interacting, hooked ...) when evidence for that exists."""
+    """Dead-reckon the route (same model as the live localizer, vectorised). ``locked`` marks samples
+    where the character cannot move (interacting ...); ``statuses`` are the player's own HUD status
+    changes ``[(t_s, "carried"|"hooked"|"downed"|...)]``: hooked/dead lock, downed crawls, carried
+    moves the player by an unknown amount (no route motion; reported in ``Route.carries``)."""
     sp = speeds or SurvivorSpeeds()
     n = len(tr.t_ms)
-    x = np.zeros(n)
-    y = np.zeros(n)
-    length = np.zeros(n)
-    moving = np.zeros(n, dtype=bool)
-    gait = ["idle"] * n
-    cx = cy = cl = 0.0
-    for i in range(1, n):
-        k = int(tr.keys[i - 1])
-        dt = min(max((tr.t_ms[i] - tr.t_ms[i - 1]) / 1000.0, 0.0), 0.25)
-        snap = InputSnapshot(
-            forward=bool(k & K_FWD), back=bool(k & K_BACK), left=bool(k & K_LEFT), right=bool(k & K_RIGHT),
-            sprint=bool(k & K_SPRINT), crouch=bool(k & K_CROUCH), yaw_counts=int(tr.yaw[i - 1]),
-            camera_control=bool(k & K_CONTROL),
-        )  # fmt: skip
-        is_locked = bool(locked[i - 1]) if locked is not None else False
-        cmd = command_from_input(
-            snap, dt, status=PlayerStatus.HEALTHY, interacting=is_locked, translating_prob=1.0, speeds=sp
-        )
-        gait[i - 1] = cmd.gait.value
-        if cmd.intent_deg is not None and cmd.gait not in (Gait.IDLE, Gait.LOCKED, Gait.CARRIED):
-            h = math.radians(snap.yaw_counts * deg_per_count + cmd.intent_deg)
-            d = cmd.speed_mps * speed_scale * dt
-            cx += math.sin(h) * d
-            cy -= math.cos(h) * d
-            cl += d
-            moving[i - 1] = True
-        x[i], y[i], length[i] = cx, cy, cl
-    return Route(tr.t_ms / 1000.0, x, y, length, moving, gait)
+    t_s = tr.t_ms / 1000.0
+    if n < 2:
+        z = np.zeros(n)
+        return Route(t_s, z, z.copy(), z.copy(), np.zeros(n, dtype=bool), ["idle"] * n)
+    k = tr.keys[:-1]
+    dt = np.clip(np.diff(tr.t_ms) / 1000.0, 0.0, 0.25)
+    ctl = (k & K_CONTROL) != 0
+    fy = ((k & K_FWD) != 0).astype(np.float64) - ((k & K_BACK) != 0)
+    rx = ((k & K_RIGHT) != 0).astype(np.float64) - ((k & K_LEFT) != 0)
+    has_intent = ctl & ((fy != 0.0) | (rx != 0.0))
+    intent = np.degrees(np.arctan2(rx, fy)) % 360.0
+    st = status_series(t_s[:-1], statuses)
+    lock = st == ST_LOCKED
+    if locked is not None:
+        lock = lock | np.asarray(locked[:-1], dtype=bool)
+    carried = (st == ST_CARRIED) & ~lock
+    crouch = (k & K_CROUCH) != 0
+    sprint = (k & K_SPRINT) != 0
+    speed = np.where(crouch, sp.crouch, np.where(sprint, sp.run, sp.walk))
+    speed = np.where(st == ST_DOWNED, 0.5 * (sp.crawl + sp.crawl_eventual), speed)
+    moving = has_intent & ~lock & ~carried
+    if tr.tp is not None and len(tr.tp) == n:  # the picture said "not translating": stuck, no motion
+        moving &= tr.tp[:-1] >= int(round(100 * STUCK_GATE))
+    h = np.radians(tr.yaw[:-1] * deg_per_count + intent)
+    d = np.where(moving, speed * speed_scale * dt, 0.0)
+    x = np.concatenate([[0.0], np.cumsum(np.sin(h) * d)])
+    y = np.concatenate([[0.0], -np.cumsum(np.cos(h) * d)])
+    length = np.concatenate([[0.0], np.cumsum(d)])
+    gait_code = np.where(
+        lock,
+        "locked",
+        np.where(
+            carried,
+            "carried",
+            np.where(
+                ~has_intent,
+                "idle",
+                np.where(st == ST_DOWNED, "crawl", np.where(crouch, "crouch", np.where(sprint, "run", "walk"))),
+            ),
+        ),
+    )
+    gait = [*gait_code.tolist(), "idle"]
+    carries: list[Carry] = []
+    c = np.concatenate([[False], carried, [False]]).astype(np.int8)
+    edges = np.diff(c)
+    for a, b in zip(np.flatnonzero(edges == 1), np.flatnonzero(edges == -1), strict=True):
+        carries.append(Carry(int(a), int(b), float(t_s[min(b, n - 1)] - t_s[a])))
+    return Route(t_s, x, y, length, np.concatenate([moving, [False]]), gait, carries)
+
+
+def thin_route(xy: F64, min_step_m: float = 1.0, max_points: int = 800) -> F64:
+    """Display polyline: drop samples closer than ``min_step_m`` to the last kept one (keeps the
+    endpoints), then decimate evenly to ``max_points``."""
+    if len(xy) <= 2:
+        return xy.copy()
+    keep = [0]
+    last = xy[0]
+    for i in range(1, len(xy) - 1):
+        if math.hypot(xy[i, 0] - last[0], xy[i, 1] - last[1]) >= min_step_m:
+            keep.append(i)
+            last = xy[i]
+    keep.append(len(xy) - 1)
+    out = xy[keep]
+    if len(out) > max_points:
+        out = out[np.unique(np.linspace(0, len(out) - 1, max_points).round().astype(int))]
+    return out
 
 
 @dataclass(frozen=True, slots=True)

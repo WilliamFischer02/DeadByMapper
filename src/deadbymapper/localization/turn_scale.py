@@ -1,0 +1,161 @@
+"""Online estimate of the turn-rate scale ``k`` (true camera yaw / yaw from counts x deg-per-count).
+
+The breadcrumb's shape depends on ``k``: a heading error of (k - 1) x (yaw turned) bends the whole
+route. One trial of mouse-yaw learning leaves ~7-15 % relative uncertainty, which is enough to make
+the outline match confidently WRONG (tools/bench_global.py --turn-sigma 0.15, before this module:
+100 % false LOCKED on two of three maps). Two observable sources pin ``k`` down during a trial:
+
+* **Loop closures from behaviour.** Two repairs of the same generator are the same point. The
+  breadcrumb is integrated for a bank of ``k`` values at once (``K_N`` sin/cos per tick), so the gap
+  between the two stops is known for every ``k``; the gap must be ~0 (+ standoff + speed drift).
+  Which earlier stop is the same object is decided by a mixture: "same" (Gaussian on the gap) vs.
+  "a different generator" (uniform over a disc) - so a wrong association costs little.
+* **Optical-flow yaw rate** (``MotionObserved.yaw_rate_dps``), only when its gain relative to the true
+  yaw is calibrated (flow under-reads yaw near scenery: the mouse-yaw learner measured a 0.73
+  flow/closure ratio on real data). Uncalibrated flow is ignored, never trusted.
+
+The posterior over ``k`` is a 1-D grid (prior = the learned calibration). Consumers: the outline grid
+(tolerance and heading blur scale with ``sigma_k``), the particle filter (re-weights particles by their
+own ``k``), and the trial-end report (``summary``) for the learner.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+
+import numpy as np
+from numpy.typing import NDArray
+
+F64 = NDArray[np.float64]
+
+K_N = 81
+K_SPAN_SIGMAS = 4.0
+STANDOFF_GAP_M = 2.0  # two repairs of one generator from different sides are up to ~2 m apart
+SPEED_DRIFT_FRAC = 0.03  # gap growth per metre walked between the two stops (speed / stuck error)
+ASSOC_GATE_M = 14.0  # ASSUMPTION: distinct generators stand further apart than this (not verified per map)
+P_SAME_PRIOR = 0.5  # an earlier repair inside the gate is the same object with this prior
+DIFFERENT_DISC_M = 40.0  # "a different generator" places the gap uniformly in this disc
+MIN_CLOSURE_PATH_M = 30.0  # shorter loops carry no information about k
+FLOW_MIN_RATE_DPS = 25.0
+FLOW_MAX_RATE_DPS = 300.0
+FLOW_SIGMA_FRAC = 0.25  # one flow sample's relative noise
+FLOW_SYS_FRAC = 0.04  # systematic floor: the calibrated gain itself is uncertain
+FLOW_MAX_WEIGHT = 400.0  # cap on effective flow samples (correlated frames are not independent)
+
+
+@dataclass(frozen=True, slots=True)
+class TurnScaleSummary:
+    k: float
+    sigma: float
+    closures: int
+    flow_samples: int
+
+
+class TurnScaleEstimator:
+    def __init__(self, prior_sigma: float, *, flow_gain: float | None = None) -> None:
+        sig = max(float(prior_sigma), 0.005)
+        lo = max(0.4, 1.0 - K_SPAN_SIGMAS * sig)
+        hi = min(1.9, 1.0 + K_SPAN_SIGMAS * sig)
+        self.k = np.linspace(lo, hi, K_N)
+        self.prior_sigma = sig
+        self.logp = -0.5 * ((self.k - 1.0) / sig) ** 2
+        self.flow_gain = flow_gain
+        self._flow_num = 0.0
+        self._flow_den = 0.0
+        self._flow_n = 0
+        self.closures = 0
+        self.reset_path()
+
+    def reset_path(self) -> None:
+        """New trial: the breadcrumb bank restarts at the origin (the k posterior is kept)."""
+        self.x = np.zeros(K_N)
+        self.y = np.zeros(K_N)
+        self.length = 0.0
+        self.break_m = 0.0  # summed radii of carries so far (unknown displacements of the route)
+        self.stops: list[tuple[F64, F64, float, float]] = []  # (x bank, y bank, path length, break_m)
+
+    # ------------------------------------------------------------------ inputs
+    def add_break(self, radius_m: float) -> None:
+        """The killer carried the player up to ``radius_m``: loops across it are looser."""
+        self.break_m += max(float(radius_m), 0.0)
+
+    def step(self, yaw_deg: float, intent_deg: float, dist_m: float) -> None:
+        """One dead-reckoned step: camera yaw (counts x deg/count, unscaled) + key intent."""
+        h = np.radians(self.k * yaw_deg + intent_deg)
+        self.x += np.sin(h) * dist_m
+        self.y -= np.cos(h) * dist_m
+        self.length += dist_m
+
+    def repair(self) -> bool:
+        """The player started repairing a generator here. Returns True when it closed a loop."""
+        closed = False
+        mu, sd = self.mean(), self.std()
+        plausible = np.abs(self.k - mu) <= 2.0 * sd + 1e-9
+        for sx, sy, slen, sbreak in self.stops:
+            path = self.length - slen
+            carried = self.break_m - sbreak
+            if path < MIN_CLOSURE_PATH_M or carried > ASSOC_GATE_M:
+                continue
+            gap = np.hypot(self.x - sx, self.y - sy)
+            if float(np.min(gap[plausible])) > ASSOC_GATE_M:
+                continue  # no plausible turn scale brings us back there: a different generator
+            sig = math.hypot(STANDOFF_GAP_M, SPEED_DRIFT_FRAC * path, 0.5 * carried)
+            same = -0.5 * (gap / sig) ** 2 - math.log(2.0 * math.pi * sig * sig)
+            diff = math.log(1.0 / (math.pi * DIFFERENT_DISC_M**2))
+            ll = np.logaddexp(math.log(P_SAME_PRIOR) + same, math.log(1.0 - P_SAME_PRIOR) + diff)
+            self.logp += ll - float(np.max(ll))
+            self.logp -= float(np.max(self.logp))
+            self.closures += 1
+            closed = True
+        self.stops.append((self.x.copy(), self.y.copy(), self.length, self.break_m))
+        return closed
+
+    def flow(self, yaw_rate_dps: float, count_rate_dps: float, quality: float = 1.0) -> None:
+        """Measured camera yaw rate vs. the rate the counts predict at k = 1 (both deg/s)."""
+        if self.flow_gain is None or quality < 0.5:
+            return
+        c = abs(count_rate_dps)
+        if not (FLOW_MIN_RATE_DPS <= c <= FLOW_MAX_RATE_DPS):
+            return
+        m = yaw_rate_dps / self.flow_gain
+        self._flow_num += m * count_rate_dps
+        self._flow_den += count_rate_dps * count_rate_dps
+        self._flow_n += 1
+
+    # ------------------------------------------------------------------ read-out
+    def _posterior_log(self) -> F64:
+        lp = self.logp
+        if self._flow_n >= 20 and self._flow_den > 0:
+            k_flow = self._flow_num / self._flow_den
+            n_eff = min(self._flow_n, FLOW_MAX_WEIGHT)
+            s = math.hypot(FLOW_SIGMA_FRAC / math.sqrt(n_eff), FLOW_SYS_FRAC) * k_flow
+            lp = lp - 0.5 * ((self.k - k_flow) / s) ** 2
+        return lp
+
+    def posterior(self) -> F64:
+        lp = self._posterior_log()
+        p = np.exp(lp - float(np.max(lp)))
+        return p / float(np.sum(p))
+
+    def mean(self) -> float:
+        return float(np.sum(self.posterior() * self.k))
+
+    def std(self) -> float:
+        p = self.posterior()
+        m = float(np.sum(p * self.k))
+        step = float(self.k[1] - self.k[0])
+        return math.sqrt(float(np.sum(p * (self.k - m) ** 2)) + (0.5 * step) ** 2)
+
+    def loglik_at(self, k: F64) -> F64:
+        """Evidence gathered so far (posterior / prior) at arbitrary k (particles' own scales)."""
+        lp = self._posterior_log() + 0.5 * ((self.k - 1.0) / self.prior_sigma) ** 2
+        lp = lp - float(np.max(lp))
+        return np.interp(k, self.k, lp, left=float(lp[0]), right=float(lp[-1]))
+
+    @property
+    def informed(self) -> bool:
+        return self.closures > 0 or self._flow_n >= 20
+
+    def summary(self) -> TurnScaleSummary:
+        return TurnScaleSummary(self.mean(), self.std(), self.closures, self._flow_n)

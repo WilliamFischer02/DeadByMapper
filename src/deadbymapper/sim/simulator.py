@@ -392,6 +392,162 @@ def run_wander_scenario(
     return SimResult(sim.events, sim.truth, [], [], [])
 
 
+@dataclass
+class TrialPlan:
+    """Behaviour knobs of ``run_trial_scenario`` (defaults: a typical survivor trial)."""
+
+    duration_s: float = 240.0
+    repair_s: tuple[float, float] = (8.0, 20.0)
+    interrupt_prob: float = 0.35  # a repair is abandoned (chase) and the player runs off ...
+    return_prob: float = 0.6  # ... and later comes back to the SAME generator (a loop closure)
+    flee_s: tuple[float, float] = (12.0, 30.0)
+    carry_at_s: float | None = None  # downed + carried + hooked at this time (None: never)
+    carry_s: tuple[float, float] = (6.0, 14.0)
+    hooked_s: float = 15.0
+    end_at_gate: bool = False  # finish by opening an exit gate (gate sightings while approaching)
+    sight_range_m: float = 24.0
+    sight_hz: float = 2.0
+
+
+def run_trial_scenario(
+    m: MapData,
+    *,
+    seed: int = 7,
+    plan: TrialPlan | None = None,
+    deg_per_count_true: float = 0.05,
+    run_speed: float = 4.0,
+    spawn_index: int | None = None,
+    emit_preamble: bool = True,
+) -> SimResult:
+    """A whole survivor trial: generators (7 of the map's spots spawn) repaired one after another,
+    some repairs interrupted by a chase and resumed later (same generator = a loop closure), an
+    optional down -> carry -> hook (the killer moves the player while the keys wiggle), and an optional
+    exit gate at the end. Emits what perception would: InteractionObserved, PlayerStatusObserved,
+    MotionObserved, ObjectSighted(exit_gate) while a gate is in view."""
+    from ..core.events import ObjectSighted, PlayerStatus, PlayerStatusObserved
+
+    plan = plan or TrialPlan()
+    cfg = SimConfig(seed=seed, deg_per_count_true=deg_per_count_true, run_speed=run_speed)
+    sim = SurvivorSim(m, cfg)
+    rng = sim.rng
+    ids = [g.id for g in m.generators]
+    rng.shuffle(ids)
+    gens = {g.id: g for g in m.generators}
+    todo = ids[: min(7, len(ids))]
+    st = _spawn(sim, m, spawn_index)
+    _preamble(sim, m, emit_preamble, 5)
+    visited: list[str] = []
+    times: list[float] = []
+    carried = plan.carry_at_s is None
+    gates = list(m.exit_gates)
+    next_sight = 0.0
+
+    def status(s: PlayerStatus) -> None:
+        sim.emit(PlayerStatusObserved(ts_ns=sim._ts(), status=s))
+
+    def sight() -> None:
+        nonlocal next_sight
+        if sim.t < next_sight or not gates:
+            return
+        next_sight = sim.t + 1.0 / plan.sight_hz
+        for g in gates:
+            dx, dy = g.pos_m[0] - st.x, g.pos_m[1] - st.y
+            rng_m = math.hypot(dx, dy)
+            bearing = angle_diff_deg(heading_of(dx, dy), st.cam_heading)
+            if 3.0 < rng_m <= plan.sight_range_m and abs(bearing) < 40.0:
+                sim.emit(
+                    ObjectSighted(
+                        ts_ns=sim._ts(),
+                        kind="exit_gate",
+                        bearing_deg=bearing + float(rng.normal(0, 2.0)),
+                        range_m=rng_m * float(np.exp(rng.normal(0, 0.12))),
+                        confidence=0.8,
+                    )
+                )
+
+    def carry_event() -> None:
+        """Downed, crawl a little, carried by the killer toward a hook, hooked, rescued."""
+        status(PlayerStatus.INJURED)
+        sim.idle(st, 1.0)
+        status(PlayerStatus.DOWNED)
+        sim._set_keys({VK["W"]})
+        for _ in range(int(3.0 * cfg.tick_hz)):
+            sim._step(st, True, 0.875)
+        sim._set_keys(set())
+        status(PlayerStatus.CARRIED)
+        secs = float(rng.uniform(*plan.carry_s))
+        ang = math.radians(float(rng.uniform(0, 360)))
+        n = int(secs * cfg.tick_hz)
+        for i in range(n):  # the killer walks; the player wiggles A/D (route frame must NOT follow)
+            sim._set_keys({VK["A"]} if (i // 18) % 2 == 0 else {VK["D"]})
+            dx, dy = math.sin(ang) * 3.68 / cfg.tick_hz, -math.cos(ang) * 3.68 / cfg.tick_hz
+            if sim.occ.is_walkable_pt(st.x + dx, st.y + dy):
+                st.x, st.y = st.x + dx, st.y + dy
+            else:
+                ang += math.radians(float(rng.uniform(60, 180)))
+            sim._step(st, False, 0.0)
+        sim._set_keys(set())
+        status(PlayerStatus.HOOKED)
+        sim.idle(st, plan.hooked_s, look_around=True)
+        status(PlayerStatus.INJURED)
+
+    def flee(seconds: float) -> None:
+        t_end = sim.t + seconds
+        while sim.t < t_end:
+            for _ in range(20):
+                gx, gy = sim.occ.sample_uniform(1, rng)
+                goal = (float(gx[0]), float(gy[0]))
+                if 12.0 <= math.hypot(goal[0] - st.x, goal[1] - st.y) <= 35.0:
+                    break
+            sim.walk_to(st, goal, timeout_s=max(2.0, t_end - sim.t))
+
+    def repair_at(gid: str, seconds: float) -> None:
+        g = gens[gid]
+        target = gen_standoff_point(sim, g.pos_m, (st.x, st.y))
+        sim.walk_to(st, target, arrive_m=0.35, timeout_s=60.0)
+        times.append(sim.t)
+        visited.append(gid)
+        sim.repair(st, seconds)
+
+    # walk_to drives _step; sightings hook into it through this wrapper
+    orig_step = sim._step
+
+    def step_and_sight(s: TruthState, moving: bool, speed: float) -> None:
+        orig_step(s, moving, speed)
+        sight()
+
+    sim._step = step_and_sight  # type: ignore[method-assign]
+    pending_return: str | None = None
+    while sim.t < plan.duration_s and (todo or pending_return):
+        if not carried and plan.carry_at_s is not None and sim.t >= plan.carry_at_s:
+            carried = True
+            carry_event()
+            continue
+        if pending_return is not None and rng.random() < 0.8:
+            gid, pending_return = pending_return, None
+        elif not todo:
+            gid, pending_return = pending_return, None  # type: ignore[assignment]
+        else:
+            todo.sort(key=lambda i: math.hypot(gens[i].pos_m[0] - st.x, gens[i].pos_m[1] - st.y))
+            gid = todo.pop(int(rng.integers(0, min(2, len(todo)))))
+        assert gid is not None
+        if rng.random() < plan.interrupt_prob and pending_return is None:
+            repair_at(gid, float(rng.uniform(2.0, 5.0)))
+            flee(float(rng.uniform(*plan.flee_s)))
+            if rng.random() < plan.return_prob:
+                pending_return = gid
+        else:
+            repair_at(gid, float(rng.uniform(*plan.repair_s)))
+    if plan.end_at_gate and gates:
+        g = min(gates, key=lambda c: math.hypot(c.pos_m[0] - st.x, c.pos_m[1] - st.y))
+        sim.walk_to(st, sim.planner.nearest_free(g.pos_m), arrive_m=1.0, timeout_s=90.0)
+        sim.emit(InteractionObserved(ts_ns=sim._ts(), kind=InteractionKind.EXIT_GATE, active=True))
+        sim.idle(st, 4.0)
+        sim.emit(InteractionObserved(ts_ns=sim._ts(), kind=InteractionKind.EXIT_GATE, active=False))
+    sim._step = orig_step  # type: ignore[method-assign]
+    return SimResult(sim.events, sim.truth, ids[:7], visited, times)
+
+
 def killer_tr_events(
     truth: list[tuple[float, float, float, float]],
     killer_path: list[tuple[float, float]],

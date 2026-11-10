@@ -43,6 +43,8 @@ OUTSIDE_COST_CAP = 4.0  # one point (a vault, a mis-drawn edge) can never veto a
 REANCHOR_M = 40.0  # re-anchor cadence: bounds the tolerance at ~BASE + cell + 1.6 m
 SUPPORT_K = 6000  # read-outs (modes, confirmation) look at the heaviest K hypotheses only
 LOGP_FLOOR = 40.0  # nats below the best: never quite zero, so a wrongly penalised truth can recover
+SNAP_CELLS = 1.5  # re-anchor targets up to 1.5 cells outside walkable space snap to the nearest walkable cell
+PAD_M = 20.0  # outline lookups beyond the map: the cost saturates OUTSIDE_COST_CAP / 1.2 = 3.3 m past tolerance
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,6 +54,55 @@ class Mode:
     psi_deg: float
     mass: float
     sigma_m: float = 3.0
+
+
+def _nearest_walkable(mask: NDArray[np.bool_], cell_of: NDArray[np.int64], max_cells: float) -> NDArray[np.int64]:
+    """For every dense grid cell: the hypothesis row of the nearest walkable cell within ``max_cells``
+    (itself when walkable), else -1."""
+    import cv2
+
+    src = (~mask).astype(np.uint8)  # zeros = walkable = the targets
+    if not src.any():
+        return cell_of.copy()
+    dist, labels = cv2.distanceTransformWithLabels(src, cv2.DIST_L2, 5, labelType=cv2.DIST_LABEL_PIXEL)
+    zero_flat = np.flatnonzero(src.ravel() == 0)
+    lut = np.full(int(labels.max()) + 1, -1, dtype=np.int64)
+    lut[labels.ravel()[zero_flat]] = zero_flat
+    nearest = lut[labels.ravel()]
+    out = np.where(nearest >= 0, cell_of[np.clip(nearest, 0, None)], -1)
+    out[dist.ravel() > max_cells] = -1
+    return out
+
+
+def _box_blur(a: F64, axis: int, half: int) -> F64:
+    """Moving average of width 2 * half + 1 along ``axis`` (zero padded: mass may leave the grid)."""
+    if half <= 0:
+        return a
+    pad = [(0, 0)] * a.ndim
+    pad[axis] = (half + 1, half)
+    c = np.cumsum(np.pad(a, pad), axis=axis)
+    n = a.shape[axis]
+    hi = np.take(c, np.arange(2 * half + 1, 2 * half + 1 + n), axis=axis)
+    lo = np.take(c, np.arange(0, n), axis=axis)
+    return (hi - lo) / (2 * half + 1)
+
+
+_PAD_CACHE: list[tuple[Occupancy, int, NDArray[np.float32]]] = []
+
+
+def _padded_outside(occ: Occupancy, pad: int) -> NDArray[np.float32]:
+    """Flat distance-outside-walkable field padded by ``pad`` cells (cached per occupancy grid)."""
+    import cv2
+
+    for o, p, field in _PAD_CACHE:
+        if o is occ and p == pad:
+            return field
+    blocked = np.ones((occ.rows + 2 * pad, occ.cols + 2 * pad), dtype=np.uint8)
+    blocked[pad : pad + occ.rows, pad : pad + occ.cols] = ~occ.walkable
+    field = (cv2.distanceTransform(blocked, cv2.DIST_L2, 5).astype(np.float32) * np.float32(occ.res)).ravel()
+    _PAD_CACHE.insert(0, (occ, pad, field))
+    del _PAD_CACHE[4:]
+    return field
 
 
 def outside_distance(occ: Occupancy) -> NDArray[np.float32]:
@@ -74,7 +125,7 @@ class StartPoseGrid:
         outside: NDArray[np.float32] | None = None,
     ) -> None:
         self.occ = occ
-        self.outside = outside if outside is not None else outside_distance(occ)
+        self.outside = outside  # (unused by the fast path; kept for callers that pass it)
         self.res = occ.res
         self.rows, self.cols = occ.rows, occ.cols
         w, h = occ.cols * occ.res, occ.rows * occ.res
@@ -93,35 +144,35 @@ class StartPoseGrid:
         r = np.radians(self.psi)
         self.c = np.cos(r)
         self.s = np.sin(r)
-        self.logp = np.zeros((self.x0.size, self.psi.size))
+        self.logp = np.zeros((self.x0.size, self.psi.size), dtype=np.float32)
+        # Fast outline lookups: the distance-outside field padded by PAD_M (cost saturates long before),
+        # indexed with float32 fine-cell coordinates - no bounds masks in the hot path.
+        pad = int(math.ceil(PAD_M / occ.res))
+        self._pad = pad
+        self._wpad = occ.cols + 2 * pad
+        self._hpad = occ.rows + 2 * pad
+        self._out_flat = _padded_outside(occ, pad)
+        self._bx = (self.x0 / occ.res + pad).astype(np.float32)
+        self._by = (self.y0 / occ.res + pad).astype(np.float32)
         self.drift_frac = drift_frac
         self.base_tol = base_tol_m
         self.n_points = 0
         self.anchor_rel = (0.0, 0.0)
         self.anchor_len = 0.0
+        # Batch alignment compares routes (turn scales, trials) by their marginal likelihood: the log of
+        # the prior-weighted mean likelihood of every update, summed (off online: it costs one exp).
+        self.track_evidence = False
+        self.log_evidence = 0.0
+        # Re-anchoring moves each hypothesis to the cell of its current point. A cell centre can be
+        # just outside walkable space while the true point is inside (2.5 m cells along a wall): snap
+        # such targets to the nearest walkable cell within SNAP_CELLS instead of deleting the mass.
+        self._snap = _nearest_walkable(ok.reshape(self.grows, self.gcols), self.cell_of, SNAP_CELLS)
 
     @property
     def n_hypotheses(self) -> int:
         return int(self.logp.size)
 
     # ------------------------------------------------------------------ updates
-    def _outside_at(self, x: F64, y: F64) -> NDArray[np.float32]:
-        ix = np.floor(x / self.res).astype(np.int64)
-        iy = np.floor(y / self.res).astype(np.int64)
-        valid = (ix >= 0) & (ix < self.cols) & (iy >= 0) & (iy < self.rows)
-        out = np.empty(x.shape, dtype=np.float32)
-        out[valid] = self.outside[iy[valid], ix[valid]]
-        if not valid.all():  # beyond the grid: the edge cell's distance plus the gap to the grid
-            xv, yv = x[~valid], y[~valid]
-            ex = np.clip(ix[~valid], 0, self.cols - 1)
-            ey = np.clip(iy[~valid], 0, self.rows - 1)
-            gap = np.hypot(
-                np.maximum(np.maximum(-xv, xv - self.cols * self.res), 0.0),
-                np.maximum(np.maximum(-yv, yv - self.rows * self.res), 0.0),
-            )
-            out[~valid] = self.outside[ey, ex] + gap
-        return out
-
     def map_points(self, rel: tuple[float, float]) -> tuple[F64, F64]:
         """Map-frame position of a breadcrumb point under every hypothesis -> (H, P) arrays."""
         px = rel[0] - self.anchor_rel[0]
@@ -131,22 +182,91 @@ class StartPoseGrid:
         return self.x0[:, None] + ox[None, :], self.y0[:, None] + oy[None, :]
 
     def _normalise(self) -> None:
-        self.logp -= float(np.max(self.logp))
+        self.logp -= self.logp.max()
         np.maximum(self.logp, -LOGP_FLOOR, out=self.logp)
+
+    def _set_posterior(self, p: F64) -> None:
+        with np.errstate(divide="ignore"):
+            self.logp = np.log(p).astype(np.float32)
+        self._normalise()
+
+    def apply_loglik(self, ll: NDArray[np.floating]) -> None:
+        """Multiply the posterior by a likelihood given as an (H, P) log array (any constant offset)."""
+        if self.track_evidence:
+            m = float(np.max(ll))
+            p = np.exp(self.logp)  # max is 0 (normalised)
+            self.log_evidence += m + math.log(float(np.sum(p * np.exp(ll - m))) / float(np.sum(p)) + 1e-300)
+        self.logp += ll
+        self._normalise()
+
+    def outside_of(self, rel: tuple[float, float]) -> NDArray[np.float32]:
+        """Distance (m) outside walkable space of a breadcrumb point under every hypothesis (H, P)."""
+        return self.field_at(rel, self._out_flat)
+
+    def padded(self, field: NDArray[np.float32], fill: float) -> NDArray[np.float32]:
+        """A per-cell field of the occupancy grid in this grid's padded flat layout (for field_at)."""
+        out = np.full((self._hpad, self._wpad), fill, dtype=np.float32)
+        out[self._pad : self._pad + self.rows, self._pad : self._pad + self.cols] = field
+        return out.ravel()
+
+    def field_at(
+        self,
+        rel: tuple[float, float],
+        flat_field: NDArray[np.float32],
+        extra: tuple[F64, F64] | None = None,
+    ) -> NDArray[np.float32]:
+        """A padded per-cell field (``padded``) read at a breadcrumb point under every hypothesis; ``extra``
+        adds a per-psi map-frame offset (P,) - e.g. a sighted object at a bearing and range."""
+        px = rel[0] - self.anchor_rel[0]
+        py = rel[1] - self.anchor_rel[1]
+        inv = 1.0 / self.res
+        oxm = self.c * px - self.s * py
+        oym = self.s * px + self.c * py
+        if extra is not None:
+            oxm = oxm + extra[0]
+            oym = oym + extra[1]
+        ox = (oxm * inv).astype(np.float32)
+        oy = (oym * inv).astype(np.float32)
+        ix = (self._bx[:, None] + ox[None, :]).astype(np.int32)
+        iy = (self._by[:, None] + oy[None, :]).astype(np.int32)
+        np.clip(ix, 0, self._wpad - 1, out=ix)
+        np.clip(iy, 0, self._hpad - 1, out=iy)
+        iy *= self._wpad
+        iy += ix
+        return flat_field.take(iy)
 
     def add_point(
         self, rel: tuple[float, float], path_len_m: float, weight: float = 1.0, *, tol_m: float | None = None
     ) -> None:
-        x, y = self.map_points(rel)
-        d = self._outside_at(x, y)
+        d = self.outside_of(rel)
         if tol_m is not None:
             tol = tol_m
         else:
             tol = self.base_tol + 0.5 * self.pos_step + self.drift_frac * max(path_len_m - self.anchor_len, 0.0)
-        cost = np.minimum(np.maximum(d - tol, 0.0) * OUTSIDE_COST_PER_M, OUTSIDE_COST_CAP)
-        self.logp -= weight * cost
-        self._normalise()
+        d -= np.float32(tol)
+        np.clip(d, 0.0, OUTSIDE_COST_CAP / OUTSIDE_COST_PER_M, out=d)
+        d *= np.float32(-weight * OUTSIDE_COST_PER_M)
+        self.apply_loglik(d)
         self.n_points += 1
+
+    def diffuse(self, radius_m: float) -> None:
+        """The anchor moved by an unknown amount up to ~``radius_m`` (carried by the killer): spread
+        each hypothesis' mass over its neighbourhood (three box passes ~ a Gaussian of sigma
+        radius / 2); psi is unchanged (the camera keeps its relation to the route frame)."""
+        sigma_cells = 0.5 * radius_m / self.pos_step
+        if sigma_cells < 0.5:
+            return
+        half = max(1, round(sigma_cells))  # 3 passes of width 2h+1: variance 3 * h (h+1) / 3 ~ sigma^2
+        p = self.posterior()
+        full = np.zeros((self.grows * self.gcols, self.psi.size))
+        full[self.dense_idx] = p
+        full = full.reshape(self.grows, self.gcols, self.psi.size)
+        for _ in range(3):
+            full = _box_blur(_box_blur(full, 0, half), 1, half)
+        newp = full.reshape(-1, self.psi.size)[self.dense_idx]
+        total = float(newp.sum())
+        if total > 0.0:
+            self._set_posterior(newp / total)
 
     def add_landmark(
         self,
@@ -157,6 +277,7 @@ class StartPoseGrid:
         *,
         p_unknown: float | None = None,
         area_m2: float | None = None,
+        extra_sigma_m: float = 0.0,
     ) -> None:
         """A stop at ``rel`` was an interaction with an object of this kind.
 
@@ -165,7 +286,7 @@ class StartPoseGrid:
         by nature). Without it, a floor 6 nats under the peak is used (authored, complete maps)."""
         x, y = self.map_points(rel)
         drift = self.drift_frac * max(path_len_m - self.anchor_len, 0.0)
-        se2 = lm.sigmas**2 + lm.standoff_m**2 + drift**2 + (0.5 * self.pos_step) ** 2
+        se2 = lm.sigmas**2 + lm.standoff_m**2 + drift**2 + extra_sigma_m**2 + (0.5 * self.pos_step) ** 2
         k = lm.centers.shape[0]
         best = np.full(x.shape, -np.inf)
         for j in range(k):  # K is small; avoids an (H, P, K) temporary
@@ -179,25 +300,31 @@ class StartPoseGrid:
         else:
             floor = float(np.max(-np.log(2.0 * math.pi * se2))) - 6.0  # a missing candidate costs <= 6 nats
             ll = np.logaddexp(best, floor)
-        self.logp += weight * (ll - float(np.max(ll)))
-        self._normalise()
+        self.apply_loglik(weight * (ll - float(np.max(ll))))
 
-    def reanchor(self, now_rel: tuple[float, float], now_len_m: float) -> None:
-        """Move the anchor to the current breadcrumb point, carrying the posterior along."""
+    def reanchor(
+        self, now_rel: tuple[float, float], now_len_m: float, *, psi_sigma_deg: float = 0.0, pos_sigma_m: float = 0.0
+    ) -> None:
+        """Move the anchor to the current breadcrumb point, carrying the posterior along.
+
+        Drift over the stretch since the last anchor is a 3-tap blur of position and psi; a known
+        extra uncertainty (an unsettled turn rate: heading error = sigma_k x yaw turned since the
+        anchor) widens psi by ``psi_sigma_deg`` and position by ``pos_sigma_m``."""
         p = self.posterior()
         x, y = self.map_points(now_rel)
         ix = np.floor(x / self.pos_step).astype(np.int64)
         iy = np.floor(y / self.pos_step).astype(np.int64)
         inside = (ix >= 0) & (ix < self.gcols) & (iy >= 0) & (iy < self.grows)
         dense = np.where(inside, iy * self.gcols + ix, 0)
-        h_new = np.where(inside, self.cell_of[dense], -1)
+        h_new = np.where(inside, self._snap[dense], -1)
         ok = h_new >= 0
         k = np.broadcast_to(np.arange(self.psi.size)[None, :], p.shape)
         flat = h_new[ok] * self.psi.size + k[ok]
         newp = np.bincount(flat, weights=p[ok], minlength=self.logp.size).reshape(self.logp.shape)
-        # drift over the stretch since the last anchor: blur position (3-tap per axis) and psi (3-tap)
         walked = max(now_len_m - self.anchor_len, 0.0)
-        if walked > 0.25 * REANCHOR_M:
+        psi_half = int(round(psi_sigma_deg / (self.psi[1] - self.psi[0]) / 1.4)) if psi_sigma_deg > 0 else 0
+        pos_half = int(round(pos_sigma_m / self.pos_step / 1.4)) if pos_sigma_m > 0 else 0
+        if walked > 0.25 * REANCHOR_M or psi_half or pos_half:
             full = np.zeros((self.grows * self.gcols, self.psi.size))
             full[self.dense_idx] = newp
             full = full.reshape(self.grows, self.gcols, self.psi.size)
@@ -209,14 +336,22 @@ class StartPoseGrid:
                 nb[tuple(lo)] += full[tuple(hi)]
                 nb[tuple(hi)] += full[tuple(lo)]
                 full = 0.5 * full + 0.25 * nb
+                if pos_half:
+                    full = _box_blur(full, ax, pos_half)
             full = 0.5 * full + 0.25 * (np.roll(full, 1, axis=2) + np.roll(full, -1, axis=2))  # psi is circular
+            if psi_half:  # one circular box pass of width 2h+1: sigma ~ 1.4 h cells (incl. the 3-tap)
+                acc = full.copy()
+                for d in range(1, psi_half + 1):
+                    acc += np.roll(full, d, axis=2) + np.roll(full, -d, axis=2)
+                full = acc / (2 * psi_half + 1)
             newp = full.reshape(-1, self.psi.size)[self.dense_idx]
         total = float(newp.sum())
+        if self.track_evidence:
+            self.log_evidence += math.log(max(total, 1e-300))  # mass whose anchor left the map
         if total <= 0.0:  # every hypothesis left the map: start over rather than divide by zero
             self.logp[:] = 0.0
         else:
-            self.logp = np.log(newp / total + 1e-300)
-            self._normalise()
+            self._set_posterior(newp / total)
         self.anchor_rel = (float(now_rel[0]), float(now_rel[1]))
         self.anchor_len = float(now_len_m)
 
