@@ -173,6 +173,9 @@ quit, tell me the folder name." Recordings land in `%LOCALAPPDATA%\DeadByMapper\
   screen as the user's minimap position. Never edit the user's `settings.json` while the app runs (it
   rewrites the file from memory) - wait until the dashboard is closed (`scratchpad/lead/fix_pane_spot.py`
   shows the safe pattern).
+- A `menu` screen during a trial is the game's Esc menu, not the end of the trial: the state machine
+  keeps IN_MATCH (`MENU_ENDS_TRIAL_NS`). Any new consumer of screen states must not treat menu as
+  "trial over" either - the offline timeline still has its own segmentation.
 - The optical-flow yaw is NOT armed for the turn scale (`app.FLOW_TURN_SCALE_ENABLED`): its gain is
   circular with the learned turn rate. Do not switch it on without the bench row in docs/LOCALIZATION.md.
 - Quit only through `bridge.requestQuit()`: the minimap window answers a close by hiding, and Qt

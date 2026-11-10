@@ -40,6 +40,13 @@ _SCREEN_TO_STATE = {
     "in_match_killer": (MatchState.IN_MATCH, Role.KILLER),
     "tally": (MatchState.POST_MATCH, Role.UNKNOWN),
 }
+# A trial never ends in a menu: the way out leads through the tally screen (or the game closing, or the
+# player's own Stop). A "menu" screen during a trial is the game's Esc menu (settings) drawn over it -
+# seen live on 2026-11-10, when six seconds of settings right after the intro ended the trial, split the
+# recording in two and reset the pane. Only a menu that stays this long is believed: the tally screen was
+# missed and the player really is back in the main menu.
+MENU_ENDS_TRIAL_NS = 60_000_000_000
+
 _LOG_TO_STATE = {
     "lobby": MatchState.LOBBY,
     "loading": MatchState.LOADING,
@@ -59,6 +66,8 @@ class MatchStateMachine:
         self.game_running = False
         self._recent: deque[tuple[MatchState, Role]] = deque(maxlen=agree)
         self._menu_overlay = False
+        self._menu_since_ns: int | None = None  # a menu screen has been showing during the trial since then
+        self._menu_run = 0  # consecutive menu reads during the trial (one stray read is noise)
         self._own: dict[int, MatchStateChanged] = {}  # events we published, until they come back to us
         self.bus: EventBus | None = None
 
@@ -75,6 +84,12 @@ class MatchStateMachine:
             return
         if state == MatchState.IN_MATCH and role == Role.UNKNOWN:
             role = self.role
+        if state != MatchState.IN_MATCH:
+            self._menu_since_ns, self._menu_run = None, 0
+            if self._menu_overlay:  # the trial is over: nothing is drawn over it any more
+                self._menu_overlay = False
+                if self.bus:
+                    self.bus.publish(InputFocusChanged(ts_ns=ts_ns, camera_control=True, reason="menu overlay"))
         self.state, self.role = state, (role if state == MatchState.IN_MATCH else Role.UNKNOWN)
         self.manual = manual and state == MatchState.IN_MATCH
         if self.bus:
@@ -106,16 +121,31 @@ class MatchStateMachine:
     def _on_screen(self, e: ScreenObserved) -> None:
         if self.state == MatchState.OFFLINE or e.confidence < self.min_conf:
             return
-        if self.state == MatchState.IN_MATCH and e.menu_overlay != self._menu_overlay:
-            self._menu_overlay = e.menu_overlay
-            if self.bus:
-                self.bus.publish(
-                    InputFocusChanged(ts_ns=e.ts_ns, camera_control=not e.menu_overlay, reason="menu overlay")
-                )
+        target = _SCREEN_TO_STATE.get(e.screen)
+        esc_menu = False
+        if self.state == MatchState.IN_MATCH:
+            overlay = e.menu_overlay
+            if target is not None and target[0] == MatchState.MENU:
+                if self._menu_since_ns is None:
+                    self._menu_since_ns = e.ts_ns
+                self._menu_run += 1
+                esc_menu = e.ts_ns - self._menu_since_ns < MENU_ENDS_TRIAL_NS
+                # the mouse moves a cursor now, not the camera - once the menu is more than a stray read
+                overlay = overlay or (esc_menu and self._menu_run >= self.agree) or (esc_menu and self._menu_overlay)
+            elif target is not None:
+                self._menu_since_ns, self._menu_run = None, 0
+            if overlay != self._menu_overlay:
+                self._menu_overlay = overlay
+                if self.bus:
+                    self.bus.publish(
+                        InputFocusChanged(ts_ns=e.ts_ns, camera_control=not overlay, reason="menu overlay")
+                    )
         if self.manual:
             return  # the player said they are in a trial; only they or a verified log end it
-        target = _SCREEN_TO_STATE.get(e.screen)
         if target is None:
+            return
+        if esc_menu:
+            self._recent.clear()  # the trial goes on underneath the game's own menu
             return
         self._recent.append(target)
         if len(self._recent) == self.agree and all(t == target for t in self._recent):

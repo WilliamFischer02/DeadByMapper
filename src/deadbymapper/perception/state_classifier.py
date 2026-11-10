@@ -15,7 +15,9 @@ Anything else is ``unknown`` (the state machine ignores it, so the state holds).
 Intro: published as ``in_match_survivor`` (confidence 0.75) so that IN_MATCH starts with the intro
 camera (the HUD only appears ~6 s later); ``ScreenReading.label`` keeps "intro" for the timeline.
 Killer HUD: NOT verified (no killer trial recorded) - nothing here outputs ``in_match_killer``.
-Menu overlay (pause/TAB mid-trial): NOT verified (never opened in the recording) - ``menu_overlay``
+Menu overlay (pause/TAB mid-trial): the Esc settings screen was seen live on 2026-11-10 and reads as
+``menu`` here - the state machine treats a menu during a trial as an overlay (MENU_ENDS_TRIAL_NS). The
+flag itself is still NOT verified (TAB never opened in a recording) - ``menu_overlay``
 stays False.
 """
 

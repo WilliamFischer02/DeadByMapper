@@ -107,6 +107,64 @@ def _sm():
     return bus, sm, states
 
 
+def _in_trial(bus) -> None:
+    bus.publish(GameProcessChanged(ts_ns=0, running=True))
+    for t in range(1, 4):
+        bus.publish(ScreenObserved(ts_ns=t, screen="in_match_survivor"))
+
+
+def test_the_games_own_esc_menu_does_not_end_a_trial():
+    """Seen live: six seconds in the settings menu right after the intro ended the trial, split the
+    recording and reset the pane. A trial never ends in a menu - the way out leads through the tally."""
+    bus, sm, states = _sm()
+    focus: list[InputFocusChanged] = []
+    bus.subscribe(InputFocusChanged, focus.append)
+    s = 1_000_000_000
+    _in_trial(bus)
+    assert states[-1].state == MatchState.IN_MATCH
+    seen = len(states)
+    bus.publish(ScreenObserved(ts_ns=5 * s, screen="menu", confidence=0.85))  # one stray read: nothing at all
+    bus.publish(ScreenObserved(ts_ns=5 * s + 1, screen="in_match_survivor"))
+    assert focus == [] and len(states) == seen
+    for i in range(60):  # six seconds of the settings screen, ten reads a second
+        bus.publish(ScreenObserved(ts_ns=10 * s + i * s // 10, screen="menu", confidence=0.85))
+    assert sm.state == MatchState.IN_MATCH and len(states) == seen  # the trial goes on underneath
+    assert [f.camera_control for f in focus] == [False]  # the mouse moves a cursor, not the camera
+    for i in range(3):
+        bus.publish(ScreenObserved(ts_ns=16 * s + i * s // 10, screen="in_match_survivor"))
+    assert [f.camera_control for f in focus] == [False, True] and len(states) == seen
+    # the real way out: the tally screen, and after it a menu is a menu at once
+    for i in range(3):
+        bus.publish(ScreenObserved(ts_ns=300 * s + i, screen="tally"))
+    assert states[-1].state == MatchState.POST_MATCH
+    for i in range(3):
+        bus.publish(ScreenObserved(ts_ns=310 * s + i, screen="menu"))
+    assert states[-1].state == MatchState.MENU
+
+
+def test_a_menu_that_stays_ends_the_trial_when_the_tally_screen_was_missed():
+    from deadbymapper.perception.state_machine import MENU_ENDS_TRIAL_NS
+
+    bus, sm, states = _sm()
+    focus: list[InputFocusChanged] = []
+    bus.subscribe(InputFocusChanged, focus.append)
+    s = 1_000_000_000
+    _in_trial(bus)
+    for i in range(MENU_ENDS_TRIAL_NS // s):
+        bus.publish(ScreenObserved(ts_ns=10 * s + i * s, screen="menu"))
+    assert sm.state == MatchState.IN_MATCH  # not yet: it could still be the Esc menu
+    for i in range(3):
+        bus.publish(ScreenObserved(ts_ns=10 * s + MENU_ENDS_TRIAL_NS + i * s, screen="menu"))
+    assert states[-1].state == MatchState.MENU
+    assert [f.camera_control for f in focus] == [False, True]  # released again when the trial ended
+    # a lobby is never drawn over a trial: it ends one at once
+    bus2, sm2, states2 = _sm()
+    _in_trial(bus2)
+    for i in range(3):
+        bus2.publish(ScreenObserved(ts_ns=10 * s + i, screen="lobby"))
+    assert states2[-1].state == MatchState.LOBBY
+
+
 def test_manual_trial_start_and_stop_drive_the_state_machine():
     bus, sm, states = _sm()
     bus.publish(GameProcessChanged(ts_ns=0, running=True))

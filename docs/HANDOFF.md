@@ -45,6 +45,17 @@ stays inside session folders. Findings and what was done:
 app closes (`scratchpad/lead/fix_pane_spot.py`); the user was told how to drag the pane meanwhile.
 **If `settings.json` still has `pane_x: 396, pane_y: 72` next session, set both to null while the app is closed.**
 
+**Live finding, the user's first trial on the new build (15:57, Father Campbell's Chapel, public match):**
+detection followed the trial by itself - map from the intro (0.98), generator counter 5 -> 1, healthy / injured /
+downed / carried / hooked / unhooked. BUT six seconds in the game's Esc settings menu right after the intro read as
+`menu`: the state machine left IN_MATCH, the learn session rotated (`2026-11-10_155540` = lobby + loading + intro +
+map title, `2026-11-10_155752` = the trial without its title) and the pane reset. **Fixed in
+`perception/state_machine.py`:** a menu during a trial is an overlay (`InputFocusChanged`, camera control off)
+and ends the trial only after 60 s (`MENU_ENDS_TRIAL_NS`, for a missed tally screen); a lobby or the tally ends it
+at once. Not in the installed exe yet. **Vision lane:** the offline `perception/timeline.py` has its own trial
+segmentation - check it against these two sessions (frames of the settings screen are at the start of
+`155752`), and give that trial its map (it is in the previous session).
+
 **Next (in order):** 1. rebuild + install (app closed). 2. FIX-3 benches. 3. look at the user's new sessions
 (`2026-11-10_155540` onward): sizes first, then detections and position. 4. anchor the unplaced overlay to the game
 window's top-right rather than the primary screen; a single-instance lock; an atomic install (copy to a new folder,
