@@ -57,7 +57,7 @@ class _Data:
 class AudioCuesLearner:
     name = "audio_cues"
     version = 1
-    requires: tuple[str, ...] = ()  # soft dependency on "trial_timeline" (see module doc)
+    requires: tuple[str, ...] = ("trial_timeline",)  # its HUD-derived moments label the sounds
     needs_media = True
     title = "Trial sounds"
 

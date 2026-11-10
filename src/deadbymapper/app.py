@@ -132,6 +132,7 @@ class App:
         self._replay_from_s = replay_from_s
         self._replay_user_events = replay_user_events
         self._replay_timebase: ReplayTimebase | None = None
+        self._game_settings: dict[str, str] | None = None  # replay: the RECORDED game's options, not today's
         # Learn mode (docs/LEARNING.md): live sessions are recorded WITH picture and sound so the
         # digest can turn them into knowledge. Capture only happens with real sensors (live mode);
         # the flag itself can be flipped in any mode (``set_learn``).
@@ -222,13 +223,20 @@ class App:
         if start is None:
             return  # events only: _replay() paces itself from the first event
         self._replay_timebase = ReplayTimebase(self.clock, start + int(self._replay_from_s * 1e9))
+        self._game_settings = {}
+        try:
+            meta = json.loads((self._replay_dir / "meta.json").read_text(encoding="utf-8"))
+            recorded = meta.get("game_settings", {})
+            if isinstance(recorded, dict):
+                self._game_settings = {str(k): str(v) for k, v in recorded.items()}
+        except (OSError, ValueError):
+            log.debug("replay: no usable meta.json", exc_info=True)
         if has_video:
             client_w = 0
             try:
-                meta = json.loads((self._replay_dir / "meta.json").read_text(encoding="utf-8"))
-                client_w = int(meta.get("game_settings", {}).get("ResolutionSizeX", 0))
-            except (OSError, ValueError, TypeError):
-                log.debug("replay: no usable meta.json", exc_info=True)
+                client_w = int(self._game_settings.get("ResolutionSizeX", 0))
+            except ValueError:
+                client_w = 0
             self.capture = ReplayFrameSource(
                 self.bus, self.clock, self._replay_dir, self._replay_timebase, client_width=client_w
             )
@@ -252,6 +260,29 @@ class App:
     def _build_perception(self) -> None:
         """Perception on ``self.capture.mailbox`` and cue detection on the audio pipeline. Shared by
         live and media-replay modes so a recorded trial exercises exactly what a live one does."""
+        mailbox = getattr(self.capture, "mailbox", None)
+        if mailbox is not None:
+            # Screen perception: trial state, map name from the intro title, HUD generator counter,
+            # interactions, the player's own status, the Visual Terror Radius heart.
+            from .gamelink.game_config import read_perception_settings
+            from .perception.service import PerceptionService
+
+            gs = self._game_settings if self._game_settings is not None else read_perception_settings()
+            try:
+                hud_scale = float(gs.get("HudScaleFactor", "100") or 100) / 100.0
+            except ValueError:
+                hud_scale = 1.0
+            self.perception = PerceptionService(
+                self.bus,
+                self.clock,
+                mailbox,
+                self.registry,
+                hud_scale=hud_scale,
+                language=gs.get("Language", "en") or "en",
+                analysis_hz=self.settings.capture.perception_fps,
+                heart_enabled=self.settings.audio.use_visual_heart,
+            )
+            self.services.add(self.perception)
         pipeline = getattr(self.audio, "pipeline", None)
         if pipeline is not None:
             # Learned sound models (trial cues, terror-radius presence); reloads itself when the digest

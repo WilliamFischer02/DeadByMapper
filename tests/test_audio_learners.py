@@ -100,7 +100,7 @@ def test_audio_learners_are_discovered_and_follow_the_contract():
     assert {"audio_cues", "heartbeat"} <= names
     for ln in (AudioCuesLearner(), HeartbeatLearner()):
         assert isinstance(ln, Learner)
-        assert ln.needs_media and isinstance(ln.version, int) and ln.requires == ()
+        assert ln.needs_media and isinstance(ln.version, int) and ln.requires == ("trial_timeline",)
         assert ln.describe({}) == [] and ln.level({}) == 0.0
 
 

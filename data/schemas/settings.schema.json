@@ -46,7 +46,7 @@
           "type": "number"
         },
         "perception_fps": {
-          "default": 15.0,
+          "default": 10.0,
           "title": "Perception Fps",
           "type": "number"
         },
