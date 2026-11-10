@@ -82,7 +82,7 @@ CUE_SPECS: dict[TrialCue, CueSpec] = {
     TrialCue.GENERATOR_COMPLETED: CueSpec(TrialCue.GENERATOR_COMPLETED, 1.0, 2.0, (-4.0, 3.0), 3.0),
     TrialCue.EXIT_GATES_POWERED: CueSpec(TrialCue.EXIT_GATES_POWERED, 1.5, 2.0, (-4.0, 3.0), 20.0),
     TrialCue.EXIT_GATE_OPENED: CueSpec(TrialCue.EXIT_GATE_OPENED, 1.0, 2.0, (-4.0, 3.0), 10.0),
-    TrialCue.SURVIVOR_HOOKED: CueSpec(TrialCue.SURVIVOR_HOOKED, 0.8, 2.0, (-0.8, 0.2), 8.0, measured=True),
+    TrialCue.SURVIVOR_HOOKED: CueSpec(TrialCue.SURVIVOR_HOOKED, 2.0, 2.0, (-0.8, 0.2), 8.0, measured=True),
     TrialCue.SURVIVOR_SACRIFICED: CueSpec(TrialCue.SURVIVOR_SACRIFICED, 2.0, 3.0, (-14.0, -7.0), 20.0, measured=True),
 }
 
@@ -148,21 +148,11 @@ class FitReport:
     examples: int
     onsets_s: list[float]  # aligned onset per example, relative to its label
     pos_scores: list[float]  # held-out (leave-one-example-out) score of each example; in-sample if n == 1
-    neg_q999: float
+    neg_q999: float  # of background scores (held out when ``neg_held_out``)
     threshold: float
     held_out: bool
-
-
-def _shrink_lda(xp: np.ndarray, xn: np.ndarray, shrink: float) -> tuple[np.ndarray, float, float]:
-    mp, mn = xp.mean(axis=0), xn.mean(axis=0)
-    z = np.vstack([xp - mp, xn - mn])
-    d = z.shape[1]
-    cov = z.T @ z / max(z.shape[0] - 1, 1)
-    tr = float(np.trace(cov)) / d
-    cov = (1.0 - shrink) * cov + shrink * max(tr, 1e-6) * np.eye(d)
-    w = np.linalg.solve(cov, mp - mn)
-    lo, hi = float(w @ mn), float(w @ mp)
-    return w, lo, max(hi - lo, 1e-9)
+    shrink: float = 0.5
+    neg_held_out: bool = False
 
 
 RISE_STEPS = 3
@@ -241,16 +231,59 @@ class PositiveExample:
     session: str = ""
 
 
+SHRINK_GRID = (0.3, 0.5, 0.8)
+NEG_QUANTILE = 0.999
+NEG_FOLDS = 5
+
+
+def _combine(stats: list[tuple[np.ndarray, np.ndarray, int]]) -> tuple[np.ndarray, np.ndarray, int]:
+    """Pool (mean, scatter, n) of disjoint row sets."""
+    n = sum(st[2] for st in stats)
+    m = sum(st[0] * st[2] for st in stats) / max(n, 1)
+    sc = sum(st[1] + st[2] * np.outer(st[0] - m, st[0] - m) for st in stats)
+    return m, sc, n
+
+
+def _stats(x: np.ndarray) -> tuple[np.ndarray, np.ndarray, int]:
+    m = x.mean(axis=0)
+    z = x - m
+    return m, z.T @ z, x.shape[0]
+
+
+def _lda_from_stats(
+    xp: np.ndarray, neg: tuple[np.ndarray, np.ndarray, int], shrink: float
+) -> tuple[np.ndarray, float, float]:
+    """Shrinkage LDA with precomputed background statistics (mean, scatter, n): cheap to refit while
+    holding out examples. Scores are scaled so the background mean is 0 and the cue mean is 1."""
+    mn, sn, nn = neg
+    mp = xp.mean(axis=0)
+    zp = xp - mp
+    d = xp.shape[1]
+    cov = (zp.T @ zp + sn) / max(xp.shape[0] + nn - 2, 1)
+    cov = (1.0 - shrink) * cov + shrink * max(float(np.trace(cov)) / d, 1e-6) * np.eye(d)
+    w = np.linalg.solve(cov, mp - mn)
+    lo, hi = float(w @ mn), float(w @ mp)
+    return w, lo, max(hi - lo, 1e-9)
+
+
 def fit_cue_model(
     spec: CueSpec,
     positives: list[PositiveExample],
     negatives: list[np.ndarray],
     *,
-    shrink: float = 0.8,  # 0.5 vs 0.8 vs 0.95 on the synthetic task: 0.8 kept detection, fewer false alarms
+    shrink: float | None = None,
     neg_stride: int = 1,
     loo: bool = True,
 ) -> tuple[CueModel, FitReport]:
-    """Learn one cue model from labelled snippets (positives) and background snippets (negatives)."""
+    """Learn one cue model from labelled snippets (positives) and background snippets (negatives).
+
+    Everything that decides how the model behaves is chosen on HELD-OUT data, so it gets better (and
+    more honest) as evidence accumulates:
+      * the threshold sits between the held-out example scores (leave-one-example-out) and the 99.9th
+        percentile of held-out background scores (background in 5 folds, each scored by a model fitted
+        on the other 4);
+      * the covariance shrinkage (``SHRINK_GRID``) maximises that held-out separation, unless given.
+    """
     if not positives:
         raise ValueError("no positive examples")
     p, b = spec.pattern_steps, spec.bg_steps
@@ -262,43 +295,58 @@ def fit_cue_model(
         ex.append((pe.steps, lo, max(hi, lo)))
     onsets = align(ex, p, b)
 
-    def pos_rows(i: int) -> np.ndarray:
-        x, _ = patches(positives[i].steps, p, b, (onsets[i] - 1, onsets[i], onsets[i] + 1))
-        return x
-
-    def neg_rows(skip: int | None = None) -> np.ndarray:
-        rows = []
-        for st in negatives:
-            x, _ = patches(st, p, b, range(0, st.shape[0], neg_stride))
-            if len(x):
-                rows.append(x)
-        for i, pe in enumerate(positives):  # the rest of each positive snippet is background too
-            if i == skip:
-                continue
-            far = [s for s in range(0, pe.steps.shape[0], neg_stride) if abs(s - onsets[i]) > p + 2]
-            x, _ = patches(pe.steps, p, b, far)
-            if len(x):
-                rows.append(x)
-        return np.vstack(rows) if rows else np.zeros((0, p * N_BANDS))
-
-    xn_all = neg_rows()
+    pos = [patches(pe.steps, p, b, (o - 1, o, o + 1))[0] for pe, o in zip(positives, onsets, strict=True)]
+    # background rows in NEG_FOLDS folds (by snippet), including the far parts of the positive snippets
+    folds: list[list[np.ndarray]] = [[] for _ in range(NEG_FOLDS)]
+    for k, st in enumerate(negatives):
+        x, _ = patches(st, p, b, range(0, st.shape[0], neg_stride))
+        if len(x):
+            folds[k % NEG_FOLDS].append(x)
+    for i, pe in enumerate(positives):
+        far = [s for s in range(0, pe.steps.shape[0], neg_stride) if abs(s - onsets[i]) > p + 2]
+        x, _ = patches(pe.steps, p, b, far)
+        if len(x):
+            folds[(len(negatives) + i) % NEG_FOLDS].append(x)
+    fold_x = [np.vstack(f) for f in folds if f]
+    xn_all = np.vstack(fold_x) if fold_x else np.zeros((0, p * N_BANDS))
     if len(xn_all) < 10:
         raise ValueError("not enough background audio to learn against")
-    xp_all = np.vstack([pos_rows(i) for i in range(len(positives))])
-    w, lo, sc = _shrink_lda(xp_all, xn_all, shrink)
-    neg_scores = (xn_all @ w - lo) / sc
-    neg_q = float(np.quantile(neg_scores, 0.999))
-
+    xp_all = np.vstack([x for x in pos if len(x)])
+    fold_st = [_stats(x) for x in fold_x]
+    st_all = _combine(fold_st)
+    cross = len(fold_x) >= 2 and all(len(x) >= 5 for x in fold_x)
     held_out = loo and len(positives) >= 2
-    pos_scores: list[float] = []
-    for i in range(len(positives)):
-        if held_out:
-            xp = np.vstack([pos_rows(j) for j in range(len(positives)) if j != i])
-            wi, loi, sci = _shrink_lda(xp, neg_rows(skip=i), shrink)
+
+    def evaluate(sh: float) -> tuple[float, list[float]]:
+        if cross:  # every background row scored by a model that never saw its fold
+            parts = []
+            for k, x in enumerate(fold_x):
+                wk, lk, ck = _lda_from_stats(xp_all, _combine([st for j, st in enumerate(fold_st) if j != k]), sh)
+                parts.append((x @ wk - lk) / ck)
+            neg_scores = np.concatenate(parts)
         else:
-            wi, loi, sci = w, lo, sc
-        x, _ = patches(positives[i].steps, p, b, range(max(onsets[i] - 2, 0), onsets[i] + 3))
-        pos_scores.append(float(np.max((x @ wi - loi) / sci)) if len(x) else 0.0)
+            w0, l0, c0 = _lda_from_stats(xp_all, st_all, sh)
+            neg_scores = (xn_all @ w0 - l0) / c0
+        nq = float(np.quantile(neg_scores, NEG_QUANTILE))
+        scores = []
+        for i, pe in enumerate(positives):
+            others = [x for j, x in enumerate(pos) if j != i and len(x)] if held_out else []
+            xp = np.vstack(others) if others else xp_all
+            wi, li, ci = _lda_from_stats(xp, st_all, sh)
+            x, _ = patches(pe.steps, p, b, range(max(onsets[i] - 2, 0), onsets[i] + 3))
+            scores.append(float(np.max((x @ wi - li) / ci)) if len(x) else 0.0)
+        return nq, scores
+
+    grid = (shrink,) if shrink is not None else SHRINK_GRID
+    best: tuple[float, float, float, list[float]] | None = None
+    for sh in grid:
+        nq, scores = evaluate(sh)
+        sep = float(np.median(scores)) - nq
+        if best is None or sep > best[0]:
+            best = (sep, sh, nq, scores)
+    assert best is not None
+    _sep, sh, neg_q, pos_scores = best
+    w, lo, sc = _lda_from_stats(xp_all, st_all, sh)
     med_pos = float(np.median(pos_scores))
     thr = neg_q + 0.5 * (med_pos - neg_q) if med_pos > neg_q else neg_q + 0.05
     thr = max(thr, 0.3)
@@ -319,7 +367,8 @@ def fit_cue_model(
         publish=len(positives) >= spec.min_examples,
         calibrated=len(positives) >= 8 and sessions >= 2 and held_out,
     )
-    return model, FitReport(spec.cue, len(positives), offsets, pos_scores, neg_q, float(thr), held_out)
+    rep = FitReport(spec.cue, len(positives), offsets, pos_scores, neg_q, float(thr), held_out, sh, cross)
+    return model, rep
 
 
 # --------------------------------------------------------------------------- persistence
