@@ -286,12 +286,21 @@ def test_phrase_matching_tolerates_one_ocr_slip_only_on_long_words():
     assert find_phrases(["[M1] SEAL PORTAL"], vocab) == ("SEAL PORTAL",)
 
 
-def test_ui_strings_hold_only_verified_entries():
-    raw = json.loads((Path(__file__).resolve().parent.parent / "data/game/prompts.en.json").read_text("utf-8"))
+def test_ui_strings_hold_only_verified_entries(tmp_path):
+    path = Path(__file__).resolve().parent.parent / "data/game/prompts.en.json"
+    raw = json.loads(path.read_text("utf-8"))
     st = load_ui_strings()
     assert "REPAIR" in st.interactions and "HIDE" in st.prompts and "WIGGLE" in st.status_cues
-    unverified = {e["text"] for e in raw["screen_text"] if not e["verified"]}
-    assert unverified and not unverified & set(st.screen)
+    assert st.screen["ESCAPED"][2] == "escaped" and st.interactions["CLEANSE TOTEM"] == "totem"
+    # every entry carries the frame it was read on; an unverified one never reaches the readers
+    for e in raw["entries"] + raw["status_cues"] + raw["screen_text"]:
+        assert not e["verified"] or e.get("verified_on"), e
+    raw["screen_text"].append({"text": "NOT SEEN", "region": "match_result", "screen": "tally", "verified": False})
+    raw["entries"].append({"keyword": "UNSEEN", "kind": "chest", "where": "progress", "verified": False})
+    p = tmp_path / "prompts.en.json"
+    p.write_text(json.dumps(raw), "utf-8")
+    st2 = load_ui_strings(path=p)
+    assert "NOT SEEN" not in st2.screen and "UNSEEN" not in st2.interactions
 
 
 # --------------------------------------------------------------------------- digits + counter

@@ -199,12 +199,22 @@ def run_frames(
     pipeline: PerceptionPipeline,
     *,
     on_result: Callable[[int, FrameResult], None] | None = None,
+    checkpoint: Callable[[], None] | None = None,
+    checkpoint_s: float = 0.5,
 ) -> TimelineRun:
+    """``checkpoint`` is called at least every ``checkpoint_s`` seconds of wall time (and before the
+    first frame); it may raise (``DigestInterrupted``) to abandon the run - nothing is returned then."""
     t0 = time.perf_counter()
     b = TimelineBuilder()
     run = TimelineRun()
     seen_title = 0
+    next_check = t0
     for ts, img in frames:
+        if checkpoint is not None:
+            now = time.perf_counter()
+            if now >= next_check:
+                checkpoint()
+                next_check = now + checkpoint_s
         r = pipeline.process(img, ts)
         b.feed(r, pipeline)
         run.frames += 1

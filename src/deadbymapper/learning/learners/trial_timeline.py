@@ -99,7 +99,9 @@ class TrialTimelineLearner:
         lang = (gs.get("Language") or "en").lower()
         ocr = self.ocr_factory() if self.ocr_factory else best_backend("en-US" if lang.startswith("en") else None)
         pipeline = PerceptionPipeline(MapRegistry.load(), ocr, hud_scale=hud)
-        run = run_frames(session.iter_frames(every_s=1.0 / ANALYSIS_FPS), pipeline)
+        # Video decoding + OCR take minutes per trial: yield to a starting trial (DigestInterrupted).
+        ctx.checkpoint()
+        run = run_frames(session.iter_frames(every_s=1.0 / ANALYSIS_FPS), pipeline, checkpoint=ctx.checkpoint)
         detected = list(run.items)
         detected += [{"kind": "map_read", **tr} for tr in run.title_reads]
         merged, stats = merge_with_manual(detected, manual)

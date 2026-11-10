@@ -154,6 +154,9 @@ def main() -> int:
             lvl = f"glow {it['level']:.2f}" if it.get("level") else ""
             print(f"  {_fmt(it['t_ns'], t0)}  {'present' if it['present'] else 'absent '}  {bpm} {lvl}")
 
+    if pipeline.flow is not None:
+        print(f"\n== optical flow: {pipeline.flow.samples} MotionObserved samples (in-trial HUD frames)")
+
     print("\n== recorded human marks (NOT detector output)")
     for e in session.events_of(UserTrialControl):
         print(f"  {_fmt(e.ts_ns, t0)}  manual trial {e.action}")

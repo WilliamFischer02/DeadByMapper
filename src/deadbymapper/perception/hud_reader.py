@@ -31,19 +31,53 @@ import numpy as np
 
 from ..capture.regions import Region
 from ..core.events import GenCounterObserved, PlayerStatus, PlayerStatusObserved, TrialCue, TrialCueObserved
-from .digits import GlyphDigitReader
+from .digits import DigitRead, GlyphDigitReader
 
 # ------------------------------------------------------------------ generator counter
 
 
-class GenCounterReader:
-    """Crop -> debounced, monotonic generator counter. ``update`` returns the events to publish."""
+GEN_ICON_PRESENT = 0.20  # light fraction of the generator icon: >= 0.31 while gens remain, ~0 after
+GATES_ICON_PRESENT = 0.20  # light fraction of the exit-door icon box once the gates are powered
 
-    def __init__(self, region: Region, digits: GlyphDigitReader, *, agree: int = 2, keepalive_s: float = 15.0) -> None:
+
+def light_fraction(crop_bgr: np.ndarray) -> float:
+    """Fraction of light HUD-stroke pixels (top-hat > 40) in a small crop; robust to bright, broad
+    backgrounds (snow, fog) because the top-hat keeps only structures smaller than the crop."""
+    import cv2
+
+    if crop_bgr.size == 0:
+        return 0.0
+    g = cv2.cvtColor(crop_bgr, cv2.COLOR_BGR2GRAY) if crop_bgr.ndim == 3 else crop_bgr
+    k = max(3, (g.shape[0] // 2) | 1)
+    th = cv2.morphologyEx(g, cv2.MORPH_TOPHAT, cv2.getStructuringElement(cv2.MORPH_RECT, (k, k)))
+    return float(np.mean(th > 40))
+
+
+class GenCounterReader:
+    """Crop -> debounced, monotonic generator counter. ``update`` returns the events to publish.
+
+    Gates powered (verified on 2026-11-09_225642, 3940.0 s): the digit AND the generator icon are
+    replaced by an exit-door icon - there is never a "0". So with ``gen_icon`` / ``gates_icon``
+    regions the reader also tracks the icon: generator icon gone + door icon present on ``agree + 1``
+    reads -> remaining 0 (+ ``EXIT_GATES_POWERED``).
+    """
+
+    def __init__(
+        self,
+        region: Region,
+        digits: GlyphDigitReader,
+        *,
+        agree: int = 2,
+        keepalive_s: float = 15.0,
+        gen_icon: Region | None = None,
+        gates_icon: Region | None = None,
+    ) -> None:
         self.region = region
         self.digits = digits
         self.agree = agree
         self.keepalive_ns = int(keepalive_s * 1e9)
+        self.gen_icon = gen_icon
+        self.gates_icon = gates_icon
         self.value: int | None = None
         self._cand: int | None = None
         self._hits = 0
@@ -55,10 +89,21 @@ class GenCounterReader:
     def reset(self) -> None:
         self.value, self._cand, self._hits = None, None, 0
 
+    def _gates_shown(self, image_bgr: np.ndarray) -> bool:
+        if self.gen_icon is None or self.gates_icon is None:
+            return False
+        return (
+            light_fraction(self.gen_icon.crop(image_bgr)) < GEN_ICON_PRESENT
+            and light_fraction(self.gates_icon.crop(image_bgr)) >= GATES_ICON_PRESENT
+        )
+
     def update(self, image_bgr: np.ndarray, ts_ns: int) -> list[GenCounterObserved | TrialCueObserved]:
         self.reads += 1
-        r = self.digits.read(self.region.crop(image_bgr))
         out: list[GenCounterObserved | TrialCueObserved] = []
+        if self.value != 0 and self._gates_shown(image_bgr):
+            r = DigitRead(0, 0.9, "icon")
+        else:
+            r = self.digits.read(self.region.crop(image_bgr))
         if r.value is None:
             self.unreadable += 1
         elif self.value is not None and r.value > self.value:
@@ -91,6 +136,76 @@ class GenCounterReader:
         return out
 
 
+# ------------------------------------------------------------------ end-game collapse bar
+
+COLLAPSE_BAR_MIN = 0.5  # measured: max 0.155 on 1537 trial frames without the bar, min 0.805 with it
+
+
+def collapse_bar_score(crop_bgr: np.ndarray) -> float:
+    """0..1: a thin, straight, light horizontal line across the ``collapse_bar`` crop.
+
+    Per column: the brightest pixel in the band minus the brighter of the pixels 3 rows above and
+    below (a thin light line stands out from both); the score is the fraction of columns with such
+    a line (> 18 grey levels) times the fraction of those lines on the same row (+-1 px)."""
+    import cv2
+
+    if crop_bgr.size == 0 or crop_bgr.shape[0] < 9:
+        return 0.0
+    g = (cv2.cvtColor(crop_bgr, cv2.COLOR_BGR2GRAY) if crop_bgr.ndim == 3 else crop_bgr).astype(np.int16)
+    d = 3
+    line = g[d:-d] - np.maximum(g[: -2 * d], g[2 * d :])
+    best = line.max(axis=0)
+    rows = line.argmax(axis=0)
+    good = best > 18
+    if good.sum() <= 10:
+        return 0.0
+    rr = rows[good]
+    straight = float(np.mean(np.abs(rr - np.median(rr)) <= 1))
+    return float(np.mean(good)) * straight
+
+
+class CollapseBarReader:
+    """The End Game Collapse timer appears at the top of the screen when an exit gate is OPENED (or
+    the killer closes the hatch) - for every player. Verified once: 2026-11-09_225642, bar from
+    3976.5 s, ~20 s after a teammate started pulling a gate lever (3956 s). Published once per trial
+    as ``TrialCue.EXIT_GATE_OPENED`` (source "hud", detail "collapse timer"; confidence 0.75 because
+    the hatch case looks the same)."""
+
+    def __init__(self, region: Region, *, agree: int = 3) -> None:
+        self.region = region
+        self.agree = agree
+        self._hits = 0
+        self._first_ns = 0
+        self.seen = False
+        self.last_score = 0.0
+
+    def reset(self) -> None:
+        self._hits, self.seen, self.last_score = 0, False, 0.0
+
+    def update(self, image_bgr: np.ndarray, ts_ns: int) -> list[TrialCueObserved]:
+        if self.seen:
+            return []
+        self.last_score = s = collapse_bar_score(self.region.crop(image_bgr))
+        if s < COLLAPSE_BAR_MIN:
+            self._hits = 0
+            return []
+        if self._hits == 0:
+            self._first_ns = ts_ns
+        self._hits += 1
+        if self._hits < self.agree:
+            return []
+        self.seen = True
+        return [
+            TrialCueObserved(
+                ts_ns=self._first_ns,
+                cue=TrialCue.EXIT_GATE_OPENED,
+                confidence=0.75,
+                source="hud",
+                detail="collapse timer",
+            )
+        ]
+
+
 # ------------------------------------------------------------------ portraits
 
 SLOT_X = 0.0688
@@ -98,6 +213,7 @@ SLOT_YS = (0.4194, 0.5014, 0.5833, 0.6653)
 SLOT_R_H = 0.034  # half size of the portrait crop, fraction of client height (stays left of the names)
 
 GLYPH_STATES = ("downed", "carried", "hooked", "dead")
+REHOOK_S = 20.0  # 2026-11-09_225642: one teammate hook at 3992.1 s was reported again at 3998.3 s
 
 
 @dataclass(frozen=True, slots=True)
@@ -189,11 +305,13 @@ class PortraitTracker:
         self.states: list[str | None] = [None] * len(SLOT_YS)
         self._cand: list[tuple[str | None, int]] = [(None, 0)] * len(SLOT_YS)
         self.hooks = 0  # times the player was hooked this trial (hook stages)
+        self._hook_ns = [-(10**18)] * len(SLOT_YS)  # last SURVIVOR_HOOKED per teammate slot
 
     def reset(self) -> None:
         self.states = [None] * len(SLOT_YS)
         self._cand = [(None, 0)] * len(SLOT_YS)
         self.hooks = 0
+        self._hook_ns = [-(10**18)] * len(SLOT_YS)
 
     def force_own(self, state: str) -> None:
         """A stronger source (progress label, result screen) fixed the player's own state."""
@@ -226,6 +344,11 @@ class PortraitTracker:
                 if prev is None:
                     continue  # first sighting, not a change
                 if r.state == "hooked":
+                    # a flicker of the hooked icon (red burst, bright background) is not a new hook:
+                    # unhook -> down -> carry -> hook again takes far longer than REHOOK_S
+                    if ts_ns - self._hook_ns[slot] < REHOOK_S * 1e9:
+                        continue
+                    self._hook_ns[slot] = ts_ns
                     out.append(
                         TrialCueObserved(
                             ts_ns=ts_ns,
