@@ -4,16 +4,24 @@ import QtQuick.Window
 
 // North-up map view in METRES. Layer order (bottom -> top):
 //   tap area, map fill, reference underlay (optional), 8 m grid, structures, scale bar, exit gates,
-//   generators, trail / route, terror ring, alternative hypotheses, player.
+//   generators, things you found (bridge.discovered), trail / route, terror ring, alternative
+//   hypotheses, player.
 // The player is ALWAYS last (never occluded). Fills are translucent (the pane is see-through);
 // markers are opaque with dark outlines so they read over bright game scenes.
+// `live: false` draws only the map (outline, underlay, grid, structures, scale bar): the Routes page
+// puts its own route on top. `k`: window-mode marker scale. `glass`: the pane's opacity (underlay).
 Item {
     id: cv
     clip: true
 
+    property bool live: true
+    property real k: 1
+    property real glass: bridge.paneOpacity
     property var mapData: bridge.map
+    property var under: bridge.underlay
     property var player: bridge.player
     property var terror: bridge.terror
+    readonly property var disc: live ? bridge.discovered : ({ frame: "none", items: [] })
     readonly property bool hasMap: (mapData.w || 0) > 0 && (mapData.h || 0) > 0
     readonly property real mapW: hasMap ? mapData.w : 96
     readonly property real mapH: hasMap ? mapData.h : 96
@@ -24,8 +32,8 @@ Item {
     readonly property bool relative: player.relative === true || !hasMap
     readonly property bool loading: bridge.mode === "loading"
     readonly property bool review: bridge.mode === "review"
+    readonly property bool idle: live && bridge.mode === "idle"
     readonly property bool gatesPowered: bridge.hud.gatesPowered === true
-    readonly property var under: bridge.underlay
 
     function px(xm) { return ox + xm * s }
     function py(ym) { return oy + ym * s }
@@ -55,7 +63,7 @@ Item {
     // ------------------------------------------------------------ tap-to-fix ("I am here")
     MouseArea {
         anchors.fill: parent
-        enabled: !bridge.clickThrough && cv.hasMap
+        enabled: cv.live && !cv.idle && !bridge.clickThrough && cv.hasMap
         onClicked: (mouse) => bridge.tapMap((mouse.x - cv.ox) / cv.s, (mouse.y - cv.oy) / cv.s)
     }
 
@@ -80,7 +88,7 @@ Item {
         x: cv.ox; y: cv.oy
         width: Math.round(cv.mapW * cv.s); height: Math.round(cv.mapH * cv.s)
         clip: true
-        opacity: (cv.under.opacity || 0) * bridge.paneOpacity
+        opacity: (cv.under.opacity || 0) * cv.glass
         Image {
             objectName: "underlayImage"
             source: underlay.visible ? cv.under.url : ""
@@ -135,40 +143,41 @@ Item {
     Item {
         visible: cv.hasMap
         x: cv.ox + 4
-        y: Math.round(cv.oy + cv.mapH * cv.s) - 22
+        y: Math.round(cv.oy + cv.mapH * cv.s) - Math.round(22 * cv.k)
         Rectangle {
-            width: Math.round(8 * cv.s) + scaleTxt.implicitWidth + 17; height: 18
+            width: Math.round(8 * cv.s) + scaleTxt.implicitWidth + 17; height: Math.round(18 * cv.k)
             radius: 4
             color: theme.onLight
             opacity: 0.7
         }
-        Rectangle { x: 6; y: 8; width: Math.round(8 * cv.s); height: 2; color: theme.textDim }
+        Rectangle { x: 6; y: Math.round(8 * cv.k); width: Math.round(8 * cv.s); height: Math.round(2 * cv.k); color: theme.textDim }
         Text {
             id: scaleTxt
             x: Math.round(8 * cv.s) + 11; y: 0
-            height: 18
+            height: Math.round(18 * cv.k)
             verticalAlignment: Text.AlignVCenter
             text: "8 m"
             color: theme.textDim
             font.family: theme.font
-            font.pixelSize: 10
+            font.pixelSize: Math.round(10 * cv.k)
         }
     }
 
     // ------------------------------------------------------------ objectives
     Repeater {
-        model: bridge.gates
+        model: cv.live && !cv.idle ? bridge.gates : []
         GateMarker {
             x: Math.round(cv.px(modelData.x)); y: Math.round(cv.py(modelData.y))
             gateState: modelData.state
             calm: cv.review
             facing: modelData.facing
+            len: Math.round(15 * cv.k)
         }
     }
     Repeater {
-        model: bridge.gens
+        model: cv.live && !cv.idle ? bridge.gens : []
         GenMarker {
-            size: 12
+            size: 2 * Math.round(6 * cv.k)
             x: Math.round(cv.px(modelData.x) - size / 2)
             y: Math.round(cv.py(modelData.y) - size / 2)
             genState: modelData.state
@@ -177,10 +186,27 @@ Item {
         }
     }
 
+    // ------------------------------------------------------------ what you found this trial
+    // Mapped through the current pose like the trail; only drawn when the pose places them on the map
+    // (frame "map"). Breadcrumb trials draw them in the breadcrumb view below instead.
+    Repeater {
+        model: cv.disc.frame === "map" && cv.hasMap && !cv.relative && !cv.loading ? cv.disc.items : []
+        DiscoveredMarker {
+            x: Math.round(cv.px(modelData.x)); y: Math.round(cv.py(modelData.y))
+            kind: modelData.kind
+            discState: modelData.state
+            powered: cv.gatesPowered && !cv.review
+            calm: cv.review
+            k: cv.k
+            // a gate found near the east / west wall lies along that wall, like the map's gate bars
+            vertical: modelData.kind === "exit_gate" && (modelData.x < 8 || modelData.x > cv.mapW - 8)
+        }
+    }
+
     // ------------------------------------------------------------ trail (last ~40 s)
     Shape {
         anchors.fill: parent
-        visible: !cv.relative && !cv.loading && bridge.trail.length > 1
+        visible: cv.live && !cv.relative && !cv.loading && bridge.trail.length > 1
         preferredRendererType: Shape.CurveRenderer
         ShapePath {
             strokeColor: cv.review ? theme.route : theme.trail
@@ -195,7 +221,7 @@ Item {
     // ------------------------------------------------------------ killer distance band
     TerrorRing {
         // A ring in metres is only drawn for a distance-calibrated heartbeat model; "near" has no radius.
-        visible: !cv.relative && !cv.loading && !cv.review && cv.terror.active === true
+        visible: cv.live && !cv.relative && !cv.loading && !cv.review && cv.terror.active === true
                  && cv.terror.calibrated !== false
         x: cv.px(cv.player.x); y: cv.py(cv.player.y)
         innerPx: Number(cv.terror.inner || 0) * cv.s
@@ -206,10 +232,10 @@ Item {
 
     // ------------------------------------------------------------ alternative hypotheses (tap to confirm)
     Repeater {
-        model: cv.relative || cv.loading || cv.review ? [] : bridge.hypotheses
+        model: !cv.live || cv.relative || cv.loading || cv.review ? [] : bridge.hypotheses
         Rectangle {
-            width: 14; height: 14; radius: 7
-            x: Math.round(cv.px(modelData.x) - 7); y: Math.round(cv.py(modelData.y) - 7)
+            width: 2 * Math.round(7 * cv.k); height: width; radius: width / 2
+            x: Math.round(cv.px(modelData.x) - width / 2); y: Math.round(cv.py(modelData.y) - width / 2)
             color: "transparent"
             border.color: theme.player
             border.width: 1.5
@@ -225,8 +251,9 @@ Item {
 
     // ------------------------------------------------------------ you
     PlayerMarker {
-        visible: !cv.relative && !cv.loading
+        visible: cv.live && !cv.idle && !cv.relative && !cv.loading
         x: cv.px(cv.player.x); y: cv.py(cv.player.y)
+        scale: cv.k
         Behavior on x { NumberAnimation { duration: 40 } }
         Behavior on y { NumberAnimation { duration: 40 } }
         heading: cv.player.heading
@@ -240,8 +267,8 @@ Item {
     Item {
         id: crumbs
         anchors.fill: parent
-        visible: cv.relative && !cv.hasMap && !cv.loading
-        readonly property real k: 2.4  // px per metre
+        visible: cv.live && !cv.idle && cv.relative && !cv.hasMap && !cv.loading
+        readonly property real k: 2.4 * cv.k  // px per metre
         function toPath(pts) {
             var out = []
             for (var i = 0; i < pts.length; ++i)
@@ -267,10 +294,24 @@ Item {
                 PathPolyline { path: crumbs.toPath(bridge.crumbs) }
             }
         }
+        // things found this trial, in the same route frame as the breadcrumb
+        Repeater {
+            model: cv.disc.frame === "route" ? cv.disc.items : []
+            DiscoveredMarker {
+                x: Math.round(crumbs.width / 2 + (modelData.x - cv.player.x) * crumbs.k)
+                y: Math.round(crumbs.height / 2 + (modelData.y - cv.player.y) * crumbs.k)
+                kind: modelData.kind
+                discState: modelData.state
+                powered: cv.gatesPowered && !cv.review
+                calm: cv.review
+                k: cv.k
+            }
+        }
         PlayerMarker {
             x: crumbs.width / 2; y: crumbs.height / 2
             heading: cv.player.heading
             poseStatus: "locked"
+            scale: cv.k
         }
     }
 }

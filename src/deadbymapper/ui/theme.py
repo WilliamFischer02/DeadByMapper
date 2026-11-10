@@ -47,6 +47,7 @@ OKABE_ITO = {
     "gate": "#56B4E9",  # sky blue - exit gate (bar on the edge)
     "hatch": "#CC79A7",  # purple   - hatch (ring)
     "danger": "#E5484D",  # terror radius ring
+    "minor": "#A7B0BC",  # chests / totems / hooks you found: small, quiet outlines (shape-coded)
     # derived alpha variants (#AARRGGBB) - keep the hue of their base token
     "dangerFill": "#21E5484D",  # killer band fill, 13 %
     "dangerFillChase": "#33E5484D",  # killer band fill in chase, 20 %

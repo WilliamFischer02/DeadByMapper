@@ -2,8 +2,8 @@ import QtQuick
 import QtQuick.Shapes
 import QtQuick.Controls.Basic
 
-// Pick the current map by hand: today the only way to tell the app which map you loaded into
-// (automatic identification is M3), and the override afterwards. Field + filterable dropdown,
+// The current map. It is read from the trial intro by itself; picking one here is the FALLBACK /
+// correction when that read fails or is wrong. Field + filterable dropdown,
 // laid out like TrialControl (label / control / caption) so the two read as one action area.
 // Keyboard: type to filter, Up/Down to move, Enter to pick, Esc to close.
 Column {
@@ -90,7 +90,7 @@ Column {
             height: field.height
             verticalAlignment: Text.AlignVCenter
             elide: Text.ElideRight
-            text: picker.hasMap ? picker.current.name : "Pick a map"
+            text: picker.hasMap ? picker.current.name : "Detected at the intro"
             color: picker.hasMap ? theme.text : theme.textDim
             font.family: theme.font
             font.pixelSize: 13
@@ -135,7 +135,7 @@ Column {
         height: 16
         verticalAlignment: Text.AlignVCenter
         elide: Text.ElideRight
-        text: !picker.hasMap ? "Pick the map you loaded into"
+        text: !picker.hasMap ? "Pick one only if detection gets it wrong"
             : picker.current.status === "stub" ? "No layout yet — breadcrumb only"
             : picker.current.status === "partial" ? "Partial layout — some structures missing"
             : picker.current.status === "synthetic" ? "Test map — full layout"

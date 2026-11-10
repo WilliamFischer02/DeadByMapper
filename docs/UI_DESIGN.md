@@ -17,8 +17,11 @@ Anything else lives in the dashboard, which you read when you are not playing.
   is never needed mid-chase.
 - **One number, one line.** The pane shows a single number (gens left) and a single hint line. It
   never shows a second number, a paragraph, a dialog, a toast or a modal.
-- **Never steals focus.** The pane is Tool + frameless + always-on-top + `WindowDoesNotAcceptFocus`.
-  It is click-through by default, and interaction is opt-in (a hold-modifier unlock in M7).
+- **Never steals focus.** As an overlay (the default) the pane is Tool + frameless + always-on-top +
+  `WindowDoesNotAcceptFocus` (+ `WS_EX_NOACTIVATE`). It is click-through by default, and interaction
+  is opt-in (a hold-modifier unlock in M7). In window mode it is a normal window, but it still
+  appears WITHOUT activation (`_q_showWithoutActivating`): a pane that pops up as a trial loads must
+  never pull focus away from the game.
 - **Uncertainty is spatial.** The halo radius equals sigma, ghost rings show the alternative
   hypotheses, and a breathing pip means "still locating". The pane never shows a confidence
   percentage.
@@ -47,9 +50,22 @@ Anything else lives in the dashboard, which you read when you are not playing.
 | Survivors | 4 pips after the status word | `textDim` | only once someone is lost; hollow = lost |
 | Recording (learn mode) | 6 px dot after the map name | `rec` | only while picture + sound are recorded |
 | Alternative positions | thin rings, tap to confirm | `player` at 35 % | only while SEARCHING/CONVERGING |
+| Generator you worked on | 12 px diamond inside a 20 px white diamond keyline ("yours") | `gen` / `genDone`, keyline `player` | seen = hollow; worked on = solid; completed = green + tick |
+| Exit gate you found | the gate bar on a dark 24x14 badge with a gate-blue border; upright on an east/west wall | `gate` | seen or touched = badge; gates powered = 30x18 badge + breathing gate ring |
+| Chest / totem / hook you found | 8 px outline: square / triangle / T, dark keyline | `minor` | quiet: never animated, never ringed |
 | Trail | 1.5 px polyline, last ~40 s | `trail` | drawn only when CONVERGING/LOCKED |
 | Structures | filled polygons | `structFill`/`structStroke` | solid = blocks movement |
 | Grid | one square per 8 m border-wall segment | `grid` | the game's own distance unit |
+
+**Things you found** (`bridge.discovered`, from `MatchSnapshot.discovered`) are logged in the trial's
+route frame the moment they happen - working on a generator, touching or seeing an exit gate - and
+drawn through the CURRENT pose hypothesis exactly like the trail, so they move with the route when
+the lock changes. Without a placement (a mapped trial with no fix yet) they are not drawn at all: a
+guessed spot would read as knowledge. On a map without a layout they sit in the breadcrumb view,
+relative to the dot. The remembered exit gate is the player's stated pain point ("I forget where
+the gates are"), so it is the one found object that gets emphasis: a badge, not a bare bar, and the
+moment the gates are powered it grows and gets the powered-gate ring, and the hint line says
+"Exit gates powered — head to the gate you found".
 
 The palette is Okabe-Ito based. Keep the map layer desaturated (`mapFill`, `structFill`) so the
 semantic markers pop. Tokens live in `ui/theme.py` only, and QML never hard-codes a colour.
@@ -60,9 +76,10 @@ semantic markers pop. Tokens live in `ui/theme.py` only, and QML never hard-code
 | LOADING | the pane appears; header = map name as soon as it is identified ("LOADING INTO TRIAL" before), pip breathes, word LOADING; map at 60 %, no dot, no counter |
 | IN_MATCH, no fix | the map without a dot (a centred dot on a real map would look like a position); the heartbeat meter answers "how close"; the breadcrumb view only when the map has no layout |
 | IN_MATCH, locked | dot, cone, halo, trail, ringed next gen |
-| Gates powered | counter becomes the gate glyph + GATES, the pane border turns `gateEdge`, gate rings breathe, the gen ring stops, hint "Exit gates powered — get to a gate" (a chase still wins the hint line) |
+| Gates powered | counter becomes the gate glyph + GATES, the pane border turns `gateEdge`, gate rings breathe, the gen ring stops, a gate you found grows its badge + ring, hint "Exit gates powered — head to the gate you found" (or "— get to a gate"; a chase still wins the hint line) |
 | Escaped / died (own) | status word ESCAPED / DIED, hint "You escaped/died — this was your route"; meter and band hidden |
 | POST_MATCH | the whole trial's route (bolder `route` stroke), no motion; the dashboard comes back with a "Last trial" card |
+| Not in a trial, shown by hand (`pane_mode: on`) | header map name / "MAP UNKNOWN", word NOT IN A TRIAL, no counter, an empty map; hint "Shown by hand — the trial appears here by itself" |
 
 Hint priority (one line): loading > own outcome / post-match > chase > gates powered > map unknown >
 stub map > heartbeat tier >= 2 without a lock > locating guidance > next gen.
@@ -96,13 +113,53 @@ stub map > heartbeat tier >= 2 without a lock > locating guidance > next gen.
   under the grid and structures. A missing file means no underlay, silently. Only a file NAME is read
   from map data. Never bundled.
 - Corner radius 14 px; 1 px hairline border.
+
+### When and as what (`settings.ui.pane_mode`, `settings.ui.pane_window`)
+- **Auto** (default): shown from the loading screen to the scoreboard. **On**: always (to position it,
+  or a second monitor). **Off**: never. Set on the dashboard's Minimap card (Auto | On | Off) or
+  with the rail's bottom button (cycles Auto -> On -> Off; its caption is the state, its icon is
+  crossed out while the pane is hidden). No hotkey: a new observed key needs the player's OK
+  (docs/FAIR_PLAY.md, input privacy).
+- **Overlay** (default): everything above. **Window**: a normal top-level window with a title bar -
+  not on top, not click-through (taps simply work), resizable 320x380 .. 1520x1808, in the taskbar,
+  solid (no game behind it), square corners. Its chrome scales by `k` = min(w/380, h/452) in
+  quarter steps (1 .. 3): text is re-laid out at the new pixel size and shapes are vector, never a
+  bitmap zoom; the map fills the rest. Closing the window hides it until the next trial (an "On"
+  pane goes back to Auto). Each form remembers its own spot (`pane_x/y`, `window_x/y/w/h`); a spot
+  whose title-bar corner is on no screen any more falls back to the default on the primary.
+- Switching is live: `ui/pane_window.py` hides the window, sets the flags and size limits, restores
+  that form's geometry and shows it again (Tool <-> Window decides the taskbar button and only
+  changes while hidden); the Win32 guard (`ui/overlay_window.py`) then re-asserts the extended
+  styles after every show - adding NOACTIVATE/TOOLWINDOW/TRANSPARENT/TOPMOST for the overlay,
+  removing them for the window.
 - Header and footer text sizes are 12 px and 11 px minimum. This assumes 100 % scale, and Windows
   scaling applies on top.
 
 ## Dashboard (outside trials)
-A rail with three real pages (vector icons, keyboard reachable): **Live**, **Maps**, **Calibrate**.
+### The icon rail
+Five pages and one switch, top to bottom: **Live**, **Routes**, **Learning**, **Calibrate**, **Maps**,
+and at the bottom the **Minimap** Auto/On/Off button. Each is a 24 px vector icon (1.75 px strokes,
+one family) in a 64 x 60 hit target (>= 44 px), drawn from the app's own marker language so it is
+recognised rather than learned: Live = the pane's dot + heading chevron in a ring, Routes = a route
+from a start ring to a generator diamond, Learning = three rising level bars, Calibrate = a mouse,
+Maps = a folded map, Minimap = the pane window (crossed out when hidden).
+- Selected = filled tile + full-ink icon + caption in DemiBold + a 3 px accent bar on the rail edge
+  (position and shape, not only a fill colour). Hover = `surface`, focus = 2 px `focusRing`.
+- **Captions stay**, 11 px `textMute` under the icon. Decision: the icon is what the eye finds (it is
+  the larger, higher-contrast mark), the caption is what confirms it. Two of the five glyphs
+  (Routes, Learning) have no universal meaning, and an unlabelled rail turns every first visit into
+  hover-to-learn; a caption costs no glance time because nobody reads it once the icon is known,
+  and the pane - not the dashboard - is where the one-second budget applies. The Minimap button's
+  caption is its STATE (AUTO / ON / OFF), the one thing a caption there must say.
+- **Badges** on the icon's top-right corner, ringed in the tile colour: a red dot on Learning while
+  learn mode records, a blue pill with the count on Routes while trials wait to be placed, an amber
+  dot on Calibrate while the turn rate is still rough. A badge is a hint, never the only carrier:
+  every tooltip and accessible name says the same in words.
+- Tooltip to the right of the rail after 450 ms of hover, or at once on keyboard focus.
+  Keyboard: Tab enters the rail, Up / Down move, Enter / Space opens the page (or cycles the
+  Minimap button).
 
-Live:
+### Live
 1. **Game link** hero: map picker and Start/Stop trial on the eyebrow line; sensor chips for Process,
    Window, Log, Input, Capture and Audio, each ok/degraded/down/off/disabled with a one-line detail.
    `disabled` is calm (hollow ring, muted text), never a fault; the Log chip is dropped entirely while
@@ -113,14 +170,49 @@ Live:
      never a percentage), the last digest's lines. Empty state: "Nothing learned yet / Play a trial
      in learn mode — nothing to do in game."
    - **Generator plan** during a trial, **Last trial** after it (outcome, gens left, lost, length).
-   - **Minimap pane**: opacity slider, click-through state, hotkeys.
+   - **Minimap pane**: SHOW Auto | On | Off, AS Overlay | Window, the opacity slider ("Solid" in
+     window mode), one line on what the form does, and the fallback keys worded as fallbacks.
 3. Footer: the fair-play statement.
 
-Maps: the live pool grouped by realm, with status badges. Calibrate: mouse calibration and hotkeys.
+Nothing on the dashboard tells the player to press Start trial, pick a map or use a hotkey as the
+normal path: trials, the map and the HUD are detected from the screen. Start trial is an outlined
+button captioned FALLBACK (primary only in the demo, where it is the restart), the map field reads
+"Detected at the intro" until a map is known, and the keys are "Fallback keys if detection misses one".
+
+### Routes (optional, only ever outside a trial)
+Recent trials from `learning.placement.trial_routes` on the left (map, when, length, duration, a
+state tag in words + shape: Yours = filled dot, Auto = ring, Waiting = hollow), the selected trial's
+map on the right (outline, underlay, the map's own candidate spots as faint hollow markers) with the
+route, its stops in the marker language and the spawn ring. The route starts at the player's
+placement, else the automatic suggestion (its confidence in words: "fairly sure" / "a rough guess"
+/ "a wild guess"), else centred. Drag anywhere to move, the round handle or the wheel to turn
+(Shift = 1 degree), -90 / -5 / +5 / +90 buttons, arrow keys and [ ]; turning is about the route's
+centroid, which is clamped to the map box. "Place route" -> `place_trial`, "Remove" ->
+`unplace_trial` (both off the Qt thread). One line of why: "This teaches the app where the
+generators you worked on are. Once or twice per map is enough — after that it places routes by
+itself." A missing backend reads "Nothing to place yet". Never shown in the pane, never blocks.
+
+### Learning
+The Learning card at full height beside "How it learns" (what it keeps, when it learns, what gets
+better, the optional Routes step).
+
+### Calibrate (no wizard, no in-game step)
+What the app uses (COUNTS PER FULL TURN, DEGREES PER COUNT), where it comes from (learned from N
+trials / typed in by you / rough starting value), HOW SURE as a word + bar (Rough guess / Rough /
+Getting there / Solid - never a sigma; a typed-in number has no bar), which game settings it
+BELONGS TO (sensitivity, FOV - changing either starts a new record), WHAT IMPROVES IT ("Just play —
+every trial tightens it. Looking all the way around once while standing still (for example while
+repairing) pins it down."). Beside it, optionally, "Use your own number" (counts per turn | degrees
+per count, live conversion, typos refused) and "Use learned value"; then the fallback keys.
+
+### Maps
+The live pool grouped by realm, with status badges.
+
+### Common
 
 Interaction states: 150 ms hover colour fade, `pressed` while pressed, keyboard focus = a 2 px
-`focusRing` outline (Tab order: rail, map picker, trial button, learn switch, opacity slider). No
-transition is longer than 200 ms.
+`focusRing` outline (Tab order: rail, map picker, trial button, learn switch, pane switches,
+opacity slider). No transition is longer than 200 ms.
 
 The dashboard may be denser, but still uses the same tokens and type ramp:
 
@@ -157,10 +249,12 @@ The dashboard may be denser, but still uses the same tokens and type ramp:
 - **Drag from the dot**: heading fix. **Long-press a generator**: mark it completed or not spawned.
 - **Hold Alt over the pane** to make it interactive while click-through is on (configurable).
   Release to return to click-through.
-- **Hotkeys work without touching the pane:**
+- **Fallback hotkeys** work without touching the pane - generators and gates are logged by
+  themselves when you work on them; these are for when detection misses one:
   - F9 = I'm at a generator;
   - F10 = I'm at an exit gate;
   - F8 = note this moment.
+- No key toggles the pane yet: any new observed key needs the player's explicit OK (FAIR_PLAY).
 
 ## Visual QA workflow for agents
 ```
@@ -170,6 +264,10 @@ This writes `pane.png` and `dashboard.png`. Every trial state, deterministically
 ```
 uv run python -m deadbymapper.ui.qa_scenes --out qa/screens/1 [--frames <game screenshots>]
 ```
+Scenes: loading, nofix, locked (a generator worked on + an exit gate seen), gates (the remembered
+gate emphasised), post, learn_empty, learn, live (rail badges), routes_waiting / routes_suggested /
+routes_placed (fake placement backend), learning, calibrate / calibrate_learned / calibrate_typed,
+maps, underlay, window (the pane as a 570x678 window, k = 1.5), crumbs (breadcrumb + finds).
 `scripts/qa_screens.ps1` runs both at 1 / 1.5 / 2. Composites over game frames are the player's
 private screen: qa/ only, never git. Look at them with your image tool, compare them against
 docs/design/*.png (the baseline), and list every pixel-level issue you see before you claim a UI

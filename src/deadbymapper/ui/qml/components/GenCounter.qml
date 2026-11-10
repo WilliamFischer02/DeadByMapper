@@ -13,8 +13,9 @@ Row {
     property bool confirmed: true
     property bool gates: false
     property int _prev: -1
-    spacing: 8
-    height: 32
+    property real k: 1  // window mode: the pane's chrome scale (quarter steps)
+    spacing: Math.round(8 * k)
+    height: Math.round(32 * k)
 
     onCountChanged: {
         if (_prev >= 0 && count >= 0 && count < _prev)
@@ -23,11 +24,14 @@ Row {
     }
 
     Item {
-        width: 16
-        height: 32
+        width: Math.round(16 * counter.k)
+        height: Math.round(32 * counter.k)
+        // glyphs are vector shapes: scaling them stays crisp (text is re-laid out, never scaled)
         Shape {
             visible: !counter.gates
-            x: 2; y: 10
+            x: 2 * counter.k; y: 10 * counter.k
+            scale: counter.k
+            transformOrigin: Item.TopLeft
             width: 12; height: 12
             preferredRendererType: Shape.CurveRenderer
             ShapePath {
@@ -45,7 +49,9 @@ Row {
         // gate glyph: two posts and the bar between them (vector, shape-coded like the map marker)
         Shape {
             visible: counter.gates
-            x: 0; y: 9
+            x: 0; y: 9 * counter.k
+            scale: counter.k
+            transformOrigin: Item.TopLeft
             width: 16; height: 14
             preferredRendererType: Shape.CurveRenderer
             ShapePath {
@@ -71,13 +77,13 @@ Row {
     }
     Text {
         id: num
-        height: 32
+        height: Math.round(32 * counter.k)
         verticalAlignment: Text.AlignVCenter
         text: counter.gates ? "GATES" : counter.count >= 0 ? counter.count : "–"
         color: counter.gates || counter.count === 0 ? theme.gate : counter.confirmed ? theme.text : theme.textDim
         font.family: theme.fontDisplay
-        font.pixelSize: counter.gates ? 15 : 24
-        font.letterSpacing: counter.gates ? 1.2 : 0
+        font.pixelSize: Math.round((counter.gates ? 15 : 24) * counter.k)
+        font.letterSpacing: counter.gates ? 1.2 * counter.k : 0
         font.weight: Font.DemiBold
         transformOrigin: Item.Center
         SequentialAnimation {

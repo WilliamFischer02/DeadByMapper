@@ -4,9 +4,13 @@
     uv run python -m deadbymapper.ui.qa_scenes --out qa/screens/1 --frames shot1.png shot2.png
 
 The demo (``--demo --screenshot``) only shows whatever moment the simulator happens to be in; this
-drives one scripted trial through the bus instead (loading -> no fix + heartbeat -> locked ->
-gates powered -> post-match) plus the learn card empty and populated, so every state is reviewed
-at every scale. Set ``QT_SCALE_FACTOR`` (1 / 1.5 / 2) before running, one process per scale.
+drives one scripted trial through the bus instead (loading -> no fix + heartbeat -> locked, with a
+generator worked on and an exit gate seen -> gates powered -> post-match), then every dashboard
+page on the icon rail (Live with badges, Routes waiting / suggested / placed through a FAKE
+placement backend, Learning, Calibrate placeholder / learned-rough / typed-in, Maps), the
+underlay, the pane as a resizable window, and a breadcrumb trial with things found - so every
+state is reviewed at every scale. Set ``QT_SCALE_FACTOR`` (1 / 1.5 / 2) before running, one
+process per scale.
 
 ``--frames``: composite the pane over real game screenshots (top-right, as on a 1080p screen) to
 check the see-through surface. Composites are written next to the PNGs - keep them out of git
@@ -19,6 +23,7 @@ unless DBM_USER_DIR is set, so the real settings, recordings and overlays are ne
 from __future__ import annotations
 
 import argparse
+import itertools
 import math
 import os
 import sys
@@ -28,7 +33,30 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-SCENES = ("loading", "nofix", "locked", "gates", "post", "learn_empty", "learn", "maps", "calibrate", "underlay")
+SCENES = (
+    "loading",
+    "nofix",
+    "locked",
+    "gates",
+    "post",
+    "learn_empty",
+    "learn",
+    "live",
+    "routes_waiting",
+    "routes_suggested",
+    "routes_placed",
+    "learning",
+    "calibrate",
+    "calibrate_learned",
+    "calibrate_typed",
+    "maps",
+    "underlay",
+    "window",
+    "crumbs",
+)
+ARENA = "test_realm.test_arena"
+# route frame -> map for the scripted routes: map = R(35 deg) @ r + (20, 75)
+ROUTE_TRUE = (20.0, 75.0, 35.0)
 PANE_TITLE = "DeadByMapper - Minimap"
 DASH_TITLE = "DeadByMapper"
 
@@ -62,6 +90,88 @@ def make_reference_image(path: Path, w: int = 480, h: int = 480) -> None:
     p.drawLine(0, int(h * 0.55), w, int(h * 0.45))
     p.end()
     img.save(str(path))
+
+
+def _rot(x: float, y: float, deg: float) -> tuple[float, float]:
+    c, s = math.cos(math.radians(deg)), math.sin(math.radians(deg))
+    return (c * x - s * y, s * x + c * y)
+
+
+def scripted_routes(now: float) -> list[Any]:
+    """Three Test Arena trials (waiting / suggested / placed) and one automatic on Blood Lodge,
+    built from a known true placement so a correct drag is checkable by eye."""
+    from deadbymapper.learning.placement import RouteStop, TrialRoute
+
+    x0, y0, psi = ROUTE_TRUE
+    world = [(20.0, 75.0), (26.0, 62.0), (34.0, 50.0), (42.0, 32.0), (52.0, 38.0), (60.0, 44.0), (70.0, 40.0)]
+    world += [(80.0, 34.0), (90.0, 30.0), (93.0, 30.0)]
+    route = tuple(_rot(x - x0, y - y0, -psi) for x, y in world)
+    stop_at = {1: "generator", 3: "generator", 5: "generator", 9: "exit_gate"}
+    stops = tuple(RouteStop(route[i][0], route[i][1], what, 40.0 * i) for i, what in stop_at.items())
+    length = sum(math.dist(a, b) for a, b in itertools.pairwise(route))
+    base = {"map_id": ARENA, "route": route, "stops": stops, "length_m": length}
+    return [
+        TrialRoute(session="2026-11-10_221500", trial=0, started_unix=now - 600, duration_s=412.0, **base),
+        TrialRoute(
+            session="2026-11-10_213000",
+            trial=0,
+            started_unix=now - 3600,
+            duration_s=538.0,
+            suggestion=(x0 + 4.0, y0 - 3.0, psi - 9.0),
+            suggestion_confidence=0.55,
+            **base,
+        ),
+        TrialRoute(
+            session="2026-11-09_224000",
+            trial=1,
+            started_unix=now - 86400,
+            duration_s=605.0,
+            placed=ROUTE_TRUE,
+            **base,
+        ),
+        TrialRoute(
+            session="2026-11-08_201000",
+            trial=0,
+            map_id="autohaven_wreckers.blood_lodge",
+            started_unix=now - 3 * 86400,
+            duration_s=377.0,
+            length_m=286.0,
+            route=((0.0, 0.0), (12.0, -8.0), (20.0, -30.0), (34.0, -36.0)),
+            stops=(),
+            suggestion=(40.0, 80.0, 0.0),
+            suggestion_confidence=0.82,
+            auto_placed=True,
+        ),
+    ]
+
+
+def install_fake_placement(routes: list[Any]) -> list[tuple[str, int, Any]]:
+    """Point learning.placement at an in-memory backend (QA only; the real one is map learning)."""
+    import dataclasses
+
+    from deadbymapper.learning import placement
+
+    calls: list[tuple[str, int, Any]] = []
+
+    def trial_routes(_store: Any, _registry: Any, *, limit: int = 20) -> list[Any]:
+        return list(routes[:limit])
+
+    def place_trial(_store: Any, session: str, trial: int, x0: float, y0: float, psi: float) -> None:
+        calls.append((session, trial, (x0, y0, psi)))
+        for i, r in enumerate(routes):
+            if (r.session, r.trial) == (session, trial):
+                routes[i] = dataclasses.replace(r, placed=(x0, y0, psi % 360.0))
+
+    def unplace_trial(_store: Any, session: str, trial: int) -> None:
+        calls.append((session, trial, None))
+        for i, r in enumerate(routes):
+            if (r.session, r.trial) == (session, trial):
+                routes[i] = dataclasses.replace(r, placed=None)
+
+    placement.trial_routes = trial_routes  # type: ignore[assignment]
+    placement.place_trial = place_trial  # type: ignore[assignment]
+    placement.unplace_trial = unplace_trial  # type: ignore[assignment]
+    return calls
 
 
 def _build_app() -> Any:
@@ -119,7 +229,9 @@ class Director:
 
         self.pub(TerrorRadiusObserved(ts_ns=self.now(), tier=tier, bpm=bpm, in_chase=chase))
 
-    def walk(self, pts: list[tuple[float, float]], status: Any = None) -> None:
+    def walk(self, pts: list[tuple[float, float]], status: Any = None, heading: float | None = None) -> None:
+        """Locked poses along ``pts``. The route frame is the map shifted by (-10, -60) (psi 0), so
+        discoveries logged in route coordinates land back on the map where they happened."""
         from deadbymapper.core.events import PoseEstimate, PoseStatus
 
         status = status or PoseStatus.LOCKED
@@ -132,25 +244,48 @@ class Director:
                     status=status,
                     x=x,
                     y=y,
-                    heading_deg=hd,
+                    heading_deg=heading if heading is not None and i == len(pts) - 1 else hd,
                     heading_sigma_deg=12.0,
                     sigma_m=1.6,
                     confidence=0.9,
+                    psi_deg=0.0,
+                    rel_xy=(x - 10.0, y - 60.0),
                 )
             )
         self.t += len(pts) * 300_000_000
         time.sleep(0.15)
 
+    def interact(self, kind: Any, active: bool) -> None:
+        from deadbymapper.core.events import InteractionObserved
+
+        self.pub(InteractionObserved(ts_ns=self.now(), kind=kind, active=active))
+
     def locked(self) -> None:
-        from deadbymapper.core.events import GenCounterObserved, TrialCue, TrialCueObserved
+        from deadbymapper.core.events import (
+            GenCounterObserved,
+            InteractionKind,
+            ObjectSighted,
+            TrialCue,
+            TrialCueObserved,
+        )
 
         m = self.app.registry.get(self.map_id)
         g = m.generators
-        path = [(20.0 + i * 1.5, 70.0 - i * 1.2) for i in range(20)]
-        self.walk(path)
+        # a chest on the way, then the generator at (42, 30) worked on until it pops
+        self.walk([(20.0 + i * 1.2, 70.0 - i * 2.0) for i in range(8)])
+        self.interact(InteractionKind.CHEST, True)
+        self.interact(InteractionKind.CHEST, False)
+        self.walk([(29.6 + i * 1.6, 56.0 - i * 3.25) for i in range(9)])
+        self.interact(InteractionKind.GENERATOR, True)
         # one generator done, heard first (unconfirmed), then read from the HUD
         self.pub(TrialCueObserved(ts_ns=self.now(), cue=TrialCue.GENERATOR_COMPLETED, source="audio"))
         self.pub(GenCounterObserved(ts_ns=self.now(), remaining=4))
+        self.interact(InteractionKind.GENERATOR, False)
+        # east: the exit gate at (95, 30) seen in passing (15 m straight ahead), then back to (60, 44)
+        self.walk([(42.0 + i * 4.0, 30.0) for i in range(10)], heading=90.0)
+        self.pub(ObjectSighted(ts_ns=self.now(), kind="exit_gate", bearing_deg=0.0, range_m=15.0, confidence=0.9))
+        self.walk([(78.0 - i * 2.25, 30.0 + i * 1.75) for i in range(9)])
+        self.interact(InteractionKind.GENERATOR, True)
         from deadbymapper.core.events import UserMarkGenerator
 
         if len(g) > 2:
@@ -204,6 +339,48 @@ class Director:
             ),
             last_gain=("+2 generator sound examples", "Heartbeat: middle layer now recognised"),
         )
+
+    def calibration(self, kind: str) -> None:
+        from deadbymapper.app import CalibrationView
+
+        views = {
+            "placeholder": CalibrationView("placeholder", 0.044, 360 / 0.044, None, False, 0, "50", "87"),
+            "learned": CalibrationView("learned", 0.0512, 360 / 0.0512, 0.14, False, 2, "50", "87"),
+            "typed": CalibrationView("settings", 0.05, 7200.0, None, True, 0, "50", "87"),
+        }
+        self.app._calibration = views[kind]
+
+    def window_mode(self) -> None:
+        from deadbymapper.core.events import TrialCue, TrialCueObserved
+
+        self.pub(TrialCueObserved(ts_ns=self.now(), cue=TrialCue.GENERATOR_COMPLETED, source="audio"))
+
+    def crumbs(self) -> None:
+        """A map without a layout: breadcrumb view, with a generator worked on and a gate touched."""
+        from deadbymapper.core.events import (
+            InteractionKind,
+            MatchState,
+            MatchStateChanged,
+            PoseEstimate,
+            PoseStatus,
+            Role,
+            UserMapOverride,
+        )
+
+        stub = next(m.id for m in self.app.registry.available() if m.status == "stub")
+        self.pub(MatchStateChanged(ts_ns=self.now(), state=MatchState.IN_MATCH, role=Role.SURVIVOR))
+        self.pub(UserMapOverride(ts_ns=self.now(), map_id=stub))
+
+        def at(x: float, y: float, hd: float) -> None:
+            self.pub(PoseEstimate(ts_ns=self.now(), status=PoseStatus.NO_MAP, x=x, y=y, heading_deg=hd, relative=True))
+
+        at(-14.0, 10.0, 0.0)
+        self.interact(InteractionKind.GENERATOR, True)
+        self.interact(InteractionKind.GENERATOR, False)
+        at(12.0, -18.0, 45.0)
+        self.interact(InteractionKind.EXIT_GATE, True)
+        self.interact(InteractionKind.EXIT_GATE, False)
+        at(0.0, 0.0, 300.0)
 
     def underlay(self) -> None:
         from deadbymapper.config.paths import overlays_dir
@@ -281,6 +458,7 @@ def main(argv: list[str] | None = None) -> int:
     QGuiApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
     QQuickWindow.setTextRenderType(QQuickWindow.TextRenderType.NativeTextRendering)
     qapp = QGuiApplication.instance() or QGuiApplication(sys.argv)
+    install_fake_placement(scripted_routes(time.time()))
     app = _build_app()
     director = Director(app)
     bridge = AppBridge(app)
@@ -295,6 +473,9 @@ def main(argv: list[str] | None = None) -> int:
     if not engine.rootObjects():
         print("\n".join(warnings), file=sys.stderr)
         return 1
+    from deadbymapper.ui.pane_window import install_pane_window
+
+    pane_ctl = install_pane_window(qapp, bridge, app.settings.ui)
 
     def pump(seconds: float) -> None:
         end = time.monotonic() + seconds
@@ -314,6 +495,39 @@ def main(argv: list[str] | None = None) -> int:
 
         return go
 
+    def route(key: str) -> Callable[[], None]:
+        from PySide6.QtCore import QObject
+
+        def go() -> None:
+            page("routes")()
+            pump(0.4)  # the page asks for the routes as it opens (off the Qt thread)
+            for win in qapp.topLevelWindows():
+                if win.title() == DASH_TITLE:
+                    rp = win.findChild(QObject, "routesPage")
+                    if rp is not None:
+                        rp.setProperty("selKey", key)
+
+        return go
+
+    def calib(kind: str) -> Callable[[], None]:
+        def go() -> None:
+            director.calibration(kind)
+            page("calibrate")()
+
+        return go
+
+    def window_mode() -> None:
+        bridge.setPaneWindow("window")
+        bridge.setPaneMode("on")
+        if pane_ctl is not None:
+            pane_ctl.pane.resize(570, 678)  # k = 1.5: the chrome re-lays out, the map fills the rest
+        director.window_mode()
+
+    def crumbs() -> None:
+        bridge.setPaneWindow("overlay")
+        bridge.setPaneMode("auto")
+        director.crumbs()
+
     steps: dict[str, tuple[Callable[[], None], tuple[str, ...]]] = {
         "loading": (director.loading, ("pane",)),
         "nofix": (director.nofix, ("pane",)),
@@ -322,9 +536,18 @@ def main(argv: list[str] | None = None) -> int:
         "post": (director.post, ("pane", "dashboard")),
         "learn_empty": (director.learn_empty, ("dashboard",)),
         "learn": (director.learn, ("dashboard",)),
+        "live": (page("live"), ("dashboard",)),
+        "routes_waiting": (route("2026-11-10_221500#0"), ("dashboard",)),
+        "routes_suggested": (route("2026-11-10_213000#0"), ("dashboard",)),
+        "routes_placed": (route("2026-11-09_224000#1"), ("dashboard",)),
+        "learning": (page("learning"), ("dashboard",)),
+        "calibrate": (calib("placeholder"), ("dashboard",)),
+        "calibrate_learned": (calib("learned"), ("dashboard",)),
+        "calibrate_typed": (calib("typed"), ("dashboard",)),
         "maps": (page("maps"), ("dashboard",)),
-        "calibrate": (page("calibrate"), ("dashboard",)),
         "underlay": (lambda: (page("live")(), director.underlay()), ("pane",)),
+        "window": (window_mode, ("pane",)),
+        "crumbs": (crumbs, ("pane",)),
     }
     try:
         for name in SCENES:  # fixed order: the scenes are one trial's timeline
@@ -341,6 +564,7 @@ def main(argv: list[str] | None = None) -> int:
                         composite(path, frame, dest, scale)
                         print(dest)
     finally:
+        pane_ctl = None  # release the controller before the engine
         del engine
         bridge.deleteLater()
         app.stop()

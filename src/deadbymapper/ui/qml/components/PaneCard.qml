@@ -1,46 +1,78 @@
 import QtQuick
 import QtQuick.Controls.Basic
 
-// Minimap pane settings that matter before a trial: how see-through it is (applies live, saved),
-// whether it lets clicks through to the game, and the hotkeys that work without touching it.
+// Minimap pane settings that matter before a trial, all applied live and saved:
+//   SHOW  Auto | On | Off      - when the pane appears (Auto: loading screen -> scoreboard)
+//   AS    Overlay | Window     - on top of the game (click-through) or a normal window (other monitor)
+//   OPACITY                    - how see-through the overlay is (a window is solid)
+// plus the fallback keys, worded as fallbacks: generators and gates are detected by themselves.
 Card {
     id: pc
+    readonly property string pm: bridge.paneMode || "auto"
+    readonly property bool windowed: bridge.paneWindow === "window"
     eyebrow: "Minimap pane"
-    title: bridge.paneOpacity >= 0.95 ? "Solid over the game"
-         : bridge.paneOpacity >= 0.75 ? "Slightly see-through"
-         : bridge.paneOpacity >= 0.55 ? "See-through" : "Very see-through"
+    title: pm === "off" ? "Off until you switch it on"
+         : (windowed ? "Window" : "Overlay") + (pm === "on" ? " · always shown" : " · shown in trials")
+    pipColor: pm === "off" ? theme.off : "transparent"
 
     function keys() {
         var out = []
-        if (bridge.genHotkey) out.push(bridge.genHotkey + " at a generator")
-        if (bridge.gateHotkey) out.push(bridge.gateHotkey + " at an exit gate")
-        if (bridge.noteHotkey) out.push(bridge.noteHotkey + " marks a moment")
-        return out.join(" · ")
+        if (bridge.genHotkey) out.push(bridge.genHotkey + " generator")
+        if (bridge.gateHotkey) out.push(bridge.gateHotkey + " exit gate")
+        if (bridge.noteHotkey) out.push(bridge.noteHotkey + " note")
+        return out.length ? "Fallback keys if detection misses one: " + out.join(" · ") : ""
+    }
+
+    component Label: Text {
+        height: 16
+        verticalAlignment: Text.AlignVCenter
+        color: theme.textMute
+        font.family: theme.font
+        font.pixelSize: 11
+        font.weight: Font.DemiBold
+        font.letterSpacing: 1.3
     }
 
     Column {
         width: parent.width
         spacing: 8
 
+        // label column + switch, one row each (fits the narrowest dashboard)
+        Row {
+            spacing: 0
+            Label { width: 48; height: 32; text: "SHOW" }
+            SegmentedSwitch {
+                objectName: "paneModeSwitch"
+                accessibleName: "Show the minimap"
+                segW: 46
+                options: ["Auto", "On", "Off"]
+                current: Math.max(0, ["auto", "on", "off"].indexOf(pc.pm))
+                onPicked: (i) => bridge.setPaneMode(["auto", "on", "off"][i])
+            }
+        }
+        Row {
+            spacing: 0
+            Label { width: 48; height: 32; text: "AS" }
+            SegmentedSwitch {
+                objectName: "paneWindowSwitch"
+                accessibleName: "Minimap as overlay or window"
+                segW: 69
+                options: ["Overlay", "Window"]
+                current: pc.windowed ? 1 : 0
+                onPicked: (i) => bridge.setPaneWindow(i === 1 ? "window" : "overlay")
+            }
+        }
+
         Item {
             width: parent.width
             height: 16
-            Text {
-                height: 16
-                verticalAlignment: Text.AlignVCenter
-                text: "OPACITY"
-                color: theme.textMute
-                font.family: theme.font
-                font.pixelSize: 11
-                font.weight: Font.DemiBold
-                font.letterSpacing: 1.3
-            }
+            Label { text: "OPACITY" }
             Text {
                 anchors.right: parent.right
                 height: 16
                 verticalAlignment: Text.AlignVCenter
-                text: Math.round(bridge.paneOpacity * 100) + " %"
-                color: theme.text
+                text: pc.windowed ? "Solid" : Math.round(bridge.paneOpacity * 100) + " %"
+                color: pc.windowed ? theme.textMute : theme.text
                 font.family: theme.font
                 font.pixelSize: 13
                 font.weight: Font.DemiBold
@@ -52,12 +84,13 @@ Card {
             width: parent.width
             height: 24
             padding: 0
+            enabled: !pc.windowed
             from: bridge.paneOpacityMin
             to: bridge.paneOpacityMax
             stepSize: 0.05
             snapMode: Slider.SnapAlways
             value: bridge.paneOpacity
-            activeFocusOnTab: true
+            activeFocusOnTab: !pc.windowed
             Accessible.name: "Pane opacity"
             onMoved: bridge.setPaneOpacity(value)
             background: Item {
@@ -70,14 +103,14 @@ Card {
                     width: slider.visualPosition * parent.width
                     height: parent.height
                     radius: 2
-                    color: theme.player
+                    color: slider.enabled ? theme.player : theme.textMute
                 }
             }
             handle: Rectangle {
                 x: slider.leftPadding + slider.visualPosition * (slider.availableWidth - width)
                 y: slider.topPadding + slider.availableHeight / 2 - height / 2
                 width: 16; height: 16; radius: 8
-                color: slider.pressed ? theme.pressed : (slider.hovered ? theme.white : theme.player)
+                color: !slider.enabled ? theme.textMute : slider.pressed ? theme.pressed : (slider.hovered ? theme.white : theme.player)
                 border.width: slider.activeFocus ? 2 : 1
                 border.color: slider.activeFocus ? theme.focusRing : theme.onLight
                 Behavior on color { ColorAnimation { duration: 150 } }
@@ -86,19 +119,12 @@ Card {
         Text {
             width: parent.width
             wrapMode: Text.WordWrap
-            text: "Lower lets more of the game show through. Markers and text always stay solid."
-            color: theme.textDim
-            font.family: theme.font
-            font.pixelSize: 11
-            lineHeight: 1.2
-        }
-        Rectangle { width: parent.width; height: 1; color: theme.hairline }
-        Text {
-            width: parent.width
-            wrapMode: Text.WordWrap
-            text: bridge.clickThrough ? "Click-through is on: every click goes to the game."
-                                      : bridge.isDemo ? "Click-through is off in the demo, so you can tap the map."
-                                                      : "Click-through is off: the pane takes taps."
+            maximumLineCount: 2
+            elide: Text.ElideRight
+            text: pc.windowed ? "A normal window: drag it to another monitor and resize it. It stays out of the way of the game."
+                : bridge.clickThrough ? "On top of the game; every click goes through to the game."
+                : bridge.isDemo ? "On top; click-through is off in the demo so you can tap the map."
+                : "On top; click-through is off, so the pane takes taps."
             color: theme.textDim
             font.family: theme.font
             font.pixelSize: 11
@@ -108,6 +134,8 @@ Card {
             visible: text !== ""
             width: parent.width
             wrapMode: Text.WordWrap
+            maximumLineCount: 2
+            elide: Text.ElideRight
             text: pc.keys()
             color: theme.textMute
             font.family: theme.font

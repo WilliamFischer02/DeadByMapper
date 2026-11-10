@@ -55,9 +55,12 @@ def run_ui(app: App, *, screenshot_dir: Path | None = None, screenshot_delay_ms:
     if not roots:
         log.error("Main.qml failed to load")
         return 1
-    # The pane must never take focus and must let clicks through to the game (WS_EX_* styles).
+    # Overlay or window, where it sits (per mode), live switching; then the Win32 guard: as an overlay
+    # the pane never takes focus and lets clicks through to the game (WS_EX_* styles).
     from .overlay_window import install_pane_styles
+    from .pane_window import install_pane_window
 
+    pane_ctl = install_pane_window(qapp, bridge, app.settings.ui)  # noqa: F841 - lives as long as the app
     install_pane_styles(qapp, bridge)
 
     if screenshot_dir is not None:

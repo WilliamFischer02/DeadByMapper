@@ -2,9 +2,11 @@ import QtQuick
 import QtQuick.Window
 
 // Two windows, one app:
-//   dashboard - game link, sensors, calibration, map library (shown when NOT in a trial)
-//   pane      - the glanceable minimap (shown from the loading screen to the scoreboard; frameless,
-//               always on top, never takes focus)
+//   dashboard - game link, sensors, routes, learning, calibration, map library (shown when NOT in a trial)
+//   pane      - the glanceable minimap. When: bridge.paneVisible (settings.ui.pane_mode: auto = from
+//               the loading screen to the scoreboard, on, off). As what: an overlay (frameless, always
+//               on top, never takes focus) or a normal window - flags and geometry are owned by
+//               ui/pane_window.py, which switches them live.
 QtObject {
     id: root
 
@@ -13,6 +15,6 @@ QtObject {
     }
 
     property Window pane: MinimapWindow {
-        visible: bridge.mode === "loading" || bridge.mode === "match" || bridge.mode === "review"
+        visible: bridge.paneVisible
     }
 }

@@ -5,7 +5,9 @@ import "components"
 
 // Out-of-trial home: is the game linked, are the sensors healthy, what has learn mode learned, how
 // see-through is the pane. Everything here answers "will the minimap work when I queue up?"
-// Three pages on the rail (all real): Live, Maps, Calibrate. Tab walks every control in reading order.
+// An icon rail with five pages - Live, Routes, Learning, Calibrate, Maps - plus the minimap's own
+// Auto / On / Off button at the bottom. Status badges on the icons (recording, routes waiting, turn
+// rate still rough) say at a glance where a look is worth it. Tab / Up / Down walk the rail.
 Window {
     id: dash
     width: 1080
@@ -15,7 +17,7 @@ Window {
     color: theme.bg
     title: "DeadByMapper"
 
-    property string page: "live"   // "live" | "maps" | "calibrate"
+    property string page: "live"   // "live" | "routes" | "learning" | "calibrate" | "maps"
 
     readonly property var link: bridge.link
     readonly property var lib: bridge.library
@@ -57,89 +59,12 @@ Window {
         if (link.running && link.display === "fullscreen")
             return "Exclusive fullscreen hides overlays. Switch to Windowed Fullscreen."
         if (dash.inTrial && !hud.trialManual) return "Trial detected and the pane is up. Stop trial if that is wrong."
-        if (dash.inTrial && !bridge.map.id) return "Pick the map you loaded into so the pane can place you."
+        if (dash.inTrial && !bridge.map.id) return "Reading the map name from the intro. Pick it by hand only if it stays unknown."
         if (dash.inTrial && dash.mapStatus === "stub") return "No layout for this map yet: the pane follows your breadcrumb trail."
         if (dash.inTrial) return "The pane is up. Press Stop trial when you are back in the lobby."
+        if (bridge.paneMode === "off") return "The minimap is switched off. The button at the bottom of the rail turns it back on."
         if (!link.running) return "Start Dead by Daylight. The pane appears by itself when a trial loads."
-        return "Ready. The pane appears when a trial loads and reads the map name from the intro. Start trial is only a fallback."
-    }
-
-    component NavItem: FocusScope {
-        id: nav
-        property string label
-        property string kind
-        readonly property bool current: dash.page === kind
-        width: 60; height: 56
-        activeFocusOnTab: true
-        Accessible.role: Accessible.PageTab
-        Accessible.name: label
-        Keys.onSpacePressed: dash.page = kind
-        Keys.onReturnPressed: dash.page = kind
-        Rectangle {
-            anchors.fill: parent
-            radius: 10
-            color: nav.current ? theme.surface2 : (h.hovered ? theme.surface : "transparent")
-            border.width: nav.activeFocus ? 1 : 0
-            border.color: theme.focusRing
-            Behavior on color { ColorAnimation { duration: 150 } }
-        }
-        Column {
-            anchors.centerIn: parent
-            spacing: 6
-            NavIcon {
-                anchors.horizontalCenter: parent.horizontalCenter
-                kind: nav.kind
-                ink: nav.current ? theme.text : theme.textMute
-            }
-            Text {
-                anchors.horizontalCenter: parent.horizontalCenter
-                text: nav.label
-                color: nav.current ? theme.text : theme.textDim
-                font.family: theme.font
-                font.pixelSize: 11
-                font.weight: nav.current ? Font.DemiBold : Font.Normal
-            }
-        }
-        HoverHandler { id: h; cursorShape: Qt.PointingHandCursor }
-        TapHandler { onTapped: dash.page = nav.kind }
-    }
-
-    component PrimaryButton: FocusScope {
-        id: btn
-        property string text
-        property bool enabledLook: true
-        signal clicked()
-        width: Math.ceil(lbl.implicitWidth) + 28; height: 32
-        activeFocusOnTab: enabledLook
-        Accessible.role: Accessible.Button
-        Accessible.name: text
-        Keys.onSpacePressed: if (enabledLook) clicked()
-        Keys.onReturnPressed: if (enabledLook) clicked()
-        Rectangle {
-            anchors.fill: parent
-            radius: theme.radiusSmall
-            color: !btn.enabledLook ? theme.surface2 : ma.pressed ? theme.pressed : (ma.containsMouse ? theme.white : theme.player)
-            border.width: btn.activeFocus ? 2 : 0
-            border.color: theme.focusRing
-            Behavior on color { ColorAnimation { duration: 150 } }
-        }
-        Text {
-            id: lbl
-            anchors.centerIn: parent
-            text: btn.text
-            color: btn.enabledLook ? theme.onLight : theme.textMute
-            font.family: theme.font
-            font.pixelSize: 13
-            font.weight: Font.DemiBold
-        }
-        MouseArea {
-            id: ma
-            anchors.fill: parent
-            hoverEnabled: btn.enabledLook
-            enabled: btn.enabledLook
-            cursorShape: Qt.PointingHandCursor
-            onClicked: btn.clicked()
-        }
+        return "Ready. Trials, the map and your HUD are detected by themselves when a trial loads."
     }
 
     component Stat: Column {
@@ -161,20 +86,90 @@ Window {
     }
 
     // ------------------------------------------------------------------ rail
+    readonly property var cal: bridge.calibration || ({})
+    readonly property int routesWaiting: (bridge.routes && bridge.routes.waiting) || 0
+    function paneTip() {
+        var pm = bridge.paneMode
+        if (pm === "on") return "Minimap: always on · click to switch it off"
+        if (pm === "off") return "Minimap: off · click for automatic (shown in trials)"
+        return "Minimap: automatic, shown in trials · click to keep it always on"
+    }
     Rectangle {
         id: rail
+        objectName: "rail"
         width: 80
+        z: 2  // tooltips draw over the page
         anchors { top: parent.top; bottom: parent.bottom; left: parent.left }
         color: theme.rail
         Rectangle { width: 1; anchors { top: parent.top; bottom: parent.bottom; right: parent.right } color: theme.hairline }
-        BrandMark { size: 40; anchors.horizontalCenter: parent.horizontalCenter; y: 24 }
+        BrandMark { size: 40; anchors.horizontalCenter: parent.horizontalCenter; y: 20 }
         Column {
-            y: 92
-            anchors.horizontalCenter: parent.horizontalCenter
-            spacing: 8
-            NavItem { label: "Live"; kind: "live" }
-            NavItem { label: "Maps"; kind: "maps" }
-            NavItem { label: "Calibrate"; kind: "calibrate" }
+            x: 8; y: 84
+            spacing: 4
+            RailButton {
+                id: navLive
+                objectName: "navLive"
+                kind: "live"; label: "Live"
+                tip: "Live: game link, sensors and the minimap"
+                current: dash.page === "live"
+                onActivated: dash.page = "live"
+                KeyNavigation.down: navRoutes
+            }
+            RailButton {
+                id: navRoutes
+                objectName: "navRoutes"
+                kind: "routes"; label: "Routes"
+                badge: dash.routesWaiting > 0 ? "count" : ""
+                badgeCount: dash.routesWaiting
+                tip: dash.routesWaiting > 0 ? "Routes: " + dash.routesWaiting + (dash.routesWaiting === 1 ? " trial" : " trials") + " to place on the map (optional)"
+                                            : "Routes: put a trial's route on its map (optional)"
+                current: dash.page === "routes"
+                onActivated: dash.page = "routes"
+                KeyNavigation.up: navLive; KeyNavigation.down: navLearn
+            }
+            RailButton {
+                id: navLearn
+                objectName: "navLearning"
+                kind: "learning"; label: "Learning"
+                badge: bridge.learn.recording === true ? "rec" : ""
+                tip: bridge.learn.recording === true ? "Learning: recording this session" : "Learning: what DeadByMapper has learned"
+                current: dash.page === "learning"
+                onActivated: dash.page = "learning"
+                KeyNavigation.up: navRoutes; KeyNavigation.down: navCal
+            }
+            RailButton {
+                id: navCal
+                objectName: "navCalibrate"
+                kind: "calibrate"; label: "Calibrate"
+                badge: dash.cal.rough === true ? "warn" : ""
+                tip: dash.cal.rough === true ? "Calibrate: mouse turn rate still rough (it improves as you play)" : "Calibrate: mouse turn rate"
+                current: dash.page === "calibrate"
+                onActivated: dash.page = "calibrate"
+                KeyNavigation.up: navLearn; KeyNavigation.down: navMaps
+            }
+            RailButton {
+                id: navMaps
+                objectName: "navMaps"
+                kind: "maps"; label: "Maps"
+                tip: "Maps: the live map pool and what is known of each"
+                current: dash.page === "maps"
+                onActivated: dash.page = "maps"
+                KeyNavigation.up: navCal; KeyNavigation.down: navPane
+            }
+        }
+        // the minimap's own switch: Auto -> On -> Off. Caption = the state, crossed-out icon = hidden.
+        RailButton {
+            id: navPane
+            objectName: "navPane"
+            x: 8
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: 16
+            kind: "pane"; label: "Minimap"
+            caption: (bridge.paneMode || "auto").toUpperCase()
+            off: !bridge.paneVisible
+            tip: dash.paneTip()
+            onActivated: bridge.cyclePaneMode()
+            KeyNavigation.up: navMaps
         }
     }
 
@@ -187,7 +182,7 @@ Window {
             id: head
             spacing: 4
             Text {
-                text: dash.page === "maps" ? "Map library" : dash.page === "calibrate" ? "Calibration" : "DeadByMapper"
+                text: ({ maps: "Map library", calibrate: "Calibration", routes: "Routes", learning: "Learning" })[dash.page] || "DeadByMapper"
                 color: theme.text
                 font.family: theme.fontDisplay
                 font.pixelSize: 22
@@ -195,7 +190,9 @@ Window {
             }
             Text {
                 text: dash.page === "maps" ? "Every map in the live pool and how much of its layout DeadByMapper knows"
-                    : dash.page === "calibrate" ? "Teach DeadByMapper how your mouse turns the camera"
+                    : dash.page === "calibrate" ? "How your mouse turns the camera — learned as you play, no wizard"
+                    : dash.page === "routes" ? "Put a trial's route on its map — optional, and only ever outside a trial"
+                    : dash.page === "learning" ? "What DeadByMapper learns from your own trials"
                     : "Glanceable minimap companion for Dead by Daylight" + (link.version ? " · v" + link.version : "")
                 color: theme.textMute
                 font.family: theme.font
@@ -421,76 +418,21 @@ Window {
             }
         }
 
-        // ================================================================ CALIBRATE
-        Item {
-            id: calibPage
+        // ================================================================ ROUTES / LEARNING / CALIBRATE
+        RoutesPage {
+            id: routesPage
+            objectName: "routesPage"
+            visible: dash.page === "routes"
+            anchors { left: parent.left; right: parent.right; top: head.bottom; bottom: foot.top; topMargin: 20; bottomMargin: 16 }
+        }
+        LearningPage {
+            visible: dash.page === "learning"
+            anchors { left: parent.left; right: parent.right; top: head.bottom; bottom: foot.top; topMargin: 20; bottomMargin: 16 }
+        }
+        CalibratePage {
+            objectName: "calibratePage"
             visible: dash.page === "calibrate"
-            anchors { left: parent.left; right: parent.right; top: head.bottom; topMargin: 20 }
-            height: 248
-            readonly property int colW: Math.floor((width - 16) / 2)
-
-            Card {
-                id: calib
-                width: calibPage.colW; height: parent.height
-                eyebrow: "Mouse"
-                title: bridge.isDemo ? "Using the demo's mouse value"
-                     : dash.hud.calibrated ? "Mouse yaw calibrated" : "Mouse not calibrated"
-                pipColor: bridge.isDemo ? "transparent" : dash.hud.calibrated ? theme.ok : theme.warn
-                Column {
-                    anchors.fill: parent
-                    spacing: 12
-                    Para { text: "One slow 360° spin in a custom game teaches DeadByMapper how far your camera turns per mouse count. Redo it after changing DPI or sensitivity." }
-                    PrimaryButton { text: "Calibrate mouse"; enabledLook: false }
-                    Para {
-                        text: bridge.isDemo ? "Demo mode runs on the simulator's value, not your mouse. The wizard arrives in milestone M2."
-                                            : "The wizard arrives in milestone M2."
-                        color: theme.textMute
-                        font.pixelSize: 11
-                    }
-                }
-            }
-            Card {
-                x: calibPage.colW + 16; width: calibPage.width - x; height: parent.height
-                eyebrow: "Hotkeys"
-                title: "Mark moments without touching the pane"
-                Column {
-                    anchors.fill: parent
-                    spacing: 10
-                    Repeater {
-                        model: [
-                            { key: bridge.genHotkey, what: "I'm at a generator: places you and confirms it spawned" },
-                            { key: bridge.gateHotkey, what: "I'm at an exit gate" },
-                            { key: bridge.noteHotkey, what: "Note this moment, to find it again in a recording" }
-                        ]
-                        Row {
-                            visible: !!modelData.key
-                            spacing: 12
-                            Rectangle {
-                                width: 40; height: 24; radius: theme.radiusTiny
-                                color: theme.surface2
-                                border.color: theme.hairlineStrong
-                                border.width: 1
-                                Text { anchors.centerIn: parent; text: modelData.key; color: theme.text; font.family: theme.fontMono; font.pixelSize: 11; font.weight: Font.DemiBold }
-                            }
-                            Text {
-                                width: calibPage.colW - 120
-                                height: 24
-                                verticalAlignment: Text.AlignVCenter
-                                elide: Text.ElideRight
-                                text: modelData.what
-                                color: theme.textDim
-                                font.family: theme.font
-                                font.pixelSize: 13
-                            }
-                        }
-                    }
-                    Para {
-                        text: "Hotkeys are only read while Dead by Daylight is the active window, and they still reach the game."
-                        color: theme.textMute
-                        font.pixelSize: 11
-                    }
-                }
-            }
+            anchors { left: parent.left; right: parent.right; top: head.bottom; bottom: foot.top; topMargin: 20; bottomMargin: 16 }
         }
 
         Text {

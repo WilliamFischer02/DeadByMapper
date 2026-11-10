@@ -8,7 +8,7 @@ FocusScope {
     property int current: 0
     property string accessibleName: ""
     signal picked(int index)
-    readonly property int segW: 64
+    property int segW: 64
     width: segW * options.length + 4
     height: 32
     activeFocusOnTab: true

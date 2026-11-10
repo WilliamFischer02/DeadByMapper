@@ -49,9 +49,22 @@ class LocalizationSettings(_Base):
 
 
 class UiSettings(_Base):
+    # Overlay pane position (top-left, logical px); None = top-right corner of the primary screen.
     pane_x: int | None = None
     pane_y: int | None = None
     pane_size: int = 360
+    # When the minimap pane is shown: "auto" (loading -> trial -> scoreboard), "on" (always, e.g. to
+    # position it), "off" (never). Plain strings: an unknown value falls back to the default in the UI
+    # instead of invalidating the whole settings file.
+    pane_mode: str = "auto"
+    # "overlay": frameless, always on top, click-through, never takes focus (the default).
+    # "window": a normal window with a title bar (another monitor), resizable, not on top.
+    pane_window: str = "overlay"
+    # Window-mode geometry, kept apart from the overlay's (logical px; None = not placed yet).
+    window_x: int | None = None
+    window_y: int | None = None
+    window_w: int | None = None
+    window_h: int | None = None
     # Pane glass: header/footer alpha (the map viewport is lighter still); 0.4-1.0, dashboard slider.
     pane_opacity: float = 0.8
     click_through: bool = True

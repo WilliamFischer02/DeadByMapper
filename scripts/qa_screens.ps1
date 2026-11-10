@@ -7,9 +7,13 @@
   Two sets per scale:
     qa\screens\<scale>\demo\   - the live demo after -Delay seconds (pane.png, dashboard.png)
     qa\screens\<scale>\        - scripted trial states, one PNG each (deadbymapper.ui.qa_scenes):
-                                 loading, nofix (heartbeat tier, no dot), locked, gates, post,
-                                 learn_empty / learn (dashboard Learning card), maps, calibrate,
-                                 underlay (generated reference image). Always offscreen.
+                                 loading, nofix (heartbeat tier, no dot), locked (a generator worked
+                                 on + an exit gate seen), gates (remembered gate emphasised), post,
+                                 learn_empty / learn, live (icon rail + badges), routes_waiting /
+                                 routes_suggested / routes_placed (fake placement backend), learning,
+                                 calibrate / calibrate_learned / calibrate_typed, maps, underlay
+                                 (generated reference image), window (pane as a resizable window),
+                                 crumbs (breadcrumb view + finds). Always offscreen.
   -Frames: game screenshots to composite the see-through pane over (composite_<scene>_<n>.png).
   Composites are the player's own screen: qa\ is git-ignored, never commit them.
 
