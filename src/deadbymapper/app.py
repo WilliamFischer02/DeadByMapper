@@ -63,6 +63,8 @@ from .world.match_model import MatchModel, MatchSnapshot
 log = logging.getLogger(__name__)
 
 TEST_MAP_ID = "test_realm.test_arena"
+DETECTION_ALIVE_NS = 15_000_000_000  # a screen observation this recent = automatic detection is working
+IDLE_AFTER_NS = 20_000_000_000  # menus are recorded at full rate this long before thinning out
 
 # Observations the live pipeline produces itself when a replayed session carries picture and sound;
 # their recorded copies are skipped so each moment is seen once (by today's detectors).
@@ -189,7 +191,13 @@ class App:
             busy=self._trial_in_progress,
         )
         self.services.add(self.digest)
+        self._learn_state = MatchState.OFFLINE
+        self._learn_state_ns = 0
+        self._screen_seen_ns: int | None = None
+        self._idle_checked_ns = 0
         self.bus.subscribe(MatchStateChanged, self._on_state_for_learning)
+        self.bus.subscribe(ScreenObserved, self._on_screen_for_learning)
+        self.bus.subscribe(Tick, self._on_tick_for_learning)
 
         if mode == "live":
             self._build_live()
@@ -423,9 +431,28 @@ class App:
             self.digest.active_session = None
             self.digest.request()
 
+    def _on_screen_for_learning(self, e: ScreenObserved) -> None:  # bus thread: keep it tiny
+        self._screen_seen_ns = e.ts_ns
+
+    def _on_tick_for_learning(self, e: Tick) -> None:  # bus thread: keep it tiny
+        """Menus and lobbies are recorded as a thin 1 fps trail without sound - but only while automatic
+        detection is demonstrably alive, so a broken detector can never cost us a trial's footage."""
+        if e.ts_ns - self._idle_checked_ns < 1_000_000_000:
+            return
+        self._idle_checked_ns = e.ts_ns
+        media = self.media
+        if media is None:
+            return
+        detecting = self._screen_seen_ns is not None and e.ts_ns - self._screen_seen_ns < DETECTION_ALIVE_NS
+        in_trial = self._learn_state in (MatchState.LOADING, MatchState.IN_MATCH, MatchState.POST_MATCH)
+        media.idle = detecting and not in_trial and e.ts_ns - self._learn_state_ns > IDLE_AFTER_NS
+
     def _on_state_for_learning(self, e: MatchStateChanged) -> None:  # bus thread: keep it tiny
         """One learn session per trial: when the player is back in the menus after a trial, close the
         session (the digest worker picks it up right away) and open a fresh one."""
+        self._learn_state, self._learn_state_ns = e.state, e.ts_ns
+        if e.state in (MatchState.LOADING, MatchState.IN_MATCH) and self.media is not None:
+            self.media.idle = False  # full rate from the first frame of the load-in
         if e.state == MatchState.IN_MATCH:
             self._session_had_trial = True
         elif (

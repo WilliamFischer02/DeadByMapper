@@ -65,11 +65,16 @@ class MediaRecorder(Service):
         segment_s: float = 60.0,
         fourcc: str = "mp4v",
         audio_queue_blocks: int = 4000,
+        idle_fps: float = 1.0,
     ) -> None:
         super().__init__(bus, clock)
         self.dir = session_dir
         self.mailbox = mailbox
         self.fps = float(fps)
+        # Idle (menus, lobby): keep a thin 1 fps picture trail and no sound - enough to see what a
+        # detector missed, a fraction of the storage. The app flips this from the match state.
+        self.idle_fps = float(idle_fps)
+        self.idle = False
         self.max_width = int(max_width)
         self.segment_ns = s_to_ns(segment_s)
         self.fourcc = fourcc
@@ -129,7 +134,7 @@ class MediaRecorder(Service):
     # ------------------------------------------------------------------ audio in (audio analysis thread)
     def audio_tap(self, mono: np.ndarray, sr: int, ts_ns: int) -> None:
         """Copy + enqueue only. Drop-oldest when the writer falls behind (counted)."""
-        if self._stop.is_set() or mono.size == 0:
+        if self._stop.is_set() or mono.size == 0 or self.idle:
             return
         with self._acv:
             if len(self._aq) >= self._aq_max:
@@ -143,13 +148,14 @@ class MediaRecorder(Service):
         assert self.mailbox is not None
         seq = 0
         last_ts: int | None = None
-        min_gap_ns = int(0.9e9 / self.fps) if self.fps > 0 else 0
         while not self._stop.is_set():
             try:
                 frame = self.mailbox.wait_newer(seq, timeout=0.25)
                 if frame is None:
                     continue
                 seq = frame.seq
+                fps = self.idle_fps if self.idle else self.fps
+                min_gap_ns = int(0.9e9 / fps) if fps > 0 else 0
                 if last_ts is not None and frame.ts_ns - last_ts < min_gap_ns:
                     continue
                 last_ts = frame.ts_ns

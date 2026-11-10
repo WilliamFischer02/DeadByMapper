@@ -20,6 +20,8 @@ from deadbymapper.core.events import (
     PlayerStatus,
     PlayerStatusObserved,
     Role,
+    ScreenObserved,
+    Tick,
     TrialCue,
     TrialCueObserved,
     UserTrialControl,
@@ -109,6 +111,35 @@ def test_live_learn_mode_records_one_session_per_trial_and_digests_it(monkeypatc
 
         app.set_learn(False)
         assert app.media is None and app.recorder is None and app.snapshot().learn.enabled is False
+    finally:
+        app.stop()
+
+
+def test_menus_thin_out_to_an_idle_trail_only_while_detection_is_alive(monkeypatch):
+    monkeypatch.setattr(app_mod.App, "_build_live", _fake_live)
+    app = App("live", Settings(), learn=True)
+    app.start()
+    try:
+        media = app.media
+        assert media is not None and media.idle is False
+        t0 = app.clock.now_ns()
+        s = 1_000_000_000
+        app.bus.publish(MatchStateChanged(ts_ns=t0, state=MatchState.MENU))
+        # no screen observations at all (detector missing or broken): keep recording everything
+        app.bus.publish(Tick(ts_ns=t0 + 60 * s))
+        assert _wait_for(lambda: app._idle_checked_ns == t0 + 60 * s) and media.idle is False
+        # the classifier is alive and says we have been in the menus for a while: thin out
+        app.bus.publish(ScreenObserved(ts_ns=t0 + 61 * s, screen="menu", confidence=0.9))
+        app.bus.publish(Tick(ts_ns=t0 + 62 * s))
+        assert _wait_for(lambda: media.idle is True)
+        before = media.stats().audio_dropped
+        media.audio_tap(np.zeros(480, np.float32), 48_000, t0 + 62 * s)  # no sound is kept while idle
+        assert media.stats().audio_s == 0.0 and media.stats().audio_dropped == before
+        # a trial loads: full rate again at once, before any tick
+        app.bus.publish(MatchStateChanged(ts_ns=t0 + 70 * s, state=MatchState.LOADING))
+        assert _wait_for(lambda: media.idle is False)
+        app.bus.publish(Tick(ts_ns=t0 + 72 * s))
+        assert _wait_for(lambda: app._idle_checked_ns == t0 + 72 * s) and media.idle is False
     finally:
         app.stop()
 
