@@ -34,7 +34,8 @@ K_SPAN_SIGMAS = 4.0
 STANDOFF_GAP_M = 2.0  # two repairs of one generator from different sides are up to ~2 m apart
 SPEED_DRIFT_FRAC = 0.03  # gap growth per metre walked between the two stops (speed / stuck error)
 ASSOC_GATE_M = 14.0  # ASSUMPTION: distinct generators stand further apart than this (not verified per map)
-P_SAME_PRIOR = 0.5  # an earlier repair inside the gate is the same object with this prior
+DIFF_MIN_GAP_M = 12.0  # ... so "a different generator" cannot explain a gap below ~12 m (soft edge 1 m)
+P_SAME_PRIOR = 0.8  # ASSUMPTION: a repair that some plausible turn scale brings within the gate is a return
 DIFFERENT_DISC_M = 40.0  # "a different generator" places the gap uniformly in this disc
 MIN_CLOSURE_PATH_M = 30.0  # shorter loops carry no information about k
 FLOW_MIN_RATE_DPS = 25.0
@@ -102,7 +103,8 @@ class TurnScaleEstimator:
                 continue  # no plausible turn scale brings us back there: a different generator
             sig = math.hypot(STANDOFF_GAP_M, SPEED_DRIFT_FRAC * path, 0.5 * carried)
             same = -0.5 * (gap / sig) ** 2 - math.log(2.0 * math.pi * sig * sig)
-            diff = math.log(1.0 / (math.pi * DIFFERENT_DISC_M**2))
+            # a different generator: anywhere in a disc, but not closer than generators stand apart
+            diff = math.log(1.0 / (math.pi * DIFFERENT_DISC_M**2)) - np.logaddexp(0.0, -(gap - DIFF_MIN_GAP_M))
             ll = np.logaddexp(math.log(P_SAME_PRIOR) + same, math.log(1.0 - P_SAME_PRIOR) + diff)
             self.logp += ll - float(np.max(ll))
             self.logp -= float(np.max(self.logp))
