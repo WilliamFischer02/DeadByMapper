@@ -209,6 +209,41 @@ def test_sacrifices_outcome_and_reset_on_the_next_trial():
     assert (snap.survivors_lost, snap.outcome, snap.gens_remaining, snap.cues) == (0, "", 5, ())
 
 
+def test_a_sacrifice_heard_long_before_the_hud_skull_is_one_death():
+    """Measured: the sacrifice sound leads the HUD skull by ~9-11 s. Two sensors, one death."""
+    model, bus = _model()
+    bus.publish(TrialCueObserved(ts_ns=100 * S, cue=TrialCue.SURVIVOR_SACRIFICED, source="audio"))
+    bus.publish(TrialCueObserved(ts_ns=110 * S, cue=TrialCue.SURVIVOR_SACRIFICED, source="hud"))
+    assert model.snapshot().survivors_lost == 1
+    # the HUD reporting a second skull 6 s later is a second survivor (same sensor: short window)
+    bus.publish(TrialCueObserved(ts_ns=116 * S, cue=TrialCue.SURVIVOR_SACRIFICED, source="hud"))
+    assert model.snapshot().survivors_lost == 2
+    # ... and the audio for that one, arriving late, is not a third
+    bus.publish(TrialCueObserved(ts_ns=118 * S, cue=TrialCue.SURVIVOR_SACRIFICED, source="audio"))
+    assert model.snapshot().survivors_lost == 2
+    # generators keep the short window across sensors: 10 s apart are two generators
+    bus.publish(TrialCueObserved(ts_ns=200 * S, cue=TrialCue.GENERATOR_COMPLETED, source="audio"))
+    bus.publish(TrialCueObserved(ts_ns=210 * S, cue=TrialCue.GENERATOR_COMPLETED, source="hud"))
+    assert model.snapshot().gens_remaining == 3
+
+
+def test_manual_labels_merge_per_owner_files(tmp_path):
+    from deadbymapper.learning.labels import items_of, manual_labels, write_manual_labels
+    from deadbymapper.learning.store import KnowledgeStore
+
+    store = KnowledgeStore(tmp_path / "know")
+    write_manual_labels(store, "s1", [{"kind": "gen_counter", "t_ns": 5, "remaining": 4}])
+    write_manual_labels(store, "s1", [{"kind": "terror", "t_ns": 9, "present": None}], owner="audio")
+    write_manual_labels(store, "s1", [{"kind": "alignment", "trial": 0, "psi_deg": 90.0}], owner="review")
+    write_manual_labels(store, "s10", [{"kind": "gen_counter", "t_ns": 1, "remaining": 1}])  # another session
+    labels = manual_labels(store, "s1")
+    assert sorted(i["kind"] for i in labels) == ["alignment", "gen_counter", "terror"]
+    assert all(i["source"] == "manual" for i in labels)
+    write_manual_labels(store, "s1", [], owner="audio")  # one author clearing theirs leaves the others
+    assert sorted(i["kind"] for i in manual_labels(store, "s1")) == ["alignment", "gen_counter"]
+    assert items_of(manual_labels(store, "s1"), "gen_counter")[0]["remaining"] == 4
+
+
 def test_killer_trials_do_not_assume_a_generator_count():
     bus = EventBus(synchronous=True)
     model = MatchModel(MapRegistry.load(), ManualClock())

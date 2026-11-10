@@ -41,6 +41,10 @@ ASSOCIATE_RADIUS_M = 5.0
 TRAIL_JUMP_M = 8.0
 GENS_TO_POWER_GATES = 5  # 1v4 rule: five generators power the exit gates (the HUD counter overrides this)
 CUE_DEDUPE_S = 4.0  # a generator heard (audio) and seen (HUD counter) within this window is ONE generator
+# Two DIFFERENT sensors reporting the same cue can be further apart than that: the sacrifice sound
+# starts ~9-11 s before the HUD skull appears (measured 2026-11-09), so across sources a sacrifice
+# within 15 s is the same death. The same sensor repeating itself always uses CUE_DEDUPE_S.
+CUE_CROSS_SOURCE_S = {TrialCue.SURVIVOR_SACRIFICED: 15.0}
 CUE_HISTORY = 8
 
 
@@ -122,7 +126,7 @@ class MatchModel:
         self._match_start_ns: int | None = None
         self._terror_ns: int | None = None
         self._gen_change_ns: int | None = None  # when gens_remaining last dropped (cue de-duplication)
-        self._cue_ns: dict[TrialCue, int] = {}
+        self._cue_ns: dict[tuple[TrialCue, str], int] = {}  # last time each (cue, source) was reported
 
     # ------------------------------------------------------------------ wiring
     def attach(self, bus: EventBus) -> None:
@@ -284,10 +288,14 @@ class MatchModel:
             self._power_gates()
 
     def _on_cue(self, e: TrialCueObserved) -> None:
-        last = self._cue_ns.get(e.cue)
-        if last is not None and abs(e.ts_ns - last) < CUE_DEDUPE_S * 1e9:
-            return  # the same moment reported by a second sensor
-        self._cue_ns[e.cue] = e.ts_ns
+        cross_ns = CUE_CROSS_SOURCE_S.get(e.cue, CUE_DEDUPE_S) * 1e9
+        duplicate = False
+        for (cue, source), last in self._cue_ns.items():
+            if cue == e.cue and abs(e.ts_ns - last) < (CUE_DEDUPE_S * 1e9 if source == e.source else cross_ns):
+                duplicate = True  # the same moment again, from this sensor or from a second one
+        self._cue_ns[(e.cue, e.source)] = e.ts_ns
+        if duplicate:
+            return
         self._publish(cues=(*self._snap.cues, CueView(e.cue.value, e.ts_ns, e.source))[-CUE_HISTORY:])
         if e.cue == TrialCue.GENERATOR_COMPLETED:
             seen = self._gen_change_ns is not None and abs(e.ts_ns - self._gen_change_ns) < CUE_DEDUPE_S * 1e9

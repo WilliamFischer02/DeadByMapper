@@ -252,6 +252,13 @@ class App:
     def _build_perception(self) -> None:
         """Perception on ``self.capture.mailbox`` and cue detection on the audio pipeline. Shared by
         live and media-replay modes so a recorded trial exercises exactly what a live one does."""
+        pipeline = getattr(self.audio, "pipeline", None)
+        if pipeline is not None:
+            # Learned sound models (trial cues, terror-radius presence); reloads itself when the digest
+            # worker rebuilds the knowledge between trials. Idle (and says so) until something is learned.
+            from .audio.learned import install_audio_knowledge
+
+            self.audio_knowledge = install_audio_knowledge(self.bus, self.clock, pipeline, self.digest.store)
 
     def _build_live(self) -> None:
         from .audio.loopback import LoopbackHeartbeatService
