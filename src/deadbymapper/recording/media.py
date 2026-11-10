@@ -1,0 +1,290 @@
+"""Learn-mode media capture: the game picture and the game audio of a session, next to events.jsonl.
+
+Session layout additions (docs/LEARNING.md):
+    frames_000.mp4, frames_001.mp4 ...   downscaled capture, one file per ``segment_s`` (a crash or a
+                                         killed process loses at most the open segment)
+    frames.idx                           CSV ``segment,frame_index,ts_ns`` - one line per video frame
+    audio_000.wav ...                    mono PCM16 at the source rate (a new file when the rate changes)
+    audio.idx                            CSV ``segment,sample_offset,n_samples,ts_ns`` - one line per block;
+                                         ``ts_ns`` is the arrival time of the block's LAST sample
+
+Everything is observation of what the player already sees and hears (docs/FAIR_PLAY.md). The files stay
+on this PC, are never uploaded, and the learning digest prunes them once their evidence is extracted.
+
+Threads: ``learn.video`` pulls the latest frame from the capture mailbox at ``fps`` and encodes it;
+``learn.audio`` drains a bounded queue fed by ``audio_tap`` (called on the audio analysis thread - it
+only copies and enqueues). Any failure degrades this service; it never raises into the app.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import logging
+import threading
+import wave
+from collections import deque
+from dataclasses import dataclass
+from pathlib import Path
+from typing import IO, Any
+
+import numpy as np
+
+from ..capture.base import FrameMailbox, downscale
+from ..core.bus import EventBus
+from ..core.clock import Clock, s_to_ns
+from ..core.lifecycle import Service
+
+log = logging.getLogger(__name__)
+
+FRAMES_IDX = "frames.idx"
+AUDIO_IDX = "audio.idx"
+
+
+@dataclass(frozen=True, slots=True)
+class MediaStats:
+    frames: int
+    video_segments: int
+    audio_s: float
+    audio_segments: int
+    audio_dropped: int
+    bytes_written: int
+
+
+class MediaRecorder(Service):
+    name = "learn.capture"
+
+    def __init__(
+        self,
+        bus: EventBus,
+        clock: Clock,
+        session_dir: Path,
+        mailbox: FrameMailbox | None,
+        *,
+        fps: float = 15.0,
+        max_width: int = 1280,
+        segment_s: float = 60.0,
+        fourcc: str = "mp4v",
+        audio_queue_blocks: int = 4000,
+    ) -> None:
+        super().__init__(bus, clock)
+        self.dir = session_dir
+        self.mailbox = mailbox
+        self.fps = float(fps)
+        self.max_width = int(max_width)
+        self.segment_ns = s_to_ns(segment_s)
+        self.fourcc = fourcc
+        self._stop = threading.Event()
+        self._threads: list[threading.Thread] = []
+        self._lock = threading.Lock()
+        # video state (learn.video thread only)
+        self._writer: Any = None
+        self._vsize: tuple[int, int] | None = None
+        self._vseg = -1
+        self._vseg_start_ns = 0
+        self._vframe = 0
+        self._frames = 0
+        self._vidx: IO[str] | None = None
+        # audio state (queue shared; the rest learn.audio thread only)
+        self._aq: deque[tuple[np.ndarray, int, int]] = deque()
+        self._aq_max = int(audio_queue_blocks)
+        self._acv = threading.Condition()
+        self._adropped = 0
+        self._wav: wave.Wave_write | None = None
+        self._asr: int | None = None
+        self._aseg = -1
+        self._asample = 0
+        self._asamples_total = 0
+        self._asr_last = 0
+        self._aidx: IO[str] | None = None
+        self._last_detail_frames = -1
+
+    # ------------------------------------------------------------------ lifecycle
+    def start(self) -> None:
+        self.dir.mkdir(parents=True, exist_ok=True)
+        self._stop.clear()
+        self._vidx = (self.dir / FRAMES_IDX).open("a", encoding="ascii")
+        self._aidx = (self.dir / AUDIO_IDX).open("a", encoding="ascii")
+        self._threads = [threading.Thread(target=self._audio_loop, name="learn.audio", daemon=True)]
+        if self.mailbox is not None:
+            self._threads.append(threading.Thread(target=self._video_loop, name="learn.video", daemon=True))
+        for t in self._threads:
+            t.start()
+        self.set_health("ok", "Learn mode: waiting for the game picture and sound")
+
+    def stop(self) -> None:
+        self._stop.set()
+        with self._acv:
+            self._acv.notify_all()
+        for t in self._threads:
+            t.join(timeout=5.0)
+        self._threads = []
+        self._close_video()
+        self._close_audio()
+        for f in (self._vidx, self._aidx):
+            if f is not None:
+                f.close()
+        self._vidx = self._aidx = None
+        self.set_health("down", "stopped")
+
+    # ------------------------------------------------------------------ audio in (audio analysis thread)
+    def audio_tap(self, mono: np.ndarray, sr: int, ts_ns: int) -> None:
+        """Copy + enqueue only. Drop-oldest when the writer falls behind (counted)."""
+        if self._stop.is_set() or mono.size == 0:
+            return
+        with self._acv:
+            if len(self._aq) >= self._aq_max:
+                self._aq.popleft()
+                self._adropped += 1
+            self._aq.append((np.array(mono, dtype=np.float32, copy=True), int(sr), int(ts_ns)))
+            self._acv.notify()
+
+    # ------------------------------------------------------------------ threads
+    def _video_loop(self) -> None:
+        assert self.mailbox is not None
+        seq = 0
+        last_ts: int | None = None
+        min_gap_ns = int(0.9e9 / self.fps) if self.fps > 0 else 0
+        while not self._stop.is_set():
+            try:
+                frame = self.mailbox.wait_newer(seq, timeout=0.25)
+                if frame is None:
+                    continue
+                seq = frame.seq
+                if last_ts is not None and frame.ts_ns - last_ts < min_gap_ns:
+                    continue
+                last_ts = frame.ts_ns
+                self._write_frame(frame.image, frame.ts_ns)
+                self._report()
+            except Exception as exc:  # degrade, never crash
+                log.exception("learn video recording failed")
+                self.set_health("degraded", f"video recording error: {type(exc).__name__}: {exc}")
+                self._stop.wait(1.0)
+
+    def _audio_loop(self) -> None:
+        while True:
+            with self._acv:
+                if not self._aq:
+                    if self._stop.is_set():
+                        return
+                    self._acv.wait(0.25)
+                    continue
+                mono, sr, ts_ns = self._aq.popleft()
+            try:
+                self._write_audio(mono, sr, ts_ns)
+            except Exception as exc:  # degrade, never crash
+                log.exception("learn audio recording failed")
+                self.set_health("degraded", f"audio recording error: {type(exc).__name__}: {exc}")
+
+    # ------------------------------------------------------------------ video
+    def _write_frame(self, image: np.ndarray, ts_ns: int) -> None:
+        import cv2
+
+        if image.shape[1] > self.max_width:
+            image, _ = downscale(image, self.max_width)
+        h, w = image.shape[:2]
+        w2, h2 = w - (w % 2), h - (h % 2)  # MPEG-4 needs even dimensions
+        if (w2, h2) != (w, h):
+            image = np.ascontiguousarray(image[:h2, :w2])
+        size = (w2, h2)
+        if self._writer is None or size != self._vsize or ts_ns - self._vseg_start_ns >= self.segment_ns:
+            self._close_video()
+            self._vseg += 1
+            path = self.dir / f"frames_{self._vseg:03d}.mp4"
+            writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*self.fourcc), self.fps, size)
+            if not writer.isOpened():
+                writer.release()
+                raise RuntimeError(f"could not open a {self.fourcc} video writer for {path.name}")
+            self._writer, self._vsize, self._vseg_start_ns, self._vframe = writer, size, ts_ns, 0
+        self._writer.write(image)
+        assert self._vidx is not None
+        self._vidx.write(f"{self._vseg},{self._vframe},{ts_ns}\n")
+        self._vframe += 1
+        with self._lock:
+            self._frames += 1
+        if self._vframe % 15 == 0:
+            self._vidx.flush()
+
+    def _close_video(self) -> None:
+        w, self._writer = self._writer, None
+        if w is not None:
+            w.release()
+        if self._vidx is not None:
+            self._vidx.flush()
+
+    # ------------------------------------------------------------------ audio
+    def _write_audio(self, mono: np.ndarray, sr: int, ts_ns: int) -> None:
+        if self._wav is None or sr != self._asr:
+            self._close_audio()
+            self._aseg += 1
+            wav = wave.open(str(self.dir / f"audio_{self._aseg:03d}.wav"), "wb")  # noqa: SIM115 - long-lived
+            wav.setnchannels(1)
+            wav.setsampwidth(2)
+            wav.setframerate(sr)
+            self._wav, self._asr, self._asample = wav, sr, 0
+        pcm = (np.clip(mono, -1.0, 1.0) * 32767.0).astype("<i2")
+        self._wav.writeframesraw(pcm.tobytes())
+        assert self._aidx is not None
+        self._aidx.write(f"{self._aseg},{self._asample},{pcm.size},{ts_ns}\n")
+        self._asample += int(pcm.size)
+        with self._lock:
+            self._asamples_total += int(pcm.size)
+            self._asr_last = sr
+
+    def _close_audio(self) -> None:
+        w, self._wav = self._wav, None
+        if w is not None:
+            w.close()  # patches the RIFF sizes
+        if self._aidx is not None:
+            self._aidx.flush()
+
+    # ------------------------------------------------------------------ introspection
+    def stats(self) -> MediaStats:
+        with self._lock:
+            frames, samples, sr = self._frames, self._asamples_total, self._asr_last
+        size = 0
+        with contextlib.suppress(OSError):
+            size = sum(p.stat().st_size for p in self.dir.glob("*") if p.suffix in (".mp4", ".wav"))
+        return MediaStats(
+            frames=frames,
+            video_segments=self._vseg + 1,
+            audio_s=samples / sr if sr else 0.0,
+            audio_segments=self._aseg + 1,
+            audio_dropped=self._adropped,
+            bytes_written=size,
+        )
+
+    def _report(self) -> None:
+        with self._lock:
+            frames, samples, sr = self._frames, self._asamples_total, self._asr_last
+        if frames - self._last_detail_frames < 150:  # ~every 10 s
+            return
+        self._last_detail_frames = frames
+        audio_s = samples / sr if sr else 0.0
+        self.set_health(
+            "ok",
+            f"Learn mode: recorded {frames / max(self.fps, 1e-6) / 60:.1f} min video, {audio_s / 60:.1f} min audio",
+        )
+
+
+def read_frames_index(session_dir: Path) -> list[tuple[int, int, int]]:
+    """(segment, frame_index, ts_ns) per recorded video frame, in recording order."""
+    return _read_idx(session_dir / FRAMES_IDX, 3)  # type: ignore[return-value]
+
+
+def read_audio_index(session_dir: Path) -> list[tuple[int, int, int, int]]:
+    """(segment, sample_offset, n_samples, ts_ns) per recorded audio block."""
+    return _read_idx(session_dir / AUDIO_IDX, 4)  # type: ignore[return-value]
+
+
+def _read_idx(path: Path, n: int) -> list[tuple[int, ...]]:
+    out: list[tuple[int, ...]] = []
+    if not path.exists():
+        return out
+    for line in path.read_text(encoding="ascii").splitlines():
+        parts = line.split(",")
+        if len(parts) == n:
+            try:
+                out.append(tuple(int(p) for p in parts))
+            except ValueError:
+                continue  # a torn last line after a crash
+    return out

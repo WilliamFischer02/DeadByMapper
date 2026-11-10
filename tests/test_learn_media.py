@@ -1,0 +1,129 @@
+"""Learn-mode media capture: frames + audio land next to events.jsonl with usable indexes."""
+
+from __future__ import annotations
+
+import itertools
+import time
+import wave
+
+import numpy as np
+import pytest
+
+from deadbymapper.audio.blocks import AudioBlock
+from deadbymapper.audio.heartbeat import HeartbeatAnalyzer
+from deadbymapper.audio.pipeline import HeartbeatPipeline
+from deadbymapper.capture.base import FrameMailbox
+from deadbymapper.capture.frame import Frame
+from deadbymapper.core.bus import EventBus
+from deadbymapper.core.clock import ManualClock, MonotonicClock
+from deadbymapper.recording.media import MediaRecorder, read_audio_index, read_frames_index
+
+cv2 = pytest.importorskip("cv2")
+
+
+def _wait_for(pred, timeout_s: float = 5.0) -> bool:
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < timeout_s:
+        if pred():
+            return True
+        time.sleep(0.01)
+    return False
+
+
+def _frame(i: int, w: int = 320, h: int = 180) -> np.ndarray:
+    img = np.zeros((h, w, 3), np.uint8)
+    img[:, : (i * 7) % w] = (40, 90, 200)
+    return img
+
+
+def test_video_frames_are_recorded_paced_indexed_and_readable(tmp_path):
+    bus = EventBus(synchronous=True)
+    mailbox = FrameMailbox()
+    rec = MediaRecorder(bus, MonotonicClock(), tmp_path, mailbox, fps=10.0, max_width=160)
+    rec.start()
+    try:
+        # 30 fps source for 1 s of timestamps -> ~10 recorded frames (every third one).
+        for i in range(30):
+            before = rec.stats().frames
+            mailbox.put(Frame(ts_ns=i * 33_333_333, image=_frame(i)))
+            if i % 3 == 0:
+                assert _wait_for(lambda b=before: rec.stats().frames > b)
+            else:
+                time.sleep(0.02)
+    finally:
+        rec.stop()
+    idx = read_frames_index(tmp_path)
+    assert 9 <= len(idx) <= 11
+    assert [i for _seg, i, _ts in idx] == list(range(len(idx)))
+    assert all(b[2] - a[2] >= 90_000_000 for a, b in itertools.pairwise(idx))
+    cap = cv2.VideoCapture(str(tmp_path / "frames_000.mp4"))
+    try:
+        ok, img = cap.read()
+        assert ok and img.shape[:2] == (90, 160)  # downscaled to max_width, even dimensions
+        assert int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) == len(idx)
+    finally:
+        cap.release()
+
+
+def test_a_new_video_segment_starts_when_the_frame_size_changes(tmp_path):
+    bus = EventBus(synchronous=True)
+    mailbox = FrameMailbox()
+    rec = MediaRecorder(bus, MonotonicClock(), tmp_path, mailbox, fps=30.0, max_width=640)
+    rec.start()
+    try:
+        for i, (w, h) in enumerate([(320, 180), (320, 180), (301, 171), (301, 171)]):
+            mailbox.put(Frame(ts_ns=i * 100_000_000, image=_frame(i, w, h)))
+            assert _wait_for(lambda n=i + 1: rec.stats().frames == n)
+    finally:
+        rec.stop()
+    assert [seg for seg, _i, _ts in read_frames_index(tmp_path)] == [0, 0, 1, 1]
+    cap = cv2.VideoCapture(str(tmp_path / "frames_001.mp4"))
+    try:
+        ok, img = cap.read()
+        assert ok and img.shape[:2] == (170, 300)  # odd sizes are trimmed to even ones
+    finally:
+        cap.release()
+
+
+def test_audio_is_written_as_wav_at_the_source_rate_through_the_pipeline_raw_tap(tmp_path):
+    bus = EventBus(synchronous=True)
+    clock = ManualClock()
+    rec = MediaRecorder(bus, clock, tmp_path, None)
+    pipeline = HeartbeatPipeline(clock, HeartbeatAnalyzer(), lambda _obs: None)
+    pipeline.raw_taps.append(rec.audio_tap)
+    pipeline.set_source_rate(48_000)
+    rec.start()
+    try:
+        t = np.arange(480, dtype=np.float32) / 48_000.0
+        tone = (0.5 * np.sin(2 * np.pi * 1000.0 * t)).astype(np.float32)
+        for i in range(100):  # 1 s in 10 ms blocks
+            pipeline.process_block(AudioBlock(ts_ns=(i + 1) * 10_000_000, mono=tone))
+        assert _wait_for(lambda: rec.stats().audio_s >= 0.999)
+    finally:
+        rec.stop()
+    with wave.open(str(tmp_path / "audio_000.wav"), "rb") as w:
+        assert (w.getnchannels(), w.getsampwidth(), w.getframerate(), w.getnframes()) == (1, 2, 48_000, 48_000)
+        pcm = np.frombuffer(w.readframes(480), dtype="<i2")
+    assert abs(int(np.abs(pcm).max()) - 16383) <= 2  # 0.5 full scale survives the float -> PCM16 trip
+    idx = read_audio_index(tmp_path)
+    assert len(idx) == 100
+    assert idx[0] == (0, 0, 480, 10_000_000) and idx[-1] == (0, 99 * 480, 480, 1_000_000_000)
+
+
+def test_audio_rate_change_starts_a_new_segment_and_drops_are_counted(tmp_path):
+    bus = EventBus(synchronous=True)
+    rec = MediaRecorder(bus, ManualClock(), tmp_path, None, audio_queue_blocks=4)
+    block = np.zeros(160, np.float32)
+    for i in range(10):  # not started: nothing drains, so the bounded queue drops the oldest
+        rec.audio_tap(block, 16_000, i)
+    assert rec.stats().audio_dropped == 6
+    rec.start()
+    try:
+        assert _wait_for(lambda: rec.stats().audio_s > 0)
+        rec.audio_tap(block, 44_100, 99)
+        assert _wait_for(lambda: rec.stats().audio_segments == 2)
+    finally:
+        rec.stop()
+    assert {seg for seg, *_ in read_audio_index(tmp_path)} == {0, 1}
+    with wave.open(str(tmp_path / "audio_001.wav"), "rb") as w:
+        assert w.getframerate() == 44_100

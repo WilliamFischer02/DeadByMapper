@@ -25,11 +25,12 @@ from .core.events import (
     ServiceHealth,
     Tick,
 )
-from .core.lifecycle import ServiceGroup, ThreadedService
+from .core.lifecycle import Service, ServiceGroup, ThreadedService
 from .input.keymap import KeyMap
 from .localization.localizer import Localizer
 from .perception.map_identifier import MapIdentifier
 from .perception.state_machine import MatchStateMachine
+from .recording.media import MediaRecorder
 from .recording.recorder import SessionRecorder
 from .world.map_registry import MapRegistry
 from .world.match_model import MatchModel, MatchSnapshot
@@ -69,9 +70,22 @@ class Ticker(ThreadedService):
 
 
 class App:
-    def __init__(self, mode: str, settings: Settings, *, replay_dir: Path | None = None, record: bool = False) -> None:
+    def __init__(
+        self,
+        mode: str,
+        settings: Settings,
+        *,
+        replay_dir: Path | None = None,
+        record: bool = False,
+        learn: bool = False,
+    ) -> None:
         self.mode = mode
         self.settings = settings
+        # Learn mode (docs/LEARNING.md): live sessions are recorded WITH picture and sound so the
+        # digest can turn them into knowledge. Only meaningful with real sensors.
+        self.learn = mode == "live" and (learn or settings.learn.enabled)
+        self.media: MediaRecorder | None = None
+        self.audio: Service | None = None
         self.clock = MonotonicClock()
         self.bus = EventBus(name="main")
         self.registry = MapRegistry.load()
@@ -108,8 +122,8 @@ class App:
         self.bus.subscribe(GameWindowChanged, self._on_win)
         self.bus.subscribe(MapAmbiguous, self._on_ambiguous)
 
-        if record or settings.record_sessions:
-            self.recorder = SessionRecorder(notes=f"mode={mode}")
+        if record or settings.record_sessions or self.learn:
+            self.recorder = SessionRecorder(notes=f"mode={mode}", meta=self._session_meta())
             self.recorder.attach(self.bus)
 
         if mode == "live":
@@ -135,16 +149,23 @@ class App:
 
         LogParser.load().attach(self.bus, self.clock)
         HotkeyMapper(self.keymap).attach(self.bus)
-        # Kept as an attribute: M3 perception workers pull frames from self.capture.mailbox.
+        # Learn mode records (and therefore analyses) at the learn width, so detectors tuned on
+        # recordings see the same pixels live.
+        width = self.settings.capture.analysis_width
+        if self.learn:
+            width = max(width, self.settings.learn.video_width)
+        # Kept as an attribute: perception workers pull frames from self.capture.mailbox.
         self.capture = WgcFrameSource(
             self.bus,
             self.clock,
-            analysis_width=self.settings.capture.analysis_width,
+            analysis_width=width,
             target_fps=self.settings.capture.capture_fps,
         )
+        audio = LoopbackHeartbeatService(self.bus, self.clock, settings=self.settings.audio)
+        self.audio = audio
         for svc in (
             # Audio first so it subscribes before the process watcher announces the DBD pid.
-            LoopbackHeartbeatService(self.bus, self.clock, settings=self.settings.audio),
+            audio,
             ProcessWatcher(self.bus, self.clock),
             WindowTracker(self.bus, self.clock),
             LogTailService(self.bus, self.clock),
@@ -153,7 +174,37 @@ class App:
             Ticker(self.bus, self.clock, self.settings.localization.tick_hz),
         ):
             self.services.add(svc)  # type: ignore[arg-type]
+        if self.learn and self.recorder is not None:
+            # Added last, so it is stopped first and its files are closed before the sensors go away.
+            self.media = MediaRecorder(
+                self.bus,
+                self.clock,
+                self.recorder.dir,
+                self.capture.mailbox,
+                fps=self.settings.learn.video_fps,
+                max_width=self.settings.learn.video_width,
+            )
+            audio.pipeline.raw_taps.append(self.media.audio_tap)
+            self.services.add(self.media)
         # M3+: perception workers (flow, prompts, HUD, OCR map title) subscribe to the capture mailbox here.
+
+    def _session_meta(self) -> dict[str, object]:
+        """Context a later digest needs to interpret a recording (no personal data)."""
+        meta: dict[str, object] = {"mode": self.mode, "learn": self.learn}
+        if self.mode == "live":
+            try:
+                from .gamelink.game_config import read_perception_settings
+
+                meta["game_settings"] = read_perception_settings()
+            except Exception:
+                log.debug("could not read the game's settings for the session meta", exc_info=True)
+        if self.learn:
+            meta["media"] = {
+                "video_fps": self.settings.learn.video_fps,
+                "video_width": self.settings.learn.video_width,
+                "audio": "mono pcm16 at the source rate",
+            }
+        return meta
 
     # ------------------------------------------------------------------ lifecycle
     def start(self) -> None:

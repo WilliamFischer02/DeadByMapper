@@ -1,4 +1,4 @@
-"""Entry point: ``python -m deadbymapper [--demo | --replay DIR] [--record] [--headless SECONDS]``."""
+"""Entry point: ``python -m deadbymapper [--demo | --replay DIR] [--record | --learn] [--headless SECONDS]``."""
 
 from __future__ import annotations
 
@@ -50,6 +50,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--record", action="store_true", help="record this session to %%LOCALAPPDATA%%/DeadByMapper/recordings"
     )
+    ap.add_argument(
+        "--learn",
+        action="store_true",
+        help="learn mode: also record the game picture and sound, for the learning digest (docs/LEARNING.md)",
+    )
     ap.add_argument("--headless", type=float, metavar="SECONDS", help="run without UI for N seconds (diagnostics)")
     ap.add_argument("--screenshot", type=Path, metavar="DIR", help="render UI offscreen after a delay, save PNGs, exit")
     ap.add_argument("--screenshot-delay", type=float, default=7.0, metavar="SECONDS")
@@ -67,7 +72,7 @@ def main(argv: list[str] | None = None) -> int:
     from .config.settings import load_settings
 
     run_mode = "demo" if args.demo else ("replay" if args.replay else "live")
-    app = App(run_mode, load_settings(), replay_dir=args.replay, record=args.record)
+    app = App(run_mode, load_settings(), replay_dir=args.replay, record=args.record, learn=args.learn)
     app.start()
     try:
         if args.headless:

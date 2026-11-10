@@ -90,3 +90,49 @@ def read_display_settings(config_dir: Path | None = None) -> DbdDisplaySettings:
         sens = tuple(ini.find(r"sensitiv"))
         return DbdDisplaySettings(res, mode, sens, gus)
     return DbdDisplaySettings(None, None, (), None)
+
+
+# Keys of GameUserSettings.ini that change what perception sees or hears. Read-only; nothing here
+# identifies the player (login tokens and the like are deliberately not on the list).
+PERCEPTION_KEYS = (
+    "FieldOfView",
+    "SurvivorMouseSensitivity",
+    "KillerMouseSensitivity",
+    "HudScaleFactor",
+    "MenuScaleFactor",
+    "SkillCheckScaleFactor",
+    "LargeText",
+    "HUDConstrainedAspectRatio",
+    "ScreenRenderSize",
+    "ResolutionSizeX",
+    "ResolutionSizeY",
+    "FullscreenMode",
+    "FPSLimitMode",
+    "TerrorRadiusVisualFeedback",
+    "ColorBlindMode",
+    "Language",
+    "MainVolume",
+    "MainVolumeOn",
+    "UseHeadphones",
+    "MuteOnFocusLost",
+    "SurvivorInvertYAxisMouse",
+    "HUDPlayerNamesVisibility",
+    "Subtitles",
+)
+
+
+def read_perception_settings(config_dir: Path | None = None) -> dict[str, str]:
+    """The game's own display/HUD/audio options that perception depends on (FOV, HUD scale, ...)."""
+    dirs = [config_dir] if config_dir else dbd_config_dirs()
+    for d in dirs:
+        gus = d / "GameUserSettings.ini"
+        if not gus.exists():
+            continue
+        ini = read_ini(gus)
+        out: dict[str, str] = {}
+        for key in PERCEPTION_KEYS:
+            hits = ini.find(rf"^{re.escape(key)}$")
+            if hits:
+                out[key] = hits[-1][2]
+        return out
+    return {}

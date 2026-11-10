@@ -58,6 +58,14 @@ def recordings_dir() -> Path:
     return p
 
 
+def knowledge_dir() -> Path:
+    """What learn mode has distilled from the player's own sessions (docs/LEARNING.md): calibration,
+    audio cue models, per-map landmarks. Small JSON/NPZ files; never contains raw screen or audio."""
+    p = user_dir() / "knowledge"
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
 def overlays_dir() -> Path:
     """Personal reference images (third-party/copyrighted) - never committed, never redistributed."""
     p = user_dir() / "overlays"

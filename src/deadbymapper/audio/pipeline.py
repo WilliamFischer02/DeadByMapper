@@ -59,6 +59,9 @@ class HeartbeatPipeline:
         self.gap_fill_ns = s_to_ns(gap_fill_s)
         self.publisher = TierPublisher(keepalive_s)
         self.taps: list[Callable[[np.ndarray, int], None]] = []  # (16 kHz block, ts_ns) observers
+        # (mono block at the SOURCE rate, sample rate, ts_ns) observers - learn-mode recording. Called on
+        # the analysis thread; an observer must copy what it keeps and return quickly.
+        self.raw_taps: list[Callable[[np.ndarray, int, int], None]] = []
         self._resampler: MonoResampler16k | None = None
         self._sr: int | None = None
         self._lock = threading.Lock()
@@ -91,6 +94,8 @@ class HeartbeatPipeline:
             if block.flags:
                 self._xruns += 1
             self._src_sq.append((float(np.dot(x, x)), int(x.size)))
+            for raw_tap in self.raw_taps:
+                raw_tap(x, self._sr or OUT_SR, block.ts_ns)
             y = self._resampler.process(x)
             self._feed16k(y, block.ts_ns)
             self._fed_until_ns = block.ts_ns

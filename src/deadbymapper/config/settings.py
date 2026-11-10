@@ -60,6 +60,17 @@ class UiSettings(_Base):
     show_hypotheses: bool = True
 
 
+class LearnSettings(_Base):
+    """Learn mode (docs/LEARNING.md): record the game picture + sound of each session next to the
+    events, digest them into the knowledge base between trials, then prune the raw media."""
+
+    enabled: bool = False
+    video_width: int = 1280  # recorded (and analysed) frame width
+    video_fps: float = 15.0
+    auto_digest: bool = True  # digest a finished session in the background
+    keep_media_gb: float = 20.0  # raw video/audio budget; oldest digested sessions are pruned first
+
+
 class Settings(_Base):
     schema_version: int = 1
     input: InputSettings = Field(default_factory=InputSettings)
@@ -67,6 +78,7 @@ class Settings(_Base):
     audio: AudioSettings = Field(default_factory=AudioSettings)
     localization: LocalizationSettings = Field(default_factory=LocalizationSettings)
     ui: UiSettings = Field(default_factory=UiSettings)
+    learn: LearnSettings = Field(default_factory=LearnSettings)
     record_sessions: bool = False
 
 
