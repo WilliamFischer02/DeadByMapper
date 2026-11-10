@@ -23,6 +23,6 @@
     {"text": "MATCH RESULT",       "region": "match_result",  "screen": "tally", "verified": true, "verified_on": "747.6"},
     {"text": "SACRIFICED",         "region": "match_result",  "screen": "tally", "status": "dead", "verified": true, "verified_on": "747.6 748.7"},
     {"text": "ESCAPED",            "region": "match_result",  "screen": "tally", "status": "escaped", "verified": false, "note": "assumed counterpart of SACRIFICED - not seen yet"},
-    {"text": "MATCH DETAILS",      "region": "match_details_hint", "screen": "intro", "verified": true, "verified_on": "268.6"}
+    {"text": "MATCH DETAILS",      "region": "match_details_hint", "screen": "intro", "verified": true, "verified_on": "267.1 271.9 277.8"}
   ]
 }

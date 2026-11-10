@@ -27,7 +27,7 @@ import numpy as np
 
 from ..capture.regions import Region, load_regions
 from ..core.events import ScreenObserved
-from .screen_features import FrameFeatures, analysis_gray, cheap_features, perk_cluster_score
+from .screen_features import FrameFeatures, analysis_gray, cheap_features, offering_backdrop, perk_cluster_score
 from .screen_text import TextSpotter, UiStrings, load_ui_strings
 
 PERKS_IN_MATCH = 0.35  # reference session: max 0.22 outside trials, min 0.42 on the HUD (mean 0.70)
@@ -99,7 +99,7 @@ class ScreenClassifier:
 
     def read(self, image_bgr: np.ndarray, ts_ns: int, *, gray: np.ndarray | None = None) -> ScreenReading:
         g = gray if gray is not None else analysis_gray(image_bgr)
-        f = cheap_features(g, self.regions)
+        f = cheap_features(g, self.regions, with_smooth=False)
         if f.loading_bar >= LOADING_BAR and f.dark >= LOADING_DARK:
             self._anchors = _Anchors()
             return ScreenReading(ts_ns, "loading", 0.9, f, reason="loading bar")
@@ -113,7 +113,7 @@ class ScreenClassifier:
                 self._anchors = _Anchors()
                 conf = 0.6 + 0.4 * min(1.0, (perks - PERKS_IN_MATCH) / 0.25)
                 return ScreenReading(ts_ns, "in_match", round(conf, 3), f, reason="perk diamonds")
-        if f.smooth_bands:
+        if offering_backdrop(g, f.dark, f.mean):
             return ScreenReading(ts_ns, "loading", 0.7, f, reason="offering reveal backdrop")
         if f.dark >= FADE_DARK:
             return ScreenReading(ts_ns, "unknown", 0.0, f, reason="fade")

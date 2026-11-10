@@ -71,7 +71,9 @@ def diamond_profile_score(v: np.ndarray, cx: float, cy: float, half: float) -> f
     rings, n = _l1_rings(float(r), 9, 0.0, 0.0)
     flat = rings.ravel()
     cnts = np.maximum(np.bincount(flat, minlength=n + 10), 1)
-    for ox, oy in _OFFSETS:  # nearest offsets first; stop as soon as the diamond is clearly there
+    for k, (ox, oy) in enumerate(_OFFSETS):  # nearest offsets first; stop as soon as it is clear
+        if k == 5 and best < 0.15:
+            break  # nothing diamond-like within 1 px: a real slot scores >= 0.3 there (the stroke is ~6 px wide)
         ix, iy = round(cx) + ox, round(cy) + oy
         x0, y0 = ix - n, iy - n
         if x0 < 0 or y0 < 0 or x0 + 2 * n + 1 > w or y0 + 2 * n + 1 > h:
@@ -123,9 +125,11 @@ def letterbox_score(gray: np.ndarray) -> float:
     h = gray.shape[0]
     top = gray[int(0.005 * h) : int(0.045 * h)]
     bot = gray[int(0.955 * h) : int(0.995 * h)]
+    # bars: (almost) every pixel black - at most 1 % above 14 (cheaper than a 99th percentile)
+    if np.count_nonzero(top > 14) > 0.01 * top.size or np.count_nonzero(bot > 14) > 0.01 * bot.size:
+        return 0.0
     mid = gray[int(0.15 * h) : int(0.85 * h)]
-    bars = max(float(np.percentile(top, 99)), float(np.percentile(bot, 99)))
-    if bars > 14 or float(mid.mean()) < 18:
+    if float(mid.mean()) < 18:
         return 0.0
     # lit picture right next to the bars (not a fade to black with a small logo)
     edge_rows = np.concatenate([gray[int(0.07 * h) : int(0.10 * h)], gray[int(0.90 * h) : int(0.93 * h)]])
@@ -163,9 +167,12 @@ def band_texture(gray: np.ndarray) -> tuple[float, float]:
     import cv2
 
     h = gray.shape[0]
-    g = gray.astype(np.float32)
-    gm = np.abs(cv2.Sobel(g, cv2.CV_32F, 1, 0)) + np.abs(cv2.Sobel(g, cv2.CV_32F, 0, 1))
-    return float(gm[: int(0.3 * h)].mean()), float(gm[int(0.7 * h) :].mean())
+    out = []
+    for band in (gray[: int(0.3 * h)], gray[int(0.7 * h) :]):
+        g = band.astype(np.float32)
+        gm = np.abs(cv2.Sobel(g, cv2.CV_32F, 1, 0)) + np.abs(cv2.Sobel(g, cv2.CV_32F, 0, 1))
+        out.append(float(gm.mean()))
+    return out[0], out[1]
 
 
 @dataclass(frozen=True, slots=True)
@@ -178,14 +185,18 @@ class FrameFeatures:
     perks: float = -1.0  # -1: not computed (a cheaper feature already decided)
 
 
-def cheap_features(gray: np.ndarray, regions: dict[str, Region]) -> FrameFeatures:
+def offering_backdrop(gray: np.ndarray, dark: float, mean: float) -> bool:
+    if dark >= 0.5 or mean <= 20:
+        return False
+    top, bot = band_texture(gray)
+    return top < 8.0 and bot < 8.0
+
+
+def cheap_features(gray: np.ndarray, regions: dict[str, Region], *, with_smooth: bool = True) -> FrameFeatures:
     bar = regions.get("loading_bar") or Region("loading_bar", 0.31, 0.875, 0.38, 0.04)
     dark = dark_fraction(gray)
     mean = float(gray.mean())
-    smooth = False
-    if dark < 0.5 and mean > 20:
-        top, bot = band_texture(gray)
-        smooth = top < 8.0 and bot < 8.0
+    smooth = offering_backdrop(gray, dark, mean) if with_smooth else False
     return FrameFeatures(
         dark=dark,
         letterbox=letterbox_score(gray),

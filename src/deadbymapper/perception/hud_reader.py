@@ -4,11 +4,11 @@ All measured on the user's learn recording 2026-11-09_222643 (1920x1080, HUD 100
 docs/MAP_DETECTION.md "Perception on real frames" for what was and was not verified.
 
 Generator counter
-    ``gen_counter`` region -> :class:`~.digits.GlyphDigitReader`. A value is accepted after 2 agreeing
-    reads; within a trial the counter can only go DOWN (a read above the current value is ignored), and
-    each accepted change publishes ``GenCounterObserved`` (+ a keep-alive every 15 s). Reaching 0 from
-    above also yields ``TrialCue.EXIT_GATES_POWERED`` (source "hud") - UNVERIFIED: the recording never
-    showed a completed generator.
+    ``gen_counter`` region -> :class:`~.digits.GlyphDigitReader`. The first value needs 2 agreeing
+    reads, a drop 3 (it can never be undone); within a trial the counter can only go DOWN (a read
+    above the current value is ignored), and each accepted change publishes ``GenCounterObserved``
+    (+ a keep-alive every 15 s). Reaching 0 from above also yields ``TrialCue.EXIT_GATES_POWERED``
+    (source "hud") - UNVERIFIED: the recording never showed a completed generator.
 
 Portraits
     Slot 0 (top) is the player (verified: its icon followed the player's own downed -> carried -> hooked
