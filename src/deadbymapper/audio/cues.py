@@ -169,24 +169,30 @@ RISE_STEPS = 3
 
 
 def _rise(steps: np.ndarray, s: int, b: int, band_w: np.ndarray | None = None) -> float:
-    """How strongly sound appears at step ``s`` (positive dB over the background, band-weighted)."""
+    """How strongly sound appears AT step ``s``: the band-weighted positive jump of the next steps over
+    BOTH the background median and the step just before (so a sustained sound peaks at its start, not
+    anywhere along its body)."""
     x = patch(steps, s, RISE_STEPS, b)
-    if x is None:
+    if x is None or s < 1:
         return -np.inf
-    r = np.clip(x.reshape(RISE_STEPS, -1), 0, None)
+    body = steps[s : s + RISE_STEPS].mean(axis=0)
+    jump = np.clip(body - steps[s - 1], 0, None)
+    over_bg = np.clip(x.reshape(RISE_STEPS, -1), 0, None).mean(axis=0)
+    r = np.minimum(jump, over_bg)
     return float((r * band_w).sum() if band_w is not None else r.sum())
 
 
 def align(
-    examples: list[tuple[np.ndarray, int, int]], p: int, b: int, iters: int = 3, fine_steps: int = 2
+    examples: list[tuple[np.ndarray, int, int]], p: int, b: int, iters: int = 3, fine_steps: int = 0
 ) -> list[int]:
     """Onset step per example (searched in [lo, hi]).
 
     1. the strongest rise inside the search range, with the bands weighted by the examples' own mean
        onset spectrum (iterated, so a cue's bands win over unrelated broadband thuds);
-    2. a fine correction of at most ``fine_steps`` by correlation with the mean patch of the OTHER
-       examples. (A free correlation search drifts into the sustained middle of long sounds - tried
-       on the first recording's hook screams - so it is only allowed to nudge.)
+    2. optionally (``fine_steps`` > 0) a correction of at most that many steps by correlation with the
+       mean patch of the OTHER examples. Off by default: a free correlation search drifted into the
+       sustained middle of the first recording's hook screams, and even a +-2 step nudge spread
+       synthetic onsets by +-0.3 s, while the weighted rise alone was within one step.
     """
     band_w: np.ndarray | None = None
     onsets: list[int] = []
@@ -195,8 +201,11 @@ def align(
         for steps, lo, hi in examples:
             cand = list(range(lo, hi + 1))
             onsets.append(max(cand, key=lambda s, st=steps: _rise(st, s, b, band_w)) if cand else lo)
-        prof = [patch(st, o, RISE_STEPS, b) for (st, _lo, _hi), o in zip(examples, onsets, strict=True)]
-        prof = [np.clip(x.reshape(RISE_STEPS, -1), 0, None).mean(axis=0) for x in prof if x is not None]
+        prof = [
+            np.clip(st[o : o + RISE_STEPS].mean(axis=0) - st[o - 1], 0, None)
+            for (st, _lo, _hi), o in zip(examples, onsets, strict=True)
+            if o >= 1 and o + RISE_STEPS <= st.shape[0]
+        ]
         if not prof:
             break
         m = np.mean(prof, axis=0)
@@ -237,7 +246,7 @@ def fit_cue_model(
     positives: list[PositiveExample],
     negatives: list[np.ndarray],
     *,
-    shrink: float = 0.5,
+    shrink: float = 0.8,  # 0.5 vs 0.8 vs 0.95 on the synthetic task: 0.8 kept detection, fewer false alarms
     neg_stride: int = 1,
     loo: bool = True,
 ) -> tuple[CueModel, FitReport]:
