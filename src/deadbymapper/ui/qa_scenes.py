@@ -299,7 +299,7 @@ class Director:
         self.walk([(50.0 + i * 1.4, 46.0 - i * 0.8) for i in range(16)])
         self.pub(TrialCueObserved(ts_ns=self.now(), cue=TrialCue.SURVIVOR_SACRIFICED, source="audio"))
         self.t += 5_000_000_000
-        self.pub(TrialCueObserved(ts_ns=self.now(), cue=TrialCue.EXIT_GATES_POWERED, source="audio"))
+        self.pub(TrialCueObserved(ts_ns=self.now(), cue=TrialCue.EXIT_GATES_POWERED, source="hud"))
         self.terror(tier=3, bpm=125.0)
 
     def post(self) -> None:

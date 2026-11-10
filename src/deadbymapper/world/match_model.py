@@ -382,6 +382,16 @@ class MatchModel:
             self._power_gates()
 
     def _on_cue(self, e: TrialCueObserved) -> None:
+        if (
+            e.source == "audio"  # the learned, fallible sensor (the HUD, the simulator and tests are not)
+            and self._snap.gens_counter_seen
+            and e.cue in (TrialCue.GENERATOR_COMPLETED, TrialCue.EXIT_GATES_POWERED)
+        ):
+            # Once the HUD counter is being read it is the ONLY authority on generators: a learned
+            # sound can be wrong (it fired in a real trial in which no generator was ever finished),
+            # and the counter reports the real thing within a second anyway. Sounds count generators
+            # only while the counter cannot be read at all.
+            return
         cross_ns = CUE_CROSS_SOURCE_S.get(e.cue, CUE_DEDUPE_S) * 1e9
         duplicate = False
         for (cue, source), last in self._cue_ns.items():

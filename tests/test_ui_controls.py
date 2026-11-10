@@ -581,7 +581,7 @@ def test_discovered_objects_reach_qml_through_the_pose(qt, live):
     gen = next(i for i in bridge.discovered["items"] if i["kind"] == "generator")
     assert (gen["x"], gen["y"]) == pytest.approx((60.0, 44.0))
     # gates powered: the remembered gate is emphasised and the hint points at it
-    _publish(app, TrialCueObserved(ts_ns=now(), cue=TrialCue.EXIT_GATES_POWERED))
+    _publish(app, TrialCueObserved(ts_ns=now(), cue=TrialCue.EXIT_GATES_POWERED, source="hud"))
     _pump(qt, bridge, 8)
     gm = next(m for m in markers() if m.property("kind") == "exit_gate")
     assert gm.property("powered") is True and pane.property("rememberedGate") is True

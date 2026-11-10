@@ -182,7 +182,7 @@ def test_trial_timeline_drives_mode_hud_and_pane(qt, live):
             PoseEstimate(ts_ns=t + i * 400_000_000, status=PoseStatus.LOCKED, x=20.0 + i, y=30.0, sigma_m=1.0)
         )
     _publish(app, TrialCueObserved(ts_ns=_now(app), cue=TrialCue.SURVIVOR_SACRIFICED))
-    _publish(app, TrialCueObserved(ts_ns=_now(app), cue=TrialCue.EXIT_GATES_POWERED))
+    _publish(app, TrialCueObserved(ts_ns=_now(app), cue=TrialCue.EXIT_GATES_POWERED, source="hud"))
     _pump(qt, bridge)
     hud = bridge.hud
     assert hud["gatesPowered"] is True and hud["gensRemaining"] == 0 and hud["survivorsLost"] == 1

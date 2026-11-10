@@ -188,11 +188,31 @@ def test_the_same_generator_heard_and_seen_is_counted_once_in_either_order():
     assert model.snapshot().gens_remaining == 3 and len(model.snapshot().cues) == 2
 
 
+def test_a_wrong_generator_sound_cannot_change_a_count_the_hud_is_reading():
+    """Seen on a real trial: the freshly learned generator sound fired although no generator was ever
+    finished. While the HUD counter is readable it is the only authority."""
+    from deadbymapper.core.events import InteractionKind, InteractionObserved, PoseEstimate, PoseStatus
+
+    model, bus = _model()
+    bus.publish(GenCounterObserved(ts_ns=5 * S, remaining=5))
+    bus.publish(PoseEstimate(ts_ns=9 * S, status=PoseStatus.NO_MAP, x=3.0, y=4.0, heading_deg=0.0, relative=True))
+    bus.publish(InteractionObserved(ts_ns=10 * S, kind=InteractionKind.GENERATOR, active=True))
+    bus.publish(TrialCueObserved(ts_ns=20 * S, cue=TrialCue.GENERATOR_COMPLETED, source="audio"))
+    bus.publish(TrialCueObserved(ts_ns=30 * S, cue=TrialCue.EXIT_GATES_POWERED, source="audio"))
+    snap = model.snapshot()
+    assert snap.gens_remaining == 5 and snap.gates_powered is False and snap.cues == ()
+    assert snap.discovered[0].state == "touched"  # the generator being repaired was NOT marked done
+    # the real completion, from the HUD, still counts - and is not swallowed by the ignored sound
+    bus.publish(GenCounterObserved(ts_ns=31 * S, remaining=4))
+    assert model.snapshot().gens_remaining == 4 and model.snapshot().discovered[0].state == "completed"
+
+
 def test_hud_counter_corrects_a_missed_cue_and_gates_power_at_zero():
     model, bus = _model()
     bus.publish(GenCounterObserved(ts_ns=20 * S, remaining=2))  # two completions were never heard
     assert model.snapshot().gens_remaining == 2
-    bus.publish(TrialCueObserved(ts_ns=90 * S, cue=TrialCue.EXIT_GATES_POWERED))
+    # the gates-powered moment as the HUD shows it (a sound alone cannot overrule a counter that is read)
+    bus.publish(TrialCueObserved(ts_ns=90 * S, cue=TrialCue.EXIT_GATES_POWERED, source="hud"))
     snap = model.snapshot()
     assert snap.gens_remaining == 0 and snap.gates_powered is True
 
