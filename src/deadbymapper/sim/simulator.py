@@ -298,34 +298,24 @@ def run_gen_scenario(
     pre_wander_s: float = 3.0,
     emit_preamble: bool = True,
     gens_needed: int = 5,
+    run_speed: float = 4.0,
+    gen_ids: list[str] | None = None,
 ) -> SimResult:
-    """Spawn -> wander briefly -> visit ``n_visits`` spawned generators (repairing each)."""
-    cfg = SimConfig(seed=seed, deg_per_count_true=deg_per_count_true)
+    """Spawn -> wander briefly -> visit ``n_visits`` spawned generators (repairing each).
+
+    ``run_speed`` is the TRUE speed (the localizer assumes 4.0 m/s): != 4.0 emulates haste/hindered or
+    speed-model error. ``gen_ids`` overrides which generators spawned (else a random draw)."""
+    cfg = SimConfig(seed=seed, deg_per_count_true=deg_per_count_true, run_speed=run_speed)
     sim = SurvivorSim(m, cfg)
     rng = sim.rng
     n_spawn = 7 if len(m.generators) >= 7 else len(m.generators)
     fixed = [g.id for g in m.generators if g.fixed]
     others = [g.id for g in m.generators if not g.fixed]
     rng.shuffle(others)
-    spawned = (fixed + others)[:n_spawn]
+    spawned = gen_ids if gen_ids is not None else (fixed + others)[:n_spawn]
     gens = {g.id: g for g in m.generators}
-
-    spawns = m.survivor_spawns
-    if spawns:
-        sp = spawns[spawn_index if spawn_index is not None else int(rng.integers(len(spawns)))]
-        start = (sp.pos_m[0] + float(rng.normal(0, 1.0)), sp.pos_m[1] + float(rng.normal(0, 1.0)))
-    else:
-        x, y = sim.occ.sample_uniform(1, rng)
-        start = (float(x[0]), float(y[0]))
-    start = sim.planner.nearest_free(start)
-    st = TruthState(start[0], start[1], float(rng.uniform(0, 360)))
-
-    if emit_preamble:
-        sim.emit(MatchStateChanged(ts_ns=0, state=MatchState.IN_MATCH, role=Role.SURVIVOR))
-        sim.emit(MapIdentified(ts_ns=0, map_id=m.id, confidence=1.0, source=MapSource.DEMO))
-        sim.emit(GenCounterObserved(ts_ns=0, remaining=gens_needed))
-        sim.emit(KillerTerrorRadiusSet(ts_ns=0, radius_m=32.0))
-    sim.emit(Tick(ts_ns=0, hz=cfg.tick_hz))
+    st = _spawn(sim, m, spawn_index)
+    _preamble(sim, m, emit_preamble, gens_needed)
 
     if pre_wander_s > 0:  # short wander before heading to the first gen (exercises breadcrumb back-projection)
         ang = float(rng.uniform(0, 360))
@@ -348,6 +338,58 @@ def run_gen_scenario(
         sim.emit(GenCounterObserved(ts_ns=sim._ts(), remaining=remaining))
         visited.append(gid)
     return SimResult(sim.events, sim.truth, spawned, visited, times)
+
+
+def _spawn(sim: SurvivorSim, m: MapData, spawn_index: int | None) -> TruthState:
+    rng = sim.rng
+    spawns = m.survivor_spawns
+    if spawns:
+        sp = spawns[spawn_index if spawn_index is not None else int(rng.integers(len(spawns)))]
+        start = (sp.pos_m[0] + float(rng.normal(0, 1.0)), sp.pos_m[1] + float(rng.normal(0, 1.0)))
+    else:
+        x, y = sim.occ.sample_uniform(1, rng)
+        start = (float(x[0]), float(y[0]))
+    start = sim.planner.nearest_free(start)
+    return TruthState(start[0], start[1], float(rng.uniform(0, 360)))
+
+
+def _preamble(sim: SurvivorSim, m: MapData, emit_preamble: bool, gens_needed: int) -> None:
+    if emit_preamble:
+        sim.emit(MatchStateChanged(ts_ns=0, state=MatchState.IN_MATCH, role=Role.SURVIVOR))
+        sim.emit(MapIdentified(ts_ns=0, map_id=m.id, confidence=1.0, source=MapSource.DEMO))
+        sim.emit(GenCounterObserved(ts_ns=0, remaining=gens_needed))
+        sim.emit(KillerTerrorRadiusSet(ts_ns=0, radius_m=32.0))
+    sim.emit(Tick(ts_ns=0, hz=sim.cfg.tick_hz))
+
+
+def run_wander_scenario(
+    m: MapData,
+    *,
+    duration_s: float = 120.0,
+    seed: int = 7,
+    deg_per_count_true: float = 0.05,
+    run_speed: float = 4.0,
+    spawn_index: int | None = None,
+    pause_prob: float = 0.25,
+) -> SimResult:
+    """Spawn, then roam between random walkable goals (sometimes pausing to look around) - the
+    'searching for generators' part of a trial, with no landmark interactions at all."""
+    cfg = SimConfig(seed=seed, deg_per_count_true=deg_per_count_true, run_speed=run_speed)
+    sim = SurvivorSim(m, cfg)
+    rng = sim.rng
+    st = _spawn(sim, m, spawn_index)
+    _preamble(sim, m, True, 5)
+    while sim.t < duration_s:
+        for _ in range(20):
+            gx, gy = sim.occ.sample_uniform(1, rng)
+            goal = (float(gx[0]), float(gy[0]))
+            d = math.hypot(goal[0] - st.x, goal[1] - st.y)
+            if 15.0 <= d <= 45.0:
+                break
+        sim.walk_to(st, goal, timeout_s=max(5.0, duration_s - sim.t))
+        if sim.t < duration_s and rng.random() < pause_prob:
+            sim.idle(st, float(rng.uniform(1.0, 4.0)), look_around=True)
+    return SimResult(sim.events, sim.truth, [], [], [])
 
 
 def killer_tr_events(

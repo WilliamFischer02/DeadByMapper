@@ -1,6 +1,6 @@
 """Localization benchmark over many simulator seeds - THE yardstick for localizer changes.
 
-    uv run python tools/bench_localization.py                 # 30 seeds, 4 generator visits
+    uv run python tools/bench_localization.py                 # 50 seeds, 4 generator visits
     uv run python tools/bench_localization.py --seeds 60 --visits 5 --dpc-error 0.03
 
 Reports, per landmark fix k: success rate (error < 3 m at the moment of fix k), plus final-error
@@ -33,7 +33,7 @@ from deadbymapper.world.map_registry import MapRegistry  # noqa: E402
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--map", default="test_realm.test_arena")
-    ap.add_argument("--seeds", type=int, default=30)
+    ap.add_argument("--seeds", type=int, default=50)
     ap.add_argument("--first-seed", type=int, default=1000)
     ap.add_argument("--visits", type=int, default=4)
     ap.add_argument("--particles", type=int, default=5000)

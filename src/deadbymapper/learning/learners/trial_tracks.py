@@ -1,0 +1,158 @@
+"""Learner: the routes the player walked and where they stopped - durable raw material for map learning.
+
+extract   one ``track`` item per survivor trial: input samples at 20 Hz (cumulative yaw counts + key
+          bitmask, see localization/track.py) so the route can be RE-INTEGRATED whenever the mouse-yaw
+          calibration improves; the stops (>= 2 s without movement keys) with what they were when the
+          vision lane's ``trial_timeline`` evidence says so (soft dependency: falls back to input-only
+          evidence, i.e. interact held without moving); status changes (hooked / carried) when known;
+          the trial's map id. No media needed.
+aggregate per map: trials, minutes, metres walked, interaction stops
+evaluate  counts only (map alignment quality is the map_layout learner's job)
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import numpy as np
+
+from ...localization.input_trace import InputTrace
+from ...localization.track import TRACK_HZ, find_stops, integrate, sample_trace
+from ..learner import LearnerContext
+from ..session import SessionData
+from .mouse_yaw import learned_yaw, settings_key, trial_windows
+
+NAME = "trial_tracks"
+PLACEHOLDER_DPC = 0.04  # localizer.UNCALIBRATED_DEG_PER_COUNT; positions are re-integrated later anyway
+TIMELINE_KINDS = {"generator", "exit_gate", "heal", "hook", "chest", "totem", "locker"}
+
+
+def _session_dpc(session: SessionData, ctx: LearnerContext) -> tuple[float, str]:
+    got = learned_yaw(ctx.store, session.game_settings)
+    if got is not None:
+        return got[0], "learned"
+    own = [e for e in ctx.store.evidence("mouse_yaw") if e.get("_session") == session.id and e.get("deg_per_count")]
+    if own:
+        return float(np.median([float(e["deg_per_count"]) for e in own])), "this_session"
+    return PLACEHOLDER_DPC, "placeholder"
+
+
+def _label_stop(t0_ns: int, t1_ns: int, timeline: list[dict[str, Any]]) -> tuple[str, float, str] | None:
+    best: tuple[str, float, str] | None = None
+    best_overlap = 0
+    for it in timeline:
+        if it.get("kind") != "interaction":
+            continue
+        a, b = int(it.get("t0_ns", 0)), int(it.get("t1_ns", it.get("t0_ns", 0)))
+        overlap = min(b, t1_ns) - max(a, t0_ns)
+        if overlap > best_overlap or (overlap == best_overlap == 0 and a <= t1_ns and b >= t0_ns):
+            what = str(it.get("what", ""))
+            if what:
+                best = (what, float(it.get("conf", 0.8)), str(it.get("source", "timeline")))
+                best_overlap = max(overlap, 1)
+    return best
+
+
+class TrialTracksLearner:
+    name = NAME
+    version = 1
+    requires: tuple[str, ...] = ()  # trial_timeline is used when present (soft dependency)
+    needs_media = False
+    title = "Routes walked"
+
+    def extract(self, session: SessionData, ctx: LearnerContext) -> list[dict[str, Any]]:
+        trace = InputTrace.from_events(session.events)
+        if len(trace) == 0:
+            return []
+        timeline = ctx.evidence_of("trial_timeline")
+        dpc, dpc_src = _session_dpc(session, ctx)
+        items: list[dict[str, Any]] = []
+        trials = {t.index: t for t in session.trials}
+        tl_trials = {int(it.get("index", -1)): it for it in timeline if it.get("kind") == "trial"}
+        for index, start, end in trial_windows(session, ctx):
+            samples = sample_trace(trace, start, end, TRACK_HZ)
+            route = integrate(samples, dpc)
+            stops = []
+            for st in find_stops(samples):
+                t0 = start + int(st.t0_s * 1e9)
+                t1 = start + int(st.t1_s * 1e9)
+                lab = _label_stop(t0, t1, timeline)
+                if lab is not None:
+                    what, conf, source = lab
+                elif st.looks_like_interaction:
+                    what, conf, source = "interact?", 0.5, "input"
+                else:
+                    what, conf, source = "idle", 0.3, "input"
+                stops.append(
+                    {
+                        "t0_s": round(st.t0_s, 2),
+                        "t1_s": round(st.t1_s, 2),
+                        "m1_frac": round(st.m1_frac, 2),
+                        "what": what,
+                        "conf": round(conf, 2),
+                        "source": source,
+                        "x": round(float(route.x[st.i0]), 2),
+                        "y": round(float(route.y[st.i0]), 2),
+                        "len_m": round(float(route.length[st.i0]), 1),
+                    }
+                )
+            statuses = [
+                {"t_s": round((int(it["t_ns"]) - start) / 1e9, 2), "status": it.get("status")}
+                for it in timeline
+                if it.get("kind") == "status" and start <= int(it.get("t_ns", -1)) <= end
+            ]
+            tl = tl_trials.get(index, {})
+            map_id = tl.get("map_id") or (trials[index].map_id if index in trials else None)
+            items.append(
+                {
+                    "kind": "track",
+                    "trial": index,
+                    "map_id": map_id,
+                    "start_ns": start,
+                    "end_ns": end,
+                    "duration_s": round((end - start) / 1e9, 1),
+                    "hz": TRACK_HZ,
+                    "samples": samples.to_json(),
+                    "stops": stops,
+                    "statuses": statuses,
+                    "settings": settings_key(session.game_settings),
+                    "dpc_used": dpc,
+                    "dpc_source": dpc_src,
+                    "route_m": round(float(route.length[-1]) if len(route.length) else 0.0, 1),
+                }
+            )
+        return items
+
+    def aggregate(self, evidence: list[dict[str, Any]], ctx: LearnerContext) -> dict[str, Any]:
+        by: dict[str, dict[str, Any]] = {}
+        for e in evidence:
+            if e.get("kind") != "track":
+                continue
+            key = str(e.get("map_id") or "unknown")
+            m = by.setdefault(key, {"trials": 0, "minutes": 0.0, "route_m": 0.0, "interaction_stops": 0})
+            m["trials"] += 1
+            m["minutes"] = round(m["minutes"] + float(e.get("duration_s", 0.0)) / 60.0, 1)
+            m["route_m"] = round(m["route_m"] + float(e.get("route_m", 0.0)), 1)
+            m["interaction_stops"] += sum(1 for s in e.get("stops", []) if s.get("what") not in ("idle",))
+        return {"by_map": by, "trials": sum(v["trials"] for v in by.values())}
+
+    def evaluate(self, evidence: list[dict[str, Any]], knowledge: dict[str, Any]) -> dict[str, float]:
+        return {"trials": float(knowledge.get("trials", 0)), "maps": float(len(knowledge.get("by_map", {})))}
+
+    def describe(self, knowledge: dict[str, Any]) -> list[str]:
+        n = int(knowledge.get("trials", 0))
+        if not n:
+            return []
+        km = sum(float(v.get("route_m", 0.0)) for v in knowledge.get("by_map", {}).values()) / 1000.0
+        maps = len([k for k in knowledge.get("by_map", {}) if k != "unknown"])
+        return [
+            f"Routes: {n} trial{'s' if n != 1 else ''}"
+            + (f" on {maps} map{'s' if maps != 1 else ''}" if maps else "")
+            + f", {km:.1f} km walked"
+        ]
+
+    def level(self, knowledge: dict[str, Any]) -> float:
+        return float(min(1.0, int(knowledge.get("trials", 0)) / 20.0))
+
+
+LEARNERS = [TrialTracksLearner()]

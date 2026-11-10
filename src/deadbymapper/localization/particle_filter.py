@@ -37,6 +37,8 @@ class PFConfig:
     speed_scale_walk_per_sqrt_s: float = 0.01
     yaw_scale_init_sigma: float = 0.02
     yaw_scale_walk_per_sqrt_s: float = 0.001
+    yaw_scale_min: float = 0.8
+    yaw_scale_max: float = 1.2
     collision_penalty_per_m: float = 3.0
     resample_ess_frac: float = 0.5
     roughen_pos_m: float = 0.10
@@ -91,7 +93,7 @@ class ParticleFilter:
             psi = rng.uniform(0.0, 360.0, m)
         else:
             psi = (psi_mean + rng.normal(0.0, psi_sigma, m)) % 360.0
-        k = np.clip(rng.normal(1.0, cfg.yaw_scale_init_sigma, m), 0.8, 1.2)
+        k = np.clip(rng.normal(1.0, cfg.yaw_scale_init_sigma, m), cfg.yaw_scale_min, cfg.yaw_scale_max)
         s = np.clip(rng.normal(1.0, cfg.speed_scale_init_sigma, m), 0.85, 1.6)
         return psi, k, s
 
@@ -177,6 +179,22 @@ class ParticleFilter:
         self.x[idx], self.y[idx], self.psi[idx], self.k[idx], self.s[idx] = x, y, psi, k, s
         self.logw[idx] = 0.0 if m == self.n else float(np.mean(self.logw))
 
+    def seed_points(self, x: F64, y: F64, psi: F64) -> None:
+        """Replace a fraction of the population with given poses (e.g. global-grid samples)."""
+        m = len(x)
+        if m == 0:
+            return
+        if m >= self.n:
+            idx = np.arange(self.n)
+            x, y, psi = x[: self.n], y[: self.n], psi[: self.n]
+            m = self.n
+        else:
+            self.resample(roughen=False)
+            idx = self.rng.choice(self.n, size=m, replace=False)
+        _, k, s = self._fresh_params(m, 0.0, 1.0)
+        self.x[idx], self.y[idx], self.psi[idx], self.k[idx], self.s[idx] = x, y, psi % 360.0, k, s
+        self.logw[idx] = 0.0 if m == self.n else float(np.mean(self.logw))
+
     def seed_gaussian(
         self, pos: tuple[float, float], sigma_m: float, psi_mean: float | None, psi_sigma: float | None
     ) -> None:
@@ -205,7 +223,9 @@ class ParticleFilter:
         rng, cfg, n = self.rng, self.cfg, self.n
         sq = math.sqrt(dt)
         self.psi = (self.psi + rng.normal(0.0, cfg.heading_diffusion_deg_per_sqrt_s * sq, n)) % 360.0
-        self.k = np.clip(self.k + rng.normal(0.0, cfg.yaw_scale_walk_per_sqrt_s * sq, n), 0.8, 1.2)
+        self.k = np.clip(
+            self.k + rng.normal(0.0, cfg.yaw_scale_walk_per_sqrt_s * sq, n), cfg.yaw_scale_min, cfg.yaw_scale_max
+        )
         self.s = np.clip(self.s + rng.normal(0.0, cfg.speed_scale_walk_per_sqrt_s * sq, n), 0.85, 1.6)
 
         if cmd.gait in (Gait.IDLE, Gait.LOCKED):
