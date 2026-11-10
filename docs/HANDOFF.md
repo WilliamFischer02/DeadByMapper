@@ -68,11 +68,10 @@ and to disappear after the next digest if no trial was played); the walking chec
    10 fps (perception runs at 10). A budget control on the Learning page would beat editing settings.json.
 
 **Decided by the user:** delete the menu session (done, see above); trial recordings may use **10 GB** (was 20).
-`LearnSettings.keep_media_gb` now defaults to 10. The user's own `settings.json` still says 20.0 and the app was
-running, so it could not be edited safely (the app rewrites the file from memory): a background waiter
-(`scratchpad/lead/apply_budget.py`) sets it when the app closes. **If `settings.json` still says 20.0 next session,
-set `learn.keep_media_gb` to 10.0 by hand while the app is closed.** The installed exe predates the new default
-(irrelevant for this user once the file says 10).
+`LearnSettings.keep_media_gb` now defaults to 10, and the user's own `settings.json` was set to 10.0 at 16:0x
+while the app was closed (it rewrites the file from memory while it runs - never edit it under a running
+instance; `scratchpad/lead/apply_budget.py` shows the safe way). The installed exe predates the new default,
+which does not matter for this user.
 **Open questions / risks:** `%TEMP%\dbm_qa_*` (0.3 MB) could not be deleted (permission classifier: shared temp
 sweep) - harmless; killer trials have never been seen, so "nothing was played" relies on the key-report count there.
 
