@@ -30,14 +30,19 @@ If yes, DeadByMapper may *organise and visualise* it. If no, it is out of scope,
 - Screen capture via Windows.Graphics.Capture or DXGI Desktop Duplication (what OBS/Discord use).
 - Audio via WASAPI loopback (process-specific preferred).
 - Raw Input registration with RIDEV_INPUTSINK on our own window (observe only).
-- Reading `DeadByDaylight.log` and the game's `.ini` files with shared read access.
+- Reading the game's `.ini` files with shared read access (display, HUD scale, FOV, sensitivity).
+- `DeadByDaylight.log`: current builds ENCRYPT it (measured 2026-11-09 on 10.2.2: 8.0 bits/byte, no
+  text). That is BHVR's deliberate protection: **we never decrypt, brute-force or otherwise work
+  around it** (BLOCK in review). The log tail only notices "not text", publishes nothing and reports
+  `disabled`. A plain-text log (older/other builds) may be read with shared access, lobby rules still apply.
 - Our own windows (always-on-top, click-through) drawn by our own process.
 - App hotkeys (F9 generator / F10 exit gate / F8 note) observed from the same gated Raw Input stream:
   never consumed, never blocked, only while the game is foreground; choose keys the game does not use.
 
 ## Forbidden techniques (BLOCK in review)
 OpenProcess with VM rights, ReadProcessMemory/WriteProcessMemory, pymem/Frida/Cheat-Engine-style
-scanning, DLL injection, SetWindowsHookEx into the game, D3D/DXGI Present hooks, ReShade-style shader
+scanning, decrypting the game's encrypted log or any other protected game file, DLL injection,
+SetWindowsHookEx into the game, D3D/DXGI Present hooks, ReShade-style shader
 injection, packet capture/decryption, editing game files (pak, ini, saves), SendInput/keybd_event/
 mouse_event or any input synthesis, attaching debuggers, reading GPU memory of the game, or anything
 that tries to hide from anti-cheat. Also no telemetry or network calls without the user's explicit OK.
@@ -56,6 +61,14 @@ fair-play-reviewer agent blocks anything outside it.
   were checked against.
 - Session recordings contain the user's screen and audio. They stay local and git-ignored; tests may
   only include small cropped fixtures the user explicitly approved.
+- **Learn mode** (docs/LEARNING.md) stores what normal mode merely observes: picture, game audio and
+  gated inputs of the player's own trials, in `%LOCALAPPDATA%\DeadByMapper\recordings`. The digest
+  keeps small evidence (timestamps, numbers, short audio snippets of trial-wide cues) in
+  `...\knowledge` and prunes the raw media. Nothing is uploaded; no game art or audio is committed.
+- **Reference overheads from the web**: `tools/fetch_overlays.py` is the only network code in the
+  repo. It runs only when the user invokes it, downloads community overhead images listed in
+  `data/overlays/sources.json` into the user's personal overlays folder, sends nothing about the
+  user, and respects each site's terms. The app itself never touches the network.
 - **Not a keylogger.** Raw Input with INPUTSINK sees input system-wide, so `input/privacy.py`
   (`InputGate`) drops everything at the source except the keys the app needs
   (`KeyMap.allowed_vks()`: bound game actions + app hotkeys), and only while the DBD window is the
