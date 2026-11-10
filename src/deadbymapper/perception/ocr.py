@@ -52,8 +52,18 @@ def preprocess(image_bgr: np.ndarray, *, upscale: float = 2.0, invert_if_light_t
     return g
 
 
-class WinRtOcr:  # pragma: no cover - Windows only, verified in M3
-    """Windows.Media.Ocr via pywinrt. STATUS: scaffold, verify API names against installed winrt packages."""
+class WinRtOcr:  # pragma: no cover - Windows only
+    """Windows.Media.Ocr via pywinrt (``winrt-windows-media-ocr`` 3.x/4.x).
+
+    VERIFIED (2026-11-09, Windows 11, en-US pack) on crops of a 1280x720 learn recording (see
+    docs/MAP_DETECTION.md for the numbers). Notes from that verification:
+      * ``recognize_async`` returns an ``IAsyncOperation``, not a coroutine (``asyncio.run`` on it
+        raises); the blocking ``.get()`` is used instead - call from a worker thread, never Qt's;
+      * the engine reads dark text on a light background best, so ``preprocess`` inverts light-on-dark
+        UI text and upscales small crops;
+      * isolated single characters (the generator counter digit) are not read reliably - the
+        :mod:`perception.digits` reader handles those.
+    """
 
     name = "winrt"
 
@@ -70,21 +80,33 @@ class WinRtOcr:  # pragma: no cover - Windows only, verified in M3
         )
         if self._engine is None:
             raise RuntimeError("no OCR language pack available")
+        self.language = str(self._engine.recognizer_language.language_tag)
 
-    def read(self, image_bgr: np.ndarray) -> list[OcrResult]:
-        import asyncio
-
+    def read(self, image_bgr: np.ndarray, *, upscale: float = 2.0) -> list[OcrResult]:
         from winrt.windows.graphics.imaging import BitmapPixelFormat, SoftwareBitmap  # type: ignore[import-not-found]
         from winrt.windows.storage.streams import DataWriter  # type: ignore[import-not-found]
 
-        g = preprocess(image_bgr)
-        rgba = np.dstack([g, g, g, np.full_like(g, 255)]).astype(np.uint8)
+        g = preprocess(image_bgr, upscale=upscale)
         h, w = g.shape
+        if h < 8 or w < 8:
+            return []
+        rgba = np.dstack([g, g, g, np.full_like(g, 255)]).astype(np.uint8)
         writer = DataWriter()
         writer.write_bytes(rgba.tobytes())
         bmp = SoftwareBitmap.create_copy_from_buffer(writer.detach_buffer(), BitmapPixelFormat.RGBA8, w, h)
-        result = asyncio.run(self._engine.recognize_async(bmp))
-        return [OcrResult(line.text, 1.0) for line in result.lines]
+        result = self._engine.recognize_async(bmp).get()
+        out: list[OcrResult] = []
+        for line in result.lines:
+            rects = [wd.bounding_rect for wd in line.words]
+            bbox = None
+            if rects:
+                x0 = min(r.x for r in rects) / upscale
+                y0 = min(r.y for r in rects) / upscale
+                x1 = max(r.x + r.width for r in rects) / upscale
+                y1 = max(r.y + r.height for r in rects) / upscale
+                bbox = (int(x0), int(y0), round(x1 - x0), round(y1 - y0))
+            out.append(OcrResult(line.text, 1.0, bbox))
+        return out
 
 
 class RapidOcrBackend:  # pragma: no cover - optional dependency

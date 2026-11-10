@@ -194,13 +194,13 @@ def test_unknown_trial_action_is_ignored():
 def test_prompt_interpreter_debounces():
     pi = PromptInterpreter(load_prompts("en"), start_frames=2, stop_frames=2)
     assert pi.feed(["[M1] REPAIR"], 1, progress_visible=False) == []  # offered, not happening
-    assert pi.feed(["REPAIRING"], 2, progress_visible=True) == []
-    started = pi.feed(["REPAIRING"], 3, progress_visible=True)
+    assert pi.feed(["REPAIR"], 2, progress_visible=True) == []
+    started = pi.feed(["REPAIR"], 3, progress_visible=True)
     assert started and started[0].kind == InteractionKind.GENERATOR and started[0].active
     assert pi.feed([], 4, progress_visible=False) == []
     stopped = pi.feed([], 5, progress_visible=False)
     assert stopped and not stopped[0].active
-    assert pi.classify("OPEN") is None  # ambiguous words never become landmarks
+    assert pi.classify("OPEN") is None  # unverified / ambiguous words never become landmarks
 
 
 # --------------------------------------------------------------------------- regions

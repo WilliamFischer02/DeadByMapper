@@ -1,0 +1,209 @@
+"""Cheap, template-free screen features (geometry + intensity statistics, no game art).
+
+Everything works on a small grey analysis image (``ANALYSIS_H`` rows, aspect kept) computed once per
+frame by :func:`analysis_gray`. The regions come from ``data/game/hud_regions.default.json`` (or a
+per-PC calibration); every threshold below was measured on the user's own learn recording
+2026-11-09_222643 (1920x1080 windowed fullscreen, HUD 100 %, UI 100 %, recorded at 1280x720) - see
+docs/MAP_DETECTION.md "Perception on real frames" for the numbers.
+
+Features
+--------
+* ``perk_cluster_score``  the four perk diamonds of the in-trial HUD (bottom-right), matched as
+  synthetic rhombus OUTLINES on the gradient image at the four measured slot centres. Colour-free, so
+  perk rarity / colour-blind modes do not matter. ~0.5 on the HUD, < 0.25 elsewhere.
+* ``dark_fraction``       share of near-black pixels (loading screen, fades, letterbox).
+* ``letterbox_score``     intro camera: black bars top and bottom, a lit picture between them.
+* ``loading_bar_score``   the loading screen's thin horizontal progress bar on black.
+* ``band_texture``        the offering reveal's featureless smoke above and below the offerings.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from functools import lru_cache
+
+import numpy as np
+
+from ..capture.regions import Region
+
+ANALYSIS_H = 360  # rows of the analysis image (1280x720 recordings -> 640x360)
+
+# Perk slot centres (fraction of client width/height) and diamond half-diagonal (fraction of height),
+# measured at 16:9, HUD scale 100 %. Order: top, left, right, bottom.
+PERK_CENTRES = ((0.9023, 0.7611), (0.8656, 0.8292), (0.9398, 0.8292), (0.9023, 0.8958))
+PERK_HALF_DIAG_H = 0.0400  # coloured fill extent (L1 radius); the dark stroke + shadow follow outside it
+
+
+def analysis_gray(image_bgr: np.ndarray) -> np.ndarray:
+    """Grey image ``ANALYSIS_H`` rows high (area-averaged; no-op when already that size)."""
+    import cv2
+
+    h, w = image_bgr.shape[:2]
+    g = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2GRAY) if image_bgr.ndim == 3 else image_bgr
+    if h == ANALYSIS_H:
+        return g
+    s = ANALYSIS_H / h
+    return cv2.resize(g, (max(8, round(w * s)), ANALYSIS_H), interpolation=cv2.INTER_AREA)
+
+
+PERK_SCALE_H = 720  # the perk ROI is analysed at this frame height (1 px border strokes survive)
+
+
+@lru_cache(maxsize=16)
+def _l1_rings(half: float, pad: int, off_x: float, off_y: float) -> tuple[np.ndarray, int]:
+    """Integer L1 ('diamond') distance of every pixel of a (2*(half+pad)+1)^2 patch from its centre."""
+    n = int(np.ceil(half)) + pad
+    yy, xx = np.mgrid[-n : n + 1, -n : n + 1].astype(np.float32)
+    d = np.abs(xx - off_x) + np.abs(yy - off_y)
+    return np.round(d).astype(np.int32), n
+
+
+def diamond_profile_score(v: np.ndarray, cx: float, cy: float, half: float) -> float:
+    """How much a coloured diamond with a dark border stroke sits at (cx, cy) with half-diagonal ``half``.
+
+    ``v`` is the brightness channel (max of B, G, R), so the score does not depend on the perk's
+    rarity colour. Diamond rings of constant L1 distance give a radial profile; a perk slot shows
+    fill (bright) -> dark stroke (minimum near ``half``) -> background.
+    """
+    best = 0.0
+    h, w = v.shape[:2]
+    r = round(half)
+    rings, n = _l1_rings(float(r), 9, 0.0, 0.0)
+    flat = rings.ravel()
+    cnts = np.maximum(np.bincount(flat, minlength=n + 10), 1)
+    for ox, oy in _OFFSETS:  # nearest offsets first; stop as soon as the diamond is clearly there
+        ix, iy = round(cx) + ox, round(cy) + oy
+        x0, y0 = ix - n, iy - n
+        if x0 < 0 or y0 < 0 or x0 + 2 * n + 1 > w or y0 + 2 * n + 1 > h:
+            continue
+        patch = v[y0 : y0 + 2 * n + 1, x0 : x0 + 2 * n + 1]
+        prof = np.bincount(flat, weights=patch.ravel().astype(np.float32), minlength=n + 10) / cnts
+        fill = float(prof[max(r - 8, 1) : r].mean())
+        border = float(prof[r + 2 : r + 8].mean())
+        best = max(best, (fill - border) / max(fill, 25.0))
+        if best >= 0.55:
+            break
+    return float(min(max(best, 0.0), 1.0))
+
+
+_OFFSETS = sorted(((ox, oy) for ox in range(-2, 3) for oy in range(-2, 3)), key=lambda o: abs(o[0]) + abs(o[1]))
+
+
+def perk_cluster_score(image_bgr: np.ndarray, hud_scale: float = 1.0) -> float:
+    """Mean diamond score of the four perk slots (0..1); ~0.4-0.6 on the trial HUD, <0.2 elsewhere."""
+    import cv2
+
+    h, w = image_bgr.shape[:2]
+    s = PERK_SCALE_H / h
+    # crop the bottom-right corner that holds the cluster, then bring it to the analysis scale
+    x0, y0 = int(w * (1.0 - 0.17 * hud_scale)), int(h * (1.0 - 0.30 * hud_scale))
+    roi = image_bgr[y0:, x0:]
+    if roi.ndim == 3:
+        roi = roi.max(axis=2)
+    if s != 1.0:
+        roi = cv2.resize(roi, None, fx=s, fy=s, interpolation=cv2.INTER_AREA if s < 1 else cv2.INTER_LINEAR)
+    half = PERK_HALF_DIAG_H * PERK_SCALE_H * hud_scale
+    scores = []
+    for fx, fy in PERK_CENTRES:
+        cx = ((1.0 + (fx - 1.0) * hud_scale) * w - x0) * s
+        cy = ((1.0 + (fy - 1.0) * hud_scale) * h - y0) * s
+        scores.append(diamond_profile_score(roi, cx, cy, half))
+    return float(np.mean(scores))
+
+
+def dark_fraction(gray: np.ndarray, level: int = 16) -> float:
+    return float(np.count_nonzero(gray < level)) / gray.size
+
+
+def letterbox_score(gray: np.ndarray) -> float:
+    """1.0 when the top and bottom ~5 % rows are black and the picture between is lit (intro camera).
+
+    Measured: bars are 40 px of 720 (5.6 %) on the intro shot; we test rows 0.5-4.5 % and 95.5-99.5 %.
+    """
+    h = gray.shape[0]
+    top = gray[int(0.005 * h) : int(0.045 * h)]
+    bot = gray[int(0.955 * h) : int(0.995 * h)]
+    mid = gray[int(0.15 * h) : int(0.85 * h)]
+    bars = max(float(np.percentile(top, 99)), float(np.percentile(bot, 99)))
+    if bars > 14 or float(mid.mean()) < 18:
+        return 0.0
+    # lit picture right next to the bars (not a fade to black with a small logo)
+    edge_rows = np.concatenate([gray[int(0.07 * h) : int(0.10 * h)], gray[int(0.90 * h) : int(0.93 * h)]])
+    return 1.0 if float(np.mean(edge_rows > 20)) > 0.5 else 0.0
+
+
+def loading_bar_score(gray: np.ndarray, bar: Region) -> float:
+    """Loading screen: black frame with a thin grey horizontal bar in ``bar``.
+
+    Returns 0..1: how well one thin row band inside the region is lit across its width while the rows
+    just above/below are black (measured bar: 450 x 10 px at 1280x720, grey ~90-130 on black).
+    """
+    h, w = gray.shape[:2]
+    x, y, cw, ch = bar.to_pixels(w, h)
+    roi = gray[y : y + ch, x : x + cw].astype(np.float32)
+    if roi.size == 0 or roi.shape[0] < 3:
+        return 0.0
+    rows = roi.mean(axis=1)
+    k = int(np.argmax(rows))
+    lit = float(np.mean(roi[k] > 40))
+    dark_rows = np.concatenate([roi[: max(k - 2, 0)], roi[k + 3 :]]) if roi.shape[0] > 5 else roi[:0]
+    around = float(dark_rows.mean()) if dark_rows.size else 255.0
+    if around > 25:
+        return 0.0
+    return lit
+
+
+def band_texture(gray: np.ndarray) -> tuple[float, float]:
+    """Mean |gradient| of the top 30 % and bottom 30 % of the frame.
+
+    The offering reveal is a smoky, almost featureless backdrop above and below the offerings
+    (measured top ~4.3, bottom ~2.3 on the 360-row analysis image; every other non-black frame of the
+    reference session had > 8 in at least one band).
+    """
+    import cv2
+
+    h = gray.shape[0]
+    g = gray.astype(np.float32)
+    gm = np.abs(cv2.Sobel(g, cv2.CV_32F, 1, 0)) + np.abs(cv2.Sobel(g, cv2.CV_32F, 0, 1))
+    return float(gm[: int(0.3 * h)].mean()), float(gm[int(0.7 * h) :].mean())
+
+
+@dataclass(frozen=True, slots=True)
+class FrameFeatures:
+    dark: float
+    letterbox: float
+    loading_bar: float
+    mean: float
+    smooth_bands: bool
+    perks: float = -1.0  # -1: not computed (a cheaper feature already decided)
+
+
+def cheap_features(gray: np.ndarray, regions: dict[str, Region]) -> FrameFeatures:
+    bar = regions.get("loading_bar") or Region("loading_bar", 0.31, 0.875, 0.38, 0.04)
+    dark = dark_fraction(gray)
+    mean = float(gray.mean())
+    smooth = False
+    if dark < 0.5 and mean > 20:
+        top, bot = band_texture(gray)
+        smooth = top < 8.0 and bot < 8.0
+    return FrameFeatures(
+        dark=dark,
+        letterbox=letterbox_score(gray),
+        loading_bar=loading_bar_score(gray, bar),
+        mean=mean,
+        smooth_bands=smooth,
+    )
+
+
+def frame_features(
+    image_bgr: np.ndarray, gray: np.ndarray, regions: dict[str, Region], hud_scale: float = 1.0
+) -> FrameFeatures:
+    f = cheap_features(gray, regions)
+    return FrameFeatures(
+        dark=f.dark,
+        letterbox=f.letterbox,
+        loading_bar=f.loading_bar,
+        mean=f.mean,
+        smooth_bands=f.smooth_bands,
+        perks=perk_cluster_score(image_bgr, hud_scale),
+    )
