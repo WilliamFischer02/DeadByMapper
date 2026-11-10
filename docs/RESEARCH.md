@@ -46,10 +46,25 @@ inconsistent in the source. Full RPD is 2v8-only. Haddonfield (Lampkin Lane) lef
 | Dvarka Deepwood | Toba Landing 136, Nostromo Wreckage 152 |
 | Sleepless District | Trickster's Delusion - not measured yet |
 
-All of these exist as `status: "stub"` files in `data/maps/` (names, realms, sizes, sources). **No
-public, machine-readable source of generator/gate coordinates was found** - those must be authored
+All of these exist as files in `data/maps/` (names, realms, sizes, sources). **No public,
+machine-readable source of generator/gate coordinates was found** - those must be authored
 (docs/MAP_SPEC.md). Community map images exist (callout maps, overlay apps), but they are other
 people's work: use them only as personal reference, never commit them.
+
+### Overhead / outline sources surveyed (2026-11-09)
+| Source | Coverage | What it is | Terms / robots | Used for |
+|---|---|---|---|---|
+| DBD Wiki map pages, "Map Layout" outline (`<Map>Outline.png`, 448x448) | every live map + Lampkin Lane; per variant (I/II/2v8) and per floor for indoor maps; none for Trickster's Delusion / Hartshorne Mall | rectilinear diagram on a 20 px/tile grid, every edge labelled "nT / m", tile area + m2 | page text CC BY-NC-SA 3.0; images are community diagrams of BHVR's game; robots.txt allows `/images/` for generic agents (disallows File:/Special: pages, api.php, wget/Scrapy, AI-training bots; Content-Signal use=reference) | dimensions + bounds (sourced), fallback overlay |
+| DBD Wiki, official "AltMapOutline" (BHVR art from the Thai client, 688x688) | 22 maps | official schematic with main building, shack and exit-gate marks | BHVR copyright | personal reference only; often pre-rework |
+| Hens' Callouts, hens333.com/callouts (images by Lethia) | 45 maps incl. variants II/III, RPD wings, Midwich (gif); no Hartshorne Mall | stylised outline, clock callouts 1-12, lettered landmark boxes, 2000x2200; several drawn turned 90/180 deg; Mother's Dwelling, Temple of Purgation, Torment Creek, Nostromo, Lampkin Lane and Treatment Theatre do not match the current wiki shape | no licence/terms published; robots.txt allows all, Crawl-delay 5 | overlay when it matches the wiki shape (32 maps) |
+| No true orthographic in-game renders of whole maps were found (searches for overhead renders, tile atlases, Steam guides turned up only screenshots and ranked lists). | | | | |
+
+Wiki tile areas confirmed for the stub sizes; they also gave the missing 1v4 sizes: Shelter Woods 176,
+Azarov's Resting Place 176, Lampkin Lane 132 (pre-removal). Forgotten Ruins = 92 tiles surface + 40
+tiles dungeon. The Game, Midwich, RPD and The Underground Complex have per-floor outlines only.
+Several maps have layout variants (Coal Tower I/II, Groaning Storehouse I/II, Ironworks I/II, Shelter
+Woods I/II, Suffocation Pit I/II, Family Residence I/II, Sanctum of Wrath I/II, Mount Ormond I/II/III,
+Badham Preschool I-V) with different outlines; our map files describe variant I.
 
 ## 2. Objectives
 - **Generators:** 7 spawn in a 1v4 trial, 5 must be repaired (2v8: 13 and 8; custom games scale
@@ -143,6 +158,8 @@ players rebind them - DeadByMapper treats every binding as configurable (data/ga
 - [DBD Wiki - Movement Speeds](https://deadbydaylight.wiki.gg/wiki/Movement_speed)
 - [DBD Wiki - Terror Radius](https://deadbydaylight.wiki.gg/wiki/Terror_Radius)
 - [DBD Wiki - Lampkin Lane](https://deadbydaylight.wiki.gg/wiki/Lampkin_Lane)
+- [DBD Wiki - per-map pages (Map Layout outlines, tile areas), e.g. Coal Tower](https://deadbydaylight.wiki.gg/wiki/Coal_Tower)
+- [Hens' Callouts (images by Lethia)](https://hens333.com/callouts)
 - [DBD Maps List 2026 (timesaver.gg)](https://timesaver.gg/blog/dbd-maps-list-all-maps-realms)
 - [BHVR - Halloween Is Leaving Dead by Daylight](https://deadbydaylight.com/news/halloween-leaving-dead-by-daylight)
 - [BHVR Support - How to collect your DBD logs](https://support.deadbydaylight.com/hc/en-us/articles/37271663858836-How-to-collect-your-Dead-by-Daylight-logs)

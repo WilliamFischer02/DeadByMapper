@@ -3,7 +3,7 @@
   "id": "autohaven_wreckers.azarovs_resting_place",
   "name": "Azarov's Resting Place",
   "realm": "Autohaven Wreckers",
-  "status": "stub",
+  "status": "partial",
   "available": true,
   "kind": "outdoor",
   "modes": [
@@ -14,11 +14,108 @@
     "Azarov's Resting Place"
   ],
   "log_ids": [],
-  "size_tiles_reported": null,
+  "size_tiles_reported": 176.0,
   "size_tiles_2v8": 184.0,
-  "width_m": null,
-  "height_m": null,
-  "bounds_polygon_m": null,
+  "width_m": 96.0,
+  "height_m": 144.0,
+  "bounds_polygon_m": [
+    [
+      16.0,
+      0.0
+    ],
+    [
+      16.0,
+      16.0
+    ],
+    [
+      0.0,
+      16.0
+    ],
+    [
+      0.0,
+      64.0
+    ],
+    [
+      32.0,
+      64.0
+    ],
+    [
+      32.0,
+      80.0
+    ],
+    [
+      16.0,
+      80.0
+    ],
+    [
+      16.0,
+      96.0
+    ],
+    [
+      0.0,
+      96.0
+    ],
+    [
+      0.0,
+      128.0
+    ],
+    [
+      16.0,
+      128.0
+    ],
+    [
+      16.0,
+      144.0
+    ],
+    [
+      80.0,
+      144.0
+    ],
+    [
+      80.0,
+      128.0
+    ],
+    [
+      96.0,
+      128.0
+    ],
+    [
+      96.0,
+      80.0
+    ],
+    [
+      64.0,
+      80.0
+    ],
+    [
+      64.0,
+      64.0
+    ],
+    [
+      80.0,
+      64.0
+    ],
+    [
+      80.0,
+      48.0
+    ],
+    [
+      96.0,
+      48.0
+    ],
+    [
+      96.0,
+      16.0
+    ],
+    [
+      80.0,
+      16.0
+    ],
+    [
+      80.0,
+      0.0
+    ]
+  ],
   "floors": [
     {
       "id": "ground",
@@ -32,7 +129,20 @@
   "exit_gates": [],
   "hatches": [],
   "survivor_spawns": [],
-  "overlay": null,
+  "overlay": {
+    "image": "autohaven_wreckers.azarovs_resting_place.callouts.webp",
+    "px_to_m": [
+      0.073004,
+      0.0,
+      -24.894297,
+      0.0,
+      0.072764,
+      -15.571501
+    ],
+    "opacity": 0.85,
+    "calibrated": false,
+    "source": "Images by Lethia; callouts page by Zexov (based on Broosley and Evo's build) for Hens (https://hens333.com/callouts)"
+  },
   "sources": [
     {
       "title": "DBD Maps List 2026 (timesaver.gg) - sizes per DBD wiki",
@@ -43,8 +153,18 @@
       "title": "Dead by Daylight Wiki - Maps/Realms",
       "url": "https://deadbydaylight.wiki.gg/wiki/Map",
       "accessed": "2026-11-08"
+    },
+    {
+      "title": "Hens' Callouts - Azarovs Resting Place",
+      "url": "https://hens333.com/callouts",
+      "accessed": "2026-11-09"
+    },
+    {
+      "title": "Azarov's Resting Place I - Map Layout outline (AzarovsRestingPlaceOutline.png)",
+      "url": "https://deadbydaylight.wiki.gg/wiki/Azarov%27s_Resting_Place",
+      "accessed": "2026-11-09"
     }
   ],
   "verified_patch": null,
-  "notes": "1v4 size unclear in source (176 listed as 2v8)."
+  "notes": "1v4 size 176 tiles per the DBD Wiki infobox (checked 2026-11-09). [overlay registration] SOURCED: playable shape and tile area (176 sqT = 11264 m2) from the DBD Wiki Map Layout outline. DERIVED: bounds traced from that outline (rectilinear on a 4 m grid, area 176 sqT); bbox 96 x 144 m; overlay affine fitted to the callouts image by image processing (x/y scale diff 0.3%, IoU 0.946 against the wiki shape). Orientation is the overlay image's as published - its relation to the in-game compass is UNVERIFIED. Not checked in game (overlay.calibrated=false). No generator/gate/hatch candidates (procedural; learned from play). Registered 2026-11-09 by tools/register_overlays.py."
 }

@@ -3,7 +3,7 @@
   "id": "dvarka_deepwood.nostromo_wreckage",
   "name": "Nostromo Wreckage",
   "realm": "Dvarka Deepwood",
-  "status": "stub",
+  "status": "partial",
   "available": true,
   "kind": "outdoor",
   "modes": [
@@ -15,9 +15,34 @@
   "log_ids": [],
   "size_tiles_reported": 152.0,
   "size_tiles_2v8": null,
-  "width_m": null,
-  "height_m": null,
-  "bounds_polygon_m": null,
+  "width_m": 96.0,
+  "height_m": 110.0,
+  "bounds_polygon_m": [
+    [
+      21.0,
+      0.0
+    ],
+    [
+      0.0,
+      19.0
+    ],
+    [
+      0.0,
+      68.0
+    ],
+    [
+      37.0,
+      110.0
+    ],
+    [
+      96.0,
+      110.0
+    ],
+    [
+      96.0,
+      0.0
+    ]
+  ],
   "floors": [
     {
       "id": "ground",
@@ -31,7 +56,20 @@
   "exit_gates": [],
   "hatches": [],
   "survivor_spawns": [],
-  "overlay": null,
+  "overlay": {
+    "image": "dvarka_deepwood.nostromo_wreckage.outline.png",
+    "px_to_m": [
+      0.4,
+      0.0,
+      -41.2,
+      0.0,
+      0.4,
+      -34.8
+    ],
+    "opacity": 0.85,
+    "calibrated": false,
+    "source": "Dead by Daylight Wiki contributors (https://deadbydaylight.wiki.gg/wiki/Nostromo_Wreckage)"
+  },
   "sources": [
     {
       "title": "DBD Maps List 2026 (timesaver.gg) - sizes per DBD wiki",
@@ -42,8 +80,13 @@
       "title": "Dead by Daylight Wiki - Maps/Realms",
       "url": "https://deadbydaylight.wiki.gg/wiki/Map",
       "accessed": "2026-11-08"
+    },
+    {
+      "title": "Nostromo Wreckage - Map Layout outline (NostromoWreckageOutline.png)",
+      "url": "https://deadbydaylight.wiki.gg/wiki/Nostromo_Wreckage",
+      "accessed": "2026-11-09"
     }
   ],
   "verified_patch": null,
-  "notes": null
+  "notes": "[overlay registration] SOURCED: playable shape and tile area (152 sqT = 9728 m2) from the DBD Wiki Map Layout outline. DERIVED: bounds traced from that outline (nominal wiki drawing scale (20 px/tile), 1 m grid; traced area 149.742 sqT vs wiki 152 sqT (-1.5%) - the edge labels on the outline agree with the traced shape, the wiki area does not exactly); bbox 96 x 110 m; overlay affine fitted to the outline image by image processing (the outline's own bbox). Callouts image rejected (best fit: rotated 0 deg, x/y scale diff 11.6%, IoU 0.97 vs the wiki shape - likely an older layout); the wiki outline is the overlay. Orientation is the overlay image's as published - its relation to the in-game compass is UNVERIFIED. Not checked in game (overlay.calibrated=false). No generator/gate/hatch candidates (procedural; learned from play). Registered 2026-11-09 by tools/register_overlays.py."
 }

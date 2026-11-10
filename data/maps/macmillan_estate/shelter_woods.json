@@ -3,7 +3,7 @@
   "id": "macmillan_estate.shelter_woods",
   "name": "Shelter Woods",
   "realm": "The MacMillan Estate",
-  "status": "stub",
+  "status": "partial",
   "available": true,
   "kind": "outdoor",
   "modes": [
@@ -14,11 +14,60 @@
     "Shelter Woods"
   ],
   "log_ids": [],
-  "size_tiles_reported": null,
+  "size_tiles_reported": 176.0,
   "size_tiles_2v8": 180.0,
-  "width_m": null,
-  "height_m": null,
-  "bounds_polygon_m": null,
+  "width_m": 112.0,
+  "height_m": 112.0,
+  "bounds_polygon_m": [
+    [
+      0.0,
+      0.0
+    ],
+    [
+      0.0,
+      96.0
+    ],
+    [
+      16.0,
+      96.0
+    ],
+    [
+      16.0,
+      112.0
+    ],
+    [
+      80.0,
+      112.0
+    ],
+    [
+      80.0,
+      96.0
+    ],
+    [
+      96.0,
+      96.0
+    ],
+    [
+      96.0,
+      80.0
+    ],
+    [
+      112.0,
+      80.0
+    ],
+    [
+      112.0,
+      16.0
+    ],
+    [
+      96.0,
+      16.0
+    ],
+    [
+      96.0,
+      0.0
+    ]
+  ],
   "floors": [
     {
       "id": "ground",
@@ -32,7 +81,20 @@
   "exit_gates": [],
   "hatches": [],
   "survivor_spawns": [],
-  "overlay": null,
+  "overlay": {
+    "image": "macmillan_estate.shelter_woods.callouts.webp",
+    "px_to_m": [
+      0.064147,
+      0.0,
+      -7.633448,
+      0.0,
+      0.064628,
+      -19.646855
+    ],
+    "opacity": 0.85,
+    "calibrated": false,
+    "source": "Images by Lethia; callouts page by Zexov (based on Broosley and Evo's build) for Hens (https://hens333.com/callouts)"
+  },
   "sources": [
     {
       "title": "DBD Maps List 2026 (timesaver.gg) - sizes per DBD wiki",
@@ -43,8 +105,18 @@
       "title": "Dead by Daylight Wiki - Maps/Realms",
       "url": "https://deadbydaylight.wiki.gg/wiki/Map",
       "accessed": "2026-11-08"
+    },
+    {
+      "title": "Hens' Callouts - Shelter Woods",
+      "url": "https://hens333.com/callouts",
+      "accessed": "2026-11-09"
+    },
+    {
+      "title": "Shelter Woods I - Map Layout outline (ShelterWoodsOutline.png)",
+      "url": "https://deadbydaylight.wiki.gg/wiki/Shelter_Woods",
+      "accessed": "2026-11-09"
     }
   ],
   "verified_patch": null,
-  "notes": "Source lists 176 tiles marked 2v8 but calls it the 1v4 size - 1v4 size unclear."
+  "notes": "1v4 size 176 tiles per the DBD Wiki infobox (Shelter Woods I and II, checked 2026-11-09). [overlay registration] SOURCED: playable shape and tile area (176 sqT = 11264 m2) from the DBD Wiki Map Layout outline. DERIVED: bounds traced from that outline (rectilinear on a 4 m grid, area 176 sqT); bbox 112 x 112 m; overlay affine fitted to the callouts image by image processing (x/y scale diff 0.7%, IoU 0.996 against the wiki shape). Orientation is the overlay image's as published - its relation to the in-game compass is UNVERIFIED. Not checked in game (overlay.calibrated=false). No generator/gate/hatch candidates (procedural; learned from play). Registered 2026-11-09 by tools/register_overlays.py."
 }

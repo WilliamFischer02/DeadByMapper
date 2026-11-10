@@ -3,7 +3,7 @@
   "id": "autohaven_wreckers.gas_heaven",
   "name": "Gas Heaven",
   "realm": "Autohaven Wreckers",
-  "status": "stub",
+  "status": "partial",
   "available": true,
   "kind": "outdoor",
   "modes": [
@@ -16,9 +16,42 @@
   "log_ids": [],
   "size_tiles_reported": 156.0,
   "size_tiles_2v8": 184.0,
-  "width_m": null,
-  "height_m": null,
-  "bounds_polygon_m": null,
+  "width_m": 112.0,
+  "height_m": 96.0,
+  "bounds_polygon_m": [
+    [
+      0.0,
+      16.0
+    ],
+    [
+      0.0,
+      96.0
+    ],
+    [
+      96.0,
+      96.0
+    ],
+    [
+      96.0,
+      64.0
+    ],
+    [
+      112.0,
+      64.0
+    ],
+    [
+      112.0,
+      0.0
+    ],
+    [
+      16.0,
+      0.0
+    ],
+    [
+      16.0,
+      16.0
+    ]
+  ],
   "floors": [
     {
       "id": "ground",
@@ -32,7 +65,20 @@
   "exit_gates": [],
   "hatches": [],
   "survivor_spawns": [],
-  "overlay": null,
+  "overlay": {
+    "image": "autohaven_wreckers.gas_heaven.callouts.webp",
+    "px_to_m": [
+      0.059957,
+      0.0,
+      -2.817987,
+      0.0,
+      0.059963,
+      -23.865084
+    ],
+    "opacity": 0.85,
+    "calibrated": false,
+    "source": "Images by Lethia; callouts page by Zexov (based on Broosley and Evo's build) for Hens (https://hens333.com/callouts)"
+  },
   "sources": [
     {
       "title": "DBD Maps List 2026 (timesaver.gg) - sizes per DBD wiki",
@@ -43,8 +89,18 @@
       "title": "Dead by Daylight Wiki - Maps/Realms",
       "url": "https://deadbydaylight.wiki.gg/wiki/Map",
       "accessed": "2026-11-08"
+    },
+    {
+      "title": "Hens' Callouts - Gas Heaven",
+      "url": "https://hens333.com/callouts",
+      "accessed": "2026-11-09"
+    },
+    {
+      "title": "Gas Heaven I - Map Layout outline (GasHeavenOutline.png)",
+      "url": "https://deadbydaylight.wiki.gg/wiki/Gas_Heaven",
+      "accessed": "2026-11-09"
     }
   ],
   "verified_patch": null,
-  "notes": null
+  "notes": "[overlay registration] SOURCED: playable shape and tile area (156 sqT = 9984 m2) from the DBD Wiki Map Layout outline. DERIVED: bounds traced from that outline (rectilinear on a 4 m grid, area 156 sqT); bbox 112 x 96 m; overlay affine fitted to the callouts image by image processing (x/y scale diff 0.0%, IoU 0.995 against the wiki shape). Orientation is the overlay image's as published - its relation to the in-game compass is UNVERIFIED. Not checked in game (overlay.calibrated=false). No generator/gate/hatch candidates (procedural; learned from play). Registered 2026-11-09 by tools/register_overlays.py."
 }

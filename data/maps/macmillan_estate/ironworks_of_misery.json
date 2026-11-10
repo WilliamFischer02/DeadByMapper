@@ -3,7 +3,7 @@
   "id": "macmillan_estate.ironworks_of_misery",
   "name": "Ironworks of Misery",
   "realm": "The MacMillan Estate",
-  "status": "stub",
+  "status": "partial",
   "available": true,
   "kind": "outdoor",
   "modes": [
@@ -15,9 +15,42 @@
   "log_ids": [],
   "size_tiles_reported": 160.0,
   "size_tiles_2v8": null,
-  "width_m": null,
-  "height_m": null,
-  "bounds_polygon_m": null,
+  "width_m": 96.0,
+  "height_m": 112.0,
+  "bounds_polygon_m": [
+    [
+      96.0,
+      0.0
+    ],
+    [
+      0.0,
+      0.0
+    ],
+    [
+      0.0,
+      96.0
+    ],
+    [
+      16.0,
+      96.0
+    ],
+    [
+      16.0,
+      112.0
+    ],
+    [
+      80.0,
+      112.0
+    ],
+    [
+      80.0,
+      96.0
+    ],
+    [
+      96.0,
+      96.0
+    ]
+  ],
   "floors": [
     {
       "id": "ground",
@@ -31,7 +64,20 @@
   "exit_gates": [],
   "hatches": [],
   "survivor_spawns": [],
-  "overlay": null,
+  "overlay": {
+    "image": "macmillan_estate.ironworks_of_misery.callouts.webp",
+    "px_to_m": [
+      0.061617,
+      0.0,
+      -13.309371,
+      0.0,
+      0.061404,
+      -20.877193
+    ],
+    "opacity": 0.85,
+    "calibrated": false,
+    "source": "Images by Lethia; callouts page by Zexov (based on Broosley and Evo's build) for Hens (https://hens333.com/callouts)"
+  },
   "sources": [
     {
       "title": "DBD Maps List 2026 (timesaver.gg) - sizes per DBD wiki",
@@ -42,8 +88,18 @@
       "title": "Dead by Daylight Wiki - Maps/Realms",
       "url": "https://deadbydaylight.wiki.gg/wiki/Map",
       "accessed": "2026-11-08"
+    },
+    {
+      "title": "Hens' Callouts - Ironworks Of Misery",
+      "url": "https://hens333.com/callouts",
+      "accessed": "2026-11-09"
+    },
+    {
+      "title": "Ironworks of Misery I - Map Layout outline (IronworksOfMiseryOutline.png)",
+      "url": "https://deadbydaylight.wiki.gg/wiki/Ironworks_of_Misery",
+      "accessed": "2026-11-09"
     }
   ],
   "verified_patch": null,
-  "notes": null
+  "notes": "[overlay registration] SOURCED: playable shape and tile area (160 sqT = 10240 m2) from the DBD Wiki Map Layout outline. DERIVED: bounds traced from that outline (rectilinear on a 4 m grid, area 160 sqT); bbox 96 x 112 m; overlay affine fitted to the callouts image by image processing (x/y scale diff 0.3%, IoU 0.996 against the wiki shape). The callouts image is drawn turned 90 deg clockwise relative to the wiki outline; the frame here follows the callouts image (wiki shape rotated to match). Orientation is the overlay image's as published - its relation to the in-game compass is UNVERIFIED. Not checked in game (overlay.calibrated=false). No generator/gate/hatch candidates (procedural; learned from play). Registered 2026-11-09 by tools/register_overlays.py."
 }
