@@ -328,6 +328,21 @@ def test_learn_card_reflects_the_view_and_the_switch_calls_set_learn(qt, live):
     del bridge
 
 
+def test_dashboard_pages_render_without_warnings(qt, live):
+    from deadbymapper.ui.bridge import AppBridge
+
+    bridge = AppBridge(live)
+    engine, warnings = _load(bridge)
+    dash = _window(qt, "DeadByMapper")
+    for page in ("maps", "calibrate", "live"):
+        dash.setProperty("page", page)
+        _pump(qt, bridge, 3)
+        assert dash.property("page") == page
+    assert warnings == []
+    del engine
+    del bridge
+
+
 def test_disabled_log_sensor_has_no_tile(qt, live):
     from deadbymapper.core.events import ServiceHealth
     from deadbymapper.ui.bridge import AppBridge
