@@ -11,8 +11,10 @@ from ..session import SessionData
 
 class SessionsLearner:
     name = "sessions"
-    version = 1
+    title = "Play time"
+    version = 2  # 2: trials come from the screen timeline when it exists (what really happened)
     requires: tuple[str, ...] = ()
+    uses: tuple[str, ...] = ("trial_timeline",)  # soft: read when present, run after it
     needs_media = False
 
     def extract(self, session: SessionData, ctx: LearnerContext) -> list[dict[str, Any]]:
@@ -25,6 +27,29 @@ class SessionsLearner:
                 "events": len(session.events),
             }
         ]
+        # The timeline re-derives trials from the recorded picture; the recorded match states are only
+        # what the app believed live (older builds believed nothing without a manual Start).
+        seen = [t for t in ctx.evidence_of("trial_timeline") if t.get("kind") == "trial" and "start_ns" in t]
+        if seen:
+            trials: list[dict[str, Any]] = []
+            for t in sorted(seen, key=lambda t: int(t["start_ns"])):
+                # a detected trial and a manual label of the same trial overlap: one trial, not two
+                if trials and int(t["start_ns"]) < int(trials[-1].get("end_ns", trials[-1]["start_ns"])):
+                    if not trials[-1].get("map_id") and t.get("map_id"):
+                        trials[-1] = {**trials[-1], "map_id": t["map_id"]}
+                    continue
+                trials.append(t)
+            for i, t in enumerate(trials):
+                items.append(
+                    {
+                        "kind": "trial",
+                        "index": i,
+                        "duration_s": round((int(t.get("end_ns", t["start_ns"])) - int(t["start_ns"])) / 1e9, 1),
+                        "map_id": t.get("map_id"),
+                        "outcome": t.get("outcome", ""),
+                    }
+                )
+            return items
         for t in session.trials:
             items.append(
                 {
