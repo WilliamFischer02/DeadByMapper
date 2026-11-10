@@ -7,6 +7,7 @@ map picker's data and intent, and the sensor chips (labels, order, human-readabl
 from __future__ import annotations
 
 import os
+import threading
 import time
 
 import pytest
@@ -200,3 +201,25 @@ def test_live_dashboard_and_map_picker_popup_have_no_qml_warnings(qt, monkeypatc
         del bridge
     finally:
         app.stop()
+
+
+def test_a_quit_request_file_closes_the_app_cleanly(qt):
+    """`<user dir>/quit.request` closes a running instance exactly like its X button (used to update a
+    running build without hunting for its window). A stale request must not close a new instance."""
+    from deadbymapper.app import App
+    from deadbymapper.config.paths import user_dir
+    from deadbymapper.config.settings import Settings
+    from deadbymapper.ui.qt_app import run_ui
+
+    app = App("demo", Settings())
+    app.start()
+    request = user_dir() / "quit.request"
+    request.write_text("left over from an earlier run", encoding="utf-8")
+    threading.Timer(2.5, lambda: request.write_text("now", encoding="utf-8")).start()
+    t0 = time.monotonic()
+    try:
+        assert run_ui(app) == 0
+    finally:
+        app.stop()
+    assert 2.0 < time.monotonic() - t0 < 15.0
+    assert not request.exists()

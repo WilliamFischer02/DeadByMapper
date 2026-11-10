@@ -17,6 +17,13 @@ Window {
     color: theme.bg
     title: "DeadByMapper"
 
+    // The dashboard's X means "quit DeadByMapper" - always, also while the minimap is showing (the
+    // pane has no close button of its own in overlay mode and must never keep the app alive unseen).
+    onClosing: function (close) {
+        close.accepted = true
+        bridge.requestQuit()
+    }
+
     property string page: "live"   // "live" | "routes" | "learning" | "calibrate" | "maps"
 
     readonly property var link: bridge.link

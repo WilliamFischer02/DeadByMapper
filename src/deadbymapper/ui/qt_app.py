@@ -63,6 +63,10 @@ def run_ui(app: App, *, screenshot_dir: Path | None = None, screenshot_delay_ms:
     pane_ctl = install_pane_window(qapp, bridge, app.settings.ui)  # noqa: F841 - lives as long as the app
     install_pane_styles(qapp, bridge)
 
+    # Every programmatic exit goes through the bridge, never qapp.quit() directly: the pane window
+    # answers a close by hiding, and Qt cancels a quit that a visible window vetoes.
+    quit_app = bridge.requestQuit
+
     if screenshot_dir is not None:
         names = {"DeadByMapper": "dashboard", "DeadByMapper - Minimap": "pane"}
 
@@ -77,10 +81,29 @@ def run_ui(app: App, *, screenshot_dir: Path | None = None, screenshot_delay_ms:
                         img.save(str(path))
                         log.info("saved %s (%dx%d @%.2fx)", path, img.width(), img.height(), img.devicePixelRatio())
             finally:
-                qapp.quit()
+                quit_app()
 
         QTimer.singleShot(screenshot_delay_ms, grab)
+
+    # A clean exit on request, for updating a running instance without hunting for its window:
+    # creating the file `<user dir>/quit.request` makes the app close exactly as the X button does
+    # (recordings are finalised). Local file, this user's own folder - nothing listens on a network.
+    from ..config.paths import user_dir
+
+    quit_request = user_dir() / "quit.request"
+    quit_request.unlink(missing_ok=True)  # a stale request must not close the instance being started
+
+    def check_quit_request() -> None:
+        if quit_request.exists():
+            log.info("exit requested through %s", quit_request.name)
+            quit_request.unlink(missing_ok=True)
+            quit_app()
+
+    quit_timer = QTimer()
+    quit_timer.timeout.connect(check_quit_request)
+    quit_timer.start(1000)
     ret = int(qapp.exec())
+    quit_timer.stop()
     bridge.flush()  # a slider drag in the last half second is still saved
     # Tear down QML before the bridge it binds to (avoids 'Cannot read property of null' at exit).
     del engine

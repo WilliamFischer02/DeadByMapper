@@ -462,6 +462,7 @@ class AppBridge(QObject):
     hudChanged = Signal()
     libraryChanged = Signal()
     uiChanged = Signal()
+    quittingChanged = Signal()
     underlayChanged = Signal()
     learnChanged = Signal()
     paneOpacityChanged = Signal()
@@ -861,6 +862,7 @@ class AppBridge(QObject):
     paneMode = Property(str, lambda self: self._pane_mode, notify=paneChanged)
     paneWindow = Property(str, lambda self: self._pane_window, notify=paneChanged)
     paneVisible = Property(bool, lambda self: self._pane_visible, notify=paneChanged)
+    quitting = Property(bool, lambda self: getattr(self, "_quitting", False), notify=quittingChanged)
     calibration = Property("QVariantMap", lambda self: self._s["calibration"], notify=calibrationChanged)
     discovered = Property("QVariantMap", lambda self: self._s["discovered"], notify=discoveredChanged)
     routes = Property("QVariantMap", lambda self: self._s["routes"], notify=routesChanged)
@@ -958,6 +960,18 @@ class AppBridge(QObject):
         self.request_save()
         self._update_click_through()  # first: a window is never click-through, the switch reads it
         self.paneChanged.emit()
+
+    @Slot()
+    def requestQuit(self) -> None:
+        """THE way to end the app from the UI: the dashboard's X, an exit request file, a finished
+        screenshot run. Marks the app as quitting first, so the pane window (which otherwise answers a
+        close by hiding) lets go - a vetoed close would cancel the quit and leave the process running
+        with no window to close it from."""
+        from PySide6.QtCore import QCoreApplication
+
+        self._quitting = True
+        self.quittingChanged.emit()
+        QCoreApplication.quit()
 
     @Slot()
     def dismissPane(self) -> None:

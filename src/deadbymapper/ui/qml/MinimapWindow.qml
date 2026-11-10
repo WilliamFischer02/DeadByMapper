@@ -23,7 +23,13 @@ Window {
            | Qt.WindowTransparentForInput
 
     // Closing the WINDOW hides it until the next trial (bridge.dismissPane), never quits the app.
+    // EXCEPT while the app itself is quitting (dashboard closed, exit requested): Qt cancels an
+    // application quit if any visible window refuses its close event - the app would live on unseen.
     onClosing: function (close) {
+        if (bridge.quitting) {
+            close.accepted = true
+            return
+        }
         close.accepted = false
         bridge.dismissPane()
     }
