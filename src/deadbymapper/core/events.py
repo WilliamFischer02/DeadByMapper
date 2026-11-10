@@ -241,6 +241,7 @@ class InteractionObserved(Event):
 class PlayerStatusObserved(Event):
     status: PlayerStatus
     confidence: float = 1.0
+    detail: str = ""  # e.g. "hook 2" - which hook stage, when the HUD shows it
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

@@ -119,6 +119,15 @@ class AppSnapshot:
     calibration: CalibrationView = field(default_factory=CalibrationView)
 
 
+def _fov(game_settings: dict[str, str]) -> float:
+    """The game's field-of-view setting in degrees (measured to be the HORIZONTAL angle); 95 if unknown."""
+    try:
+        fov = float(game_settings.get("FieldOfView", "95") or 95)
+    except ValueError:
+        return 95.0
+    return fov if 60.0 <= fov <= 130.0 else 95.0
+
+
 def _recorded_game_settings(session_dir: Path) -> dict[str, str]:
     """The game options a session was recorded with (replay must not use today's ini)."""
     try:
@@ -311,10 +320,26 @@ class App:
         if self.model.snapshot().match_state != MatchState.IN_MATCH:
             self._apply_turn_rate()
 
+    def _gate_models(self) -> list:
+        """Learned exit-gate appearance (knowledge folder); empty until two sessions agree on it."""
+        try:
+            from .learning.learners.gate_appearance import load_gate_models
+
+            return list(load_gate_models(self.knowledge))
+        except Exception:
+            log.exception("could not load the learned exit-gate appearance")
+            return []
+
     def _on_knowledge_changed(self) -> None:
         """A digest finished (digest thread): show the new numbers now, use them from the next trial."""
         if self.model.snapshot().match_state != MatchState.IN_MATCH:
             self._apply_turn_rate()
+            perception = getattr(self, "perception", None)
+            if perception is not None:
+                try:
+                    perception.reload_gate_models()
+                except Exception:
+                    log.exception("could not reload the exit-gate models")
 
     def _build_replay(self) -> None:
         """A recorded session as the sensors. With picture/sound in the session (learn mode) the whole
@@ -383,6 +408,8 @@ class App:
                 language=gs.get("Language", "en") or "en",
                 analysis_hz=self.settings.capture.perception_fps,
                 heart_enabled=self.settings.audio.use_visual_heart,
+                hfov_deg=_fov(gs),
+                gate_models=self._gate_models,
             )
             self.services.add(self.perception)
         pipeline = getattr(self.audio, "pipeline", None)
