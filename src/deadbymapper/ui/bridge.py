@@ -101,6 +101,10 @@ DPC_MIN = 0.001
 DPC_MAX = 2.0
 ROUTES_LIMIT = 20
 DISCOVERED_KINDS = ("generator", "exit_gate", "chest", "totem", "hook")
+# A find this close to one of the map's own generator / gate spots IS that object: it is drawn on the
+# spot (one marker, not two side by side), and a gate takes the spot's wall orientation.
+SNAP_GEN_M = 5.0
+SNAP_GATE_M = 8.0
 MAPPED_STATUSES = (PoseStatus.LOCKED, PoseStatus.CONVERGING, PoseStatus.LOST)
 
 
@@ -219,10 +223,23 @@ def route_to_map(rx: float, ry: float, pose: Any) -> tuple[float, float] | None:
     return (c * dx - s * dy + px, s * dx + c * dy + py)
 
 
-def discovered_view(items: Any, pose: Any) -> dict[str, Any]:
+def _snap(x: float, y: float, spots: Any, radius: float) -> Any:
+    best, best_d = None, radius
+    for sp in spots or ():
+        if getattr(sp, "state", "") == "not_spawned":
+            continue
+        d = math.hypot(_f(sp.x) - x, _f(sp.y) - y)
+        if d <= best_d:
+            best, best_d = sp, d
+    return best
+
+
+def discovered_view(items: Any, pose: Any, gens: Any = (), gates: Any = ()) -> dict[str, Any]:
     """What the player found this trial, for the pane. ``frame``: "map" = mapped through the pose
     (drawn on the map), "route" = route coordinates (drawn in the breadcrumb view), "none" = cannot
-    be placed yet (a mapped trial without a fix: never draw a guessed spot)."""
+    be placed yet (a mapped trial without a fix: never draw a guessed spot). On the map, a find next
+    to one of the map's generator / gate spots is drawn ON that spot (``gens`` / ``gates``: the
+    match's GenView / GateView); ``facing`` is the gate's wall orientation, -1 when unknown."""
     items = [d for d in (items or ()) if getattr(d, "kind", "") in DISCOVERED_KINDS]
     if not items:
         return {"frame": "none", "items": []}
@@ -235,19 +252,28 @@ def discovered_view(items: Any, pose: Any) -> dict[str, Any]:
             return {"frame": "none", "items": []}
         frame = "map"
         pts = [p for p in mapped if p is not None]
-    return {
-        "frame": frame,
-        "items": [
+    out = []
+    for d, (px, py) in zip(items, pts, strict=True):
+        x, y, facing = px, py, -1.0
+        if frame == "map" and d.kind == "generator":
+            spot = _snap(px, py, gens, SNAP_GEN_M)
+            if spot is not None:
+                x, y = _f(spot.x), _f(spot.y)
+        elif frame == "map" and d.kind == "exit_gate":
+            spot = _snap(px, py, gates, SNAP_GATE_M)
+            if spot is not None:
+                x, y, facing = _f(spot.x), _f(spot.y), _f(getattr(spot, "facing_deg", None), -1.0)
+        out.append(
             {
                 "kind": d.kind,
                 "x": round(x, 1),
                 "y": round(y, 1),
                 "state": str(d.state),
                 "visits": _i(d.visits),
+                "facing": facing,
             }
-            for d, (x, y) in zip(items, pts, strict=True)
-        ],
-    }
+        )
+    return {"frame": frame, "items": out}
 
 
 def map_view(mp: MapData | None) -> dict[str, Any]:
@@ -477,6 +503,7 @@ class AppBridge(QObject):
             "routes": {"state": "idle", "items": [], "waiting": 0, "detail": ""},
         }
         self._click_through = app.mode != "demo" and app.settings.ui.click_through
+        self._ct = False  # effective click-through (see _update_click_through)
         self._pane_opacity = clamp_opacity(app.settings.ui.pane_opacity)
         self._save_timer = QTimer(self)
         self._save_timer.setSingleShot(True)
@@ -516,6 +543,7 @@ class AppBridge(QObject):
             self.refreshRoutes()  # back in the menus: the trial just played may be placeable now
         self._set("mode", mode, self.modeChanged)
         self._update_pane_visible()
+        self._update_click_through()
         self._set("learn", learn_view_dict(snap.learn), self.learnChanged)
         self._set("calibration", calibration_view_dict(snap.calibration), self.calibrationChanged)
         with self._routes_lock:
@@ -564,7 +592,7 @@ class AppBridge(QObject):
                 self._set("crumbs", [{"x": _f(x, 0.0, 2), "y": _f(y, 0.0, 2)} for _t, x, y in path], self.crumbsChanged)
             elif self._s["crumbs"]:
                 self._set("crumbs", [], self.crumbsChanged)
-            self._set("discovered", discovered_view(m.discovered, pose), self.discoveredChanged)
+            self._set("discovered", discovered_view(m.discovered, pose, m.gens, m.gates), self.discoveredChanged)
         if self._tick % 6 == 0:
             p = m.pose
             hyp = []
@@ -754,6 +782,12 @@ class AppBridge(QObject):
     def _map(self, snap: AppSnapshot) -> dict[str, Any]:
         return map_view(snap.match.map)
 
+    def _update_click_through(self) -> None:
+        ct = self._click_through and self._pane_window == "overlay" and self._s["mode"] != "idle"
+        if ct != self._ct:
+            self._ct = ct
+            self.uiChanged.emit()
+
     def _update_pane_visible(self) -> None:
         v = pane_visible(self._pane_mode, self._s["mode"], dismissed=self._dismissed)
         if v != self._pane_visible:
@@ -821,7 +855,9 @@ class AppBridge(QObject):
     paneOpacityMax = Property(float, lambda self: PANE_OPACITY_MAX, constant=True)
     pickableMaps = Property("QVariantList", lambda self: self._pickable_maps, constant=True)
     # Window mode is a normal window: interactions are simply on (click-through is an overlay thing).
-    clickThrough = Property(bool, lambda self: self._click_through and self._pane_window == "overlay", notify=uiChanged)
+    # Click-through is an overlay-in-a-trial thing: a window simply takes clicks, and outside trials
+    # the overlay takes them too (drag it by its header to position it).
+    clickThrough = Property(bool, lambda self: self._ct, notify=uiChanged)
     paneMode = Property(str, lambda self: self._pane_mode, notify=paneChanged)
     paneWindow = Property(str, lambda self: self._pane_window, notify=paneChanged)
     paneVisible = Property(bool, lambda self: self._pane_visible, notify=paneChanged)
@@ -879,9 +915,8 @@ class AppBridge(QObject):
 
     @Slot(bool)
     def setClickThrough(self, on: bool) -> None:
-        if on != self._click_through:
-            self._click_through = on
-            self.uiChanged.emit()
+        self._click_through = bool(on)
+        self._update_click_through()
 
     @Slot(float)
     def setPaneOpacity(self, value: float) -> None:
@@ -921,8 +956,8 @@ class AppBridge(QObject):
         self._pane_window = v
         self._app.settings.ui.pane_window = v
         self.request_save()
+        self._update_click_through()  # first: a window is never click-through, the switch reads it
         self.paneChanged.emit()
-        self.uiChanged.emit()  # clickThrough depends on it
 
     @Slot()
     def dismissPane(self) -> None:

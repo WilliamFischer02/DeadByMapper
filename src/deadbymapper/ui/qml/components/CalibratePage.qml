@@ -12,7 +12,8 @@ Item {
     readonly property string src: cal.source || "placeholder"
     readonly property bool inTrial: bridge.mode === "match" || bridge.mode === "loading"
     readonly property int gap: 16
-    readonly property int leftW: Math.floor((width - gap) * 0.56)
+    // even widths: card edges land on whole device pixels at 150 % too
+    readonly property int leftW: 2 * Math.floor((width - gap) * 0.28)
     property string unit: "turn"     // "turn" = counts per full turn, "deg" = degrees per count
     property string saved: ""        // feedback after Use / Use learned
 
@@ -139,7 +140,7 @@ Item {
     // ------------------------------------------------------------------ your own number (optional)
     Card {
         id: own
-        x: page.leftW + page.gap; width: page.width - x
+        x: page.leftW + page.gap; width: 2 * Math.floor((page.width - x) / 2)
         height: Math.min(292, Math.floor(page.height * 0.58))
         eyebrow: "Optional"
         title: "Use your own number"

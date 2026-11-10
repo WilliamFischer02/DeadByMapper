@@ -122,9 +122,8 @@ Card {
             maximumLineCount: 2
             elide: Text.ElideRight
             text: pc.windowed ? "A normal window: drag it to another monitor and resize it. It stays out of the way of the game."
-                : bridge.clickThrough ? "On top of the game; every click goes through to the game."
                 : bridge.isDemo ? "On top; click-through is off in the demo so you can tap the map."
-                : "On top; click-through is off, so the pane takes taps."
+                : "On top of the game. In a trial clicks go through it; outside one, drag it by its header."
             color: theme.textDim
             font.family: theme.font
             font.pixelSize: 11

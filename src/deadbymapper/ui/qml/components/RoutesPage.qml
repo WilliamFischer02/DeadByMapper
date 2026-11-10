@@ -45,7 +45,7 @@ Item {
     // ------------------------------------------------------------------ list of trials
     Card {
         id: listCard
-        width: Math.min(300, Math.floor(page.width * 0.32)); height: page.height
+        width: Math.min(300, 2 * Math.floor(page.width * 0.16)); height: page.height  // even: crisp at 150 %
         eyebrow: "Recent trials"
         title: page.items.length ? page.items.length + (page.items.length === 1 ? " route" : " routes")
                                    + ((page.rs.waiting || 0) > 0 ? " · " + page.rs.waiting + " waiting" : "")
@@ -177,7 +177,7 @@ Item {
     // ------------------------------------------------------------------ the map
     Card {
         id: mapCard
-        x: listCard.width + 16; width: page.width - x; height: page.height
+        x: listCard.width + 16; width: 2 * Math.floor((page.width - x) / 2); height: page.height
         eyebrow: "Put the route on the map"
         title: page.sel ? page.sel.mapName + " · " + page.sel.when : "Optional"
         actions: [

@@ -351,9 +351,14 @@ class Director:
         self.app._calibration = views[kind]
 
     def window_mode(self) -> None:
-        from deadbymapper.core.events import TrialCue, TrialCueObserved
+        """The underlay trial, shown as a window: a generator worked on where the player stands."""
+        from deadbymapper.core.events import InteractionKind, TrialCue, TrialCueObserved
 
+        self.walk([(56.0 - i * 2.0, 26.0 + i * 0.5) for i in range(6)])
+        self.interact(InteractionKind.GENERATOR, True)
         self.pub(TrialCueObserved(ts_ns=self.now(), cue=TrialCue.GENERATOR_COMPLETED, source="audio"))
+        self.interact(InteractionKind.GENERATOR, False)
+        self.walk([(46.0 + i * 1.5, 28.5 + i * 2.0) for i in range(6)])
 
     def crumbs(self) -> None:
         """A map without a layout: breadcrumb view, with a generator worked on and a gate touched."""
@@ -368,6 +373,7 @@ class Director:
         )
 
         stub = next(m.id for m in self.app.registry.available() if m.status == "stub")
+        self.pub(MatchStateChanged(ts_ns=self.now(), state=MatchState.MENU))  # a fresh trial: nothing found yet
         self.pub(MatchStateChanged(ts_ns=self.now(), state=MatchState.IN_MATCH, role=Role.SURVIVOR))
         self.pub(UserMapOverride(ts_ns=self.now(), map_id=stub))
 

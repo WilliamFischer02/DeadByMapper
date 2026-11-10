@@ -9,11 +9,11 @@ Item {
 
     LearnCard {
         id: card
-        width: Math.floor((page.width - page.gap) * 0.56); height: page.height
+        width: 2 * Math.floor((page.width - page.gap) * 0.28); height: page.height  // even: crisp at 150 %
     }
 
     Card {
-        x: card.width + page.gap; width: page.width - x; height: page.height
+        x: card.width + page.gap; width: 2 * Math.floor((page.width - x) / 2); height: page.height
         eyebrow: "How it learns"
         title: "Nothing to do in game"
         Column {

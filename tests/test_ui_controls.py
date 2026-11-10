@@ -131,6 +131,26 @@ def test_discovered_view_frames():
     assert discovered_view((), _pose()) == {"frame": "none", "items": []}
 
 
+def test_a_find_next_to_a_map_spot_is_drawn_on_that_spot():
+    from deadbymapper.ui.bridge import discovered_view
+    from deadbymapper.world.match_model import DiscoveredView
+
+    gens = [
+        SimpleNamespace(x=53.0, y=51.0, state="completed"),
+        SimpleNamespace(x=50.5, y=50.5, state="not_spawned"),  # not there: never snapped to
+    ]
+    gates = [SimpleNamespace(x=95.2, y=30.0, state="found", facing_deg=90.0)]
+    items = (
+        DiscoveredView("generator", 10.0, 0.0, "touched", 1, 1, 1),  # maps to (50, 50)
+        DiscoveredView("exit_gate", -20.0, -46.0, "seen", 1, 2, 2),  # maps to (96, 20): 10 m off, no snap
+        DiscoveredView("exit_gate", -10.0, -44.0, "seen", 1, 3, 3),  # maps to (94, 30): on the east gate
+    )
+    v = discovered_view(items, _pose(), gens, gates)["items"]
+    assert (v[0]["x"], v[0]["y"]) == (53.0, 51.0)  # one marker, on the generator's spot
+    assert (v[1]["x"], v[1]["y"], v[1]["facing"]) == (96.0, 20.0, -1.0)
+    assert (v[2]["x"], v[2]["y"], v[2]["facing"]) == (95.2, 30.0, 90.0)  # takes the wall's orientation
+
+
 def _route(**kw):
     from deadbymapper.learning.placement import RouteStop, TrialRoute
 
@@ -394,10 +414,17 @@ def test_window_mode_flips_flags_and_keeps_its_own_geometry(qt, live):
     engine, warnings = _load(bridge)
     ctl = install_pane_window(qt, bridge, live.settings.ui)
     pane = _window(qt, PANE)
+    from deadbymapper.core.events import MatchState, MatchStateChanged
+
     bridge.setPaneMode("on")
     _pump(qt, bridge, 3)
     assert pane.flags() & W.WindowStaysOnTopHint and pane.flags() & W.WindowDoesNotAcceptFocus
+    # outside a trial the overlay takes the mouse (drag it into place); in a trial clicks go through
+    assert not pane.flags() & W.WindowTransparentForInput and bridge.clickThrough is False
+    _publish(live, MatchStateChanged(ts_ns=live.clock.now_ns(), state=MatchState.IN_MATCH))
+    _pump(qt, bridge, 3)
     assert pane.flags() & W.WindowTransparentForInput and bridge.clickThrough  # live default
+    assert pane.flags() & W.WindowDoesNotAcceptFocus  # the input flag never drops the focus guard
     assert pane.property("_q_showWithoutActivating") is True  # never pulls focus when it appears
     pane.setPosition(120, 140)  # the player dragged the overlay
     _pump(qt, bridge, 2)
@@ -422,6 +449,7 @@ def test_window_mode_flips_flags_and_keeps_its_own_geometry(qt, live):
     g = pane.geometry()
     assert (g.x(), g.y(), g.width(), g.height()) == (120, 140, 380, 452)  # back where the overlay was
     assert pane.flags() & W.WindowStaysOnTopHint and pane.property("k") == 1
+    assert pane.flags() & W.WindowTransparentForInput and pane.flags() & W.WindowDoesNotAcceptFocus  # in a trial
     bridge.setPaneWindow("window")
     _pump(qt, bridge, 3)
     g = pane.geometry()

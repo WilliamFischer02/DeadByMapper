@@ -198,8 +198,11 @@ Item {
             powered: cv.gatesPowered && !cv.review
             calm: cv.review
             k: cv.k
-            // a gate found near the east / west wall lies along that wall, like the map's gate bars
-            vertical: modelData.kind === "exit_gate" && (modelData.x < 8 || modelData.x > cv.mapW - 8)
+            // a gate on an east / west wall stands upright, like the map's gate bars: the spot's own
+            // facing when it snapped to one, else which wall it is near
+            vertical: modelData.kind === "exit_gate"
+                      && (modelData.facing === 90 || modelData.facing === 270
+                          || (modelData.facing < 0 && (modelData.x < 8 || modelData.x > cv.mapW - 8)))
         }
     }
 

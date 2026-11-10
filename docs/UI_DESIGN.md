@@ -61,8 +61,10 @@ Anything else lives in the dashboard, which you read when you are not playing.
 route frame the moment they happen - working on a generator, touching or seeing an exit gate - and
 drawn through the CURRENT pose hypothesis exactly like the trail, so they move with the route when
 the lock changes. Without a placement (a mapped trial with no fix yet) they are not drawn at all: a
-guessed spot would read as knowledge. On a map without a layout they sit in the breadcrumb view,
-relative to the dot. The remembered exit gate is the player's stated pain point ("I forget where
+guessed spot would read as knowledge. A find within 5 m of one of the map's generator spots (8 m
+for a gate) is drawn ON that spot - one marker, not two side by side - and a gate takes that
+spot's wall orientation. On a map without a layout they sit in the breadcrumb view, relative to
+the dot. The remembered exit gate is the player's stated pain point ("I forget where
 the gates are"), so it is the one found object that gets emphasis: a badge, not a bare bar, and the
 moment the gates are powered it grows and gets the powered-gate ring, and the hint line says
 "Exit gates powered — head to the gate you found".
@@ -120,7 +122,9 @@ stub map > heartbeat tier >= 2 without a lock > locating guidance > next gen.
   with the rail's bottom button (cycles Auto -> On -> Off; its caption is the state, its icon is
   crossed out while the pane is hidden). No hotkey: a new observed key needs the player's OK
   (docs/FAIR_PLAY.md, input privacy).
-- **Overlay** (default): everything above. **Window**: a normal top-level window with a title bar -
+- **Overlay** (default): everything above. Click-through applies while a trial is loading, running
+  or on the scoreboard; outside a trial (an "On" pane in the menus) the overlay takes the mouse so
+  it can be dragged into place by its header - still never activated. **Window**: a normal top-level window with a title bar -
   not on top, not click-through (taps simply work), resizable 320x380 .. 1520x1808, in the taskbar,
   solid (no game behind it), square corners. Its chrome scales by `k` = min(w/380, h/452) in
   quarter steps (1 .. 3): text is re-laid out at the new pixel size and shapes are vector, never a
