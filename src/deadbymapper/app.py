@@ -9,6 +9,7 @@ Modes
 
 from __future__ import annotations
 
+import json
 import logging
 import threading
 from dataclasses import dataclass, field
@@ -19,13 +20,32 @@ from .config.settings import Settings
 from .core.bus import EventBus
 from .core.clock import MonotonicClock
 from .core.events import (
+    Event,
     GameProcessChanged,
     GameWindowChanged,
+    GenCounterObserved,
+    InteractionObserved,
+    LogEvent,
+    LogLine,
     MapAmbiguous,
+    MapCandidate,
+    MapIdentified,
     MatchState,
     MatchStateChanged,
+    MotionObserved,
+    PlayerStatusObserved,
+    PoseEstimate,
+    ScreenObserved,
     ServiceHealth,
+    TerrorRadiusObserved,
     Tick,
+    TrialCueObserved,
+    UserFix,
+    UserHeadingFix,
+    UserMapOverride,
+    UserMark,
+    UserMarkGenerator,
+    UserTrialControl,
 )
 from .core.lifecycle import Service, ServiceGroup, ThreadedService
 from .input.keymap import KeyMap
@@ -35,6 +55,7 @@ from .localization.localizer import Localizer
 from .perception.map_identifier import MapIdentifier
 from .perception.state_machine import MatchStateMachine
 from .recording.media import MediaRecorder
+from .recording.media_replay import ReplayAudioSource, ReplayFrameSource, ReplayTimebase, first_media_ns
 from .recording.recorder import SessionRecorder
 from .world.map_registry import MapRegistry
 from .world.match_model import MatchModel, MatchSnapshot
@@ -42,6 +63,24 @@ from .world.match_model import MatchModel, MatchSnapshot
 log = logging.getLogger(__name__)
 
 TEST_MAP_ID = "test_realm.test_arena"
+
+# Observations the live pipeline produces itself when a replayed session carries picture and sound;
+# their recorded copies are skipped so each moment is seen once (by today's detectors).
+REDERIVED_IN_MEDIA_REPLAY: tuple[type, ...] = (
+    ScreenObserved,
+    MapCandidate,
+    MapIdentified,
+    MapAmbiguous,
+    GenCounterObserved,
+    InteractionObserved,
+    PlayerStatusObserved,
+    MotionObserved,
+    TerrorRadiusObserved,
+    TrialCueObserved,
+    ServiceHealth,
+    LogLine,
+    LogEvent,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,9 +122,14 @@ class App:
         replay_dir: Path | None = None,
         record: bool = False,
         learn: bool = False,
+        replay_from_s: float = 0.0,
+        replay_user_events: bool = True,
     ) -> None:
         self.mode = mode
         self.settings = settings
+        self._replay_from_s = replay_from_s
+        self._replay_user_events = replay_user_events
+        self._replay_timebase: ReplayTimebase | None = None
         # Learn mode (docs/LEARNING.md): live sessions are recorded WITH picture and sound so the
         # digest can turn them into knowledge. Capture only happens with real sensors (live mode);
         # the flag itself can be flipped in any mode (``set_learn``).
@@ -157,6 +201,49 @@ class App:
             if replay_dir is None:
                 raise ValueError("replay mode needs replay_dir")
             self._replay_dir = replay_dir
+            self._build_replay()
+
+    def _build_replay(self) -> None:
+        """A recorded session as the sensors. With picture/sound in the session (learn mode) the whole
+        live pipeline runs on them; an events-only session replays its recorded observations."""
+        from .recording.media import read_audio_index, read_frames_index
+
+        start = first_media_ns(self._replay_dir)
+        has_video = bool(read_frames_index(self._replay_dir))
+        has_audio = bool(read_audio_index(self._replay_dir))
+        if start is None:
+            return  # events only: _replay() paces itself from the first event
+        self._replay_timebase = ReplayTimebase(self.clock, start + int(self._replay_from_s * 1e9))
+        if has_video:
+            client_w = 0
+            try:
+                meta = json.loads((self._replay_dir / "meta.json").read_text(encoding="utf-8"))
+                client_w = int(meta.get("game_settings", {}).get("ResolutionSizeX", 0))
+            except (OSError, ValueError, TypeError):
+                log.debug("replay: no usable meta.json", exc_info=True)
+            self.capture = ReplayFrameSource(
+                self.bus, self.clock, self._replay_dir, self._replay_timebase, client_width=client_w
+            )
+            self.services.add(self.capture)
+        if has_audio:
+            from .audio.loopback import LoopbackHeartbeatService
+
+            timebase, session_dir = self._replay_timebase, self._replay_dir
+            self.audio = LoopbackHeartbeatService(
+                self.bus,
+                self.clock,
+                settings=self.settings.audio,
+                mode="device",  # "use the source the factory gives you" - here: the recorded game audio
+                source_factory=lambda _choice, _name: ReplayAudioSource(session_dir, timebase),
+                process_support=(False, "replay"),
+                endpoint_id=lambda: None,
+            )
+            self.services.add(self.audio)
+        self._build_perception()
+
+    def _build_perception(self) -> None:
+        """Perception on ``self.capture.mailbox`` and cue detection on the audio pipeline. Shared by
+        live and media-replay modes so a recorded trial exercises exactly what a live one does."""
 
     def _build_live(self) -> None:
         from .audio.loopback import LoopbackHeartbeatService
@@ -193,7 +280,7 @@ class App:
             Ticker(self.bus, self.clock, self.settings.localization.tick_hz),
         ):
             self.services.add(svc)  # type: ignore[arg-type]
-        # M3+: perception workers (flow, prompts, HUD, OCR map title) subscribe to the capture mailbox here.
+        self._build_perception()
 
     def _session_meta(self, *, learn: bool = False) -> dict[str, object]:
         """Context a later digest needs to interpret a recording (no personal data)."""
@@ -216,31 +303,53 @@ class App:
     # ------------------------------------------------------------------ lifecycle
     def start(self) -> None:
         self.bus.start()
+        if self._replay_timebase is not None:
+            self._replay_timebase.begin()  # frames, audio and events share this origin
         self.services.start_all()
         if self.learn:
             self._start_learn_capture()
         if self.mode == "replay":
+            self._replay_stop = threading.Event()
             threading.Thread(target=self._replay, name="replay", daemon=True).start()
         log.info("DeadByMapper %s started in %s mode", __version__, self.mode)
 
     def _replay(self) -> None:
         import dataclasses
-        import time
 
         from .recording.replayer import read_events
 
-        events = list(read_events(self._replay_dir))
+        tb = self._replay_timebase
+        skip: tuple[type, ...] = (PoseEstimate, MatchStateChanged)
+        if tb is not None:
+            # The live pipeline re-derives these from the recorded picture and sound.
+            skip = (*skip, *REDERIVED_IN_MEDIA_REPLAY)
+        if not self._replay_user_events:
+            skip = (*skip, UserTrialControl, UserMapOverride, UserMark, UserFix, UserHeadingFix, UserMarkGenerator)
+        events = list(read_events(self._replay_dir, skip_types=skip))
         if not events:
             return
-        t0_evt, t0 = events[0].ts_ns, self.clock.now_ns()
+        if tb is None:
+            tb = ReplayTimebase(self.clock, events[0].ts_ns + int(self._replay_from_s * 1e9))
+        # What was true before the starting point still holds: the game process and its window.
+        sticky: dict[type, Event] = {}
         for e in events:
-            target = t0 + (e.ts_ns - t0_evt)
-            delay = (target - self.clock.now_ns()) / 1e9
-            if delay > 0:
-                time.sleep(delay)
-            self.bus.publish(dataclasses.replace(e, ts_ns=target))
+            if e.ts_ns >= tb.start_rec_ns:
+                break
+            if isinstance(e, GameProcessChanged | GameWindowChanged):
+                sticky[type(e)] = e
+        now = self.clock.now_ns()
+        for e in sticky.values():
+            self.bus.publish(dataclasses.replace(e, ts_ns=now))
+        for e in events:
+            if e.ts_ns < tb.start_rec_ns:
+                continue
+            if not tb.wait_until(e.ts_ns, self._replay_stop):
+                return
+            self.bus.publish(dataclasses.replace(e, ts_ns=tb.live(e.ts_ns)))
 
     def stop(self) -> None:
+        if self.mode == "replay" and hasattr(self, "_replay_stop"):
+            self._replay_stop.set()
         self._stop_learn_capture()  # first: its files close while the sensors are still alive
         self.services.stop_all()
         self.bus.stop()

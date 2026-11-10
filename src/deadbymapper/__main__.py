@@ -40,6 +40,21 @@ def _limit_opencv_threads(n: int = 1) -> None:
         cv2.setNumThreads(n)
 
 
+def _status_line(snap: object) -> str:
+    """One line of what the pane would be telling the player right now (headless diagnostics)."""
+    m = snap.match  # type: ignore[attr-defined]
+    t = m.terror
+    cue = m.cues[-1].cue if m.cues else "-"
+    return (
+        f"state={m.match_state.value} map={m.map.id if m.map else None} "
+        f"pose={m.pose.status.value if m.pose else None} gens={m.gens_remaining}"
+        f"{'' if m.gens_counter_seen else '?'} gates_powered={m.gates_powered} "
+        f"terror={f'tier {t.tier}' if t else 'none'} status={m.player_status.value} "
+        f"interaction={m.active_interaction.value if m.active_interaction else '-'} "
+        f"outcome={m.outcome or '-'} lost={m.survivors_lost} last_cue={cue}"
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         prog="deadbymapper", description="Glanceable live minimap companion for Dead by Daylight"
@@ -55,7 +70,25 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="learn mode: also record the game picture and sound, for the learning digest (docs/LEARNING.md)",
     )
+    ap.add_argument(
+        "--replay-from",
+        type=float,
+        default=0.0,
+        metavar="SECONDS",
+        help="start a replay this many seconds after the session's first video frame (or first event)",
+    )
+    ap.add_argument(
+        "--replay-auto",
+        action="store_true",
+        help="replay without the recorded manual actions (Start trial, map pick): detection must find them",
+    )
     ap.add_argument("--headless", type=float, metavar="SECONDS", help="run without UI for N seconds (diagnostics)")
+    ap.add_argument(
+        "--watch",
+        type=float,
+        metavar="SECONDS",
+        help="with --headless: print one status line every N seconds (follow a replay or a live trial)",
+    )
     ap.add_argument("--screenshot", type=Path, metavar="DIR", help="render UI offscreen after a delay, save PNGs, exit")
     ap.add_argument("--screenshot-delay", type=float, default=7.0, metavar="SECONDS")
     ap.add_argument("--log-level", default="INFO")
@@ -72,16 +105,26 @@ def main(argv: list[str] | None = None) -> int:
     from .config.settings import load_settings
 
     run_mode = "demo" if args.demo else ("replay" if args.replay else "live")
-    app = App(run_mode, load_settings(), replay_dir=args.replay, record=args.record, learn=args.learn)
+    app = App(
+        run_mode,
+        load_settings(),
+        replay_dir=args.replay,
+        record=args.record,
+        learn=args.learn,
+        replay_from_s=args.replay_from,
+        replay_user_events=not args.replay_auto,
+    )
     app.start()
     try:
         if args.headless:
-            time.sleep(args.headless)
+            t_end = time.monotonic() + args.headless
+            t0 = time.monotonic()
+            while args.watch and time.monotonic() + args.watch < t_end:
+                time.sleep(args.watch)
+                print(f"[{time.monotonic() - t0:6.1f}s] {_status_line(app.snapshot())}", flush=True)
+            time.sleep(max(0.0, t_end - time.monotonic()))
             snap = app.snapshot()
-            print(
-                f"mode={snap.mode} game={snap.game_running} map={snap.match.map.id if snap.match.map else None} "
-                f"pose={snap.match.pose.status if snap.match.pose else None} health={snap.health}"
-            )
+            print(f"mode={snap.mode} game={snap.game_running} {_status_line(snap)} health={snap.health}")
             return 0
         from .ui.qt_app import run_ui
 
