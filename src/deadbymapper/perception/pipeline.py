@@ -163,7 +163,10 @@ class PerceptionPipeline:
         if self.in_trial:
             age_s = (ts_ns - (self.trial_start_ns or ts_ns)) / 1e9
             # --- map title (intro + first seconds)
-            if (label == "intro" or age_s <= TITLE_WINDOW_S) and max(self._title_votes.values(), default=0) < 3:
+            # Only on frames that ARE the trial (letterboxed intro, or the HUD is up): an unknown or
+            # misread frame could be a lobby or tally screen, whose bottom-left corner is the chat.
+            title_frame = label == "intro" or (label == "in_match" and age_s <= TITLE_WINDOW_S)
+            if title_frame and max(self._title_votes.values(), default=0) < 3:
                 cands: list[MapCandidate] = self._timed("title_ocr", self.title.update, image_bgr, ts_ns)
                 if cands:
                     self._title_votes[cands[0].map_id] += 1

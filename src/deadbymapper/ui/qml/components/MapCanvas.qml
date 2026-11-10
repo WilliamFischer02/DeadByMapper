@@ -194,7 +194,9 @@ Item {
 
     // ------------------------------------------------------------ killer distance band
     TerrorRing {
+        // A ring in metres is only drawn for a distance-calibrated heartbeat model; "near" has no radius.
         visible: !cv.relative && !cv.loading && !cv.review && cv.terror.active === true
+                 && cv.terror.calibrated !== false
         x: cv.px(cv.player.x); y: cv.py(cv.player.y)
         innerPx: Number(cv.terror.inner || 0) * cv.s
         outerPx: Number(cv.terror.outer || 0) * cv.s

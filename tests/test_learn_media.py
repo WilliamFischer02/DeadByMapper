@@ -110,6 +110,52 @@ def test_audio_is_written_as_wav_at_the_source_rate_through_the_pipeline_raw_tap
     assert idx[0] == (0, 0, 480, 10_000_000) and idx[-1] == (0, 99 * 480, 480, 1_000_000_000)
 
 
+def test_sound_that_is_not_the_games_own_is_never_stored(tmp_path):
+    """Device loopback carries every app's audio (voice chat, music). Learn mode must refuse it."""
+    bus = EventBus(synchronous=True)
+    seen = []
+    from deadbymapper.core.events import ServiceHealth
+
+    bus.subscribe(ServiceHealth, seen.append)
+    game_only = [False]
+    mailbox = FrameMailbox()
+    rec = MediaRecorder(bus, MonotonicClock(), tmp_path, mailbox, fps=30.0, audio_allowed=lambda: game_only[0])
+    rec.start()
+    try:
+        block = np.full(480, 0.25, np.float32)
+        for i in range(50):
+            rec.audio_tap(block, 48_000, i * 10_000_000)
+        time.sleep(0.3)
+        assert rec.stats().audio_s == 0.0 and rec.audio_refused == 50
+        assert not list(tmp_path.glob("audio_*.wav")) and read_audio_index(tmp_path) == []
+        rec._last_detail_frames = -10_000  # force the next health report
+        rec._report()
+        assert seen[-1].status == "degraded" and "not stored" in seen[-1].detail
+        game_only[0] = True  # the game's own stream is back: recording resumes
+        for i in range(50):
+            rec.audio_tap(block, 48_000, (60 + i) * 10_000_000)
+        assert _wait_for(lambda: rec.stats().audio_s >= 0.499)
+    finally:
+        rec.stop()
+    assert len(read_audio_index(tmp_path)) == 50
+
+
+def test_the_wav_header_is_kept_current_so_a_crash_loses_about_a_second(tmp_path):
+    bus = EventBus(synchronous=True)
+    rec = MediaRecorder(bus, ManualClock(), tmp_path, None)
+    rec.start()
+    try:
+        block = np.zeros(4800, np.float32)  # 0.1 s
+        for i in range(25):  # 2.5 s
+            rec.audio_tap(block, 48_000, (i + 1) * 100_000_000)
+        assert _wait_for(lambda: rec.stats().audio_s >= 2.499)
+        # read the file as a crashed process would have left it: without closing the writer
+        with wave.open(str(tmp_path / "audio_000.wav"), "rb") as w:
+            assert w.getnframes() >= 2 * 48_000
+    finally:
+        rec.stop()
+
+
 def test_audio_rate_change_starts_a_new_segment_and_drops_are_counted(tmp_path):
     bus = EventBus(synchronous=True)
     rec = MediaRecorder(bus, ManualClock(), tmp_path, None, audio_queue_blocks=4)

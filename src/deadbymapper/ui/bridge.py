@@ -318,7 +318,7 @@ class AppBridge(QObject):
                 "bpm": _f(t.bpm, 0.0, 1),
                 "lullaby": bool(t.lullaby),
                 # False: presence/intensity only - never show a distance in metres for it
-                "calibrated": bool(getattr(t, "calibrated", True)),
+                "calibrated": bool(getattr(t, "calibrated", False)),
             }
             if t is not None and _f(t.age_s, 99.0) < 3.0
             else {"active": False}

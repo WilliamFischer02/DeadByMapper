@@ -29,6 +29,62 @@ def test_encrypted_log_is_never_read(tmp_path):
     assert t.poll() == []  # still nothing: the file as a whole is not text
 
 
+def test_a_log_that_is_empty_when_first_seen_is_judged_before_anything_is_read(tmp_path):
+    """The game creates the log before writing to it. Seen empty (the app started first), it must
+    stay undecided - and when the first bytes turn out to be ciphertext, nothing is published."""
+    log = tmp_path / "DeadByDaylight.log"
+    log.write_bytes(b"")
+    for start_at_end in (True, False):
+        t = LogTailer(log, start_at_end=start_at_end)
+        assert t.poll() == [] and t.readable is None
+        log.write_bytes(os.urandom(4096) + b"\nLogInit: looks like a line\n")
+        assert t.poll() == [] and t.readable is False
+        with log.open("ab") as f:
+            f.write(b"\nLogInit: another\n" + os.urandom(512))
+        assert t.poll() == []
+        log.write_bytes(b"")
+
+
+def test_an_empty_log_that_turns_out_to_be_text_is_read_from_its_start(tmp_path):
+    log = tmp_path / "DeadByDaylight.log"
+    log.write_bytes(b"")
+    t = LogTailer(log)  # start_at_end: but there was nothing to skip
+    assert t.poll() == [] and t.readable is None
+    log.write_bytes(b"LogInit: one\nLogInit: two\n")
+    assert t.poll() == ["LogInit: one", "LogInit: two"] and t.readable is True
+
+
+def test_text_that_turns_into_ciphertext_mid_file_is_dropped_unpublished(tmp_path):
+    log = tmp_path / "DeadByDaylight.log"
+    log.write_bytes(b"LogInit: plain header line\n")
+    t = LogTailer(log, start_at_end=False)
+    assert t.poll() == ["LogInit: plain header line"]
+    with log.open("ab") as f:
+        f.write(os.urandom(4096) + b"\n")
+    assert t.poll() == [] and t.readable is False
+    with log.open("ab") as f:
+        f.write(b"LogInit: late plain line\n")
+    assert t.poll() == []  # stays closed for this file
+
+
+def test_service_publishes_nothing_for_a_log_created_empty_then_encrypted(tmp_path):
+    log = tmp_path / "DeadByDaylight.log"
+    log.write_bytes(b"")
+    bus = EventBus(synchronous=True)
+    seen: list[object] = []
+    bus.subscribe(LogLine, seen.append)
+    bus.subscribe(ServiceHealth, seen.append)
+    svc = LogTailService(bus, ManualClock(), path=log)
+    svc.loop_once()
+    assert seen == []
+    with log.open("ab") as f:
+        f.write(os.urandom(8192))
+    svc.loop_once()
+    svc.loop_once()
+    assert [type(e).__name__ for e in seen] == ["ServiceHealth"]
+    assert isinstance(seen[0], ServiceHealth) and seen[0].status == "disabled"
+
+
 def test_a_recreated_plain_log_is_read_again(tmp_path):
     log = tmp_path / "DeadByDaylight.log"
     log.write_bytes(os.urandom(8192))

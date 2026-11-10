@@ -23,6 +23,7 @@ import logging
 import threading
 import wave
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Any
@@ -66,10 +67,15 @@ class MediaRecorder(Service):
         fourcc: str = "mp4v",
         audio_queue_blocks: int = 4000,
         idle_fps: float = 1.0,
+        audio_allowed: Callable[[], bool] | None = None,
     ) -> None:
         super().__init__(bus, clock)
         self.dir = session_dir
         self.mailbox = mailbox
+        # Privacy gate for sound (docs/FAIR_PLAY.md): called per block; False = do not store it.
+        self.audio_allowed = audio_allowed
+        self.audio_refused = 0
+        self._wav_unpatched = 0  # samples written since the WAV header was last brought up to date
         self.fps = float(fps)
         # Idle (menus, lobby): keep a thin 1 fps picture trail and no sound - enough to see what a
         # detector missed, a fraction of the storage. The app flips this from the match state.
@@ -133,8 +139,14 @@ class MediaRecorder(Service):
 
     # ------------------------------------------------------------------ audio in (audio analysis thread)
     def audio_tap(self, mono: np.ndarray, sr: int, ts_ns: int) -> None:
-        """Copy + enqueue only. Drop-oldest when the writer falls behind (counted)."""
+        """Copy + enqueue only. Drop-oldest when the writer falls behind (counted).
+
+        Sound is stored ONLY while ``audio_allowed()`` says the stream is the game's own. A device
+        loopback fallback carries every app's audio (voice chat, music): none of it is ever written."""
         if self._stop.is_set() or mono.size == 0 or self.idle:
+            return
+        if self.audio_allowed is not None and not self.audio_allowed():
+            self.audio_refused += 1
             return
         with self._acv:
             if len(self._aq) >= self._aq_max:
@@ -229,6 +241,12 @@ class MediaRecorder(Service):
             self._wav, self._asr, self._asample = wav, sr, 0
         pcm = (np.clip(mono, -1.0, 1.0) * 32767.0).astype("<i2")
         self._wav.writeframesraw(pcm.tobytes())
+        # Patch the RIFF sizes about once a second, so a crash or a killed process leaves a WAV whose
+        # header covers everything but the last second (writeframesraw alone leaves it at zero).
+        self._wav_unpatched += int(pcm.size)
+        if self._wav_unpatched >= sr:
+            self._wav.writeframes(b"")
+            self._wav_unpatched = 0
         assert self._aidx is not None
         self._aidx.write(f"{self._aseg},{self._asample},{pcm.size},{ts_ns}\n")
         self._asample += int(pcm.size)
@@ -266,10 +284,15 @@ class MediaRecorder(Service):
             return
         self._last_detail_frames = frames
         audio_s = samples / sr if sr else 0.0
-        self.set_health(
-            "ok",
-            f"Learn mode: recorded {frames / max(self.fps, 1e-6) / 60:.1f} min video, {audio_s / 60:.1f} min audio",
-        )
+        detail = f"Learn mode: recorded {frames / max(self.fps, 1e-6) / 60:.1f} min video, {audio_s / 60:.1f} min audio"
+        if self.audio_refused:
+            # Not an error of this service, but the player should know why there is no sound to learn from.
+            self.set_health(
+                "degraded",
+                detail + " - sound is not stored while the game's own audio cannot be captured separately",
+            )
+            return
+        self.set_health("ok", detail)
 
 
 def read_frames_index(session_dir: Path) -> list[tuple[int, int, int]]:

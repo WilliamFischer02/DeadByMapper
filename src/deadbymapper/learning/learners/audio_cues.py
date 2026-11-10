@@ -66,8 +66,8 @@ class AudioCuesLearner:
 
     # ------------------------------------------------------------------ extract
     def extract(self, session: SessionData, ctx: LearnerContext) -> list[dict[str, Any]]:
-        if not session.has_audio:
-            return []
+        if not session.has_audio or not getattr(session, "audio_game_only", True):
+            return []  # never learn from (or keep snippets of) sound that may contain other apps
         timeline = timeline_of(session, ctx)
         spans = trial_spans(session, timeline)
         moments = cue_moments(timeline, spans)

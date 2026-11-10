@@ -305,7 +305,13 @@ class App:
             from .gamelink.game_config import read_perception_settings
             from .perception.service import PerceptionService
 
-            gs = self._game_settings if self._game_settings is not None else read_perception_settings()
+            gs = self._game_settings
+            if gs is None:
+                try:
+                    gs = read_perception_settings()
+                except Exception:  # an unreadable ini must not stop the app: defaults are HUD 100 %, en
+                    log.exception("could not read the game's settings - assuming HUD scale 100 %, English")
+                    gs = {}
             try:
                 hud_scale = float(gs.get("HudScaleFactor", "100") or 100) / 100.0
             except ValueError:
@@ -381,6 +387,7 @@ class App:
                 "video_fps": self.settings.learn.video_fps,
                 "video_width": self.settings.learn.video_width,
                 "audio": "mono pcm16 at the source rate",
+                "audio_source": "process",  # game-only by construction: other sources are refused
             }
         return meta
 
@@ -481,6 +488,9 @@ class App:
                 self.capture.mailbox,  # type: ignore[attr-defined]
                 fps=self.settings.learn.video_fps,
                 max_width=self.settings.learn.video_width,
+                # Only the game's own sound is ever stored: if Windows falls back to device loopback
+                # (every app's audio), the recorder refuses the blocks (docs/FAIR_PLAY.md).
+                audio_allowed=lambda audio=self.audio: bool(getattr(audio, "game_only", False)),
             )
             pipeline = getattr(self.audio, "pipeline", None)
             if pipeline is not None:

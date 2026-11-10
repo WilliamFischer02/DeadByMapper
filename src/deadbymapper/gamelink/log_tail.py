@@ -40,15 +40,18 @@ SNIFF_BYTES = 4096
 GARBAGE_LIMIT = 0.05  # share of undecodable / control characters above which a file is not a text log
 
 
-def looks_like_text(head: bytes, encoding: str = "utf-8") -> bool:
-    """True if ``head`` decodes to ordinary text. An empty file counts as text (nothing to judge yet)."""
-    if not head:
-        return True
-    text = head.decode(encoding, errors="replace")
+def _text_ok(text: str) -> bool:
+    """True if already-decoded ``text`` is ordinary text (few undecodable / control characters)."""
     if not text:
         return True
     bad = sum(1 for ch in text if ch == "\ufffd" or (ord(ch) < 32 and ch not in "\t\r\n"))
     return bad / len(text) <= GARBAGE_LIMIT
+
+
+def looks_like_text(head: bytes, encoding: str = "utf-8") -> bool:
+    """True if ``head`` decodes to ordinary text. Empty input is vacuously text: callers that must
+    not trust an empty FILE (``LogTailer``) treat that case as undecided themselves."""
+    return _text_ok(head.decode(encoding, errors="replace")) if head else True
 
 
 def _identity(st: os.stat_result) -> tuple[int, int, float]:
@@ -69,14 +72,24 @@ class LogTailer:
         self._decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
         self._partial = ""
         self.rotations = 0
-        self.readable = True  # False: the current file is not text (encrypted) - nothing is read from it
+        # True: text, lines are read. False: not text (encrypted) - nothing is ever read from it.
+        # None: undecided - the file is still empty (the game has just created it); nothing is read
+        # until its first bytes can be judged. An empty file must never count as "text": the game
+        # creates the log before writing, and whatever follows may be ciphertext.
+        self.readable: bool | None = None
 
-    def _reset(self, st: os.stat_result, *, first: bool) -> None:
+    def _sniff(self) -> tuple[str, int]:
+        """Judge the head of the current file; sets ``readable`` (None while the file is empty)."""
         with self.path.open("rb") as f:
             head = f.read(SNIFF_BYTES)
         encoding, bom = _detect_encoding(head[:4])
         usable = len(head) - bom - ((len(head) - bom) % 2 if encoding.startswith("utf-16") else 0)
-        self.readable = looks_like_text(head[bom : bom + usable], encoding)
+        body = head[bom : bom + usable]
+        self.readable = looks_like_text(body, encoding) if body else None
+        return encoding, bom
+
+    def _reset(self, st: os.stat_result, *, first: bool) -> None:
+        encoding, bom = self._sniff()
         self._decoder = codecs.getincrementaldecoder(encoding)(errors="replace")
         self._partial = ""
         self._ident = _identity(st)
@@ -99,6 +112,14 @@ class LogTailer:
             self.rotations += 1
             log.info("log file rotated/recreated - reading new file from the top")
             self._reset(st, first=False)
+        if self.readable is None and st.st_size > 0:
+            # The file was empty when it was (re)opened and now has content: judge it before reading.
+            encoding, bom = self._sniff()
+            self._decoder = codecs.getincrementaldecoder(encoding)(errors="replace")
+            self._partial = ""
+            self._pos = max(self._pos, bom)
+        if self.readable is None:
+            return []  # still empty: nothing to judge, nothing to read
         if not self.readable:
             self._pos = st.st_size  # keep following the size so a recreated (maybe readable) file is noticed
             return []
@@ -108,7 +129,15 @@ class LogTailer:
             f.seek(self._pos)
             data = f.read(min(st.st_size - self._pos, self.max_read))
         self._pos += len(data)
-        text = self._partial + self._decoder.decode(data)
+        fresh = self._decoder.decode(data)
+        if not _text_ok(fresh):
+            # Second line of defence: a file that started as text (or slipped past the head check)
+            # turned into something else. Drop the chunk unpublished and stop reading this file.
+            self.readable = False
+            self._partial = ""
+            self._pos = st.st_size
+            return []
+        text = self._partial + fresh
         lines = text.split("\n")
         self._partial = lines.pop()  # incomplete last line (no newline yet)
         return [ln.rstrip("\r") for ln in lines if ln.strip()]
@@ -127,6 +156,8 @@ class LogTailService(ThreadedService):
 
     def loop_once(self) -> None:
         lines = self.tailer.poll()
+        if self.tailer.readable is None:
+            return  # no log yet, or a just-created empty one: nothing to say, nothing to publish
         if not self.tailer.readable:
             if self.health != "disabled":
                 self.set_health("disabled", "The game encrypts its log, so it is not used (the screen is read instead)")

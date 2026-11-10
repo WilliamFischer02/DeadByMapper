@@ -363,6 +363,14 @@ class LoopbackHeartbeatService(Service):
                 src.close()
 
     # ------------------------------------------------------------------ introspection
+    @property
+    def game_only(self) -> bool:
+        """True while the audio being analysed is the game's own (process loopback, or a replay of a
+        recording made that way) - never while device loopback is mixing in other apps. Lock-free:
+        it is read on the audio analysis thread for every block (learn-mode recording gate)."""
+        info = self._info
+        return self._source is not None and info is not None and info.kind == "process"
+
     def status(self) -> AudioStatus:
         with self._lock:
             live = self._source is not None and self._choice is not None

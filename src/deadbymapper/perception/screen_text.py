@@ -139,7 +139,9 @@ class TextSpotter:
         return self._read(image_bgr, region)
 
 
-RAW_TEXT_REGIONS = frozenset({"intro_map_title", "menu_map_title"})
+# "menu_map_title" (TAB / pause screen) is deliberately NOT here: it is uncalibrated, never seen in
+# footage, and that screen also lists offerings and player names. Add it only after it is measured.
+RAW_TEXT_REGIONS = frozenset({"intro_map_title"})
 
 
 @dataclass(frozen=True, slots=True)

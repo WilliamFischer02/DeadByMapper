@@ -79,7 +79,7 @@ class TerrorView:
     bpm: float | None
     age_s: float
     lullaby: bool
-    calibrated: bool = True  # False: presence/intensity only - inner/outer span the whole terror radius
+    calibrated: bool = False  # False: presence/intensity only - no distance may be shown for it
 
 
 @dataclass(frozen=True, slots=True)

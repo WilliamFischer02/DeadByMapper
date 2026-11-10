@@ -5,14 +5,18 @@ import QtQuick
 // COUNT carries the meaning, not just the red. Lit segments beat at the measured bpm; a chase is
 // all three, solid (no beat). Hidden while the heartbeat is silent (calm by default).
 // Non-directional by construction (docs/FAIR_PLAY.md: band only, never a direction).
+// While the heartbeat model is NOT calibrated to distance (`calibrated: false`), the tier is only a
+// loudness ordering: the meter then shows ONE state - a single full-width bar meaning "inside the
+// terror radius" - instead of three steps that would read as distance thirds.
 Item {
     id: tm
     property bool active: false
     property int tier: 0
     property bool chase: false
     property real bpm: 0
-    readonly property int lit: chase ? 3 : Math.max(0, Math.min(3, tier))
-    readonly property int gap: 4
+    property bool calibrated: true
+    readonly property int lit: chase || !calibrated ? 3 : Math.max(0, Math.min(3, tier))
+    readonly property int gap: calibrated || chase ? 4 : 0   // uncalibrated: one continuous bar
     readonly property int segW: Math.floor((width - 2 * gap) / 3)
     property real beat: 1.0
     height: 4
@@ -24,7 +28,7 @@ Item {
             x: index * (tm.segW + tm.gap)
             width: index === 2 ? tm.width - x : tm.segW
             height: tm.height
-            radius: 2
+            radius: tm.gap > 0 ? 2 : 0
             color: index < tm.lit ? theme.danger : theme.meterTrack
             opacity: index < tm.lit ? tm.beat : 1.0
         }

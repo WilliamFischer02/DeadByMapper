@@ -197,6 +197,7 @@ Window {
             tier: pane.terror.tier || 0
             chase: pane.terror.chase === true
             bpm: pane.terror.bpm || 0
+            calibrated: pane.terror.calibrated !== false
         }
 
         MapCanvas {

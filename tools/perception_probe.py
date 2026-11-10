@@ -24,7 +24,9 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from deadbymapper.core.events import UserTrialControl  # noqa: E402
 
-CROP_REGIONS = ("intro_map_title", "gen_counter", "progress_label", "perks", "match_result", "menu_button")
+# Regions that can never show a player's name. NOT here on purpose: "progress_label" (it can read
+# "BEING HEALED BY <name>") and "intro_map_title" (on lobby / tally screens that corner is the chat).
+CROP_REGIONS = ("gen_counter", "perks", "match_result", "menu_button")
 
 
 def _fmt(t_ns: int, t0: int) -> str:

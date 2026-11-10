@@ -98,6 +98,25 @@ class SessionData:
     def has_video(self) -> bool:
         return bool(self.frames_index) and (self.dir / f"frames_{self.frames_index[0][0]:03d}.mp4").exists()
 
+    @cached_property
+    def audio_game_only(self) -> bool:
+        """True if the recorded sound is the game's own (process loopback). Sessions recorded after
+        2026-11-10 say so in their meta; older ones are judged from the audio service's recorded health
+        (a "device loopback" line means other apps' audio may be mixed in -> never learn from it)."""
+        media = self.meta.get("media")
+        if isinstance(media, dict) and media.get("audio_source"):
+            return media.get("audio_source") == "process"
+        from ..core.events import ServiceHealth
+
+        seen_process = False
+        for e in self.events_of(ServiceHealth):
+            if e.service != "audio.heartbeat":
+                continue
+            if e.detail.startswith("device loopback"):
+                return False
+            seen_process = seen_process or e.detail.startswith("process loopback")
+        return seen_process
+
     @property
     def has_audio(self) -> bool:
         return bool(self.audio_index) and (self.dir / f"audio_{self.audio_index[0][0]:03d}.wav").exists()

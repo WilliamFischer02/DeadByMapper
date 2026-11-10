@@ -212,11 +212,15 @@ def run_frames(
         if len(pipeline.title.reads) < seen_title:  # reset at a new trial
             seen_title = 0
         for tr in pipeline.title.reads[seen_title:]:
+            # Raw OCR text is kept ONLY for a read that matched a known map (then it is that map's title
+            # as printed). An unmatched read may be anything that was in that corner of the screen -
+            # chat, a name - so only its score survives (docs/FAIR_PLAY.md).
+            matched = tr.map_id is not None
             run.title_reads.append(
                 {
                     "t_ns": tr.ts_ns,
-                    "text": tr.title,
-                    "realm": tr.realm,
+                    "text": tr.title if matched else "",
+                    "realm": tr.realm if matched else "",
                     "map_id": tr.map_id,
                     "score": round(tr.score, 1),
                 }

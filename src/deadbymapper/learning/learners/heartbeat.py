@@ -48,8 +48,8 @@ class HeartbeatLearner:
         self._cache: tuple[tuple, tuple] | None = None
 
     def extract(self, session: SessionData, ctx: LearnerContext) -> list[dict[str, Any]]:
-        if not session.has_audio:
-            return []
+        if not session.has_audio or not getattr(session, "audio_game_only", True):
+            return []  # never learn from sound that may contain other apps
         timeline = timeline_of(session, ctx)
         spans = trial_spans(session, timeline)
         intervals = terror_intervals(timeline, spans)
