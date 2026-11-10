@@ -304,6 +304,14 @@ class App:
         else:
             self.localizer.set_turn_rate(None)
             self.turn_rate_source = "placeholder"
+        # The optical flow's yaw can refine the turn scale during a trial - once learn mode has
+        # measured its gain against a settled turn rate. None until then (flow yaw is ignored).
+        try:
+            from .learning.learners.mouse_yaw import learned_flow_gain
+
+            self.localizer.set_flow_gain(learned_flow_gain(self.knowledge, gs))
+        except Exception:
+            log.debug("no learned flow gain", exc_info=True)
         dpc = self.localizer.dpc
         self._calibration = CalibrationView(
             source=self.turn_rate_source,

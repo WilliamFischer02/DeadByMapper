@@ -146,8 +146,10 @@ def digest_session(
                 continue
             if ln.needs_media and not media:
                 report.skipped[ln.name] = "media already pruned"
-                if stored is not None:
-                    session_evidence[ln.name] = stored.get("items", [])
+                # Its dependents still run - on what was stored, or on nothing (a session recorded
+                # without picture): otherwise they would be skipped forever and the session would
+                # stay pending and be re-digested on every poll.
+                session_evidence[ln.name] = stored.get("items", []) if stored is not None else []
                 continue
             missing = [r for r in ln.requires if r not in session_evidence]
             if missing:

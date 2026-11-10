@@ -680,3 +680,44 @@ def test_every_page_and_pane_form_has_zero_qml_warnings(qt, live, fake_placement
     _pump(qt, bridge, 3)
     assert warnings == []
     del ctl, engine
+
+
+def test_a_background_routes_job_never_keeps_the_bridge_alive(qt, monkeypatch):
+    """A worker thread holding the last reference to the bridge would destroy that QObject (and its
+    timers) on the worker thread when the job ends - an access violation in the next event-loop pass.
+    Seen for real once the routes backend took longer than the test that created the bridge."""
+    import gc
+    import threading
+    import weakref
+
+    import deadbymapper.app as app_mod
+    from deadbymapper.config.settings import Settings
+    from deadbymapper.learning import placement
+    from deadbymapper.ui.bridge import AppBridge
+
+    started, release = threading.Event(), threading.Event()
+
+    def slow_routes(store, registry, *, limit=20):
+        started.set()
+        release.wait(5.0)
+        return []
+
+    monkeypatch.setattr(placement, "trial_routes", slow_routes)
+    monkeypatch.setattr(app_mod.App, "_build_live", lambda self: None)
+    app = app_mod.App("live", Settings())
+    app.start()
+    try:
+        bridge = AppBridge(app)
+        bridge.refreshRoutes()
+        assert started.wait(5.0)  # the job is running on its worker thread now
+        ref = weakref.ref(bridge)
+        del bridge
+        gc.collect()
+        assert ref() is None  # destroyed here, on the Qt thread - the worker held no reference to it
+        release.set()
+        for _ in range(20):  # the job finishes; nothing is left that could touch a dead QObject
+            qt.processEvents()
+            time.sleep(0.02)
+    finally:
+        release.set()
+        app.stop()

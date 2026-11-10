@@ -322,6 +322,72 @@ def when_label(unix: float | None, now: float | None = None) -> str:
     return f"{t.strftime('%b')} {t.day}, {hm}"
 
 
+class RoutesJob:
+    """Background work for the Routes page (file I/O, re-learning) and its hand-over to the Qt thread.
+
+    Deliberately NOT part of the bridge: a worker thread must never hold a reference to a QObject. If
+    it held the last one, the bridge and its QTimers would be destroyed on the worker thread when the
+    job ends - an access violation in the next event-loop pass. Workers hold this plain object; the
+    bridge polls ``take()`` from its refresh timer."""
+
+    def __init__(self, knowledge: Any, registry: Any) -> None:
+        self.knowledge = knowledge
+        self.registry = registry
+        self._lock = threading.Lock()
+        self._result: dict[str, Any] | None = None
+        self._busy = False
+
+    def begin(self, *, is_action: bool) -> bool:
+        """Claim the job. False = a plain refresh is already on its way (nothing to start)."""
+        with self._lock:
+            if self._busy and not is_action:
+                return False
+            self._busy = True
+            return True
+
+    def take(self) -> dict[str, Any] | None:
+        with self._lock:
+            result, self._result = self._result, None
+            return result
+
+    def _map(self, map_id: str) -> MapData | None:
+        try:
+            return self.registry.get(map_id) if map_id and map_id in self.registry else None
+        except Exception:
+            return None
+
+    def run(self, action: Any) -> None:
+        detail = ""
+        if action is not None:
+            try:
+                action()
+            except (ImportError, AttributeError, NotImplementedError):
+                detail = "Placing routes arrives with the next update."
+            except Exception:
+                log.exception("could not save the route placement")
+                detail = "Could not save that placement - try again."
+        try:
+            from ..learning import placement
+
+            routes = placement.trial_routes(self.knowledge, self.registry, limit=ROUTES_LIMIT)
+            items = [route_view(r, self._map(r.map_id)) for r in routes]
+            result: dict[str, Any] = {
+                "state": "ready",
+                "items": items,
+                "waiting": sum(1 for r in items if r["state"] == "waiting"),
+                "detail": detail,
+            }
+        except (ImportError, AttributeError, NotImplementedError):
+            # the map-learning backend is not in this build: an honest empty page, not an error
+            result = {"state": "unavailable", "items": [], "waiting": 0, "detail": detail}
+        except Exception:
+            log.exception("could not list the trial routes")
+            result = {"state": "error", "items": [], "waiting": 0, "detail": "Could not read the recorded trials."}
+        with self._lock:
+            self._result = result
+            self._busy = False
+
+
 def route_view(r: Any, mp: MapData | None, *, now: float | None = None) -> dict[str, Any]:
     """One TrialRoute for the Routes page: words for the list, points for the placer, and where the
     route starts: the player's placement, else the automatic suggestion, else centred on the map."""
@@ -480,9 +546,7 @@ class AppBridge(QObject):
         self._dismissed = False  # window mode closed by the player: hidden until the next trial
         self._pane_visible = False
         self._prev_mode = "idle"
-        self._routes_lock = threading.Lock()
-        self._routes_result: dict[str, Any] | None = None
-        self._routes_busy = False
+        self._routes = RoutesJob(app.knowledge, app.registry)
         self._s: dict[str, Any] = {
             "mode": "idle",
             "link": {},
@@ -547,8 +611,7 @@ class AppBridge(QObject):
         self._update_click_through()
         self._set("learn", learn_view_dict(snap.learn), self.learnChanged)
         self._set("calibration", calibration_view_dict(snap.calibration), self.calibrationChanged)
-        with self._routes_lock:
-            routes, self._routes_result = self._routes_result, None
+        routes = self._routes.take()
         if routes is not None:
             self._set("routes", routes, self.routesChanged)
         self._set("link", self._link(snap), self.linkChanged)
@@ -1022,10 +1085,12 @@ class AppBridge(QObject):
         if not session or not all(math.isfinite(v) for v in vals):
             return
 
+        knowledge = self._app.knowledge  # the closure runs on a worker thread: no reference to self
+
         def place() -> None:
             from ..learning import placement
 
-            placement.place_trial(self._app.knowledge, session, int(trial), *vals)
+            placement.place_trial(knowledge, session, int(trial), *vals)
 
         self._routes_job(place)
 
@@ -1034,10 +1099,12 @@ class AppBridge(QObject):
         if not session:
             return
 
+        knowledge = self._app.knowledge
+
         def unplace() -> None:
             from ..learning import placement
 
-            placement.unplace_trial(self._app.knowledge, session, int(trial))
+            placement.unplace_trial(knowledge, session, int(trial))
 
         self._routes_job(unplace)
 
@@ -1058,46 +1125,13 @@ class AppBridge(QObject):
         return {"map": map_view(mp), "underlay": overlay_view(mp, overlays_dir()), "gens": gens, "gates": gates}
 
     def _routes_job(self, action: Any) -> None:
-        with self._routes_lock:
-            if self._routes_busy and action is None:
-                return  # a refresh is already on its way
-            self._routes_busy = True
+        if not self._routes.begin(is_action=action is not None):
+            return  # a refresh is already on its way
         if action is not None:
             cur = dict(self._s["routes"])
             cur["busy"] = True
             self._set("routes", cur, self.routesChanged)
-        self._run(self._routes_worker, action, name="ui.routes")
-
-    def _routes_worker(self, action: Any) -> None:
-        detail = ""
-        if action is not None:
-            try:
-                action()
-            except (ImportError, AttributeError, NotImplementedError):
-                detail = "Placing routes arrives with the next update."
-            except Exception:
-                log.exception("could not save the route placement")
-                detail = "Could not save that placement - try again."
-        try:
-            from ..learning import placement
-
-            routes = placement.trial_routes(self._app.knowledge, self._app.registry, limit=ROUTES_LIMIT)
-            items = [route_view(r, self._registry_map(r.map_id)) for r in routes]
-            result: dict[str, Any] = {
-                "state": "ready",
-                "items": items,
-                "waiting": sum(1 for r in items if r["state"] == "waiting"),
-                "detail": detail,
-            }
-        except (ImportError, AttributeError, NotImplementedError):
-            # the map-learning backend is not in this build yet: an honest empty page, not an error
-            result = {"state": "unavailable", "items": [], "waiting": 0, "detail": detail}
-        except Exception:
-            log.exception("could not list the trial routes")
-            result = {"state": "error", "items": [], "waiting": 0, "detail": "Could not read the recorded trials."}
-        with self._routes_lock:
-            self._routes_result = result
-            self._routes_busy = False
+        self._run(self._routes.run, action, name="ui.routes")  # the job object, not a bound bridge method
 
     @staticmethod
     def _run(fn: Any, *args: Any, name: str) -> None:
