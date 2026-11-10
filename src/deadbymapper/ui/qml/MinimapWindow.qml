@@ -60,20 +60,19 @@ Window {
         if (outcome === "escaped") return "You escaped — this was your route"
         if (outcome === "dead") return "You died — this was your route"
         if (review) return "Trial over — this was your route"
-        if (terror.active && terror.chase) return "Chase — killer inside " + Math.round(terror.outer) + " m"
+        // A distance is only ever stated for a calibrated heartbeat model; otherwise "near" is the truth.
+        var near = terror.calibrated === false ? "Heartbeat — the killer is near"
+                                               : "Heartbeat — killer within " + Math.round(terror.outer) + " m"
+        if (terror.active && terror.chase) return terror.calibrated === false ? "Chase" : "Chase — killer inside " + Math.round(terror.outer) + " m"
         if (gates) return "Exit gates powered — get to a gate"
-        if (!bridge.map.id) return "Map not identified — open the pause menu to show its name"
+        if (!bridge.map.id) return terror.active ? near : "Reading the map name — it shows as the trial starts"
         if (bridge.map.status === "stub")
-            return terror.active && terror.tier >= 2 ? "Heartbeat — killer within " + Math.round(terror.outer) + " m"
-                                                     : "No layout data for this map yet — breadcrumb only"
-        if (terror.active && terror.tier >= 2 && st !== "locked")
-            return "Heartbeat — killer within " + Math.round(terror.outer) + " m"
-        if (st === "no_fix") return bridge.isDemo || !bridge.genHotkey
-                                   ? "Locating — repair a generator or tap your spot"
-                                   : "Locating — " + bridge.genHotkey + " at a generator, or tap your spot"
-        if ((st === "searching" || st === "converging") && bridge.hypotheses.length > 0) return "Tap the ring that matches where you are"
-        if (st === "searching" || st === "converging") return "Narrowing down — the next generator locks it"
-        if (st === "lost") return "Uncertain again — next generator or tap re-locks"
+            return terror.active && terror.tier >= 2 ? near : "No layout data for this map yet — breadcrumb only"
+        if (terror.active && (terror.tier >= 2 || terror.calibrated === false) && st !== "locked") return near
+        // Locating never asks for anything in game: the route itself narrows it down.
+        if (st === "no_fix") return "Locating — keep playing, your route narrows it down"
+        if (st === "searching" || st === "converging") return "Narrowing down — every turn and generator helps"
+        if (st === "lost") return "Uncertain again — re-locating from your route"
         if (hud.next) return "Next gen ringed — " + hud.nextReason
         return ""
     }

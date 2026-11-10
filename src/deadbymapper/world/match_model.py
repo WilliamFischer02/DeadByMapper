@@ -29,6 +29,7 @@ from ..core.events import (
     TerrorRadiusObserved,
     TrialCue,
     TrialCueObserved,
+    TrSource,
     UserMapOverride,
     UserMark,
     UserMarkGenerator,
@@ -45,6 +46,7 @@ CUE_DEDUPE_S = 4.0  # a generator heard (audio) and seen (HUD counter) within th
 # starts ~9-11 s before the HUD skull appears (measured 2026-11-09), so across sources a sacrifice
 # within 15 s is the same death. The same sensor repeating itself always uses CUE_DEDUPE_S.
 CUE_CROSS_SOURCE_S = {TrialCue.SURVIVOR_SACRIFICED: 15.0}
+TERROR_FRESH_S = 3.0  # a terror-radius source that has been silent this long no longer counts
 CUE_HISTORY = 8
 
 
@@ -77,6 +79,7 @@ class TerrorView:
     bpm: float | None
     age_s: float
     lullaby: bool
+    calibrated: bool = True  # False: presence/intensity only - inner/outer span the whole terror radius
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,6 +130,7 @@ class MatchModel:
         self._terror_ns: int | None = None
         self._gen_change_ns: int | None = None  # when gens_remaining last dropped (cue de-duplication)
         self._cue_ns: dict[tuple[TrialCue, str], int] = {}  # last time each (cue, source) was reported
+        self._terror_obs: dict[TrSource, TerrorRadiusObserved] = {}  # latest observation per sensor
 
     # ------------------------------------------------------------------ wiring
     def attach(self, bus: EventBus) -> None:
@@ -188,6 +192,7 @@ class MatchModel:
             self._active_gen = None
             self._gen_change_ns = None
             self._cue_ns = {}
+            self._terror_obs = {}
             self._terror_ns = None
             self._publish(
                 gens_remaining=None if e.role == Role.KILLER else GENS_TO_POWER_GATES,
@@ -329,16 +334,39 @@ class MatchModel:
         self._publish(gates=tuple(self._gates.values()), gates_powered=True)
 
     def _on_terror(self, e: TerrorRadiusObserved) -> None:
-        tr = self._snap.terror_radius_m
-        if e.tier <= 0 and not e.in_chase:
+        """Fuse the sensors that can tell the killer is near (heartbeat audio, the game's visual heart):
+        present if ANY fresh source says so, graded by the strongest tier, beat rate from the heart.
+        Only a calibrated source (confidence > 0.5) may claim a distance band; otherwise the honest
+        statement is "somewhere inside the terror radius"."""
+        self._terror_obs[e.source] = e
+        fresh = [o for o in self._terror_obs.values() if e.ts_ns - o.ts_ns < TERROR_FRESH_S * 1e9]
+        present = [o for o in fresh if o.tier > 0 or o.in_chase]
+        if not present:
             self._terror_ns = None
             self._publish(terror=None)
             return
-        tier = 3 if e.in_chase and e.tier == 0 else max(1, min(3, e.tier))
-        inner = tr * (3 - tier) / 3.0
-        outer = tr * (4 - tier) / 3.0
+        tr = self._snap.terror_radius_m
+        chase = any(o.in_chase for o in present)
+        tier = max((3 if o.in_chase and o.tier == 0 else max(1, min(3, o.tier))) for o in present)
+        calibrated = max(o.confidence for o in present) > 0.5
+        bpms = sorted(
+            (o for o in present if o.bpm), key=lambda o: o.source != TrSource.VISUAL_HEART
+        )  # the heart's beat first
+        inner = tr * (3 - tier) / 3.0 if calibrated else 0.0
+        outer = tr * (4 - tier) / 3.0 if calibrated else tr
         self._terror_ns = e.ts_ns
-        self._publish(terror=TerrorView(tier, inner, outer, e.in_chase, e.bpm, 0.0, e.lullaby))
+        self._publish(
+            terror=TerrorView(
+                tier,
+                inner,
+                outer,
+                chase,
+                bpms[0].bpm if bpms else None,
+                0.0,
+                any(o.lullaby for o in present),
+                calibrated,
+            )
+        )
 
     def _on_tr_set(self, e: KillerTerrorRadiusSet) -> None:
         self._publish(terror_radius_m=e.radius_m)

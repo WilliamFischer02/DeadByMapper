@@ -227,6 +227,33 @@ def test_a_sacrifice_heard_long_before_the_hud_skull_is_one_death():
     assert model.snapshot().gens_remaining == 3
 
 
+def test_terror_sources_are_fused_and_uncalibrated_ones_never_claim_a_distance():
+    from deadbymapper.core.events import TerrorRadiusObserved, TrSource
+
+    model, bus = _model()
+    # the visual heart: presence only (tier 1, low confidence) with a beat rate
+    bus.publish(TerrorRadiusObserved(ts_ns=10 * S, tier=1, bpm=104.0, confidence=0.35, source=TrSource.VISUAL_HEART))
+    t = model.snapshot().terror
+    assert t is not None and t.calibrated is False and (t.inner_m, t.outer_m) == (0.0, 32.0) and t.bpm == 104.0
+    # the learned audio model grades it higher: the stronger tier wins, the heart keeps the beat
+    bus.publish(TerrorRadiusObserved(ts_ns=10 * S + S // 2, tier=3, confidence=0.5, source=TrSource.AUDIO))
+    t = model.snapshot().terror
+    assert t is not None and t.tier == 3 and t.bpm == 104.0 and t.calibrated is False and t.outer_m == 32.0
+    # one sensor going quiet does not hide what the other still perceives
+    bus.publish(TerrorRadiusObserved(ts_ns=11 * S, tier=0, confidence=0.3, source=TrSource.VISUAL_HEART))
+    assert model.snapshot().terror is not None and model.snapshot().terror.tier == 3
+    bus.publish(TerrorRadiusObserved(ts_ns=12 * S, tier=0, confidence=0.5, source=TrSource.AUDIO))
+    assert model.snapshot().terror is None
+    # a stale "present" (sensor stopped reporting) expires instead of sticking
+    bus.publish(TerrorRadiusObserved(ts_ns=20 * S, tier=2, confidence=0.5, source=TrSource.AUDIO))
+    bus.publish(TerrorRadiusObserved(ts_ns=30 * S, tier=0, confidence=0.3, source=TrSource.VISUAL_HEART))
+    assert model.snapshot().terror is None
+    # a calibrated source (the simulator, a future fitted tier model) gets its distance band
+    bus.publish(TerrorRadiusObserved(ts_ns=40 * S, tier=2, confidence=0.9, source=TrSource.SIM))
+    t = model.snapshot().terror
+    assert t is not None and t.calibrated is True and (round(t.inner_m, 1), round(t.outer_m, 1)) == (10.7, 21.3)
+
+
 def test_manual_labels_merge_per_owner_files(tmp_path):
     from deadbymapper.learning.labels import items_of, manual_labels, write_manual_labels
     from deadbymapper.learning.store import KnowledgeStore

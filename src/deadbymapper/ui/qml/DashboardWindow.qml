@@ -53,15 +53,15 @@ Window {
             return dash.inTrial || dash.loading ? "A simulated survivor is playing. Stop trial to see the idle dashboard."
                                                 : "Demo paused. Start trial brings the pane back."
         if (dash.loading) return "The pane is up and follows the trial as soon as it starts."
-        if (bridge.mode === "review") return "Trial over: the pane shows your route. Start trial when the next one loads."
+        if (bridge.mode === "review") return "Trial over: the pane shows your route. The next trial is picked up by itself."
         if (link.running && link.display === "fullscreen")
             return "Exclusive fullscreen hides overlays. Switch to Windowed Fullscreen."
         if (dash.inTrial && !hud.trialManual) return "Trial detected and the pane is up. Stop trial if that is wrong."
         if (dash.inTrial && !bridge.map.id) return "Pick the map you loaded into so the pane can place you."
         if (dash.inTrial && dash.mapStatus === "stub") return "No layout for this map yet: the pane follows your breadcrumb trail."
         if (dash.inTrial) return "The pane is up. Press Stop trial when you are back in the lobby."
-        if (!link.running) return "Start Dead by Daylight, then press Start trial when the match loads."
-        return "When the match loads, pick the map and press Start trial."
+        if (!link.running) return "Start Dead by Daylight. The pane appears by itself when a trial loads."
+        return "Ready. The pane appears when a trial loads and reads the map name from the intro. Start trial is only a fallback."
     }
 
     component NavItem: FocusScope {
@@ -318,7 +318,10 @@ Window {
                             Stat {
                                 visible: plan.live
                                 k: "HEARTBEAT"
-                                v: bridge.terror.active ? (bridge.terror.chase ? "chase" : Math.round(bridge.terror.inner) + "–" + Math.round(bridge.terror.outer) + " m") : "silent"
+                                v: !bridge.terror.active ? "silent"
+                                   : bridge.terror.chase ? "chase"
+                                   : bridge.terror.calibrated === false ? "near"
+                                   : Math.round(bridge.terror.inner) + "–" + Math.round(bridge.terror.outer) + " m"
                                 ink: bridge.terror.active ? theme.danger : theme.text
                             }
                             Stat {
