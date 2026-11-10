@@ -23,7 +23,7 @@ from typing import Any
 
 import numpy as np
 
-from ...localization.layout_learning import TrackInput, candidates_to_json, learn_layout, merge_learned
+from ...localization.layout_learning import ALIGN_MIN_CONF, TrackInput, candidates_to_json, learn_layout, merge_learned
 from ...localization.track import TrackSamples, integrate
 from ...world.map_model import MapData
 from ..labels import manual_labels
@@ -130,7 +130,7 @@ class MapLayoutLearner:
             cands = candidates_to_json(res.candidates)
             by_map[map_id] = {
                 "trials": len(mt),
-                "aligned": sum(1 for a in res.alignments.values() if a.conf >= 0.45),
+                "aligned": sum(1 for a in res.alignments.values() if a.conf >= ALIGN_MIN_CONF),
                 "alignments": {
                     k: {
                         "conf": round(a.conf, 3),

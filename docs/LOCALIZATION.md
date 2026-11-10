@@ -66,13 +66,42 @@ later fixes (60-80 % if the filter disagrees or the fix is inconsistent: "sensor
 | LOCKED | >= 75 % mass and sigma <= 3 m | crisp dot + heading cone + trail |
 | LOST | was locked, sigma > 12 m | halo grows, next landmark re-locks |
 
-## Simulator benchmark (tools/bench_localization.py, 30 unseen seeds, Test Arena, 1.5 % yaw error)
+## Simulator benchmarks
+**Landmark path** (tools/bench_localization.py, 50 seeds, Test Arena, authored candidates, 1.5 % yaw
+error) - identical before/after the M5 changes (2026-11-09):
 | After landmark fix | 1 | 2 | 3 | 4 |
 |---|---|---|---|---|
-| Within 3 m | 13 % | 17 % | 77 % | 93 % |
-Final error median 1.13 m (p90 1.61 m). **False-LOCKED: 0.00 %** (never "locked" while > 5 m off).
-Cost 1.15 ms per 60 Hz tick. Reality will be harder (imperfect prompts, haste, vault lunges, wall
-hugging, real map data errors) - M4 tunes on recorded sessions.
+| Within 3 m | 10 % | 22 % | 72 % | 96 % |
+Final error median 1.13 m (p90 1.69 m); first LOCKED median 51 s (29/50 runs); **False-LOCKED 0.00 %**;
+1.46-1.55 ms per 60 Hz tick (the latter with a second benchmark running).
+
+**Outline only** (tools/bench_global.py, 20 seeds x 180 s of roaming, no landmark knowledge,
++-3 % yaw and speed error per seed):
+| map | first within 5 m (median t / walked) | settled within 5 m | LOCKED | FALSE-LOCKED | within 5 m at the end | ms/tick mean / p99 |
+|---|---|---|---|---|---|---|
+| Test Arena, landmarks stripped | 11/20: 78 s / 288 m | 2/20: 140 s | 0/20 | 0.00 % | 2/20 | 0.62 / 18.3 |
+| Azarov-like outline (symmetric) | 6/20: 156 s / 569 m | 0/20 | 0/20 | 0.00 % | 0/20 | 0.51 / 9.4 |
+| Azarov-like + 2 structures | 13/20: 133 s / 484 m | 5/20: 140 s | 0/20 | 0.00 % | 5/20 | 0.44 / 9.2 |
+The outline alone is weak evidence while roaming a large interior: the true pose stays among the
+plausible ones (tested) but rarely singles out within 3 minutes. Honest output: NO_FIX / SEARCHING
+with ghosts, never LOCKED. Before the grid-pose read-out the same path cost 3.8-4.5 ms/tick mean
+(p99 ~50-60 ms: particle clustering of a spread-out cloud at every publish).
+
+**Learning spots from play** (tools/bench_learning.py, Test Arena with generators unknown; first 2
+learning trials placed on the map by the player, the rest automatic; 1 % yaw/speed error; 10
+held-out trials per row):
+| learning trials N | spots (>= 2 trials) correct / wrong of 13 | spot error | settled within 5 m | LOCKED | FALSE-LOCKED |
+|---|---|---|---|---|---|
+| 0 | 0 / 0 | - | 0/10 | 0/10 | 0.00 % |
+| 3 | 1 / 0 | 1.6 m | 0/10 | 0/10 | 0.00 % |
+| 6 | 1 / 0 | 1.6 m | 0/10 | 0/10 | 0.00 % |
+| 10 | 4 / 0 | 2.3 m | 0/10 | 0/10 | 0.00 % |
+| 16 | 6 / 1 | 2.0 m | 1/10 | 0/10 | 0.00 % |
+| 24 | 5 / 1 | 1.6 m | 1/10 | 0/10 | 0.00 % |
+`ALIGN_MIN_CONF = 0.75` (was 0.45: 4-5 wrong spots at N = 16-24). With the classic landmark path,
+3 learned spots gave 100 % false LOCKED before the unknown-spot mixture - now 0 %. Locating with a
+partial spot set stays conservative (no LOCKED in 3 min): the remaining gap is alignment of trials
+without a label, not the estimator.
 
 ## Calibration (deg per count) - learned from normal play, no ritual
 `learning/learners/mouse_yaw.py` + `localization/yaw_calibration.py`, measured on learn-mode recordings:

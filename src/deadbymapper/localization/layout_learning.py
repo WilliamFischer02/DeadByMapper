@@ -28,7 +28,7 @@ from .path_matcher import LandmarkSet
 F64 = NDArray[np.float64]
 
 ALIGN_MAX_LEN_M = 260.0  # beyond this the anchored route has drifted too far to constrain the start
-ALIGN_MIN_CONF = 0.45  # mass of the best start-pose mode needed to use a trial's stops
+ALIGN_MIN_CONF = 0.75  # best-mode mass needed to use a trial's stops (0.45 let wrong alignments form spots)
 CLUSTER_RADIUS_M = 5.0
 COREG_TOL_M = 3.0  # stops of two trials at the same spawn spot agree within this after registration
 COREG_MIN_INLIERS = 3  # two points always fit a rigid transform; three shared spots are evidence
