@@ -22,11 +22,15 @@ from .core.events import (
     GameProcessChanged,
     GameWindowChanged,
     MapAmbiguous,
+    MatchState,
+    MatchStateChanged,
     ServiceHealth,
     Tick,
 )
 from .core.lifecycle import Service, ServiceGroup, ThreadedService
 from .input.keymap import KeyMap
+from .learning.service import LearnService
+from .learning.view import LearnView
 from .localization.localizer import Localizer
 from .perception.map_identifier import MapIdentifier
 from .perception.state_machine import MatchStateMachine
@@ -53,6 +57,7 @@ class AppSnapshot:
     calibrated: bool
     ambiguous_maps: tuple[str, ...] = ()
     map_counts: dict[str, int] = field(default_factory=dict)
+    learn: LearnView = field(default_factory=LearnView)
 
 
 class Ticker(ThreadedService):
@@ -82,10 +87,15 @@ class App:
         self.mode = mode
         self.settings = settings
         # Learn mode (docs/LEARNING.md): live sessions are recorded WITH picture and sound so the
-        # digest can turn them into knowledge. Only meaningful with real sensors.
-        self.learn = mode == "live" and (learn or settings.learn.enabled)
+        # digest can turn them into knowledge. Capture only happens with real sensors (live mode);
+        # the flag itself can be flipped in any mode (``set_learn``).
+        self.learn = learn or settings.learn.enabled
         self.media: MediaRecorder | None = None
         self.audio: Service | None = None
+        self.capture: Service | None = None
+        self._learn_lock = threading.RLock()
+        self._learn_owns_recorder = False
+        self._session_had_trial = False
         self.clock = MonotonicClock()
         self.bus = EventBus(name="main")
         self.registry = MapRegistry.load()
@@ -122,9 +132,20 @@ class App:
         self.bus.subscribe(GameWindowChanged, self._on_win)
         self.bus.subscribe(MapAmbiguous, self._on_ambiguous)
 
-        if record or settings.record_sessions or self.learn:
+        if record or settings.record_sessions:
             self.recorder = SessionRecorder(notes=f"mode={mode}", meta=self._session_meta())
             self.recorder.attach(self.bus)
+        # Digest worker + knowledge view. It only works on its own in live mode; demo/replay just
+        # show what is known.
+        self.digest = LearnService(
+            self.bus,
+            self.clock,
+            keep_media_gb=settings.learn.keep_media_gb,
+            auto=mode == "live" and settings.learn.auto_digest,
+            busy=self._trial_in_progress,
+        )
+        self.services.add(self.digest)
+        self.bus.subscribe(MatchStateChanged, self._on_state_for_learning)
 
         if mode == "live":
             self._build_live()
@@ -149,11 +170,9 @@ class App:
 
         LogParser.load().attach(self.bus, self.clock)
         HotkeyMapper(self.keymap).attach(self.bus)
-        # Learn mode records (and therefore analyses) at the learn width, so detectors tuned on
-        # recordings see the same pixels live.
-        width = self.settings.capture.analysis_width
-        if self.learn:
-            width = max(width, self.settings.learn.video_width)
+        # Always capture at the learn width: detectors tuned on learn recordings then see the same
+        # pixels in normal mode, and learn mode can be switched on and off without re-attaching.
+        width = max(self.settings.capture.analysis_width, self.settings.learn.video_width)
         # Kept as an attribute: perception workers pull frames from self.capture.mailbox.
         self.capture = WgcFrameSource(
             self.bus,
@@ -174,23 +193,11 @@ class App:
             Ticker(self.bus, self.clock, self.settings.localization.tick_hz),
         ):
             self.services.add(svc)  # type: ignore[arg-type]
-        if self.learn and self.recorder is not None:
-            # Added last, so it is stopped first and its files are closed before the sensors go away.
-            self.media = MediaRecorder(
-                self.bus,
-                self.clock,
-                self.recorder.dir,
-                self.capture.mailbox,
-                fps=self.settings.learn.video_fps,
-                max_width=self.settings.learn.video_width,
-            )
-            audio.pipeline.raw_taps.append(self.media.audio_tap)
-            self.services.add(self.media)
         # M3+: perception workers (flow, prompts, HUD, OCR map title) subscribe to the capture mailbox here.
 
-    def _session_meta(self) -> dict[str, object]:
+    def _session_meta(self, *, learn: bool = False) -> dict[str, object]:
         """Context a later digest needs to interpret a recording (no personal data)."""
-        meta: dict[str, object] = {"mode": self.mode, "learn": self.learn}
+        meta: dict[str, object] = {"mode": self.mode, "learn": learn}
         if self.mode == "live":
             try:
                 from .gamelink.game_config import read_perception_settings
@@ -198,7 +205,7 @@ class App:
                 meta["game_settings"] = read_perception_settings()
             except Exception:
                 log.debug("could not read the game's settings for the session meta", exc_info=True)
-        if self.learn:
+        if learn:
             meta["media"] = {
                 "video_fps": self.settings.learn.video_fps,
                 "video_width": self.settings.learn.video_width,
@@ -210,6 +217,8 @@ class App:
     def start(self) -> None:
         self.bus.start()
         self.services.start_all()
+        if self.learn:
+            self._start_learn_capture()
         if self.mode == "replay":
             threading.Thread(target=self._replay, name="replay", daemon=True).start()
         log.info("DeadByMapper %s started in %s mode", __version__, self.mode)
@@ -232,10 +241,118 @@ class App:
             self.bus.publish(dataclasses.replace(e, ts_ns=target))
 
     def stop(self) -> None:
+        self._stop_learn_capture()  # first: its files close while the sensors are still alive
         self.services.stop_all()
         self.bus.stop()
         if self.recorder:
             self.recorder.close()
+
+    # ------------------------------------------------------------------ learn mode
+    def set_learn(self, enabled: bool) -> None:
+        """Switch learn mode on or off (dashboard toggle). Persisted; takes effect immediately."""
+        from .config.settings import save_settings
+
+        with self._learn_lock:
+            if enabled == self.learn:
+                return
+            self.learn = enabled
+            self.settings.learn.enabled = enabled
+            try:
+                save_settings(self.settings)
+            except OSError:
+                log.exception("could not persist the learn-mode setting")
+            if enabled:
+                self._start_learn_capture()
+            else:
+                self._stop_learn_capture()
+
+    def _trial_in_progress(self) -> bool:
+        return self.model.snapshot().match_state in (MatchState.LOADING, MatchState.IN_MATCH)
+
+    def _start_learn_capture(self) -> None:
+        """Open a session (events + picture + sound). Live mode only: there is nothing real to learn
+        from the simulator or from a replay."""
+        with self._learn_lock:
+            if self.mode != "live" or self.media is not None or self.capture is None:
+                return
+            if self.recorder is None:
+                self.recorder = SessionRecorder(notes="mode=live", meta=self._session_meta(learn=True))
+                self.recorder.attach(self.bus)
+                self._learn_owns_recorder = True
+            else:
+                self.recorder.update_meta(self._session_meta(learn=True))
+            media = MediaRecorder(
+                self.bus,
+                self.clock,
+                self.recorder.dir,
+                self.capture.mailbox,  # type: ignore[attr-defined]
+                fps=self.settings.learn.video_fps,
+                max_width=self.settings.learn.video_width,
+            )
+            pipeline = getattr(self.audio, "pipeline", None)
+            if pipeline is not None:
+                # copy-on-write: the audio analysis thread iterates this list
+                pipeline.raw_taps = [*pipeline.raw_taps, media.audio_tap]
+            media.start()
+            self.media = media
+            self._session_had_trial = False
+            self.digest.active_session = self.recorder.dir.name
+
+    def _stop_learn_capture(self) -> None:
+        with self._learn_lock:
+            media, self.media = self.media, None
+            if media is None:
+                return
+            pipeline = getattr(self.audio, "pipeline", None)
+            if pipeline is not None:
+                pipeline.raw_taps = [t for t in pipeline.raw_taps if t != media.audio_tap]
+            media.stop()
+            if self._learn_owns_recorder and self.recorder is not None:
+                self.recorder.close()
+                self.recorder = None
+                self._learn_owns_recorder = False
+            self.digest.active_session = None
+            self.digest.request()
+
+    def _on_state_for_learning(self, e: MatchStateChanged) -> None:  # bus thread: keep it tiny
+        """One learn session per trial: when the player is back in the menus after a trial, close the
+        session (the digest worker picks it up right away) and open a fresh one."""
+        if e.state == MatchState.IN_MATCH:
+            self._session_had_trial = True
+        elif (
+            e.state in (MatchState.MENU, MatchState.LOBBY, MatchState.OFFLINE)
+            and self._session_had_trial
+            and self.media is not None
+        ):
+            self._session_had_trial = False
+            threading.Thread(target=self._rotate_learn_session, name="learn.rotate", daemon=True).start()
+
+    def _rotate_learn_session(self) -> None:
+        with self._learn_lock:
+            if self.media is None or not self._learn_owns_recorder:
+                return
+            self._stop_learn_capture()
+            if self.learn:
+                self._start_learn_capture()
+
+    def learn_view(self) -> LearnView:
+        d = self.digest.view()
+        media = self.media
+        stats = media.stats() if media is not None else None
+        return LearnView(
+            enabled=self.learn,
+            recording=stats is not None and stats.frames > 0,
+            session=self.digest.active_session or "",
+            recorded_min=round(stats.frames / max(self.settings.learn.video_fps, 1e-6) / 60.0, 1) if stats else 0.0,
+            media_gb=d.media_gb,
+            sessions_digested=d.sessions_digested,
+            sessions_pending=d.sessions_pending,
+            trials_learned=d.trials_learned,
+            digest_state=d.state,
+            digest_detail=d.detail,
+            topics=d.topics,
+            last_gain=d.last_gain,
+        )
 
     # ------------------------------------------------------------------ state for the UI
     def _on_health(self, e: ServiceHealth) -> None:
@@ -278,4 +395,5 @@ class App:
             calibrated=self.localizer.calibrated,
             ambiguous_maps=amb,
             map_counts=self.map_counts(),
+            learn=self.learn_view(),
         )

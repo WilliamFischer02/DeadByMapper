@@ -87,6 +87,16 @@ class PoseStatus(enum.StrEnum):
     LOST = "lost"
 
 
+class TrialCue(enum.StrEnum):
+    """Trial-wide moments the game announces to every player with a sound and/or a HUD change."""
+
+    GENERATOR_COMPLETED = "generator_completed"
+    EXIT_GATES_POWERED = "exit_gates_powered"  # the last generator is done
+    EXIT_GATE_OPENED = "exit_gate_opened"
+    SURVIVOR_HOOKED = "survivor_hooked"
+    SURVIVOR_SACRIFICED = "survivor_sacrificed"  # a survivor died (sacrifice, kill, bleed-out)
+
+
 class TrSource(enum.StrEnum):
     AUDIO = "audio"
     VISUAL_HEART = "visual_heart"  # DBD "Visual Terror Radius" accessibility heart
@@ -262,6 +272,21 @@ class TerrorRadiusObserved(Event):
     confidence: float = 1.0
     source: TrSource = TrSource.AUDIO
     lullaby: bool = False  # lullabies are non-directional and non-graded -> tier unreliable
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class TrialCueObserved(Event):
+    """A trial-wide cue heard or seen by the player (audio cue detector, HUD reader, simulator).
+
+    Several sensors may report the same moment; consumers de-duplicate (MatchModel counts one
+    generator per ~4 s). The player's OWN state (hooked, dead, escaped) travels as
+    ``PlayerStatusObserved`` instead.
+    """
+
+    cue: TrialCue
+    confidence: float = 1.0
+    source: str = "audio"  # "audio" | "hud" | "screen" | "sim"
+    detail: str = ""
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

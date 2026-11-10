@@ -54,6 +54,13 @@ class SessionRecorder:
     def attach(self, bus: EventBus) -> None:
         self._unsub = bus.subscribe(None, self.write)
 
+    def update_meta(self, changes: dict[str, Any]) -> None:
+        """Merge ``changes`` into meta.json (e.g. learn mode switched on mid-session)."""
+        path = self.dir / "meta.json"
+        meta = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        meta.update(changes)
+        path.write_text(json.dumps(meta, indent=2), encoding="utf-8")
+
     def write(self, e: Event) -> None:
         line = json.dumps(to_record(e), separators=(",", ":"))
         with self._lock:

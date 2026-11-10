@@ -1,0 +1,85 @@
+"""The learner contract. One learner = one section of the knowledge base.
+
+A learner is three pure functions (so everything is replayable and testable without the game):
+
+    extract(session, ctx)  -> evidence items     small, JSON-serialisable, labelled slivers of ONE session
+    aggregate(evidence)    -> knowledge section  rebuilt from ALL evidence every time (never incremental)
+    evaluate(evidence)     -> metrics            how good is the knowledge? (held-out sessions where possible)
+
+``aggregate`` always sees the whole evidence history, so an improved algorithm re-learns from every
+session ever played, and a session can be removed without leaving a trace in the model. Evidence is
+kept after the raw video/audio is pruned - it is the durable form of what a session taught us.
+
+Rules for evidence (docs/FAIR_PLAY.md):
+  * only things the player saw, heard or did; never other players' names (no name-plate crops);
+  * small: numbers, short labels, short audio snippets or tight HUD crops as sidecar files;
+  * every item carries enough context to be re-weighted later (timestamps, confidence, map id).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Protocol, runtime_checkable
+
+from .session import SessionData
+from .store import KnowledgeStore
+
+
+@dataclass
+class LearnerContext:
+    """What a learner may use besides the session itself."""
+
+    store: KnowledgeStore
+    session_evidence: dict[str, list[dict[str, Any]]] = field(default_factory=dict)  # by learner name
+    sidecar_dir: Path | None = None  # where this learner may write binary evidence for this session
+
+    def evidence_of(self, learner: str) -> list[dict[str, Any]]:
+        """This session's evidence from a learner listed in ``requires`` (already extracted)."""
+        return self.session_evidence.get(learner, [])
+
+    def knowledge(self, section: str) -> dict[str, Any]:
+        """Current aggregated knowledge (from earlier sessions) - e.g. calibrated HUD regions."""
+        return self.store.section(section)
+
+
+@runtime_checkable
+class Learner(Protocol):
+    name: str  # knowledge section + evidence folder
+    version: int  # bump when extract() changes: sessions whose media still exists are re-extracted
+    requires: tuple[str, ...]  # learners whose evidence for the same session must exist first
+    needs_media: bool  # False: events.jsonl is enough (works after the media was pruned)
+
+    def extract(self, session: SessionData, ctx: LearnerContext) -> list[dict[str, Any]]: ...
+
+    def aggregate(self, evidence: list[dict[str, Any]], ctx: LearnerContext) -> dict[str, Any]: ...
+
+    def evaluate(self, evidence: list[dict[str, Any]], knowledge: dict[str, Any]) -> dict[str, float]: ...
+
+    def describe(self, knowledge: dict[str, Any]) -> list[str]:
+        """Player-facing lines: what this knowledge is and how much of it there is."""
+        ...
+
+
+def ordered(learners: list[Learner]) -> list[Learner]:
+    """Dependency order (``requires`` first). Unknown requirements and cycles raise ValueError."""
+    by_name = {ln.name: ln for ln in learners}
+    out: list[Learner] = []
+    state: dict[str, int] = {}
+
+    def visit(name: str, chain: tuple[str, ...]) -> None:
+        if state.get(name) == 2:
+            return
+        if name not in by_name:
+            raise ValueError(f"learner {chain[-1]!r} requires unknown learner {name!r}")
+        if state.get(name) == 1:
+            raise ValueError(f"learner dependency cycle: {' -> '.join((*chain, name))}")
+        state[name] = 1
+        for req in by_name[name].requires:
+            visit(req, (*chain, name))
+        state[name] = 2
+        out.append(by_name[name])
+
+    for ln in learners:
+        visit(ln.name, ())
+    return out

@@ -27,6 +27,8 @@ from ..core.events import (
     PoseStatus,
     Role,
     TerrorRadiusObserved,
+    TrialCue,
+    TrialCueObserved,
     UserMapOverride,
     UserMark,
     UserMarkGenerator,
@@ -37,6 +39,9 @@ from .map_registry import MapRegistry
 
 ASSOCIATE_RADIUS_M = 5.0
 TRAIL_JUMP_M = 8.0
+GENS_TO_POWER_GATES = 5  # 1v4 rule: five generators power the exit gates (the HUD counter overrides this)
+CUE_DEDUPE_S = 4.0  # a generator heard (audio) and seen (HUD counter) within this window is ONE generator
+CUE_HISTORY = 8
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,6 +76,13 @@ class TerrorView:
 
 
 @dataclass(frozen=True, slots=True)
+class CueView:
+    cue: str  # TrialCue value
+    ts_ns: int
+    source: str
+
+
+@dataclass(frozen=True, slots=True)
 class MatchSnapshot:
     match_state: MatchState = MatchState.OFFLINE
     role: Role = Role.UNKNOWN
@@ -81,6 +93,11 @@ class MatchSnapshot:
     gens: tuple[GenView, ...] = ()
     gates: tuple[GateView, ...] = ()
     gens_remaining: int | None = None
+    gens_counter_seen: bool = False  # False: counted down from 5 by cues, the HUD has not confirmed it
+    gates_powered: bool = False
+    survivors_lost: int = 0
+    outcome: str = ""  # "" while playing | "escaped" | "dead" (the player's own end of the trial)
+    cues: tuple[CueView, ...] = ()  # most recent trial cues, oldest first (the UI reacts to the last one)
     trail: tuple[tuple[float, float], ...] = ()
     terror: TerrorView | None = None
     terror_radius_m: float = 32.0
@@ -104,6 +121,8 @@ class MatchModel:
         self._active_gen: str | None = None
         self._match_start_ns: int | None = None
         self._terror_ns: int | None = None
+        self._gen_change_ns: int | None = None  # when gens_remaining last dropped (cue de-duplication)
+        self._cue_ns: dict[TrialCue, int] = {}
 
     # ------------------------------------------------------------------ wiring
     def attach(self, bus: EventBus) -> None:
@@ -115,6 +134,7 @@ class MatchModel:
         bus.subscribe(InteractionObserved, self._on_interaction)
         bus.subscribe(GenCounterObserved, self._on_gen_counter)
         bus.subscribe(TerrorRadiusObserved, self._on_terror)
+        bus.subscribe(TrialCueObserved, self._on_cue)
         bus.subscribe(KillerTerrorRadiusSet, self._on_tr_set)
         bus.subscribe(UserMarkGenerator, self._on_user_mark)
         bus.subscribe(UserMark, self._on_hotkey_mark)
@@ -162,6 +182,19 @@ class MatchModel:
             self._trail.clear()
             self._full_path.clear()
             self._active_gen = None
+            self._gen_change_ns = None
+            self._cue_ns = {}
+            self._terror_ns = None
+            self._publish(
+                gens_remaining=None if e.role == Role.KILLER else GENS_TO_POWER_GATES,
+                gens_counter_seen=False,
+                gates_powered=False,
+                survivors_lost=0,
+                outcome="",
+                cues=(),
+                player_status=PlayerStatus.UNKNOWN,
+                terror=None,
+            )
             if self._snap.map is not None:
                 self._load_map(self._snap.map.id)
         self._publish(match_state=e.state, role=e.role, manual_trial=e.manual and e.state == MatchState.IN_MATCH)
@@ -187,7 +220,8 @@ class MatchModel:
         self._publish(**changes)
 
     def _on_status(self, e: PlayerStatusObserved) -> None:
-        self._publish(player_status=e.status)
+        outcome = {PlayerStatus.DEAD: "dead", PlayerStatus.ESCAPED: "escaped"}.get(e.status, self._snap.outcome)
+        self._publish(player_status=e.status, outcome=outcome)
 
     def _on_interaction(self, e: InteractionObserved) -> None:
         self._publish(active_interaction=e.kind if e.active else None)
@@ -240,19 +274,51 @@ class MatchModel:
                 return
 
     def _on_gen_counter(self, e: GenCounterObserved) -> None:
+        """The HUD counter is authoritative: it SETS the number (cues only count down from 5)."""
         prev = self._snap.gens_remaining
-        if prev is not None and e.remaining < prev and self._active_gen is not None:
-            g = self._gens[self._active_gen]
-            self._gens[self._active_gen] = replace(g, state="completed")
-            self._active_gen = None
-            self._publish(gens=self._gen_tuple())
-            self._recompute_strategy()
+        if prev is not None and e.remaining < prev:
+            self._gen_change_ns = e.ts_ns
+            self._complete_active_gen()
+        self._publish(gens_remaining=e.remaining, gens_counter_seen=True)
         if e.remaining == 0:
-            self._gates = {
-                k: replace(v, state="powered" if v.state == "candidate" else v.state) for k, v in self._gates.items()
-            }
-            self._publish(gates=tuple(self._gates.values()))
-        self._publish(gens_remaining=e.remaining)
+            self._power_gates()
+
+    def _on_cue(self, e: TrialCueObserved) -> None:
+        last = self._cue_ns.get(e.cue)
+        if last is not None and abs(e.ts_ns - last) < CUE_DEDUPE_S * 1e9:
+            return  # the same moment reported by a second sensor
+        self._cue_ns[e.cue] = e.ts_ns
+        self._publish(cues=(*self._snap.cues, CueView(e.cue.value, e.ts_ns, e.source))[-CUE_HISTORY:])
+        if e.cue == TrialCue.GENERATOR_COMPLETED:
+            seen = self._gen_change_ns is not None and abs(e.ts_ns - self._gen_change_ns) < CUE_DEDUPE_S * 1e9
+            prev = self._snap.gens_remaining
+            if not seen and prev is not None and prev > 0:  # the HUD counter has not counted this one yet
+                self._gen_change_ns = e.ts_ns
+                self._complete_active_gen()
+                self._publish(gens_remaining=prev - 1)
+                if prev - 1 == 0:
+                    self._power_gates()
+        elif e.cue == TrialCue.EXIT_GATES_POWERED:
+            if self._snap.gens_remaining is not None:
+                self._publish(gens_remaining=0)
+            self._power_gates()
+        elif e.cue == TrialCue.SURVIVOR_SACRIFICED:
+            self._publish(survivors_lost=min(self._snap.survivors_lost + 1, 4))
+
+    def _complete_active_gen(self) -> None:
+        if self._active_gen is None:
+            return
+        g = self._gens[self._active_gen]
+        self._gens[self._active_gen] = replace(g, state="completed")
+        self._active_gen = None
+        self._publish(gens=self._gen_tuple())
+        self._recompute_strategy()
+
+    def _power_gates(self) -> None:
+        self._gates = {
+            k: replace(v, state="powered" if v.state == "candidate" else v.state) for k, v in self._gates.items()
+        }
+        self._publish(gates=tuple(self._gates.values()), gates_powered=True)
 
     def _on_terror(self, e: TerrorRadiusObserved) -> None:
         tr = self._snap.terror_radius_m

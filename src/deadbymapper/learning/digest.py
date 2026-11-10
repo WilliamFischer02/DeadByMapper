@@ -1,0 +1,235 @@
+"""Digest: recorded sessions -> evidence -> knowledge (see learner.py for the contract).
+
+    digest_session(dir)   extract evidence of one session with every learner, then re-aggregate
+    rebuild()             re-aggregate every section from the stored evidence (no media needed)
+    pending_sessions()    learn sessions on disk that have not been (fully) digested yet
+    prune_media()         delete raw video/audio of digested sessions, oldest first, down to a budget
+
+The ledger records, per session, which learner version extracted how many items, so a session is
+re-extracted exactly when a learner got better (version bump) and its media still exists.
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from ..config.paths import recordings_dir
+from .learner import Learner, LearnerContext, ordered
+from .session import SessionData
+from .store import KnowledgeStore
+
+log = logging.getLogger(__name__)
+
+MEDIA_SUFFIXES = (".mp4", ".wav")
+
+
+@dataclass
+class DigestReport:
+    session: str
+    extracted: dict[str, int] = field(default_factory=dict)  # learner -> items extracted now
+    skipped: dict[str, str] = field(default_factory=dict)  # learner -> reason
+    errors: dict[str, str] = field(default_factory=dict)  # learner -> error
+    gains: list[str] = field(default_factory=list)  # player-facing lines
+    metrics: dict[str, dict[str, float]] = field(default_factory=dict)
+    seconds: float = 0.0
+
+    @property
+    def ok(self) -> bool:
+        return not self.errors
+
+
+def default_learners() -> list[Learner]:
+    from .learners import all_learners
+
+    return all_learners()
+
+
+def _has_media(session_dir: Path) -> bool:
+    return any(p.suffix in MEDIA_SUFFIXES for p in session_dir.glob("*"))
+
+
+def needs_digest(session_dir: Path, store: KnowledgeStore, learners: list[Learner]) -> bool:
+    entry = store.ledger()["sessions"].get(session_dir.name)
+    if entry is None:
+        return True
+    done = entry.get("learners", {})
+    media = _has_media(session_dir)
+    for ln in learners:
+        prev = done.get(ln.name)
+        if prev is None or prev.get("version") != ln.version:
+            if ln.needs_media and not media:
+                continue  # cannot improve on what we have
+            return True
+    return False
+
+
+def pending_sessions(
+    store: KnowledgeStore, learners: list[Learner] | None = None, root: Path | None = None
+) -> list[Path]:
+    """Recorded sessions (oldest first) that still have something to teach the current learners."""
+    learners = learners if learners is not None else default_learners()
+    root = root or recordings_dir()
+    out = []
+    for d in sorted(p for p in root.iterdir() if p.is_dir()):
+        if not (d / "events.jsonl").exists():
+            continue
+        if needs_digest(d, store, learners):
+            out.append(d)
+    return out
+
+
+def digest_session(
+    session_dir: Path,
+    store: KnowledgeStore | None = None,
+    learners: list[Learner] | None = None,
+    *,
+    force: bool = False,
+    should_stop: Callable[[], bool] | None = None,
+) -> DigestReport:
+    """Extract this session's evidence with every learner that has not seen it at its current version,
+    then re-aggregate the affected knowledge sections and record metrics."""
+    t0 = time.perf_counter()
+    store = store or KnowledgeStore()
+    learners = ordered(learners if learners is not None else default_learners())
+    session = SessionData(session_dir)
+    report = DigestReport(session=session.id)
+    ledger = store.ledger()
+    entry = ledger["sessions"].setdefault(session.id, {"learners": {}})
+    entry.update(
+        {
+            "duration_s": round(session.duration_s, 1),
+            "learn": bool(session.meta.get("learn")),
+            "app_version": session.meta.get("app_version"),
+            "started_unix": session.meta.get("started_unix"),
+        }
+    )
+    media = _has_media(session_dir)
+    session_evidence: dict[str, list[dict[str, Any]]] = {}
+    touched: list[Learner] = []
+    try:
+        for ln in learners:
+            if should_stop is not None and should_stop():
+                report.skipped[ln.name] = "interrupted"
+                continue
+            prev = entry["learners"].get(ln.name)
+            current = prev is not None and prev.get("version") == ln.version
+            stored = store.evidence_doc(ln.name, session.id)
+            if current and not force and stored is not None:
+                session_evidence[ln.name] = stored.get("items", [])
+                continue
+            if ln.needs_media and not media:
+                report.skipped[ln.name] = "media already pruned"
+                if stored is not None:
+                    session_evidence[ln.name] = stored.get("items", [])
+                continue
+            missing = [r for r in ln.requires if r not in session_evidence]
+            if missing:
+                report.skipped[ln.name] = f"needs {', '.join(missing)}"
+                continue
+            store.clear_evidence(ln.name, session.id)
+            ctx = LearnerContext(store, session_evidence, store.evidence_dir(ln.name, session.id))
+            try:
+                items = ln.extract(session, ctx)
+            except Exception as exc:  # one learner failing must not lose the others
+                log.exception("learner %s failed on session %s", ln.name, session.id)
+                report.errors[ln.name] = f"{type(exc).__name__}: {exc}"
+                continue
+            store.write_evidence(ln.name, session.id, ln.version, items)
+            session_evidence[ln.name] = items
+            entry["learners"][ln.name] = {"version": ln.version, "items": len(items)}
+            report.extracted[ln.name] = len(items)
+            touched.append(ln)
+    finally:
+        session.close()
+    entry["digested_unix"] = time.time()
+    entry["media"] = media
+    store.write_ledger(ledger)
+    report.gains, report.metrics = _aggregate(store, touched)
+    report.seconds = time.perf_counter() - t0
+    if report.metrics or report.extracted:
+        store.append_metrics(
+            {"session": session.id, "extracted": report.extracted, "metrics": report.metrics, "gains": report.gains}
+        )
+    return report
+
+
+def _aggregate(store: KnowledgeStore, learners: list[Learner]) -> tuple[list[str], dict[str, dict[str, float]]]:
+    gains: list[str] = []
+    metrics: dict[str, dict[str, float]] = {}
+    for ln in learners:
+        ctx = LearnerContext(store)
+        evidence = store.evidence(ln.name)
+        before = ln.describe(store.section(ln.name))
+        try:
+            knowledge = ln.aggregate(evidence, ctx)
+            knowledge["_meta"] = {
+                "learner": ln.name,
+                "version": ln.version,
+                "sessions": len({e["_session"] for e in evidence}),
+                "items": len(evidence),
+                "built_unix": time.time(),
+            }
+            store.write_section(ln.name, knowledge)
+            metrics[ln.name] = ln.evaluate(evidence, knowledge)
+        except Exception:
+            log.exception("learner %s failed to aggregate", ln.name)
+            continue
+        after = ln.describe(knowledge)
+        gains.extend(line for line in after if line not in before)
+    return gains, metrics
+
+
+def rebuild(store: KnowledgeStore | None = None, learners: list[Learner] | None = None) -> dict[str, dict[str, float]]:
+    """Re-aggregate every knowledge section from stored evidence (after an algorithm change)."""
+    store = store or KnowledgeStore()
+    _gains, metrics = _aggregate(store, ordered(learners if learners is not None else default_learners()))
+    if metrics:
+        store.append_metrics({"session": "", "rebuild": True, "metrics": metrics})
+    return metrics
+
+
+def media_bytes(root: Path | None = None) -> int:
+    root = root or recordings_dir()
+    return sum(p.stat().st_size for p in root.glob("*/*") if p.suffix in MEDIA_SUFFIXES)
+
+
+def prune_media(
+    store: KnowledgeStore,
+    keep_gb: float,
+    learners: list[Learner] | None = None,
+    root: Path | None = None,
+    *,
+    protect: tuple[str, ...] = (),
+) -> list[str]:
+    """Delete raw video/audio of fully digested sessions, oldest first, until the total is under
+    ``keep_gb``. Events and evidence stay. Returns the session ids that were pruned."""
+    learners = learners if learners is not None else default_learners()
+    root = root or recordings_dir()
+    budget = int(keep_gb * 1e9)
+    total = media_bytes(root)
+    pruned: list[str] = []
+    if total <= budget:
+        return pruned
+    ledger = store.ledger()
+    for d in sorted(p for p in root.iterdir() if p.is_dir()):
+        if total <= budget:
+            break
+        if d.name in protect or not _has_media(d) or needs_digest(d, store, learners):
+            continue  # never delete media a learner has not seen yet
+        freed = 0
+        for p in d.glob("*"):
+            if p.suffix in MEDIA_SUFFIXES:
+                freed += p.stat().st_size
+                p.unlink(missing_ok=True)
+        total -= freed
+        pruned.append(d.name)
+        if d.name in ledger["sessions"]:
+            ledger["sessions"][d.name]["media"] = False
+    if pruned:
+        store.write_ledger(ledger)
+    return pruned

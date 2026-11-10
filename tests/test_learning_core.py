@@ -1,0 +1,283 @@
+"""Learning core: session access, evidence -> knowledge digest, ledger, pruning, the digest worker."""
+
+from __future__ import annotations
+
+import json
+import time
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+
+from deadbymapper.capture.base import FrameMailbox
+from deadbymapper.capture.frame import Frame
+from deadbymapper.core.bus import EventBus
+from deadbymapper.core.clock import ManualClock, MonotonicClock
+from deadbymapper.core.events import (
+    MapIdentified,
+    MapSource,
+    MatchState,
+    MatchStateChanged,
+    PlayerStatus,
+    PlayerStatusObserved,
+    to_record,
+)
+from deadbymapper.learning import digest as dg
+from deadbymapper.learning.learner import LearnerContext, ordered
+from deadbymapper.learning.learners import all_learners
+from deadbymapper.learning.service import LearnService
+from deadbymapper.learning.session import SessionData
+from deadbymapper.learning.store import KnowledgeStore
+from deadbymapper.recording.media import MediaRecorder
+
+cv2 = pytest.importorskip("cv2")
+
+
+def _wait_for(pred, timeout_s: float = 5.0) -> bool:
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < timeout_s:
+        if pred():
+            return True
+        time.sleep(0.01)
+    return False
+
+
+def make_session(root: Path, name: str, *, media: bool = True, trial: bool = True) -> Path:
+    """A tiny but complete learn session: 2 s of events, 20 frames, 2 s of a 440 Hz tone."""
+    d = root / name
+    d.mkdir(parents=True)
+    s = 1_000_000_000
+    events = [MatchStateChanged(ts_ns=0, state=MatchState.MENU)]
+    if trial:
+        events += [
+            MapIdentified(ts_ns=s // 2, map_id="test_realm.test_arena", confidence=1.0, source=MapSource.MANUAL),
+            MatchStateChanged(ts_ns=s // 2, state=MatchState.IN_MATCH),
+            PlayerStatusObserved(ts_ns=int(1.5 * s), status=PlayerStatus.ESCAPED),
+            MatchStateChanged(ts_ns=int(1.6 * s), state=MatchState.POST_MATCH),
+        ]
+    events.append(MatchStateChanged(ts_ns=2 * s, state=MatchState.MENU))
+    (d / "events.jsonl").write_text("\n".join(json.dumps(to_record(e)) for e in events) + "\n", encoding="utf-8")
+    (d / "meta.json").write_text(json.dumps({"learn": media, "game_settings": {"FieldOfView": "95"}}), encoding="utf-8")
+    if media:
+        mailbox = FrameMailbox()
+        rec = MediaRecorder(EventBus(synchronous=True), MonotonicClock(), d, mailbox, fps=10.0, max_width=160)
+        rec.start()
+        try:
+            for i in range(20):
+                img = np.full((90, 160, 3), i * 10, np.uint8)
+                mailbox.put(Frame(ts_ns=i * (s // 10), image=img))
+                assert _wait_for(lambda n=i + 1: rec.stats().frames == n)
+            t = np.arange(4800, dtype=np.float32) / 48_000.0
+            tone = (0.25 * np.sin(2 * np.pi * 440.0 * t)).astype(np.float32)
+            for i in range(20):
+                rec.audio_tap(tone, 48_000, (i + 1) * (s // 10))
+            assert _wait_for(lambda: rec.stats().audio_s >= 1.999)
+        finally:
+            rec.stop()
+    return d
+
+
+class CountingLearner:
+    """Counts frames brighter than a threshold; knowledge = totals. Exercises every contract hook."""
+
+    name = "bright"
+    title = "Bright frames"
+    version = 1
+    requires: tuple[str, ...] = ()
+    needs_media = True
+
+    def __init__(self) -> None:
+        self.extract_calls = 0
+
+    def extract(self, session: SessionData, ctx: LearnerContext) -> list[dict[str, Any]]:
+        self.extract_calls += 1
+        n = sum(1 for _ts, img in session.iter_frames() if img.mean() > 100)
+        assert ctx.sidecar_dir is not None
+        (ctx.sidecar_dir / "note.txt").write_text("sidecar", encoding="utf-8")
+        return [{"bright": n, "v": self.version}]
+
+    def aggregate(self, evidence: list[dict[str, Any]], ctx: LearnerContext) -> dict[str, Any]:
+        return {"bright": sum(e["bright"] for e in evidence), "sessions": sorted({e["_session"] for e in evidence})}
+
+    def evaluate(self, evidence: list[dict[str, Any]], knowledge: dict[str, Any]) -> dict[str, float]:
+        return {"bright": float(knowledge["bright"])}
+
+    def describe(self, knowledge: dict[str, Any]) -> list[str]:
+        return [f"{knowledge['bright']} bright frames"] if knowledge.get("bright") else []
+
+    def level(self, knowledge: dict[str, Any]) -> float:
+        return min(1.0, knowledge.get("bright", 0) / 40.0)
+
+
+class DependentLearner(CountingLearner):
+    name = "after_bright"
+    requires = ("bright",)
+    needs_media = False
+
+    def extract(self, session: SessionData, ctx: LearnerContext) -> list[dict[str, Any]]:
+        return [{"bright": ctx.evidence_of("bright")[0]["bright"] * 2}]
+
+
+class FailingLearner(CountingLearner):
+    name = "broken"
+
+    def extract(self, session: SessionData, ctx: LearnerContext) -> list[dict[str, Any]]:
+        raise RuntimeError("boom")
+
+
+# --------------------------------------------------------------------------- session access
+def test_session_data_reads_frames_audio_and_trials(tmp_path):
+    s = SessionData(make_session(tmp_path, "2026-01-01_000000"))
+    try:
+        assert s.has_video and s.has_audio and s.game_settings["FieldOfView"] == "95"
+        assert len(s.frames_index) == 20 and abs(s.duration_s - 2.0) < 0.11
+        ts, img = s.frame_at(1_040_000_000)  # nearest recorded frame is #10 at 1.0 s
+        assert ts == 1_000_000_000 and img.shape == (90, 160, 3) and abs(int(img.mean()) - 100) <= 6
+        assert [t for t, _ in s.iter_frames(500_000_000, 1_000_000_000)] == [k * 100_000_000 for k in range(5, 11)]
+        assert len(list(s.iter_frames(every_s=0.5))) == 4
+        x, sr = s.audio(500_000_000, 1_000_000_000)
+        assert sr == 48_000 and 0.5 <= len(x) / sr <= 0.71  # whole blocks overlapping the window
+        spec = np.abs(np.fft.rfft(x[:4800]))
+        assert abs(int(np.argmax(spec)) * sr / 4800 - 440.0) < 11.0
+        assert s.audio_start_ns(500_000_000) == 400_000_000
+        (trial,) = s.trials
+        assert trial.map_id == "test_realm.test_arena" and trial.outcome == "escaped"
+        assert abs(trial.duration_s - 1.1) < 1e-6
+    finally:
+        s.close()
+
+
+def test_session_data_tolerates_a_session_without_media(tmp_path):
+    s = SessionData(make_session(tmp_path, "s", media=False, trial=False))
+    assert not s.has_video and not s.has_audio and s.trials == [] and s.frame_at(0) is None
+    x, _sr = s.audio(0, 10**9)
+    assert x.size == 0
+
+
+# --------------------------------------------------------------------------- digest
+def test_digest_extracts_aggregates_and_is_idempotent(tmp_path):
+    root = tmp_path / "rec"
+    store = KnowledgeStore(tmp_path / "know")
+    bright, after = CountingLearner(), DependentLearner()
+    learners = [after, bright]  # deliberately out of dependency order
+    a = make_session(root, "2026-01-01_000000")
+    report = dg.digest_session(a, store, learners)
+    assert report.ok and report.extracted == {"bright": 1, "after_bright": 1}
+    assert store.section("bright")["bright"] == 9  # frames 11..19 are brighter than 100
+    assert store.section("after_bright")["bright"] == 18
+    assert store.section("bright")["_meta"]["sessions"] == 1
+    assert (store.evidence_dir("bright", a.name) / "note.txt").read_text(encoding="utf-8") == "sidecar"
+    assert report.gains == ["9 bright frames", "18 bright frames"]
+    assert not dg.needs_digest(a, store, learners)
+
+    again = dg.digest_session(a, store, learners)  # nothing new to learn from the same session
+    assert again.extracted == {} and bright.extract_calls == 1
+
+    b = make_session(root, "2026-01-02_000000")
+    assert [p.name for p in dg.pending_sessions(store, learners, root)] == [b.name]
+    dg.digest_session(b, store, learners)
+    assert store.section("bright")["bright"] == 18 and len(store.section("bright")["sessions"]) == 2
+    assert [m["metrics"]["bright"]["bright"] for m in store.metrics()] == [9.0, 18.0]  # knowledge grows with data
+
+
+def test_a_better_learner_version_relearns_only_while_the_media_exists(tmp_path):
+    root = tmp_path / "rec"
+    store = KnowledgeStore(tmp_path / "know")
+    ln = CountingLearner()
+    a = make_session(root, "a")
+    b = make_session(root, "b")
+    for d in (a, b):
+        dg.digest_session(d, store, [ln])
+    assert dg.prune_media(store, keep_gb=0.0, learners=[ln], root=root) == ["a", "b"]
+    assert not list(a.glob("*.mp4")) and (a / "events.jsonl").exists()
+    assert store.ledger()["sessions"]["a"]["media"] is False
+
+    ln.version = 2
+    assert not dg.needs_digest(a, store, [ln])  # media gone: the old evidence is the best we have
+    report = dg.digest_session(a, store, [ln])
+    assert report.skipped == {"bright": "media already pruned"}
+    assert store.evidence_doc("bright", "a")["version"] == 1
+
+    c = make_session(root, "c")
+    dg.digest_session(c, store, [ln])
+    assert store.evidence_doc("bright", "c")["items"] == [{"bright": 9, "v": 2}]
+    assert dg.rebuild(store, [ln]) == {"bright": {"bright": 27.0}}  # rebuilt from evidence alone
+
+
+def test_prune_never_touches_undigested_or_protected_sessions(tmp_path):
+    root = tmp_path / "rec"
+    store = KnowledgeStore(tmp_path / "know")
+    ln = CountingLearner()
+    a, b, c = (make_session(root, n) for n in "abc")
+    dg.digest_session(a, store, [ln])
+    dg.digest_session(b, store, [ln])
+    assert dg.prune_media(store, keep_gb=0.0, learners=[ln], root=root, protect=("b",)) == ["a"]
+    assert list(b.glob("*.mp4")) and list(c.glob("*.mp4"))  # b protected (being recorded), c not learned yet
+    assert dg.prune_media(store, keep_gb=1.0, learners=[ln], root=root) == []  # under budget: keep everything
+
+
+def test_one_failing_learner_does_not_lose_the_others(tmp_path):
+    store = KnowledgeStore(tmp_path / "know")
+    a = make_session(tmp_path / "rec", "a")
+    report = dg.digest_session(a, store, [FailingLearner(), CountingLearner()])
+    assert not report.ok and "boom" in report.errors["broken"]
+    assert store.section("bright")["bright"] == 9
+    assert dg.needs_digest(a, store, [FailingLearner(), CountingLearner()])  # the failed learner stays pending
+
+
+def test_learner_ordering_rejects_unknown_requirements_and_cycles():
+    class A(CountingLearner):
+        name, requires = "a", ("b",)
+
+    class B(CountingLearner):
+        name, requires = "b", ("a",)
+
+    with pytest.raises(ValueError, match="cycle"):
+        ordered([A(), B()])
+    with pytest.raises(ValueError, match="unknown"):
+        ordered([DependentLearner()])
+    assert [ln.name for ln in ordered([DependentLearner(), CountingLearner()])] == ["bright", "after_bright"]
+
+
+def test_the_built_in_sessions_learner_counts_play_time_without_media(tmp_path):
+    store = KnowledgeStore(tmp_path / "know")
+    a = make_session(tmp_path / "rec", "a", media=False)
+    report = dg.digest_session(a, store, all_learners())
+    assert report.ok
+    k = store.section("sessions")
+    assert k["sessions"] == 1 and k["trials"] == 1 and k["trials_by_map"] == {"test_realm.test_arena": 1}
+    assert report.gains and "1 trials on 1 maps" in report.gains[0]
+
+
+# --------------------------------------------------------------------------- digest worker
+def test_digest_worker_waits_for_the_trial_to_end_and_reports_what_it_learned(tmp_path):
+    root = tmp_path / "rec"
+    store = KnowledgeStore(tmp_path / "know")
+    make_session(root, "a")
+    make_session(root, "b")
+    in_trial = [True]
+    svc = LearnService(
+        EventBus(synchronous=True),
+        ManualClock(),
+        store=store,
+        learners=[CountingLearner()],
+        root=root,
+        keep_media_gb=0.0,
+        busy=lambda: in_trial[0],
+    )
+    svc.active_session = "b"  # still being recorded
+    assert svc.step() is False
+    assert svc.view().state == "waiting" and svc.view().sessions_pending == 1
+    in_trial[0] = False
+    assert svc.step() is True
+    v = svc.view()
+    assert (v.state, v.sessions_digested, v.sessions_pending) == ("idle", 1, 0)
+    assert v.last_gain == ("9 bright frames",)
+    (topic,) = v.topics
+    assert (topic.key, topic.title, topic.detail) == ("bright", "Bright frames", "9 bright frames")
+    assert abs(topic.level - 9 / 40) < 1e-9 and topic.trend == pytest.approx(9 / 40)
+    assert not list((root / "a").glob("*.mp4")) and list((root / "b").glob("*.mp4"))  # pruned vs protected
+    assert svc.step() is False  # "b" is the active session
+    svc.active_session = None
+    assert svc.step() is True and svc.view().sessions_digested == 2

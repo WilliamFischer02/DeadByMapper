@@ -1,0 +1,186 @@
+"""Learn mode end to end at the composition root, and the trial-cue handling of the match model."""
+
+from __future__ import annotations
+
+import time
+
+import numpy as np
+
+import deadbymapper.app as app_mod
+from deadbymapper.app import App
+from deadbymapper.capture.base import FrameMailbox
+from deadbymapper.capture.frame import Frame
+from deadbymapper.config.settings import Settings, load_settings
+from deadbymapper.core.bus import EventBus
+from deadbymapper.core.clock import ManualClock
+from deadbymapper.core.events import (
+    GenCounterObserved,
+    MatchState,
+    MatchStateChanged,
+    PlayerStatus,
+    PlayerStatusObserved,
+    Role,
+    TrialCue,
+    TrialCueObserved,
+    UserTrialControl,
+    from_record,
+    to_record,
+)
+from deadbymapper.core.lifecycle import Service
+from deadbymapper.learning.session import SessionData
+from deadbymapper.world.map_registry import MapRegistry
+from deadbymapper.world.match_model import MatchModel
+
+
+def _wait_for(pred, timeout_s: float = 5.0) -> bool:
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < timeout_s:
+        if pred():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+class _FakeCapture(Service):
+    name = "capture.fake"
+
+    def __init__(self, bus, clock) -> None:
+        super().__init__(bus, clock)
+        self.mailbox = FrameMailbox()
+
+
+def _fake_live(self: App) -> None:
+    self.capture = _FakeCapture(self.bus, self.clock)
+    self.services.add(self.capture)
+
+
+def _feed(app: App, n: int) -> None:
+    for i in range(n):
+        media = app.media
+        before = media.stats().frames if media is not None else 0
+        app.capture.mailbox.put(Frame(ts_ns=app.clock.now_ns(), image=np.full((90, 160, 3), 40 + i, np.uint8)))
+        _wait_for(lambda m=media, b=before: m is None or m.stats().frames > b, 1.0)
+        time.sleep(0.08)  # the recorder paces to 15 fps
+
+
+# --------------------------------------------------------------------------- learn mode in the app
+def test_learn_flag_toggles_persist_and_do_not_record_outside_live_mode():
+    app = App("demo", Settings())
+    app.start()
+    try:
+        assert app.snapshot().learn.enabled is False
+        app.set_learn(True)
+        view = app.snapshot().learn
+        assert view.enabled is True and view.recording is False and app.media is None
+        assert load_settings().learn.enabled is True
+        app.set_learn(False)
+        assert load_settings().learn.enabled is False
+    finally:
+        app.stop()
+
+
+def test_live_learn_mode_records_one_session_per_trial_and_digests_it(monkeypatch):
+    monkeypatch.setattr(app_mod.App, "_build_live", _fake_live)
+    app = App("live", Settings(), learn=True)
+    app.digest.poll_s = 0.05
+    app.start()
+    try:
+        assert app.media is not None and app.recorder is not None
+        first = app.recorder.dir
+        assert app.digest.active_session == first.name
+        _feed(app, 4)
+        assert _wait_for(lambda: app.snapshot().learn.recording)
+
+        app.bus.publish(UserTrialControl(ts_ns=app.clock.now_ns(), action="start", role=Role.SURVIVOR))
+        assert _wait_for(lambda: app.snapshot().match.match_state == MatchState.IN_MATCH)
+        _feed(app, 4)
+        time.sleep(1.1)  # session folders are named by the second
+        app.bus.publish(UserTrialControl(ts_ns=app.clock.now_ns(), action="stop"))
+        # back in the menus after a trial: the session is closed, a fresh one opens, the old one is digested
+        assert _wait_for(lambda: app.recorder is not None and app.recorder.dir != first and app.media is not None)
+        assert _wait_for(lambda: first.name in app.digest.store.ledger()["sessions"], 10.0)
+        s = SessionData(first)
+        try:
+            assert s.meta["learn"] is True and len(s.frames_index) >= 6 and len(s.trials) == 1
+        finally:
+            s.close()
+        assert _wait_for(lambda: app.snapshot().learn.trials_learned == 1)
+        assert any("1 trials" in line for line in app.snapshot().learn.last_gain)
+
+        app.set_learn(False)
+        assert app.media is None and app.recorder is None and app.snapshot().learn.enabled is False
+    finally:
+        app.stop()
+
+
+# --------------------------------------------------------------------------- trial cues in the match model
+def _model() -> tuple[MatchModel, EventBus]:
+    bus = EventBus(synchronous=True)
+    model = MatchModel(MapRegistry.load(), ManualClock())
+    model.attach(bus)
+    bus.publish(MatchStateChanged(ts_ns=0, state=MatchState.IN_MATCH, role=Role.SURVIVOR))
+    return model, bus
+
+
+S = 1_000_000_000
+
+
+def test_trial_cue_round_trips_through_the_record_format():
+    e = TrialCueObserved(ts_ns=5, cue=TrialCue.EXIT_GATES_POWERED, confidence=0.8, source="hud", detail="x")
+    assert from_record(to_record(e)) == e
+
+
+def test_generators_count_down_from_five_on_audio_cues_and_power_the_gates():
+    model, bus = _model()
+    snap = model.snapshot()
+    assert snap.gens_remaining == 5 and snap.gens_counter_seen is False and snap.gates_powered is False
+    for i in range(5):
+        bus.publish(TrialCueObserved(ts_ns=(10 + 30 * i) * S, cue=TrialCue.GENERATOR_COMPLETED))
+    snap = model.snapshot()
+    assert snap.gens_remaining == 0 and snap.gates_powered is True
+    assert [c.cue for c in snap.cues] == ["generator_completed"] * 5
+    bus.publish(TrialCueObserved(ts_ns=200 * S, cue=TrialCue.GENERATOR_COMPLETED))
+    assert model.snapshot().gens_remaining == 0  # never below zero
+
+
+def test_the_same_generator_heard_and_seen_is_counted_once_in_either_order():
+    model, bus = _model()
+    bus.publish(TrialCueObserved(ts_ns=10 * S, cue=TrialCue.GENERATOR_COMPLETED, source="audio"))
+    bus.publish(GenCounterObserved(ts_ns=11 * S, remaining=4))  # the HUD confirms the same generator
+    assert model.snapshot().gens_remaining == 4 and model.snapshot().gens_counter_seen is True
+    bus.publish(GenCounterObserved(ts_ns=50 * S, remaining=3))  # HUD first this time ...
+    bus.publish(TrialCueObserved(ts_ns=51 * S, cue=TrialCue.GENERATOR_COMPLETED, source="audio"))  # ... then heard
+    assert model.snapshot().gens_remaining == 3
+    bus.publish(TrialCueObserved(ts_ns=52 * S, cue=TrialCue.GENERATOR_COMPLETED, source="hud"))  # second sensor
+    assert model.snapshot().gens_remaining == 3 and len(model.snapshot().cues) == 2
+
+
+def test_hud_counter_corrects_a_missed_cue_and_gates_power_at_zero():
+    model, bus = _model()
+    bus.publish(GenCounterObserved(ts_ns=20 * S, remaining=2))  # two completions were never heard
+    assert model.snapshot().gens_remaining == 2
+    bus.publish(TrialCueObserved(ts_ns=90 * S, cue=TrialCue.EXIT_GATES_POWERED))
+    snap = model.snapshot()
+    assert snap.gens_remaining == 0 and snap.gates_powered is True
+
+
+def test_sacrifices_outcome_and_reset_on_the_next_trial():
+    model, bus = _model()
+    bus.publish(TrialCueObserved(ts_ns=10 * S, cue=TrialCue.SURVIVOR_SACRIFICED))
+    bus.publish(TrialCueObserved(ts_ns=40 * S, cue=TrialCue.SURVIVOR_SACRIFICED))
+    bus.publish(PlayerStatusObserved(ts_ns=60 * S, status=PlayerStatus.DEAD))
+    snap = model.snapshot()
+    assert snap.survivors_lost == 2 and snap.outcome == "dead"
+    bus.publish(MatchStateChanged(ts_ns=70 * S, state=MatchState.POST_MATCH))
+    assert model.snapshot().outcome == "dead"  # still shown on the end screen
+    bus.publish(MatchStateChanged(ts_ns=100 * S, state=MatchState.IN_MATCH, role=Role.SURVIVOR))
+    snap = model.snapshot()
+    assert (snap.survivors_lost, snap.outcome, snap.gens_remaining, snap.cues) == (0, "", 5, ())
+
+
+def test_killer_trials_do_not_assume_a_generator_count():
+    bus = EventBus(synchronous=True)
+    model = MatchModel(MapRegistry.load(), ManualClock())
+    model.attach(bus)
+    bus.publish(MatchStateChanged(ts_ns=0, state=MatchState.IN_MATCH, role=Role.KILLER))
+    assert model.snapshot().gens_remaining is None
