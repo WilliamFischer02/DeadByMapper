@@ -345,13 +345,32 @@ def _pump(qapp, bridge, n: int = 10) -> None:
 
 
 def _window(qapp, title):
-    return next(w for w in qapp.topLevelWindows() if w.title() == title)
+    # the NEWEST window of that title: a test that failed earlier may have left its windows behind
+    return [w for w in qapp.topLevelWindows() if w.title() == title][-1]
 
 
 def _publish(app, *events) -> None:
-    for e in events:
-        app.bus.publish(e)
-    time.sleep(0.05)
+    """Publish and WAIT until the dispatcher has handled the last of them. A fixed sleep loses the race
+    whenever one handler is slow (setting the map takes 0.15-0.25 s, more while the game runs) - and a
+    GUI test that fails leaves its windows behind, which fails the tests after it."""
+    import threading
+
+    if not events:
+        return
+    done = threading.Event()
+    last = events[-1]
+    # a handler for every event runs AFTER the typed ones: when it sees the last event, all are handled
+    unsubscribe = app.bus.subscribe(None, lambda e: done.set() if e is last else None)
+    try:
+        for e in events:
+            app.bus.publish(e)
+        assert done.wait(15.0), "the bus dispatcher did not get through the published events"
+    finally:
+        unsubscribe()
+    end = time.monotonic() + 1.0  # what the handlers published in turn
+    while not app.bus._queue.empty() and time.monotonic() < end:
+        time.sleep(0.005)
+    time.sleep(0.01)
 
 
 def _wait(qapp, bridge, cond, timeout: float = 3.0) -> bool:
@@ -479,8 +498,10 @@ def test_pane_mode_on_off_auto_drives_the_pane_and_persists(qt, live):
 
 @pytest.mark.gui
 def test_the_in_game_minimap_key_flips_the_pane(qt, live):
-    """F7: counted by the app on the bus thread, applied by the bridge on the Qt thread. Up -> Off;
-    hidden -> Auto when a trial is running (Auto shows it), else On."""
+    """F7: counted by the app on the bus thread, applied by the bridge on the Qt thread. It shows or
+    hides the pane NOW and never touches the saved Auto / On / Off choice: what the key did is forgotten
+    when a trial starts and when the player is back in the menus. (As a shortcut to the switch, one
+    press left the owner without a minimap for six trials, 2026-11-10.)"""
     from deadbymapper.config.settings import load_settings
     from deadbymapper.core.events import KeyEvent, MatchState, MatchStateChanged
     from deadbymapper.input.hotkeys import HotkeyMapper
@@ -495,6 +516,9 @@ def test_the_in_game_minimap_key_flips_the_pane(qt, live):
         now = live.clock.now_ns()
         _publish(live, KeyEvent(ts_ns=now, vk=VK["F7"], down=True), KeyEvent(ts_ns=now + 1, vk=VK["F7"], down=False))
 
+    def state(st: MatchState) -> None:
+        _publish(live, MatchStateChanged(ts_ns=live.clock.now_ns(), state=st))
+
     press()  # pressed before the UI exists: never applied late
     bridge = AppBridge(live)
     engine, warnings = _load(bridge)
@@ -503,36 +527,53 @@ def test_the_in_game_minimap_key_flips_the_pane(qt, live):
     _pump(qt, bridge, 3)
     assert bridge.paneHotkey == "F7"
     assert bridge.paneMode == "auto" and not pane.isVisible()
-    press()  # in the menus: nothing to follow, so "show" means always on
-    _pump(qt, bridge, 3)
-    assert bridge.paneMode == "on" and pane.isVisible()
+    press()  # in the menus: shown for now (e.g. to see where it sits)
+    assert _wait(qt, bridge, pane.isVisible) and bridge.paneMode == "auto"
     press()
-    _pump(qt, bridge, 3)
-    assert bridge.paneMode == "off" and not pane.isVisible()
-    _publish(live, MatchStateChanged(ts_ns=live.clock.now_ns(), state=MatchState.IN_MATCH))
-    _pump(qt, bridge, 5)
-    assert bridge.mode == "match" and not pane.isVisible()  # off stays off into the trial
-    press()  # in a trial: back to automatic, which shows it
-    _pump(qt, bridge, 3)
-    assert bridge.paneMode == "auto" and pane.isVisible()
+    assert _wait(qt, bridge, lambda: not pane.isVisible()) and bridge.paneMode == "auto"
+    # a trial: Auto shows it; the key hides it for THIS trial only
+    state(MatchState.IN_MATCH)
+    assert _wait(qt, bridge, lambda: bridge.mode == "match" and pane.isVisible())
     press()
-    _pump(qt, bridge, 3)
-    assert bridge.paneMode == "off" and not pane.isVisible()
+    assert _wait(qt, bridge, lambda: not pane.isVisible()) and bridge.paneMode == "auto"
     press()
     press()  # two presses inside one refresh cancel out
     bridge.refresh()
-    assert bridge.paneMode == "off"
+    assert not pane.isVisible()
+    state(MatchState.MENU)
+    assert _wait(qt, bridge, lambda: bridge.mode == "idle")
+    state(MatchState.IN_MATCH)  # the next trial: the minimap is back by itself
+    assert _wait(qt, bridge, lambda: bridge.mode == "match" and pane.isVisible())
+    # the saved choice Off (dashboard): the key shows it for this trial, and Off holds again afterwards
+    bridge.setPaneMode("off")
+    assert _wait(qt, bridge, lambda: not pane.isVisible())
     press()
+    assert _wait(qt, bridge, pane.isVisible) and bridge.paneMode == "off"
+    state(MatchState.MENU)
+    assert _wait(qt, bridge, lambda: bridge.mode == "idle" and not pane.isVisible())  # not left up in the lobby
+    state(MatchState.IN_MATCH)
+    assert _wait(qt, bridge, lambda: bridge.mode == "match")
     _pump(qt, bridge, 3)
+    assert not pane.isVisible() and bridge.paneMode == "off"
+    # shown in the lobby with the key and left there: a trial takes over, nothing lingers after it
+    bridge.setPaneMode("auto")
+    state(MatchState.MENU)
+    assert _wait(qt, bridge, lambda: bridge.mode == "idle" and not pane.isVisible())
+    press()
+    assert _wait(qt, bridge, pane.isVisible)
+    state(MatchState.IN_MATCH)
+    assert _wait(qt, bridge, lambda: bridge.mode == "match" and pane.isVisible())
+    state(MatchState.MENU)
+    assert _wait(qt, bridge, lambda: bridge.mode == "idle" and not pane.isVisible())
     # a pane WINDOW closed with its X (hidden until the next trial) comes back on the key as well
+    state(MatchState.IN_MATCH)
+    assert _wait(qt, bridge, lambda: bridge.mode == "match" and pane.isVisible())
     bridge.dismissPane()
-    _pump(qt, bridge, 3)
-    assert bridge.paneMode == "auto" and not pane.isVisible()
+    assert _wait(qt, bridge, lambda: not pane.isVisible())
     press()
-    _pump(qt, bridge, 3)
-    assert bridge.paneMode == "auto" and pane.isVisible()
+    assert _wait(qt, bridge, pane.isVisible) and bridge.paneMode == "auto"
     bridge.flush()
-    assert load_settings().ui.pane_mode == "auto"  # remembered like a click on the switch
+    assert load_settings().ui.pane_mode == "auto"  # the key never wrote a choice of its own
     assert warnings == []
     del ctl, engine
 
@@ -876,6 +917,10 @@ def test_a_second_launch_brings_the_dashboard_up_during_a_trial(qt, live):
     dash = _window(qt, DASH)
     _pump(qt, bridge, 3)
     assert dash.isVisible() and not bridge.dashboardForced
+    # started again in the MENUS (the usual case): the dashboard only comes to the front - nothing is left
+    # behind that would keep it up through the next trial (fair-play review 5)
+    bridge.showDashboard()
+    assert raise_dashboard(qt) and not bridge.dashboardForced
     _publish(live, MatchStateChanged(ts_ns=live.clock.now_ns(), state=MatchState.IN_MATCH, role=Role.SURVIVOR))
     assert _wait(qt, bridge, lambda: bridge.mode == "match" and not dash.isVisible())  # only the pane remains
     bridge.showDashboard()  # what the request file of a second launch triggers
@@ -889,3 +934,19 @@ def test_a_second_launch_brings_the_dashboard_up_during_a_trial(qt, live):
     assert _wait(qt, bridge, lambda: not dash.isVisible())  # the next trial hides it again
     assert warnings == []
     del engine
+
+
+def test_only_structures_that_never_move_reach_the_live_pane():
+    """The layout diagrams' main building / shack / maze tiles are ONE possible layout (`fixed: false`):
+    the map view says so, and MapCanvas does not draw them on the live pane."""
+    from deadbymapper.config.paths import qml_dir
+    from deadbymapper.ui.bridge import map_view
+    from deadbymapper.world.map_registry import MapRegistry
+
+    reg = MapRegistry.load()
+    derived = map_view(reg.get("crotus_prenn_asylum.father_campbells_chapel"))["structures"]
+    assert derived and all(s["fixed"] is False for s in derived)
+    authored = map_view(reg.get("test_realm.test_arena"))["structures"]
+    assert authored and all(s["fixed"] is True for s in authored)
+    qml = (qml_dir() / "components" / "MapCanvas.qml").read_text(encoding="utf-8")
+    assert "visible: !cv.live || modelData.fixed !== false" in qml

@@ -265,8 +265,10 @@ The dashboard may be denser, but still uses the same tokens and type ramp:
 - **Drag from the dot**: heading fix. **Long-press a generator**: mark it completed or not spawned.
 - **Hold Alt over the pane** to make it interactive while click-through is on (configurable).
   Release to return to click-through.
-- **F7 in the game** shows or hides the minimap (a shortcut to the Auto / On / Off switch: up -> Off,
-  hidden -> Auto in a trial, else On). It is the only key that is part of normal use.
+- **F7 in the game** shows or hides the minimap NOW. It never changes the saved Auto / On / Off choice:
+  the wish lasts until the next press, the start of the next trial, or the return to the menus (as a
+  shortcut to the switch, one press left the minimap Off for good while the dashboard was hidden). It
+  is the only key that is part of normal use.
 - **Fallback hotkeys** work without touching the pane - generators and gates are logged by
   themselves when you work on them; these are for when detection misses one:
   - F9 = I'm at a generator;

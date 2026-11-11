@@ -69,7 +69,7 @@ Window {
         if (dash.inTrial && !bridge.map.id) return "Reading the map name from the intro. Pick it by hand only if it stays unknown."
         if (dash.inTrial && dash.mapStatus === "stub") return "No layout for this map yet: the pane follows your breadcrumb trail."
         if (dash.inTrial) return "The pane is up. Press Stop trial when you are back in the lobby."
-        if (bridge.paneMode === "off") return "The minimap is switched off. " + (bridge.paneHotkey ? bridge.paneHotkey + " in the game or the" : "The") + " button at the bottom of the rail turns it back on."
+        if (bridge.paneMode === "off") return "The minimap is switched off. The button at the bottom of the rail turns it back on" + (bridge.paneHotkey ? "; " + bridge.paneHotkey + " in the game shows it for one trial." : ".")
         if (!link.running) return "Start Dead by Daylight. The pane appears by itself when a trial loads."
         return "Ready. Trials, the map and your HUD are detected by themselves when a trial loads."
     }

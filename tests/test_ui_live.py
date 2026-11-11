@@ -71,9 +71,27 @@ def _pump(qapp, bridge, n: int = 10) -> None:
 
 
 def _publish(app, *events) -> None:
-    for e in events:
-        app.bus.publish(e)
-    time.sleep(0.05)  # bus dispatcher thread
+    """Publish and WAIT until the dispatcher has handled the last of them. A fixed sleep loses the race
+    whenever one handler is slow (setting the map takes 0.15-0.25 s, more while the game runs) - and a
+    GUI test that fails leaves its windows behind, which fails the tests after it."""
+    import threading
+
+    if not events:
+        return
+    done = threading.Event()
+    last = events[-1]
+    # a handler for every event runs AFTER the typed ones: when it sees the last event, all are handled
+    unsubscribe = app.bus.subscribe(None, lambda e: done.set() if e is last else None)
+    try:
+        for e in events:
+            app.bus.publish(e)
+        assert done.wait(15.0), "the bus dispatcher did not get through the published events"
+    finally:
+        unsubscribe()
+    end = time.monotonic() + 1.0  # what the handlers published in turn
+    while not app.bus._queue.empty() and time.monotonic() < end:
+        time.sleep(0.005)
+    time.sleep(0.01)
 
 
 def _now(app) -> int:
@@ -128,7 +146,8 @@ def test_live_stub_map_trial_has_no_qml_warnings(qt, live):
 
 
 def _window(qapp, title):
-    return next(w for w in qapp.topLevelWindows() if w.title() == title)
+    # the NEWEST window of that title: a test that failed earlier may have left its windows behind
+    return [w for w in qapp.topLevelWindows() if w.title() == title][-1]
 
 
 def test_trial_timeline_drives_mode_hud_and_pane(qt, live):

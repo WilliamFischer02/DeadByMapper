@@ -237,8 +237,9 @@ YES when a match is accepted (consistent between pairs and matchers), and the nu
 dead-reckoned heading losing 10-25 deg within a minute and ~150 deg on Azarov. Cross-trial: UNKNOWN -
 no map repeats in these six trials (six realms); the asset harvest shows generator / hook keypoints
 match across maps routinely, so cross-trial matching will meet the same asset trap. Test it with two
-learn sessions on one map: `place_signatures` keeps the signatures after the video is pruned and lists
-`maps_with_repeat_sessions`.
+learn sessions on one map. The `place_signatures` learner (signatures that survive the pruning of the
+video, `maps_with_repeat_sessions`) exists but is HELD BACK - not registered, so the digest does not run
+it - until a signature survives long returns; the newest trials keep their video for that test.
 
 ## Optical flow (MotionObserved) on real frames
 

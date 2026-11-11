@@ -313,6 +313,10 @@ def map_view(mp: MapData | None) -> dict[str, Any]:
             {
                 "type": s.type,
                 "solid": bool(s.solid),
+                # False = a structure whose spot varies from trial to trial (the layout diagrams'
+                # main building / shack / maze tiles): the LIVE pane does not draw it - one possible
+                # layout must not look like this trial's (review 5; the owner asked for care here).
+                "fixed": bool(s.fixed),
                 "name": s.name or "",
                 "points": [{"x": _f(x), "y": _f(y)} for x, y in s.polygon_m],
             }
@@ -566,6 +570,10 @@ class AppBridge(QObject):
         self._pane_mode = norm_pane_mode(ui.pane_mode)
         self._pane_window = norm_pane_window(ui.pane_window)
         self._dismissed = False  # window mode closed by the player: hidden until the next trial
+        # The in-game key's wish for NOW (True shown / False hidden / None: follow the mode). Never
+        # saved and forgotten when a trial starts or ends: a key press must not switch the minimap off
+        # for good (2026-11-10: the owner played six trials without it after one F7).
+        self._key_show: bool | None = None
         self._dash_forced = False  # the player started the app again during a trial: dashboard up
         self._pane_visible = False
         self._pane_toggles_seen = app.snapshot().pane_toggles  # in-game minimap key: act on NEW presses only
@@ -628,6 +636,9 @@ class AppBridge(QObject):
         prev, self._prev_mode = self._prev_mode, mode
         if mode in ("loading", "match") and prev not in ("loading", "match"):
             self._dismissed = False  # a new trial: a pane closed last time comes back
+            self._key_show = None  # ... and so does one hidden with the key
+        if mode == "idle" and prev != "idle":
+            self._key_show = None  # back in the menus: a pane shown with the key for that trial goes
         if mode != prev:
             # In the log on purpose: without it nobody can tell afterwards why the pane was up or the
             # dashboard hidden (2026-11-10). Menu <-> lobby flapping is all "idle": a few lines a trial.
@@ -884,6 +895,8 @@ class AppBridge(QObject):
 
     def _update_pane_visible(self) -> None:
         v = pane_visible(self._pane_mode, self._s["mode"], dismissed=self._dismissed)
+        if self._key_show is not None:
+            v = self._key_show
         if v != self._pane_visible:
             self._pane_visible = v
             self.paneChanged.emit()
@@ -1034,6 +1047,7 @@ class AppBridge(QObject):
         """Auto | On | Off (dashboard pane card and rail). Applies at once, saved shortly after."""
         v = norm_pane_mode(value)
         self._dismissed = False  # an explicit choice always wins over a closed window
+        self._key_show = None  # ... and over the key
         if v != self._pane_mode:
             log.info("minimap: %s -> %s (ui mode %s)", self._pane_mode, v, self._s["mode"])
             self._pane_mode = v
@@ -1049,15 +1063,21 @@ class AppBridge(QObject):
 
     @Slot()
     def togglePane(self) -> None:
-        """The in-game minimap key (F7 by default): flip the pane. Up -> Off. Hidden -> Auto when Auto
-        shows it right now (a trial is running), else On. A shortcut to the Auto / On / Off switch and
-        nothing more: the dashboard shows the result and it is remembered like a click."""
-        if self._pane_visible:
-            self.setPaneMode("off")
-        elif pane_visible("auto", self._s["mode"]):
-            self.setPaneMode("auto")
-        else:
-            self.setPaneMode("on")
+        """The in-game minimap key (F7 by default): show or hide the pane NOW. It never changes the
+        saved Auto / On / Off choice (that is the dashboard's switch): the wish lasts until the next
+        press, the start of the next trial or the return to the menus. As a shortcut to the switch it
+        left the minimap Off for good after one press, with the dashboard hidden during trials."""
+        want = not self._pane_visible
+        by_mode = pane_visible(self._pane_mode, self._s["mode"])
+        self._dismissed = False
+        self._key_show = None if want == by_mode else want
+        log.info(
+            "minimap key: %s for now (saved choice %s, ui mode %s)",
+            "shown" if want else "hidden",
+            self._pane_mode,
+            self._s["mode"],
+        )
+        self._update_pane_visible()
 
     @Slot(str)
     def setPaneWindow(self, value: str) -> None:
@@ -1073,8 +1093,10 @@ class AppBridge(QObject):
 
     @Slot()
     def showDashboard(self) -> None:
-        """Show the dashboard even though a detected trial hides it (a second launch asked for it)."""
-        if not self._dash_forced:
+        """Show the dashboard even though a detected trial hides it (a second launch asked for it).
+        Only DURING a trial is there anything to override: asked for in the menus, the flag would
+        stay set and keep the dashboard up through the whole next trial (review 5)."""
+        if self._s["mode"] in ("loading", "match") and not self._dash_forced:
             self._dash_forced = True
             self.dashboardChanged.emit()
 

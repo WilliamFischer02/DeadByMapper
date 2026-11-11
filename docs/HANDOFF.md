@@ -15,6 +15,68 @@ what's next, what we need from the user. Details go in DECISIONS.md, ROADMAP.md 
 
 ---
 
+## 2026-11-10 (midnight) - M8 / review 5 - Place recognition merged (held back); review 5 fixes; heading jumps
+**State:** main = this commit; full suite green, ruff clean. exe rebuilt from this state but NOT installed (the
+owner is playing on the 19:59 copy of build `f3e954e`; the installer refuses while it runs).
+
+**Fair-play review 5** (`b721602..2285d12`: tile layout, single-instance guard, place recognition):
+**PASS WITH FIXES, no fair-play or privacy violation.** Both FIX items are applied:
+- FIX 1 - a second launch could silently do nothing (the running copy hung, or still closing): `second_launch`
+  waits up to 4 s for the answer; if the other copy lets go of the lock it starts normally; otherwise the player
+  is told (`tell_stuck`: message box in the exe, exit code 4). `request_show` no longer raises on OSError.
+- FIX 2 - `dashboardForced` asked for in the menus stayed set through the next trial: it is now only set during
+  loading / match.
+- NOTE 5, applied because the owner asked for care with map data: the layout diagrams' main building / shack /
+  maze tiles are `fixed: false` (one possible layout) - `map_view` passes `fixed`, and `MapCanvas` no longer
+  draws such structures on the LIVE pane (Routes / previews still do).
+- Open notes: `place.PLACE_MASK_OUT` is hard-coded for 16:9 (build it from the `never_ocr` regions and test
+  it BEFORE the learner is registered again); `ASFW_ANY` could be narrowed to the running copy's pid;
+  `run_ui`'s request handling itself has no test (verified with real processes instead).
+
+**The owner started the app AGAIN at 21:40:32** (pid 7972, next to the 19:59 copy; the installed build has
+no lock yet) and played Nostromo, Family Residence, Midwich, Disturbed Ward and Treatment Theatre with
+`pane_mode: off`: his F7 press at 20:49 had switched the minimap off FOR GOOD, and the dashboard that says
+so is hidden during trials. Changed: **F7 shows / hides the pane for now and never touches the saved choice**
+(`bridge._key_show`, forgotten at the start of a trial and on the return to the menus; `togglePane` no
+longer calls `setPaneMode`). When installing: his settings still say `pane_mode: off` and `learn.enabled:
+false` from the mix-up - put them back to `auto` / `true` only with his OK.
+
+**Merged: `m8/place-recognition`** (vision; `perception/place.py`, `learners/place_signatures.py`,
+`tests/test_place.py`, docs/MAP_DETECTION.md "Place recognition"). Honest verdicts on the six recorded trials
+(70 stops labelled by looking: 45 same-place pairs, 412 different):
+- Within-trial loop closure: NOT YET. No false accept is reachable (worst different pair 12, threshold 14), but
+  only 8 of 45 returns are recognised, and of the returns after more than a minute 0 of 14.
+- Heading offset between two visits: YES when a match is accepted.
+- Across trials: UNKNOWN (six trials, six maps). Identical game objects (generator, hook) match across maps.
+- The lead holds the learner back (`LEARNERS = []`, pinned by a test): 0.5-3 MB and about a minute of CPU per
+  trial for a signature format that will change.
+
+**The finding that matters most: the dead-reckoned heading is lost in JUMPS.** Between two visits to the same
+view the counted heading differs by +9.6 deg (Chapel, 10-55 s), +20.4 (Ormond, 100 s), +3.8 (Mother's, 65 s),
+-20.4 (Toba, 41 s) and +139 / +165 deg on Azarov (somewhere in 817-887 s). Drift / net turn scatters from -0.06
+to +0.97: not a turn-rate scale error. This is the first measured cause for routes that do not fit their map.
+- The far scenery moves 0.087 deg of screen per count against a turn rate of 0.10172: that is the orbit camera
+  (bearing change = turn x D / (D + r)), not a wrong turn rate; the object at the pivot does not move at all.
+- The lead looked at Azarov 848-883 s frame by frame (`scratchpad/lead/heading_check.py`, `stills_at.py`): the
+  large mouse turns there are real camera turns (flick to the hook, flick back after the rescue), and the
+  "picture turned without the mouse" at 876-878 s is parallax from running past a locker. A phase correlation of
+  the top band cannot follow flicks (15 fps video) and confuses parallax with turning - a real audit needs
+  tracked far points. The jump itself is NOT located yet.
+
+**Next (in order):**
+1. vision + localization: HEADING AUDIT - counted yaw against the yaw of tracked far points, per turn speed and
+   per game state (interactions, hooked / carried / downed, the first seconds of a trial): where do the jumps
+   come from? Acceptance: the drift at the labelled same-place pairs shrinks. Then the fix (gate, visual yaw, a
+   speed-dependent gain) as a contract proposal.
+2. release: install the rebuilt exe when the owner has closed the app.
+3. the two earlier entries' lists (map set-up off the bus thread; should a trial hide the dashboard; F7 in the
+   lobby means "On"; GUI tests with fixed pumps).
+
+**Needs from the user:** close the app once so the new build can be installed; two Learn-mode trials on the
+SAME map would answer the cross-trial question.
+
+---
+
 ## 2026-11-10 (late night) - M7 - "A minimap is stuck open": two live copies; single-instance guard
 **State:** main = this commit; full suite green, ruff clean. exe NOT rebuilt / NOT installed yet (the owner
 was playing; the installed build is still `f3e954e`). Lane `m8/place-recognition` (vision) still running.

@@ -97,5 +97,58 @@ def request_show(user_dir: Path) -> Path:
 
             ctypes.windll.user32.AllowSetForegroundWindow(ASFW_ANY)
     path = Path(user_dir) / SHOW_REQUEST
-    path.write_text("show\n", encoding="utf-8")
+    with contextlib.suppress(OSError):  # a folder that cannot be written must not crash the launch
+        path.write_text("show\n", encoding="utf-8")
     return path
+
+
+ANSWER_TIMEOUT_S = 4.0  # the running copy looks for the request once a second
+
+
+def second_launch(
+    user_dir: Path, lock: InstanceLock, *, timeout_s: float = ANSWER_TIMEOUT_S, poll_s: float = 0.1
+) -> str:
+    """What a launch does when the lock is taken. Returns
+
+    * ``"shown"`` - the running copy took the request (its dashboard is coming to the front): exit;
+    * ``"start"`` - the other copy was on its way out (the player closed it and clicked the shortcut
+      again straight away) and has let go of the lock, which this launch now HOLDS: start normally;
+    * ``"stuck"`` - the lock is still held and nobody answers (a hung copy, or a headless diagnostic
+      run): the caller must say so - a launch that silently does nothing is a trap (review 5).
+    """
+    import time
+
+    path = request_show(user_dir)
+    end = time.monotonic() + timeout_s
+    while True:
+        if not path.exists():
+            return "shown"
+        if lock.acquire():
+            with contextlib.suppress(OSError):
+                path.unlink(missing_ok=True)
+            return "start"
+        if time.monotonic() >= end:
+            with contextlib.suppress(OSError):
+                path.unlink(missing_ok=True)  # a copy that wakes up later must not pop up unasked
+            return "stuck"
+        time.sleep(poll_s)
+
+
+STUCK_TEXT = (
+    "DeadByMapper is already running, but it is not answering.\n\n"
+    'If nothing of it is visible (or its minimap is stuck on screen), end "DeadByMapper" in the '
+    "Task Manager and start it again."
+)
+
+
+def tell_stuck() -> None:
+    """Say that the running copy does not answer: a message box from the windowed exe (it has no
+    console), a line on stderr otherwise (a dialog would block a terminal or a test run)."""
+    if sys.platform == "win32" and getattr(sys, "frozen", False):  # pragma: no cover - needs the exe
+        with contextlib.suppress(Exception):
+            import ctypes
+
+            ctypes.windll.user32.MessageBoxW(None, STUCK_TEXT, "DeadByMapper", 0x40)  # MB_ICONINFORMATION
+            return
+    if sys.stderr is not None:
+        print(STUCK_TEXT, file=sys.stderr)

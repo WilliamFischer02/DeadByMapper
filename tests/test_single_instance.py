@@ -58,10 +58,57 @@ def test_a_second_launch_starts_nothing_and_asks_the_first_for_its_dashboard(tmp
     running = InstanceLock(tmp_path)
     assert running.acquire()
     try:
-        assert entry.main([]) == 0  # the desktop shortcut, clicked again
-        assert (tmp_path / SHOW_REQUEST).exists()
-        (tmp_path / SHOW_REQUEST).unlink()
+        import deadbymapper.core.single_instance as si
+
+        told: list[str] = []
+        wait = si.second_launch  # main() imports both names when it runs: patch them on the module
+        monkeypatch.setattr(si, "second_launch", lambda d, lk: wait(d, lk, timeout_s=0.3, poll_s=0.02))
+        monkeypatch.setattr(si, "tell_stuck", lambda: told.append("stuck"))
+        # nobody answers here (the "running copy" is only a held lock): the launch says so, exit code 4
+        assert entry.main([]) == 4 and told == ["stuck"]
+        assert not (tmp_path / SHOW_REQUEST).exists()
         assert entry.main(["--headless", "1"]) == 3  # a diagnostic run says so and asks for nothing
         assert not (tmp_path / SHOW_REQUEST).exists()
     finally:
         running.release()
+
+
+def test_a_launch_gets_an_answer_takes_over_or_says_so(tmp_path):
+    """A second launch must never silently do nothing (fair-play review 5): the running copy answers,
+    or it was closing and this launch starts, or the player is told that it does not respond."""
+    import threading
+    import time
+
+    from deadbymapper.core.single_instance import second_launch
+
+    class Lock:  # stands in for the mutex: free after `free_after` polls
+        def __init__(self, free_after: float = float("inf")) -> None:
+            self.calls, self.free_after = 0, free_after
+
+        def acquire(self) -> bool:
+            self.calls += 1
+            return self.calls > self.free_after
+
+    # 1. a running copy takes the request file away (it polls once a second)
+    def answer() -> None:
+        time.sleep(0.15)
+        (tmp_path / SHOW_REQUEST).unlink()
+
+    t = threading.Thread(target=answer)
+    t.start()
+    assert second_launch(tmp_path, Lock(), timeout_s=3.0, poll_s=0.02) == "shown"
+    t.join()
+    # 2. the other copy was on its way out: the lock comes free, the stale request is removed
+    assert second_launch(tmp_path, Lock(free_after=3), timeout_s=3.0, poll_s=0.02) == "start"
+    assert not (tmp_path / SHOW_REQUEST).exists()
+    # 3. nobody answers and the lock stays taken: say so, and leave no request behind
+    assert second_launch(tmp_path, Lock(), timeout_s=0.2, poll_s=0.02) == "stuck"
+    assert not (tmp_path / SHOW_REQUEST).exists()
+
+
+def test_the_place_signature_learner_stays_held_back():
+    """Unregistered on purpose (learning/learners/place_signatures.py): registering it again is a
+    decision - disk and CPU per trial in the owner's digest - not a side effect of a merge."""
+    from deadbymapper.learning.learners import place_signatures
+
+    assert place_signatures.LEARNERS == []

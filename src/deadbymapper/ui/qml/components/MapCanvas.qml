@@ -128,6 +128,8 @@ Item {
         model: cv.mapData.structures || []
         Shape {
             anchors.fill: parent
+            // a structure that is not at the same spot every trial is reference material: not on the live pane
+            visible: !cv.live || modelData.fixed !== false
             ShapePath {
                 fillColor: modelData.solid ? theme.structFillGlass : "transparent"
                 strokeColor: modelData.solid ? theme.structStroke : theme.tileStroke

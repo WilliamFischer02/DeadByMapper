@@ -21,8 +21,10 @@ if ($running) { throw "DeadByMapper is running (pid $($running.Id -join ', ')) -
 
 Write-Host "==> installing to $InstallDir" -ForegroundColor Cyan
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
-robocopy $Source $InstallDir /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
-if ($LASTEXITCODE -ge 8) { throw "robocopy failed ($LASTEXITCODE)" }
+# /R:2 /W:2: robocopy's default is a MILLION retries 30 s apart - if the app is started while the copy
+# runs, a locked file would hang the install for ever instead of failing with a message.
+robocopy $Source $InstallDir /MIR /R:2 /W:2 /NFL /NDL /NJH /NJS /NP | Out-Null
+if ($LASTEXITCODE -ge 8) { throw "robocopy failed ($LASTEXITCODE) - is DeadByMapper running? Close it and run install again." }
 
 $Exe = Join-Path $InstallDir "DeadByMapper.exe"
 $shell = New-Object -ComObject WScript.Shell

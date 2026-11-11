@@ -101,7 +101,7 @@ def main(argv: list[str] | None = None) -> int:
     # One live copy per user folder (core/single_instance.py). Checked before anything heavy is
     # imported or any sensor starts: a second launch must cost a fraction of a second and touch nothing.
     from .config.paths import user_dir
-    from .core.single_instance import InstanceLock, needs_lock, request_show
+    from .core.single_instance import InstanceLock, needs_lock, second_launch, tell_stuck
 
     lock = InstanceLock(user_dir())
     if needs_lock(run_mode) and not lock.acquire():
@@ -110,9 +110,15 @@ def main(argv: list[str] | None = None) -> int:
             log.warning("DeadByMapper is already running for this user folder: not starting a second copy")
             print("DeadByMapper is already running (live) for this user folder.", file=sys.stderr)
             return 3
-        log.info("already running: asked the running copy to show its dashboard, not starting a second one")
-        request_show(user_dir())
-        return 0
+        outcome = second_launch(user_dir(), lock)
+        if outcome == "shown":
+            log.info("already running: the running copy shows its dashboard, not starting a second one")
+            return 0
+        if outcome == "stuck":
+            log.warning("already running, but the running copy did not answer within a few seconds")
+            tell_stuck()
+            return 4
+        log.info("the previous copy was closing and has let go: starting normally")
 
     _limit_opencv_threads()
     from .gamelink.win32_util import set_dpi_awareness
