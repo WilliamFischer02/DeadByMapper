@@ -133,7 +133,10 @@ def needs_digest(session_dir: Path, store: KnowledgeStore, learners: list[Learne
     if "audio_game_only" not in entry and any(getattr(ln, "game_audio_only", False) for ln in learners):
         return True  # digested before sound was vetted: one more (cheap) pass purges what must go
     for ln in learners:
-        if not _is_current(done.get(ln.name), ln):
+        # On record as done but with no evidence on disk is NOT done: a build before review 6 could leave
+        # that behind when its worker was ended inside a re-extraction. The digest redoes such a learner
+        # (``stored is None``); this makes the session pending so that it gets the chance.
+        if not _is_current(done.get(ln.name), ln) or not store.has_evidence(ln.name, session_dir.name):
             if ln.needs_media and not media:
                 continue  # cannot improve on what we have
             return True

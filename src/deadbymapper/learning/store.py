@@ -121,6 +121,10 @@ class KnowledgeStore:
             (self._evidence_root(learner) / f"{session_id}.json").unlink(missing_ok=True)
             shutil.rmtree(self._evidence_root(learner) / session_id, ignore_errors=True)
 
+    def has_evidence(self, learner: str, session_id: str) -> bool:
+        """Is there an evidence document at all (cheap: no read)?"""
+        return (self._evidence_root(learner) / f"{session_id}.json").exists()
+
     def evidence_doc(self, learner: str, session_id: str) -> dict[str, Any] | None:
         doc = _read_json(self._evidence_root(learner) / f"{session_id}.json", None)
         return doc if isinstance(doc, dict) else None

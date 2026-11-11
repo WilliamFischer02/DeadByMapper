@@ -213,6 +213,30 @@ def test_the_sound_is_not_ours_branch_is_on_record_even_when_its_evidence_was_al
     assert store.ledger()["sessions"]["a"]["learners"]["snips"] == {"version": ln.version, "items": 0}
 
 
+def test_done_on_record_without_evidence_on_disk_is_redone(tmp_path):
+    """What the build of 2026-11-11 00:28 could leave behind (review 6, F1) heals by itself."""
+    store = KnowledgeStore(tmp_path / "know")
+    root = tmp_path / "rec"
+    a = make_session(root, "a")
+    up, down = Upstream(), Downstream()
+    learners = [up, down]
+    assert dg.digest_session(a, store, learners).ok
+    store.clear_evidence("down", "a")  # ... but the ledger still says version 1, 1 item
+    assert store.ledger()["sessions"]["a"]["learners"]["down"] == {"version": 1, "items": 1}
+    assert dg.needs_digest(a, store, learners)
+    assert [p.name for p in dg.pending_sessions(store, learners, root)] == ["a"]
+    assert dg.prune_media(store, 0.0, learners, root) == []  # not thrown away while something is owed
+    report = dg.digest_session(a, store, learners)
+    assert report.ok and report.extracted == {"down": 1}
+    _evidence_is_whole(store, a, learners)
+    # a learner that needs the picture cannot be redone once the media is gone: not pending for ever
+    for p in a.glob("*"):
+        if p.suffix in dg.MEDIA_SUFFIXES:
+            p.unlink()
+    store.clear_evidence("up", "a")
+    assert not dg.needs_digest(a, store, learners)
+
+
 def test_a_ledger_that_cannot_be_read_is_not_an_empty_ledger(tmp_path, monkeypatch):
     """Two processes share the folder: a ledger that stays locked must raise, not read as "nothing"
     (which would be written back and wipe the record of every digested session)."""
