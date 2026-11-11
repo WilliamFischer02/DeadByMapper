@@ -71,6 +71,16 @@ class PromptInterpreter:
     def reset(self) -> None:
         self.active, self._cand, self._hits, self._misses = None, None, 0, 0
 
+    def end_now(self, ts_ns: int, *, keep_being_healed: bool = False) -> list[InteractionObserved]:
+        """Something else owns the player now (downed, carried, hooked, dead): the running action is
+        over at once - not after the label misses run out. ``keep_being_healed``: a teammate healing
+        the downed player is not ended by the down itself."""
+        if self.active is None or (keep_being_healed and self.detail == "being_healed"):
+            return []
+        out = [InteractionObserved(ts_ns=ts_ns, kind=self.active, active=False, detail=self.detail)]
+        self.reset()
+        return out
+
     def feed(
         self,
         texts: list[str],
@@ -79,6 +89,7 @@ class PromptInterpreter:
         progress_visible: bool,
         detail: str = "",
         bar_visible: bool = False,
+        status_cue: str = "",
     ) -> list[InteractionObserved]:
         """``progress_visible``: an interaction progress label/bar is on screen (the action is happening,
         not merely offered). A prompt alone only means 'near'; we emit on progress.
@@ -86,7 +97,13 @@ class PromptInterpreter:
         ``bar_visible``: the progress BAR (language-free) is on screen. It never starts an interaction,
         but while it stays visible a running one does not count label misses (the label OCR drops out
         over bright floors and skill checks; verified 2026-11-09_225642, 3815-3869 s: one repair seen
-        as seven)."""
+        as seven).
+
+        ``status_cue``: the label read is the player's OWN state ("downed" = RECOVER, "carried" =
+        WIGGLE). The bar then belongs to that state: a running action ends on this read, and the bar
+        can no longer keep it alive."""
+        if status_cue in ("downed", "carried"):
+            return self.end_now(ts_ns)
         kind = None
         if progress_visible:
             for t in texts:
@@ -206,5 +223,7 @@ class ProgressReader:
         if not phrases and self.interp.active is not None:
             self.bar_score = progress_bar_score(image_bgr, self.hud_scale)
             bar = self.bar_score >= BAR_VISIBLE
-        events = self.interp.feed(list(phrases), ts_ns, progress_visible=bool(phrases), detail=detail, bar_visible=bar)
+        events = self.interp.feed(
+            list(phrases), ts_ns, progress_visible=bool(phrases), detail=detail, bar_visible=bar, status_cue=cue
+        )
         return events, cue

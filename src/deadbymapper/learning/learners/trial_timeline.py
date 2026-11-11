@@ -9,6 +9,8 @@ interaction, status, cue), plus three kinds added by the vision lane (existing k
     {"kind": "map_read", "t_ns", "text", "realm", "map_id", "score"}  one intro-title OCR read (map
                                                                     names are public game text)
     {"kind": "eval", ...}                                           detector-vs-manual-label counts
+    {"kind": "trial_fragment", "start_ns", "end_ns", "map_id", "why"}  a "trial" under 45 s (a session
+                                                                    that rotated mid-trial): NOT a trial
 
 Manual labels (knowledge/labels/<session>.json) win: a detected item of the same kind within 3 s of a
 manual one (or overlapping it, for intervals and trials) is dropped, and the manual item is used. The
@@ -69,10 +71,12 @@ def merge_with_manual(detected: list[dict[str, Any]], manual: list[dict[str, Any
 class TrialTimelineLearner:
     name = "trial_timeline"
     title = "Reading the game screen"
-    version = 2  # 2: gates-powered icon, collapse cue, bar-continuous actions, new labels, inferred gates
+    version = 3  # 3: Esc menu is an overlay, trial fragments < 45 s are not trials, own state ends actions
+    # 2: gates-powered icon, collapse cue, bar-continuous actions, new labels, inferred gates
     requires: tuple[str, ...] = ()
     needs_media = True
     ocr_factory = None  # tests inject a fake OCR backend; None = the best installed one
+    min_trial_s = 45.0  # shorter "trials" are fragments (perception/timeline.py MIN_TRIAL_S), never trials
 
     # ------------------------------------------------------------------ extract
     def extract(self, session: SessionData, ctx: LearnerContext) -> list[dict[str, Any]]:
@@ -105,7 +109,12 @@ class TrialTimelineLearner:
         pipeline = PerceptionPipeline(MapRegistry.load(), ocr, hud_scale=hud, hfov_deg=fov)
         # Video decoding + OCR take minutes per trial: yield to a starting trial (DigestInterrupted).
         ctx.checkpoint()
-        run = run_frames(session.iter_frames(every_s=1.0 / ANALYSIS_FPS), pipeline, checkpoint=ctx.checkpoint)
+        run = run_frames(
+            session.iter_frames(every_s=1.0 / ANALYSIS_FPS),
+            pipeline,
+            checkpoint=ctx.checkpoint,
+            min_trial_s=self.min_trial_s,
+        )
         detected = list(run.items)
         detected += [{"kind": "map_read", **tr} for tr in run.title_reads]
         merged, stats = merge_with_manual(detected, manual)

@@ -10,8 +10,14 @@ readers by state (all rates are maxima; each reader also self-throttles on ``ts_
     tally / result   match-result words (from the classifier's text anchors) -> own DEAD / ESCAPED
 
 A trial starts at the first intro / in-match reading after a non-trial screen and ends at a confirmed
-tally / menu / lobby reading; readers are reset at trial start. Nothing here touches the bus - the
+tally / lobby reading; readers are reset at trial start. A menu during a trial is the game's Esc menu
+drawn over it (the live state machine's rule, ``MENU_ENDS_TRIAL_NS``): it ends the trial only when it
+stays that long, and then the trial ends where the menu began. Nothing here touches the bus - the
 caller (PerceptionService live, the trial_timeline learner offline) publishes ``FrameResult.events``.
+
+A running action (``InteractionObserved``) ends when its label is gone, and AT ONCE when the player's
+own state takes the bar over (RECOVER / WIGGLE read) or the portrait says downed / carried / hooked /
+dead - the language-free bar must not keep a repair alive through a RECOVER bar.
 """
 
 from __future__ import annotations
@@ -42,10 +48,13 @@ from .prompt_reader import BAR_VISIBLE, ProgressReader, progress_bar_score
 from .screen_features import analysis_gray
 from .screen_text import TextSpotter, UiStrings, load_ui_strings
 from .state_classifier import ScreenClassifier, ScreenReading
+from .state_machine import MENU_ENDS_TRIAL_NS
 
 TRIAL_LABELS = ("intro", "in_match")
-END_LABELS = ("tally", "menu", "lobby")
+END_LABELS = ("tally", "lobby")  # end a trial on two agreeing reads; "menu" only after MENU_ENDS_TRIAL_NS
 TITLE_WINDOW_S = 15.0  # read the title during the intro and the first seconds of the trial
+# own states in which the player cannot be working on anything (a running action ends at once)
+OWNED_STATES = frozenset({PlayerStatus.DOWNED, PlayerStatus.CARRIED, PlayerStatus.HOOKED, PlayerStatus.DEAD})
 
 
 @dataclass
@@ -106,6 +115,8 @@ class PerceptionPipeline:
         self.stats = StageStats()
         self.in_trial = False
         self.trial_start_ns: int | None = None
+        self.trial_end_ns: int | None = None  # where the last trial ended (a long menu: where it began)
+        self.menu_since_ns: int | None = None  # a menu has been showing during the trial since then
         self.trial_index = -1
         self._end_votes = 0
         self._last_gens_ns = -(10**18)
@@ -125,6 +136,8 @@ class PerceptionPipeline:
     def _start_trial(self, ts_ns: int) -> None:
         self.in_trial = True
         self.trial_start_ns = ts_ns
+        self.trial_end_ns = None
+        self.menu_since_ns = None
         self.trial_index += 1
         self._end_votes = 0
         self.gens.reset()
@@ -153,6 +166,8 @@ class PerceptionPipeline:
         if self.heart is not None and self.heart.present:
             self.heart.reset()
         self.in_trial = False
+        self.trial_end_ns = ts_ns
+        self.menu_since_ns = None
 
     def _gate_opening(self, image_bgr: np.ndarray, ts_ns: int) -> list[InteractionObserved]:
         powered = self.gens.value == 0
@@ -175,8 +190,17 @@ class PerceptionPipeline:
             self._end_votes += 1
             if self._end_votes >= 2:
                 self._end_trial(ts_ns, out)
+        elif self.in_trial and label == "menu":
+            # The game's Esc menu drawn over the trial (same rule as the live state machine): the
+            # trial goes on underneath; only a menu that stays MENU_ENDS_TRIAL_NS means the player
+            # left (and the tally screen was missed). The trial then ends where the menu began.
+            if self.menu_since_ns is None:
+                self.menu_since_ns = ts_ns
+            if ts_ns - self.menu_since_ns >= MENU_ENDS_TRIAL_NS:
+                self._end_trial(self.menu_since_ns, out)
         elif label in TRIAL_LABELS:
             self._end_votes = 0
+            self.menu_since_ns = None
 
         # own result (tally screens right after the trial)
         status = self.classifier.last_result_status
@@ -221,7 +245,15 @@ class PerceptionPipeline:
                 # --- portraits (own status + teammates' hooks / deaths)
                 if ts_ns - self._last_portrait_ns >= 500_000_000:
                     self._last_portrait_ns = ts_ns
-                    out.extend(self._timed("portraits", self.portraits.update, image_bgr, ts_ns))
+                    found = self._timed("portraits", self.portraits.update, image_bgr, ts_ns)
+                    for e in found:
+                        if isinstance(e, PlayerStatusObserved) and e.status in OWNED_STATES:
+                            # the player can no longer be working on anything: end it now, not when
+                            # the label misses run out (a visible RECOVER bar would keep it alive)
+                            out.extend(
+                                self.progress.interp.end_now(e.ts_ns, keep_being_healed=e.status == PlayerStatus.DOWNED)
+                            )
+                    out.extend(found)
                 # --- end-game collapse timer (an exit gate was opened)
                 if self.collapse is not None and ts_ns - self._last_collapse_ns >= 500_000_000:
                     self._last_collapse_ns = ts_ns

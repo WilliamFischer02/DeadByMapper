@@ -8,6 +8,13 @@ timeline items (schema: learning/labels.py; plus the ``terror`` kind added by th
     {"kind": "status", "t_ns", "status", "conf"}                         (+ "hook": n for hooked)
     {"kind": "cue", "t_ns", "cue", "conf"}                               (+ "detail": "slot 2")
     {"kind": "terror", "t_ns", "present", "bpm", "level", "conf"}        NEW, on change + every 5 s
+    {"kind": "trial_fragment", "start_ns", "end_ns", "map_id", "why"}    a "trial" shorter than
+        MIN_TRIAL_S (a session that rotated mid-trial, a lost connection): NOT a trial item, so no
+        learner treats it as play (a 7.5 s fragment once corrupted the learned turn rate)
+
+Trial boundaries follow the live state machine: the game's Esc menu during a trial is an overlay and
+ends nothing unless it stays MENU_ENDS_TRIAL_NS (pipeline.py); a trial's end is its last trial frame,
+never a menu frame.
 
 Nothing here contains raw OCR text except ``map_text`` (the map title - public game text).
 """
@@ -41,6 +48,7 @@ STATE_OF_LABEL = {
 STATE_HOLD = 2  # readings a label must hold before it becomes a timeline state
 TERROR_REFRESH_NS = 5_000_000_000
 MERGE_GAP_NS = 2_500_000_000  # interactions of the same kind closer than this are one action
+MIN_TRIAL_S = 45.0  # a shorter "trial" is a fragment: reported, but never as a trial (no learner input)
 
 
 @dataclass
@@ -59,7 +67,8 @@ class TimelineRun:
 class TimelineBuilder:
     """Feed FrameResults in time order; ``finish`` returns the items."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, min_trial_s: float = MIN_TRIAL_S) -> None:
+        self.min_trial_s = min_trial_s
         self.items: list[dict[str, Any]] = []
         self._label: str | None = None
         self._cand: tuple[str, int, int, float] | None = None  # label, first ts, count, conf
@@ -144,7 +153,7 @@ class TimelineBuilder:
         if r.in_trial and self._trial is None:
             self._trial = {
                 "kind": "trial",
-                "index": self._trials,
+                "index": self._trials,  # trials are numbered densely: a fragment takes no number
                 "start_ns": pipeline.trial_start_ns or ts,
                 "end_ns": ts,
                 "role": "survivor",
@@ -153,12 +162,11 @@ class TimelineBuilder:
                 "map_score": 0.0,
                 "outcome": "",
             }
-            self._trials += 1
             self._hooks = 0
         for e in r.events:
             self._event(e)
         if self._trial is not None:
-            if r.in_trial:
+            if r.in_trial and r.reading.label != "menu":  # an Esc menu over the trial does not extend it
                 self._trial["end_ns"] = ts
             reads = [x for x in pipeline.title.reads if x.map_id]
             if reads and not self._trial["map_id"]:
@@ -185,12 +193,25 @@ class TimelineBuilder:
                     item["detail"] = detail
                 self.items.append(item)
             self._open.clear()
-            self.items.append(self._trial)
+            t = self._trial
+            if (t["end_ns"] - t["start_ns"]) / 1e9 < self.min_trial_s:
+                self.items.append(
+                    {
+                        "kind": "trial_fragment",
+                        "start_ns": t["start_ns"],
+                        "end_ns": t["end_ns"],
+                        "map_id": t["map_id"],
+                        "why": f"shorter than {self.min_trial_s:.0f} s",
+                    }
+                )
+            else:
+                self.items.append(t)
+                self._trials += 1
             self._trial = None
 
     def finish(self) -> list[dict[str, Any]]:
         self._close_trial()
-        key = {"interaction": "t0_ns", "trial": "start_ns"}
+        key = {"interaction": "t0_ns", "trial": "start_ns", "trial_fragment": "start_ns"}
         return sorted(self.items, key=lambda i: int(i.get(key.get(i["kind"], "t_ns"), 0)))
 
 
@@ -201,11 +222,12 @@ def run_frames(
     on_result: Callable[[int, FrameResult], None] | None = None,
     checkpoint: Callable[[], None] | None = None,
     checkpoint_s: float = 0.5,
+    min_trial_s: float = MIN_TRIAL_S,
 ) -> TimelineRun:
     """``checkpoint`` is called at least every ``checkpoint_s`` seconds of wall time (and before the
     first frame); it may raise (``DigestInterrupted``) to abandon the run - nothing is returned then."""
     t0 = time.perf_counter()
-    b = TimelineBuilder()
+    b = TimelineBuilder(min_trial_s=min_trial_s)
     run = TimelineRun()
     seen_title = 0
     next_check = t0
