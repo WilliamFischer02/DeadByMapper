@@ -554,6 +554,7 @@ class AppBridge(QObject):
     learnChanged = Signal()
     paneOpacityChanged = Signal()
     paneChanged = Signal()  # paneMode / paneWindow / paneVisible
+    dashboardChanged = Signal()
     calibrationChanged = Signal()
     discoveredChanged = Signal()
     routesChanged = Signal()
@@ -565,6 +566,7 @@ class AppBridge(QObject):
         self._pane_mode = norm_pane_mode(ui.pane_mode)
         self._pane_window = norm_pane_window(ui.pane_window)
         self._dismissed = False  # window mode closed by the player: hidden until the next trial
+        self._dash_forced = False  # the player started the app again during a trial: dashboard up
         self._pane_visible = False
         self._pane_toggles_seen = app.snapshot().pane_toggles  # in-game minimap key: act on NEW presses only
         self._prev_mode = "idle"
@@ -626,6 +628,13 @@ class AppBridge(QObject):
         prev, self._prev_mode = self._prev_mode, mode
         if mode in ("loading", "match") and prev not in ("loading", "match"):
             self._dismissed = False  # a new trial: a pane closed last time comes back
+        if mode != prev:
+            # In the log on purpose: without it nobody can tell afterwards why the pane was up or the
+            # dashboard hidden (2026-11-10). Menu <-> lobby flapping is all "idle": a few lines a trial.
+            log.info("ui mode: %s -> %s (minimap %s)", prev, mode, self._pane_mode)
+        if mode == "idle" and prev != "idle" and self._dash_forced:
+            self._dash_forced = False  # back in the menus the dashboard shows anyway
+            self.dashboardChanged.emit()
         if mode == "idle" and prev != "idle" and self._app.mode != "demo":
             self.refreshRoutes()  # back in the menus: the trial just played may be placeable now
         self._set("mode", mode, self.modeChanged)
@@ -958,6 +967,9 @@ class AppBridge(QObject):
     showDashboardInMatch = Property(
         bool, lambda self: self._app.mode == "demo" or bool(self._s["hud"].get("trialManual")), notify=hudChanged
     )
+    # ... and when the player starts the app a second time: that launch only asks this copy for its
+    # dashboard (core/single_instance.py). Until the trial is over; afterwards it shows anyway.
+    dashboardForced = Property(bool, lambda self: self._dash_forced, notify=dashboardChanged)
     genHotkey = Property(str, lambda self: self._hotkey_name("generator"), constant=True)
     gateHotkey = Property(str, lambda self: self._hotkey_name("exit_gate"), constant=True)
     noteHotkey = Property(str, lambda self: self._hotkey_name("note"), constant=True)
@@ -1023,6 +1035,7 @@ class AppBridge(QObject):
         v = norm_pane_mode(value)
         self._dismissed = False  # an explicit choice always wins over a closed window
         if v != self._pane_mode:
+            log.info("minimap: %s -> %s (ui mode %s)", self._pane_mode, v, self._s["mode"])
             self._pane_mode = v
             self._app.settings.ui.pane_mode = v
             self.request_save()
@@ -1057,6 +1070,13 @@ class AppBridge(QObject):
         self.request_save()
         self._update_click_through()  # first: a window is never click-through, the switch reads it
         self.paneChanged.emit()
+
+    @Slot()
+    def showDashboard(self) -> None:
+        """Show the dashboard even though a detected trial hides it (a second launch asked for it)."""
+        if not self._dash_forced:
+            self._dash_forced = True
+            self.dashboardChanged.emit()
 
     @Slot()
     def requestQuit(self) -> None:

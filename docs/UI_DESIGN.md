@@ -10,7 +10,9 @@ from peripheral vision. Every pixel has to earn its place by answering one of th
    the header (it works before there is any dot). You cannot see the killer; you can only see how
    far away they could be.
 
-Anything else lives in the dashboard, which you read when you are not playing.
+Anything else lives in the dashboard, which you read when you are not playing. A detected trial hides
+it; starting the app again (desktop shortcut) brings it back to the front for the rest of that trial -
+there is only ever one live copy (`core/single_instance.py`, `bridge.dashboardForced`).
 
 ### Rules
 - **Pre-attentive first.** Meaning is carried by shape, then colour, then motion. Text comes last and

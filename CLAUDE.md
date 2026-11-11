@@ -25,7 +25,7 @@ require it, stop and ask. The fair-play-reviewer agent audits every milestone.
 | Learn mode (`learning/`, `recording/media*.py`) | Sessions (picture + game audio + gated input) -> evidence -> knowledge, auto-digested between trials, raw media pruned. Menus leave a five-minute rolling tail; a session without a trial is deleted after its digest. Learners are auto-discovered from `learning/learners/`. docs/LEARNING.md. |
 | Map data | 38 of 47 real maps are `partial`: real metric outline from the wiki's tile-layout diagrams + a registered community callout schematic (user's private overlays folder, never in git). No generator/gate candidates - they are learned from play. 9 multi-floor/unsourced maps stay `stub`. |
 | Localization | Authored maps: particle filter + path matcher (bench unchanged, 0 % false-LOCKED). Real maps (outline only): global search with a turn-scale bank, whole-trial batch alignment, learned spots from placed routes; an ESTIMATE from the first generator on, never a pose off the map, no confidence when the route cannot fit (round three). On the six recorded trials: NO FIX, then an estimate at 1-2 % mass, never LOCKED - maps do not yet improve by themselves (no automatic placement). Mouse turn rate is learned from play (settled after 3 trials). Benches: `tools/bench_localization.py`, `bench_global.py`, `bench_learning.py`. |
-| UI | See-through pane (opacity setting), trial states (loading / in trial / gates powered / escaped / died), heartbeat meter without a fix, reference underlay, found objects (generators worked on, remembered exit gates), icon rail (Live / Routes / Learning / Calibrate / Maps), minimap Auto/On/Off (F7 in the game flips it), overlay or normal-window mode (`ui/pane_window.py`), calibration page, routes page (place a trial's route on its map). Rendered offscreen only so far - needs the user's eyes on the real display. |
+| UI | One live copy per user folder (a second launch brings the running dashboard to the front). See-through pane (opacity setting), trial states (loading / in trial / gates powered / escaped / died), heartbeat meter without a fix, reference underlay, found objects (generators worked on, remembered exit gates), icon rail (Live / Routes / Learning / Calibrate / Maps), minimap Auto/On/Off (F7 in the game flips it), overlay or normal-window mode (`ui/pane_window.py`), calibration page, routes page (place a trial's route on its map). Rendered offscreen only so far - needs the user's eyes on the real display. |
 | Simulator, `--demo`, `--replay` | Demo exercises loading, cues, gates, escape. `--replay <learn session>` runs the WHOLE live pipeline on the recorded picture and sound. |
 | Packaging | exe build + installer (`packaging/build.ps1`): rebuilt and reinstalled 2026-11-10 with the learn-mode work and the F7 key; a recorded trial was replayed through the installed exe (frozen OCR, learned audio, `qwebp.dll` all work). |
 
@@ -165,6 +165,16 @@ quit, tell me the folder name." Recordings land in `%LOCALAPPDATA%\DeadByMapper\
   just in rate - "left in the main menu overnight" is a normal way to use a game.
 - Never run two builds against one knowledge folder (a dev instance left open next to the exe): stop
   the old one first. Learners only re-extract upwards, but both instances would still record.
+  Live mode now refuses a second copy per user folder (`core/single_instance.py`): the second launch
+  only asks the first for its dashboard (`show.request`). Two copies both answer F7 - their minimaps
+  took turns and the owner could not hide the pane (2026-11-10). A dev `--headless` live run next to the
+  installed app exits with code 3 unless it has its own `DBM_USER_DIR`.
+- "Why was the pane up / the dashboard gone?" is answered by the app log (`ui mode: a -> b`,
+  `minimap: a -> b`) and by WHICH copy owns the windows (`faulthandler.log` lists every start with its
+  pid). A detected trial hides the dashboard: a hidden window has no taskbar button.
+- GUI tests wait for a RESULT (`_wait(qt, bridge, cond)`), never for a fixed number of pumps: one slow
+  bus handler (setting the map takes 0.15-0.25 s) queues everything behind it, and a failed GUI test
+  leaves its windows behind, which fails the next test that looks a window up by title.
 - Background shells started with `uv run python -m deadbymapper ...` keep running across the
   session: note the code they loaded. An instance older than the quit-request feature
   (`e908a7c`) can only be stopped with TaskStop.

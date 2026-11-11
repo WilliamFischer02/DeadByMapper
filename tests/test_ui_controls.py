@@ -690,7 +690,9 @@ def test_discovered_objects_reach_qml_through_the_pose(qt, live):
     _publish(app, PoseEstimate(ts_ns=now(), **pose))
     _publish(app, InteractionObserved(ts_ns=now(), kind=InteractionKind.GENERATOR, active=True))
     _publish(app, InteractionObserved(ts_ns=now(), kind=InteractionKind.EXIT_GATE, active=True))
-    _pump(qt, bridge, 8)
+    # Wait for the result, not for a fixed moment: setting the map keeps the bus thread busy for a
+    # quarter of a second (more on a loaded machine), and everything published after it queues up.
+    assert _wait(qt, bridge, lambda: len(bridge.discovered.get("items", [])) == 2, timeout=10.0)
     d = bridge.discovered
     assert d["frame"] == "map" and {i["kind"] for i in d["items"]} == {"generator", "exit_gate"}
     gen = next(i for i in d["items"] if i["kind"] == "generator")
@@ -859,3 +861,31 @@ def test_a_background_routes_job_never_keeps_the_bridge_alive(qt, monkeypatch):
     finally:
         release.set()
         app.stop()
+
+
+@pytest.mark.gui
+def test_a_second_launch_brings_the_dashboard_up_during_a_trial(qt, live):
+    """A detected trial hides the dashboard. Starting the app again must not start a second copy (two
+    copies answer the same F7): the running one shows its dashboard, until the trial is over."""
+    from deadbymapper.core.events import MatchState, MatchStateChanged, Role
+    from deadbymapper.ui.bridge import AppBridge
+    from deadbymapper.ui.qt_app import raise_dashboard
+
+    bridge = AppBridge(live)
+    engine, warnings = _load(bridge)
+    dash = _window(qt, DASH)
+    _pump(qt, bridge, 3)
+    assert dash.isVisible() and not bridge.dashboardForced
+    _publish(live, MatchStateChanged(ts_ns=live.clock.now_ns(), state=MatchState.IN_MATCH, role=Role.SURVIVOR))
+    assert _wait(qt, bridge, lambda: bridge.mode == "match" and not dash.isVisible())  # only the pane remains
+    bridge.showDashboard()  # what the request file of a second launch triggers
+    assert raise_dashboard(qt)
+    _pump(qt, bridge, 3)
+    assert dash.isVisible() and bridge.dashboardForced and bridge.mode == "match"
+    _publish(live, MatchStateChanged(ts_ns=live.clock.now_ns(), state=MatchState.MENU))
+    assert _wait(qt, bridge, lambda: bridge.mode == "idle" and not bridge.dashboardForced)
+    assert dash.isVisible()  # back to the normal rule
+    _publish(live, MatchStateChanged(ts_ns=live.clock.now_ns(), state=MatchState.IN_MATCH, role=Role.SURVIVOR))
+    assert _wait(qt, bridge, lambda: not dash.isVisible())  # the next trial hides it again
+    assert warnings == []
+    del engine

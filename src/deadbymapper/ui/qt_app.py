@@ -6,11 +6,32 @@ import logging
 import os
 import sys
 from pathlib import Path
+from typing import Any
 
 from ..app import App
 from ..config.paths import qml_dir
 
 log = logging.getLogger(__name__)
+
+
+DASHBOARD_TITLE = "DeadByMapper"
+
+
+def raise_dashboard(qapp: Any) -> bool:
+    """Bring the dashboard to the front: un-minimise, show, raise, activate (Qt thread). The player
+    asked for it by starting the app again, so taking the focus is what they expect here - the only
+    place in the app that does."""
+    from PySide6.QtCore import Qt
+
+    win = next((w for w in qapp.topLevelWindows() if w.title() == DASHBOARD_TITLE), None)
+    if win is None:
+        return False
+    if win.windowStates() & Qt.WindowState.WindowMinimized:
+        win.setWindowStates(win.windowStates() & ~Qt.WindowState.WindowMinimized)
+    win.show()
+    win.raise_()
+    win.requestActivate()
+    return True
 
 
 def run_ui(app: App, *, screenshot_dir: Path | None = None, screenshot_delay_ms: int = 7000) -> int:
@@ -66,6 +87,7 @@ def run_ui(app: App, *, screenshot_dir: Path | None = None, screenshot_delay_ms:
     # Every programmatic exit goes through the bridge, never qapp.quit() directly: the pane window
     # answers a close by hiding, and Qt cancels a quit that a visible window vetoes.
     quit_app = bridge.requestQuit
+    show_dashboard = bridge.showDashboard
 
     if screenshot_dir is not None:
         names = {"DeadByMapper": "dashboard", "DeadByMapper - Minimap": "pane"}
@@ -92,15 +114,27 @@ def run_ui(app: App, *, screenshot_dir: Path | None = None, screenshot_delay_ms:
 
     quit_request = user_dir() / "quit.request"
     quit_request.unlink(missing_ok=True)  # a stale request must not close the instance being started
+    # A second launch does not start a second copy (core/single_instance.py): it leaves this file, and
+    # the dashboard comes to the front - also during a trial, when it is otherwise hidden.
+    from ..core.single_instance import SHOW_REQUEST
 
-    def check_quit_request() -> None:
+    show_request = user_dir() / SHOW_REQUEST
+    show_request.unlink(missing_ok=True)
+
+    def check_requests() -> None:
         if quit_request.exists():
             log.info("exit requested through %s", quit_request.name)
             quit_request.unlink(missing_ok=True)
             quit_app()
+            return
+        if show_request.exists():
+            show_request.unlink(missing_ok=True)
+            log.info("started a second time: showing the dashboard instead")
+            show_dashboard()
+            raise_dashboard(qapp)
 
     quit_timer = QTimer()
-    quit_timer.timeout.connect(check_quit_request)
+    quit_timer.timeout.connect(check_requests)
     quit_timer.start(1000)
     ret = int(qapp.exec())
     quit_timer.stop()

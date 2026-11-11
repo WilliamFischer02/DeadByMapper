@@ -15,6 +15,59 @@ what's next, what we need from the user. Details go in DECISIONS.md, ROADMAP.md 
 
 ---
 
+## 2026-11-10 (late night) - M7 - "A minimap is stuck open": two live copies; single-instance guard
+**State:** main = this commit; full suite green, ruff clean. exe NOT rebuilt / NOT installed yet (the owner
+was playing; the installed build is still `f3e954e`). Lane `m8/place-recognition` (vision) still running.
+
+**Owner, 20:47:** "a minimap is stuck open as an overlay on my game".
+
+**What the machine showed (facts):**
+- Two live copies. A started 19:59:24 (pid 15788, learn off), B started 20:44:50 (pid 10212). `faulthandler.log`
+  has both starts; the windows still on screen at 20:48 belonged to pid 15788 (`GetWindowThreadProcessId`).
+- B recorded four F7 presses in the lobby at 20:45:46-48 (`2026-11-10_204509`, KeyEvent vk 118). Raw Input is
+  system-wide, so BOTH copies flipped their minimap on every press, at the same screen spot.
+- B was closed at 20:46:00 (its recording was finalised cleanly). A lived on with its dashboard hidden (the
+  `visible` rule of `Main.qml` hides it in a detected trial) and its pane up; at 20:49:13 A wrote settings with
+  `pane_mode: off` and ITS `learn.enabled: false` - so the owner's Learn switch at 20:45 went to the copy he
+  closed, and the three trials that followed (Nostromo Wreckage, Family Residence, Midwich) were played with
+  the minimap Off and nothing recorded.
+- NOT explained: why A's minimap was up (or its dashboard missing) before the second launch. The state machine
+  as it is leaves a trial correctly on every recorded session (`scratchpad/lead/state_after_trial.py`), and A
+  recorded nothing. The app now logs `ui mode: a -> b` and `minimap: a -> b`, so the next time is readable.
+
+**Changed:**
+- `core/single_instance.py` (new): one LIVE copy per user folder - a named mutex keyed on the user folder
+  (throw-away `DBM_USER_DIR` runs never collide; demo and replay take no lock). `__main__.py` checks it before
+  anything heavy: a second GUI launch leaves `show.request` and exits 0; a second headless / screenshot live
+  launch refuses with exit code 3.
+- `ui/qt_app.py`: the 1 s request timer also answers `show.request` - `bridge.showDashboard()` +
+  `raise_dashboard()` (un-minimise, show, raise, activate). `ui/bridge.py`: `dashboardForced` (until the UI is
+  back in `idle`), `Main.qml` shows the dashboard when it is set. Log lines for UI mode and minimap changes.
+- Tests: `tests/test_single_instance.py`; a GUI test for the forced dashboard;
+  `test_discovered_objects_reach_qml_through_the_pose` waits for the result instead of a fixed 0.3 s (it failed
+  on a loaded machine, and its failure left a stale window that failed the next test too).
+- Verified with real processes on a throw-away folder (offscreen): second launch exits 0 and the first answers
+  within a second; headless refused (3); demo allowed; `quit.request` still closes; a new launch works after.
+
+**Found on the way:** setting the map blocks the bus dispatcher for 0.15-0.25 s (one `UserMapOverride` /
+map-change handler; `scratchpad/lead/bus_timing.py`) - far above the 1 ms rule, once per trial at the intro.
+GUI tests with a fixed number of pumps are flaky while the game runs: two tests of `tests/test_ui_live.py`
+(pane opacity, reference underlay) failed once in an unusual file order and passed in three re-runs; the full
+suite in its normal order is green. They should wait for results like the one fixed here (ui lane).
+
+**Next (in order):**
+1. release: rebuild + install when the owner has closed the app (needs ~2 min; includes the tile-layout data).
+2. localization: the 0.15-0.25 s map set-up off the bus thread (with the extent scans of review 4 NOTE 1).
+3. ui: should a detected trial HIDE the dashboard at all? A hidden window has no taskbar button; minimising
+   would keep one. And F7 in the lobby switches the minimap to On (always shown, also over menus) - is that
+   what a player expects from "show / hide"? Both are UI_DESIGN decisions for the ui lane + the owner.
+4. everything in the entry below.
+
+**Needs from the user:** what he saw before starting the app the second time (was the minimap already up in
+the lobby? was the dashboard gone?). To install the fix: close the app once and say so.
+
+---
+
 ## 2026-11-10 (night) - M5 - Positioning round three merged, fair-play review 4, finds are pinned; exe installed
 **State:** main at `f3e954e`; 547 tests passing, 2 skipped on the merge (full suite re-running on the last UI fix);
 ruff clean; exe rebuilt and INSTALLED with everything (the owner had closed the app). Fair-play review 4

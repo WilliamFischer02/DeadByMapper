@@ -96,6 +96,24 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     _setup_logging(args.log_level)
+    run_mode = "demo" if args.demo else ("replay" if args.replay else "live")
+
+    # One live copy per user folder (core/single_instance.py). Checked before anything heavy is
+    # imported or any sensor starts: a second launch must cost a fraction of a second and touch nothing.
+    from .config.paths import user_dir
+    from .core.single_instance import InstanceLock, needs_lock, request_show
+
+    lock = InstanceLock(user_dir())
+    if needs_lock(run_mode) and not lock.acquire():
+        log = logging.getLogger(__name__)
+        if args.headless or args.screenshot is not None:
+            log.warning("DeadByMapper is already running for this user folder: not starting a second copy")
+            print("DeadByMapper is already running (live) for this user folder.", file=sys.stderr)
+            return 3
+        log.info("already running: asked the running copy to show its dashboard, not starting a second one")
+        request_show(user_dir())
+        return 0
+
     _limit_opencv_threads()
     from .gamelink.win32_util import set_dpi_awareness
 
@@ -104,7 +122,6 @@ def main(argv: list[str] | None = None) -> int:
     from .app import App
     from .config.settings import load_settings
 
-    run_mode = "demo" if args.demo else ("replay" if args.replay else "live")
     app = App(
         run_mode,
         load_settings(),
@@ -131,6 +148,7 @@ def main(argv: list[str] | None = None) -> int:
         return run_ui(app, screenshot_dir=args.screenshot, screenshot_delay_ms=int(args.screenshot_delay * 1000))
     finally:
         app.stop()
+        lock.release()  # last: the next copy may only start once this one has let go of its files
 
 
 if __name__ == "__main__":
