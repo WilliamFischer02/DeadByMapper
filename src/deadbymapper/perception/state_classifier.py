@@ -4,7 +4,7 @@ Cascade, cheapest first (every threshold measured on the user's learn recording 
 1920x1080, HUD/UI 100 %, English; numbers in docs/MAP_DETECTION.md):
 
 1. loading screen   black frame + thin grey progress bar (``loading_bar`` region)          ~0.3 ms
-2. intro camera     letterbox bars top+bottom around a lit picture (map title shown)        ~0.3 ms
+2. intro camera     pure-black letterbox bars, picture right at their edge (map title shown) ~0.3 ms
 3. in-trial HUD     the four perk diamonds bottom-right (colour-free rhombus profiles)      ~1-5 ms
 4. offering reveal  featureless smoke above and below the offerings                         ~1 ms
 5. text anchors     OCR of small calibrated button regions, at most once per ``ocr_period_s``:

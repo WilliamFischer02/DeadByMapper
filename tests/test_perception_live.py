@@ -47,6 +47,7 @@ from deadbymapper.perception.screen_features import (
     PERK_HALF_DIAG_H,
     analysis_gray,
     cheap_features,
+    letterbox_score,
     perk_cluster_score,
 )
 from deadbymapper.perception.screen_text import TextSpotter, find_phrases, load_ui_strings
@@ -221,6 +222,74 @@ def test_cheap_features_find_loading_intro_and_offering():
     assert cheap_features(analysis_gray(offering_frame()), regs).smooth_bands
     f = cheap_features(analysis_gray(hud_frame()), regs)
     assert f.letterbox == 0.0 and f.loading_bar < 0.5 and not f.smooth_bands
+
+
+def _blocks(rows: int, lo: int, hi: int, seed: int, *, lit_share: float = 1.0) -> np.ndarray:
+    """``rows`` x W grey picture of 8x8 blocks in [lo, hi); with ``lit_share`` < 1 the other blocks are 3."""
+    rng = np.random.default_rng(seed)
+    small = rng.integers(lo, hi, (rows // 8, W // 8)).astype(np.uint8)
+    small[rng.random(small.shape) >= lit_share] = 3
+    return cv2.resize(small, (W, rows), interpolation=cv2.INTER_NEAREST)
+
+
+def dark_intro_frame(seed: int = 0) -> np.ndarray:
+    """Night-map intro (Trickster's Delusion, 2026-11-10): black bars, a mostly near-black sky under the top
+    bar (about a third of it just above the black level), a dim ground above the bottom bar."""
+    g = np.zeros((H, W), np.uint8)
+    g[40:240] = _blocks(200, 10, 16, seed, lit_share=0.35)  # dark sky
+    g[240:480] = _blocks(240, 25, 60, seed + 1)  # the lit middle (character, buildings)
+    g[480:680] = _blocks(200, 12, 30, seed + 2)  # dim ground
+    return cv2.cvtColor(g, cv2.COLOR_GRAY2BGR)
+
+
+def test_letterbox_finds_the_intro_of_a_dark_map():
+    gray = analysis_gray(dark_intro_frame())
+    h = gray.shape[0]
+    # the case the old brightness test missed: most of the picture next to the bars is below 20
+    edge = np.concatenate([gray[int(0.07 * h) : int(0.10 * h)], gray[int(0.90 * h) : int(0.93 * h)]])
+    assert np.mean(edge > 20) < 0.5
+    assert letterbox_score(gray) == 1.0
+    clf = ScreenClassifier(spotter=TextSpotter(MarkerOcr()))
+    assert clf.read(dark_intro_frame(1), S).label == "intro"
+
+
+def _grey_bands_frame() -> np.ndarray:
+    """The settings menu: a dark scene whose top and bottom fade to dark grey (2-7), never to black."""
+    img = intro_frame(2)
+    img[:40] = 6
+    img[680:] = 5
+    img[40:80] = 12
+    img[640:680] = 10
+    return img
+
+
+def _window_on_black() -> np.ndarray:
+    """A lit window centred on a black frame (a browser overlay, a logo on a fade): black edges."""
+    img = np.zeros((H, W, 3), np.uint8)
+    img[110:610, 240:1040] = _noise(4, 40, 110)[110:610, 240:1040]
+    return img
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        lambda: np.full((H, W, 3), 12, np.uint8),  # uniformly dark
+        lambda: np.full((H, W, 3), 30, np.uint8),  # uniformly dim: no bars at all
+        lambda: cv2.circle(np.zeros((H, W, 3), np.uint8), (640, 360), 60, (240, 240, 240), -1),  # small logo
+        loading_frame,  # black with a thin bar
+        _grey_bands_frame,  # dark grey bands instead of black bars
+        _window_on_black,
+        hud_frame,
+        menu_frame,
+        tally_frame,
+    ],
+    ids=["dark", "dim", "logo", "loading", "grey-bands", "window", "hud", "menu", "tally"],
+)
+def test_letterbox_rejects_screens_that_are_not_the_intro(make):
+    img = make()
+    assert letterbox_score(analysis_gray(img)) == 0.0
+    clf = ScreenClassifier(spotter=TextSpotter(MarkerOcr()))
+    assert clf.read(img, S).label != "intro"
 
 
 def test_screen_classifier_cascade():

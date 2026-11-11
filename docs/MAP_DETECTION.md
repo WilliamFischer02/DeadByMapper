@@ -36,7 +36,7 @@ Code: `perception/pipeline.py` (one frame in, events out - the same code live an
 | in-trial HUD | 4 perk diamonds bottom-right, matched as colour-free rhombus profiles (fill -> dark stroke) at the measured slot centres | score max 0.21 outside trials vs min 0.41 / mean 0.64 on 1810 frames sampled at 2 Hz; threshold 0.35 -> no false in-trial frame |
 | loading screen | black frame + thin grey bar (`loading_bar`) | 250.5-266.5 s; boot splash (bar score 0.54) stays below the 0.75 threshold |
 | offering reveal | featureless smoke above/below the offerings (mean abs gradient < 8 in the top and bottom 30 %) | 239-247 s only; no other frame matched |
-| intro camera | letterbox bars (top/bottom 0.5-4.5 % black) around a lit picture | 267.0-272.9 s |
+| intro camera | letterbox bars (top/bottom 0.5-4.5 % black) around a lit picture (re-tuned for dark maps: "Intro letterbox on dark maps" below) | 267.0-272.9 s |
 | menus / lobby / tally | OCR of small button regions, whitelisted words only: PLAY, BACK (menu), READY, CANCEL (lobby), SPECTATE, CONTINUE, MATCH RESULT (tally) | all states in the timeline below; OCR at <= 1 Hz while the cheap features are inconclusive |
 | map title | `intro_map_title` OCR (title + realm lines) | 3 reads, 2 x score 100 + 1 x 95.2 ("PLAC?"); map identified 0.7 s after the intro started |
 | generator counter | `gen_counter` digit: top-hat glyph mask; first read by Windows OCR *in context* (glyph pasted after a word rendered in code - OCR returns nothing for a lone digit), then by cached mask (IoU >= 0.8; a glyph is cached after 2 agreeing OCR reads) | 5 read correctly all trial (it never changed); 20 % of reads unreadable (bright fog / fire behind the semi-transparent digit), ~1 % single OCR misreads ("6"), all rejected by the monotonic 2/3-read debounce |
@@ -170,6 +170,51 @@ vs 0.22 at prominence >= 30) and Mother's Dwelling (0.28 vs 0.19 at >= 40) - R 0
 spread, useless against a drift of a few degrees.
 A map with a visible moon may still work - the test above is the way to check it (one learn
 session on that map is enough).
+
+## Intro letterbox on dark maps (2026-11-11, branch `m3/intro-dark-maps`)
+
+Bug: on Trickster's Delusion (session `2026-11-10_231840`, a night map) the intro camera was labelled
+`unknown` from 50.46 to 54.97 s (seconds since the session's first event), the first `intro` came at
+55.42 s when the title had already faded, so the map was never read. The bars were perfect, but the
+old test also wanted more than half of the picture rows at 7-10 % / 90-93 % above grey 20; under the
+dark sky only 3-22 % of the top rows were (26-44 % top and bottom together).
+
+New test (`screen_features.letterbox_score`): the CONTRAST across the bar edge instead of a brightness
+level. On the 360-row analysis image:
+- bars (rows 0.5-4.5 % and 95.5-99.5 %): at most 1 % of pixels above 4 in each;
+- the picture next to each bar (rows 6-9 % and 91-94 %): at least 12 % of pixels above 8, top AND bottom;
+- middle 70 % mean >= 18 (unchanged: fades to black).
+
+Measured on every decoded frame of every session with video (136 k frames, ten sessions; 8 intros):
+
+| quantity | intro frames (550) | nearest non-intro frames |
+|---|---|---|
+| bar pixels > 4 (worst of top / bottom) | max < 0.05 % (the brightest bar pixel anywhere: 5, codec ringing) | settings menu, GENERAL tab (dark-grey vignette 2-7 at the frame edges, 113 frames in 3 sessions): min 13.7 % |
+| picture pixels > 8 next to the bar (worse side) | min 26 % (Trickster's Delusion, 53.81 s, top) | lit window centred on black (a Steam overlay page, `190626`): 0 % |
+
+The settings menu passes the edge test (22-34 % on its worse side) and is kept out by the bars alone
+(>= 13.7 % above 4 against the 1 % limit); the overlay page has pure-black bars and is kept out by the
+edge test alone. No other frame had pure-black bars and a lit middle.
+
+| session | frames | intro frames before | after | frames that changed |
+|---|---|---|---|---|
+| 2026-11-09_222643 | 14400 | 97 | 97 | - |
+| 2026-11-09_225642 | 70894 | 187 | 187 | - |
+| 2026-11-10_155540 | 1334 | 95 | 95 | - |
+| 2026-11-10_155752 | 9004 | 0 | 0 | - (recording starts after the intro) |
+| 2026-11-10_165507 | 23080 | 94 | 97 | 104.74, 104.80, 104.87 s: Mother's Dwelling intro (title on screen), dim ground under the bottom bar; were `unknown` |
+| 2026-11-10_183932 | 9022 | 40 | 40 | - |
+| 2026-11-10_190626 | 201 | 0 | 0 | - |
+| 2026-11-10_204509 | 0 of 615 | - | - | video unreadable (segment never finalised: "moov atom not found") |
+| 2026-11-10_224642 | 2825 | 19 | 19 | - |
+| 2026-11-10_230007 | 15 | 0 | 0 | - |
+| 2026-11-10_231840 | 5342 | 2 | 15 | 50.46-54.97 s (13 frames): Trickster's Delusion intro with the title; were `unknown` |
+
+Every changed frame was looked at (masked stills): all are intro shots with the letterbox and the
+map title; none is a lobby, tally or menu. Not verified: other aspect ratios / resolutions (the bar
+height is 5.6 % at 16:9 and 1920x1080), HDR or a raised in-game brightness that could lift the bars
+above 4, a cinematic letterboxed video in the store (if its bars are 5.6 % and pure black it would
+read as an intro - true of the old test as well).
 
 ## Place recognition (2026-11-10, branch `m8/place-recognition`): "I stood here before" from the picture
 
