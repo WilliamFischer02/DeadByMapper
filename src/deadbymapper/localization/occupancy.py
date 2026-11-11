@@ -57,6 +57,29 @@ class Occupancy:
     def is_walkable_pt(self, x: float, y: float) -> bool:
         return bool(self.is_walkable(np.array([x]), np.array([y]))[0])
 
+    def nearest_walkable(self, x: float, y: float, max_m: float) -> tuple[float, float] | None:
+        """The centre of the nearest walkable cell within ``max_m`` (the point itself when it is walkable),
+        else None. Cost ~(2 max_m / res)^2 cells - only called for points off the walkable area."""
+        if self.is_walkable_pt(x, y):
+            return (x, y)
+        r = int(math.ceil(max_m / self.res))
+        cx, cy = int(math.floor(x / self.res)), int(math.floor(y / self.res))
+        x0, x1 = max(cx - r, 0), min(cx + r + 1, self.cols)
+        y0, y1 = max(cy - r, 0), min(cy + r + 1, self.rows)
+        if x0 >= x1 or y0 >= y1:
+            return None
+        win = self.walkable[y0:y1, x0:x1]
+        if not win.any():
+            return None
+        iy, ix = np.nonzero(win)
+        px = (ix + x0 + 0.5) * self.res
+        py = (iy + y0 + 0.5) * self.res
+        d2 = (px - x) ** 2 + (py - y) ** 2
+        j = int(np.argmin(d2))
+        if d2[j] > max_m * max_m:
+            return None
+        return (float(px[j]), float(py[j]))
+
     def sample_uniform(self, n: int, rng: np.random.Generator) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
         idx = rng.choice(self._free_idx, size=n, replace=True)
         iy, ix = np.divmod(idx, self.cols)

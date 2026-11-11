@@ -274,7 +274,15 @@ def test_trial_tracks_learner_extracts_routes_and_input_only_stops(tmp_path, are
         evs.append(e)
         if isinstance(e, InteractionObserved) and e.kind == InteractionKind.GENERATOR:
             evs.append(MouseButton(ts_ns=e.ts_ns, button="left", down=e.active))
-    evs.append(MatchStateChanged(ts_ns=evs[-1].ts_ns + 1, state=MatchState.POST_MATCH))
+    # trial_tracks v3 skips trials under 45 s: the player walks on until 47 s (ends the last stop) before the end
+    from deadbymapper.core.events import KeyEvent
+    from deadbymapper.input.keymap import VK
+
+    t_last = evs[-1].ts_ns
+    if t_last < int(47e9):
+        evs.append(KeyEvent(ts_ns=t_last + int(0.5e9), vk=VK["W"], down=True))
+        evs.append(KeyEvent(ts_ns=int(47e9), vk=VK["W"], down=False))
+    evs.append(MatchStateChanged(ts_ns=max(t_last, int(47e9)) + 1, state=MatchState.POST_MATCH))
     d = _write_session(tmp_path / "rec", "s1", evs, {"SurvivorMouseSensitivity": "50", "FieldOfView": "95"})
     store = KnowledgeStore(tmp_path / "kb")
     ln = TrialTracksLearner()

@@ -29,6 +29,14 @@ GATE_UNIFORM_SPAN_M = 30.0
 SIGHT_SIGMA_M = 2.0  # + SIGHT_RANGE_FRAC x range: projected range from the picture is rough
 SIGHT_RANGE_FRAC = 0.15
 SIGHT_HIT = 0.8
+# "Outer wall first" (the owner's habit, opt-in). ASSUMPTIONS, unverified on real data: the survivor's
+# root stops ~0.5 m from a wall (capsule radius + the wall's own thickness in the outline), the wall the
+# player was stopped by is the outer one with P = 0.7 (else a tree, a rock, a teammate: uniform).
+WALL_STAND_IN_M = 0.5
+WALL_STAND_SIGMA_M = 1.2  # + outline drawing error
+WALL_AHEAD_M = 2.5  # a point this far along the push direction lies at / beyond the wall ...
+WALL_FACING_SIGMA_M = 1.0  # ... softly (metres inside the outline at that point)
+WALL_HIT = 0.7
 
 
 class OutlineFields:
@@ -79,6 +87,34 @@ class OutlineFields:
 
     def gate_here_particles(self, x: F64, y: F64) -> F64:
         return self._stand_ll(self._at(self.edge_in, x, y).astype(np.float64))
+
+    # ------------------------------------------------------------------ blocked at the outer wall (habit)
+    @staticmethod
+    def _wall_ll(d_here: NDArray[np.floating], d_ahead: NDArray[np.floating]) -> NDArray[np.floating]:
+        """Root WALL_STAND_IN_M inside the outline AND the point WALL_AHEAD_M along the push direction
+        at / beyond it (facing the wall) - with probability WALL_HIT; else anything (a tree, a rock)."""
+        g = np.exp(-0.5 * ((d_here - WALL_STAND_IN_M) / WALL_STAND_SIGMA_M) ** 2) / (
+            math.sqrt(2.0 * math.pi) * WALL_STAND_SIGMA_M
+        )
+        facing = np.exp(-0.5 * (d_ahead / WALL_FACING_SIGMA_M) ** 2)  # 1 when the point ahead is outside
+        return np.log(WALL_HIT * g * facing + (1.0 - WALL_HIT) / GATE_UNIFORM_SPAN_M)
+
+    def wall_here_grid(
+        self, grid: StartPoseGrid, rel: tuple[float, float], heading_offset: float, push_deg: float
+    ) -> F32:
+        """``push_deg``: the key intent relative to the camera (W = 0); per psi the push heading is
+        psi + heading_offset + push_deg."""
+        f_in = self._grid_field(grid, "in")
+        here = grid.field_at(rel, f_in)
+        h = np.radians(grid.psi + heading_offset + push_deg)
+        ahead = grid.field_at(rel, f_in, extra=(WALL_AHEAD_M * np.sin(h), -WALL_AHEAD_M * np.cos(h)))
+        return self._wall_ll(here, ahead).astype(np.float32)
+
+    def wall_here_particles(self, x: F64, y: F64, push_heading_deg: F64) -> F64:
+        h = np.radians(push_heading_deg)
+        here = self._at(self.edge_in, x, y).astype(np.float64)
+        ahead = self._at(self.edge_in, x + WALL_AHEAD_M * np.sin(h), y - WALL_AHEAD_M * np.cos(h)).astype(np.float64)
+        return self._wall_ll(here, ahead)
 
     # ------------------------------------------------------------------ exit gate seen at a bearing / range
     @staticmethod

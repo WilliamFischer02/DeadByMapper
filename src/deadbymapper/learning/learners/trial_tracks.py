@@ -23,7 +23,7 @@ from ...localization.input_trace import InputTrace
 from ...localization.track import TRACK_HZ, find_stops, integrate, sample_trace
 from ..learner import LearnerContext
 from ..session import SessionData
-from .mouse_yaw import learned_yaw, settings_key, trial_windows
+from .mouse_yaw import MIN_TRIAL_S, learned_yaw, settings_key, trial_windows
 
 NAME = "trial_tracks"
 PLACEHOLDER_DPC = 0.04  # localizer.UNCALIBRATED_DEG_PER_COUNT; positions are re-integrated later anyway
@@ -38,6 +38,23 @@ def _session_dpc(session: SessionData, ctx: LearnerContext) -> tuple[float, str]
     if own:
         return float(np.median([float(e["deg_per_count"]) for e in own])), "this_session"
     return PLACEHOLDER_DPC, "placeholder"
+
+
+def track_windows(session: SessionData, ctx: LearnerContext) -> list[tuple[int, int, int]]:
+    """(index, start_ns, end_ns) of the survivor trials to extract. When the session HAS trial_timeline
+    evidence, only its ``trial`` items count - never the recorded match states (trial_timeline v3 reports
+    stretches under 45 s as ``trial_fragment``, and an empty timeline means "no trial here", not "unknown").
+    Trials shorter than mouse_yaw.MIN_TRIAL_S are skipped either way."""
+    timeline = ctx.evidence_of("trial_timeline")
+    if timeline:
+        wins = [
+            (int(it.get("index", i)), int(it["start_ns"]), int(it["end_ns"]))
+            for i, it in enumerate(timeline)
+            if it.get("kind") == "trial" and it.get("role", "survivor") == "survivor"
+        ]
+    else:
+        wins = trial_windows(session, ctx)
+    return [(i, s, e) for i, s, e in wins if e - s >= int(MIN_TRIAL_S * 1e9)]
 
 
 def _label_stop(t0_ns: int, t1_ns: int, timeline: list[dict[str, Any]]) -> tuple[str, float, str] | None:
@@ -73,7 +90,7 @@ def _flow_column(session: SessionData, start_ns: int, end_ns: int, t_ms: np.ndar
 
 class TrialTracksLearner:
     name = NAME
-    version = 2  # 2: trial windows + statuses from trial_timeline (hard dependency), flow column
+    version = 3  # 3: timeline windows only (no match-state fallback when it exists), trials >= MIN_TRIAL_S
     requires: tuple[str, ...] = ("trial_timeline",)
     needs_media = False
     title = "Routes walked"
@@ -87,7 +104,7 @@ class TrialTracksLearner:
         items: list[dict[str, Any]] = []
         trials = {t.index: t for t in session.trials}
         tl_trials = {int(it.get("index", -1)): it for it in timeline if it.get("kind") == "trial"}
-        for index, start, end in trial_windows(session, ctx):
+        for index, start, end in track_windows(session, ctx):
             ctx.checkpoint()
             samples = sample_trace(trace, start, end, TRACK_HZ)
             tp = _flow_column(session, start, end, samples.t_ms)

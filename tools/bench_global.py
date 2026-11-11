@@ -35,6 +35,7 @@ from deadbymapper.core.bus import EventBus  # noqa: E402
 from deadbymapper.core.clock import ManualClock  # noqa: E402
 from deadbymapper.core.events import PoseEstimate, PoseStatus, Tick  # noqa: E402
 from deadbymapper.localization.localizer import Localizer  # noqa: E402
+from deadbymapper.localization.occupancy import Occupancy  # noqa: E402
 from deadbymapper.sim.maps import azarov_like, strip_landmarks  # noqa: E402
 from deadbymapper.sim.simulator import SimResult, TrialPlan, run_trial_scenario, run_wander_scenario  # noqa: E402
 from deadbymapper.world.map_model import MapData, SpawnCandidate  # noqa: E402
@@ -54,6 +55,8 @@ class RunMetrics:
     final_err: float
     tick_ms: list[float]
     t_settled: float | None = None
+    k_err: float | None = None  # |turn scale estimate - truth| at the end
+    offmap: int = 0  # map-frame poses off the walkable area (must be 0)
 
 
 def sim_maps() -> dict[str, MapData]:
@@ -102,13 +105,17 @@ def replay(
     dpc_believed: float,
     n_particles: int = 5000,
     rel_sigma: float | None = None,
+    wall_first: bool = False,
 ) -> RunMetrics:
     reg = MapRegistry({m.id: m})
     clock = ManualClock()
     bus = EventBus(synchronous=True)
+    extra = {"wall_first": True} if wall_first else {}  # (older code has no such parameter: before tables)
     loc = Localizer(
-        clock, reg, deg_per_count=dpc_believed, deg_per_count_rel_sigma=rel_sigma, n_particles=n_particles, seed=seed
-    )
+        clock, reg, deg_per_count=dpc_believed, deg_per_count_rel_sigma=rel_sigma, n_particles=n_particles, seed=seed,
+        **extra,
+    )  # fmt: skip
+    occ = Occupancy.from_map(m)
     loc.attach(bus)
     poses: list[PoseEstimate] = []
     bus.subscribe(PoseEstimate, poses.append)
@@ -127,7 +134,7 @@ def replay(
     )
     walked_at = {round(r[0] * 60): w for r, w in zip(res.truth, walked, strict=True)}
     t5 = d5 = tl = dl = None
-    locked = false = 0
+    locked = false = offmap = 0
     err = float("inf")
     ok_t: list[tuple[float, bool]] = []
     for p in poses:
@@ -140,6 +147,7 @@ def replay(
             ok_t.append((t, False))
             continue
         err = math.hypot(p.x - truth[key][0], p.y - truth[key][1])
+        offmap += occ is not None and not occ.is_walkable_pt(p.x, p.y)
         ok_t.append((t, err < 5.0))
         if t5 is None and err < 5.0:
             t5, d5 = t, walked_at[key]
@@ -148,7 +156,8 @@ def replay(
             false += err > 5.0
             if tl is None:
                 tl, dl = t, walked_at[key]
-    return RunMetrics(t5, d5, tl, dl, locked, false, err, tick_ms, _settled(ok_t))
+    k_err = abs(loc.turn_scale().k - DPC / dpc_believed) if dpc_believed > 0 else None
+    return RunMetrics(t5, d5, tl, dl, locked, false, err, tick_ms, _settled(ok_t), k_err, offmap)
 
 
 def _settled(ok_t: list[tuple[float, bool]], frac: float = 0.8, min_span_s: float = 10.0) -> float | None:
@@ -181,10 +190,13 @@ def summarize(name: str, runs: list[RunMetrics], seeds: int) -> list[str]:
     ticks = np.concatenate([r.tick_ms for r in runs])
     fin = sum(1 for r in runs if r.final_err < 5.0)
     cost = f"{ticks.mean():.2f} / {np.percentile(ticks, 99):.1f} ms"
+    kerr = [r.k_err for r in runs if r.k_err is not None]
+    kcol = f"{100 * np.median(kerr):.1f} %" if kerr else "-"
+    offmap = sum(r.offmap for r in runs)
     return [
         f"| {name} | {len(t5)}/{seeds}: {med(t5)} s / {med(d5)} m | {len(ts)}/{seeds}: {med(ts)} s "
         f"| {len(tl)}/{seeds}: {med(tl)} s / {med(dl)} m | {false / max(locked, 1):.2%} ({false}/{locked}) "
-        f"| {fin}/{seeds} | {cost} |"
+        f"| {fin}/{seeds} | {kcol} | {offmap} | {cost} |"
     ]
 
 
@@ -199,8 +211,9 @@ def _preamble_for(m: MapData) -> list:
 
 HEADER = [
     "| map | first within 5 m (median t / walked) | settled within 5 m | LOCKED (median t / walked) "
-    "| FALSE-LOCKED | within 5 m at the end | ms/tick mean / p99 |",
-    "|---|---|---|---|---|---|---|",
+    "| FALSE-LOCKED | within 5 m at the end | turn-scale error at the end (median) | dots off the map "
+    "| ms/tick mean / p99 |",
+    "|---|---|---|---|---|---|---|---|---|",
 ]
 
 
@@ -223,6 +236,16 @@ def main() -> int:
     ap.add_argument("--spots", type=int, default=0, help="trial scenario: learned generator spots the app knows")
     ap.add_argument("--carry-at", type=float, default=None, help="trial scenario: downed + carried at this time")
     ap.add_argument("--gate", action="store_true", help="trial scenario: finish at an exit gate")
+    ap.add_argument(
+        "--dpc-scale",
+        type=float,
+        default=None,
+        help="the believed deg/count is THIS times the true one (0.1, -1, 0.5, 2: a wrong turn rate the app does "
+        "not know about; told rel sigma = --turn-sigma or 0.069). False-LOCKED rows for a corrupted calibration.",
+    )
+    ap.add_argument("--start", choices=("", "wall", "tree"), default="", help="trial scenario: how the trial starts")
+    ap.add_argument("--wall-first", action="store_true", help="the app assumes the 'outer wall first' habit")
+    ap.add_argument("--anchor", action="store_true", help="a virtual heading anchor (moon) in the sky")
     args = ap.parse_args()
     maps = sim_maps()
     truths = truth_maps()
@@ -233,7 +256,10 @@ def main() -> int:
         f"{turn} speed<=+-{args.err:.0%}  (times: median [p25-p75] of the runs that got there)"
     )
     if args.scenario == "trial":
-        print(f"scenario=trial spots={args.spots} carry_at={args.carry_at} gate={args.gate}")
+        print(f"scenario=trial spots={args.spots} carry_at={args.carry_at} gate={args.gate} start={args.start!r}")
+    if args.dpc_scale is not None:
+        print(f"believed deg/count = {args.dpc_scale} x true (told rel sigma {args.turn_sigma or 0.069})")
+    print(f"wall_first={args.wall_first} anchor={args.anchor}")
     lines = list(HEADER)
     for name in names:
         m = maps[name]
@@ -247,25 +273,36 @@ def main() -> int:
             if args.turn_sigma:
                 s = args.turn_sigma
                 e_yaw = float(np.clip(np.random.default_rng(seed + 77).normal(0.0, s), -2.5 * s, 2.5 * s))
+            # new simulator knobs only when used, so this bench also runs against older code (before tables)
+            sim_kw = (
+                {"anchor_azimuth_deg": float(np.random.default_rng(seed + 5).uniform(0, 360))} if args.anchor else {}
+            )
             if args.scenario == "trial":
-                plan = TrialPlan(duration_s=args.duration, carry_at_s=args.carry_at, end_at_gate=args.gate)
+                plan_kw = {"start": args.start} if args.start else {}
+                plan = TrialPlan(duration_s=args.duration, carry_at_s=args.carry_at, end_at_gate=args.gate, **plan_kw)
                 res = run_trial_scenario(
                     truth, seed=seed, plan=plan, deg_per_count_true=DPC, run_speed=4.0 * (1 + e_speed),
-                    emit_preamble=False,
+                    emit_preamble=False, **sim_kw,
                 )  # fmt: skip
                 res.events[:0] = _preamble_for(m)
             else:
                 res = run_wander_scenario(
-                    m, duration_s=args.duration, seed=seed, deg_per_count_true=DPC, run_speed=4.0 * (1 + e_speed)
-                )
+                    m, duration_s=args.duration, seed=seed, deg_per_count_true=DPC, run_speed=4.0 * (1 + e_speed),
+                    **sim_kw,
+                )  # fmt: skip
+            believed = DPC * (1 + e_yaw)
+            rel = args.turn_sigma or None
+            if args.dpc_scale is not None:
+                believed, rel = DPC * args.dpc_scale, args.turn_sigma or 0.069
             runs.append(
                 replay(
                     m,
                     res,
                     seed=seed,
-                    dpc_believed=DPC * (1 + e_yaw),
+                    dpc_believed=believed,
                     n_particles=args.particles,
-                    rel_sigma=args.turn_sigma or None,
+                    rel_sigma=rel,
+                    wall_first=args.wall_first,
                 )
             )
         lines += summarize(name, runs, args.seeds)
