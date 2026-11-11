@@ -109,6 +109,68 @@ Needed to switch it on: two trials (different sessions) in which the PLAYER open
 (generators done, hold the lever until the gate opens) - ideally the first gate of the trial, so the
 collapse timer confirms it. One escape through that gate in the same trial is a bonus.
 
+## Round three (2026-11-10): Mother's Dwelling, the Esc menu, gate harvest, sky compass
+
+Session `2026-11-10_165507` (Mother's Dwelling, 1920x1080, HUD 100, en; times are seconds since the
+first video frame, 0.34 s after the first event; the trial runs 103.2-1261.0 s).
+
+- **Repairs: none missed, none false.** Live and offline both give 10 REPAIR starts (126.9, 208.6,
+  415.3, 601.8, 649.8, 714.6, 771.4, 944.5, 970.2, 1076.1 s live). Every run of a visible progress bar
+  without a running action is RECOVER / WIGGLE or the first read before a start; the two short repairs
+  (944-948 s, 970-972 s) are real (REPAIR read 2-8 times, bar visible). 649.8 and 714.6 are the same
+  generator (2.5 m apart in the route frame).
+- **"Interaction that does not end" / "false dead": not perception errors.** The REPAIR label is read
+  without a gap from 208.3 to 284.7 s (generator done at 284.3 s); the downed / carried / hooked /
+  dead statuses quoted against it (262.2, 269.5, 285.3, 1157.6 s) are TRIAL-relative times: +103.2 s
+  they are 365.4, 372.7, 388.5, 1260.8 s, all after the repair ended. The dead at 1260.8 s is the
+  tally's "SACRIFICED" (seen on the frame); the player was hooked from 1198.5 s.
+- **Hardening anyway:** a running action now ends at once when RECOVER / WIGGLE is read or the own
+  portrait says downed / carried / hooked / dead (before: after 4 label misses - and a visible RECOVER
+  bar with an unreadable label would have kept a repair alive for the whole down).
+- **Esc menu offline:** the pipeline's own trial segmentation follows the live rule
+  (`MENU_ENDS_TRIAL_NS`); a "trial" under 45 s is a `trial_fragment` timeline item, not a trial.
+  `2026-11-10_155540` -> one 7.3 s fragment, no trial; `2026-11-10_155752` -> one trial 5.6-647.9 s
+  (the 6 s of settings at its start are outside it).
+- **Open:** while hooked the portrait disc is translucent - a bright scene behind it read as skin ->
+  a false "injured" at 1250.4 s (3 reads, 1248-1250.5 s). Not fixed (needs real face portraits to
+  re-tune `classify_slot` without breaking healthy / injured).
+
+Exit-gate harvest per still-camera window (`learning/learners/gate_appearance.py` v2): the gated
+mouse counts give the windows in which the camera did not move (<= 4 counts per 0.25 s for >= 1.5 s).
+`155752` 537-556 s: 9 stable keypoints over the whole opening -> 379-489 in each of four still
+windows. `165507`: the opening at 1156.9-1163.7 s has no still window, the one at 1166.1-1172.1 s one
+(1166.1-1169.4 s, 63 points), which the 2 s edge trim cuts below 1.5 s -> whole-span fallback, 44
+points. The two sessions do NOT yet agree on a gate model (4-9 geometrically consistent matches,
+20 needed): different gates, different viewpoints. Still silent.
+
+**Sky compass (`HeadingAnchorObserved`): NOT built - no fixed far feature on any of the five maps.**
+Method (scratch tools, nothing shipped): every in-trial frame at 3 fps -> compact bright blobs in the
+upper 62 % of the frame outside the HUD (V >= 200, 4-4000 px at 720p, round-ish, ring >= 40 darker);
+"moon-like" = >= 10 deg above the screen centre, >= 20 px, fill >= 0.6, dark ring; for each sighting
+az = gated yaw counts x 0.10172 + bearing (horizontal FOV 95). A far feature keeps az constant; the
+spread is compared with a null in which each sighting gets another frame's yaw (same heading
+distribution, no pairing), and a deg/count in 0.07-0.14 is fitted.
+
+| trial | moon-like sightings | on screen | az spread at 0.10172 | null | best fit |
+|---|---|---|---|---|---|
+| Azarov's Resting Place (222643) | 118 | 5.6 s/min | 79 deg | 85 deg | 77 deg @ 0.094 |
+| Ormond Lake Mine (225642 A) | 266 | 9.3 s/min | 69 deg | 73 deg | 63 deg @ 0.093 |
+| Freddy Fazbear's Pizza (225642 B) | 860 | 35 s/min | 64 deg | 71 deg | 61 deg @ 0.090 |
+| Father Campbell's Chapel (155752) | 328 | 11.8 s/min | 93 deg | 101 deg | 75 deg @ 0.121 |
+| Mother's Dwelling (165507) | 548 | 10.7 s/min | 91 deg | 86 deg | 88 deg @ 0.070 |
+
+The candidates are lamps, fires, lit windows, snow highlights: constant az only while the player stands
+at one spot (the short horizontal runs in an az-vs-time plot are repairs), never across the trial;
+the fitted deg/count wanders 0.070-0.121 = a fit to noise, not a turn-rate measurement. Contact
+sheets of each trial show no moon or sun disc: green fog (Azarov), blue-black night and snow (Ormond),
+dark jungle / indoor (Freddy), brown overcast (Chapel), fog under a forest canopy (Mother's Dwelling).
+The brightest part of the sky band ("where the glow is") was tested the same way and is no compass
+either: concentration R at the null on Ormond / Freddy / Chapel; slightly above it on Azarov (0.31
+vs 0.22 at prominence >= 30) and Mother's Dwelling (0.28 vs 0.19 at >= 40) - R 0.3 is a ~90 deg
+spread, useless against a drift of a few degrees.
+A map with a visible moon may still work - the test above is the way to check it (one learn
+session on that map is enough).
+
 ## Optical flow (MotionObserved) on real frames
 
 `perception/motion_flow.py`, live from the pipeline on every in-trial HUD frame (10 Hz live). Grey frame
