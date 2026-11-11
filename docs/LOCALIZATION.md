@@ -572,6 +572,136 @@ Measured cheaply where possible (simulator, the five recorded trials); costs are
    while the switch is held, and the gate's side is not known on outline-only maps.
 9. **Tap the map** (`UserFix`, exists): exact, but needs a hand off the keyboard mid-trial - last resort.
 
+## Heading audit (2026-11-10, lane `m5/heading-audit`): where counted heading and camera part ways
+
+Question: the place lane measured the dead-reckoned heading (gated mouse X counts x 0.10172) losing
++139 / +165 deg on Azarov and 4-20 deg elsewhere between two visits of one place. Where and why?
+Tool: `tools/heading_audit.py <session>`; code: `perception/view_shift.py` (picture side),
+`localization/heading_drift.py` (solver, jumps, offline correction). Times: seconds since the session's
+first event.
+
+**Method (and what did NOT work).** A frame-pair yaw from the picture is not one number: the camera
+orbits the character, so far scenery shifts by ~the turn, the object at the pivot (the generator being
+repaired) by ~0.2 of it, near walls by parallax. On Azarov, lag-1 frame pairs while standing gave
+picture/counted ratios with an IQR of 0.30-0.97 (single "consensus" shift) and still 0.50-0.87 with
+the farthest-moving cluster; flick brackets (last still frame before / first after a turn) were as noisy.
+Chaining such pairs cannot locate a 10-deg loss. What works is GAIN-FREE: two keyframes whose views
+overlap with a small shift say `loss = counted turn - shift` directly - a pair whose counted turn is
+140 deg but whose views coincide measures a 140-deg loss without any gain. Keyframes ~4/s (camera
+nearly still), every pair within 60 s / 20 m of path / no carry in between, solved robustly for
+d(t) = counted - picture heading. Two traps found on the way and fixed:
+- **Screen-space HUD.** Status-effect icons + labels (ELUSIVE / HASTE / ENDURANCE after an unhook,
+  right edge, outside `place.PLACE_MASK_OUT`) match at zero shift whatever the heading and faked
+  +106 / +129-deg "losses" on Azarov 946-950 s (seen on the stills). `view_shift.StaticMask` learns
+  such points per trial (keypoints that keep their screen position across a >= 15-deg counted turn)
+  and drops them: 18-58 cells per trial. **The place lane's signatures have the same blind spot**
+  (only the score pop-up corner is masked on the right).
+- **Pivot / small clusters.** Inside a single generator stop (true loss ~0) clusters of < 40 points
+  claimed |loss| > 10 deg in 2.5 % of pairs (all gain artefacts: counted 7, shift 3); at >= 40 points
+  spanning >= 25 deg: 0 % (Chapel 119-198 s, 3453 pairs; 412-457 s, 12006 pairs). Clusters below the
+  horizon near the screen centre (the pivot object) are never used.
+- Latency: the recorded picture is ~25 ms behind the input timestamps (best correlation of lag-1
+  pairs, Azarov, 0.844 at +25 ms vs 0.822 at 0).
+
+**Cross-check with the place lane (same labelled returns, independent matcher, >= 20-point clusters):**
+
+| return (stops, s) | place lane | this audit, view pairs | drift curve d(B) - d(A) |
+|---|---|---|---|
+| Chapel 7 -> 8 (394 -> 412) | +9.6 | +10.7 (226 pairs, 100 % agree) | +3.9 |
+| Chapel 7 -> 9 (394 -> 450) | +9.7 | +11.0 (174, 100 %) | +9.2 |
+| Ormond 7 -> 8 (3028 -> 3132) | +20.4 | +18.2 (287, 80 %) | +16.4 |
+| Mother's 13 -> 16 (650 -> 715) | +3.8 | +3.9 (473, 84 %) | -3.5 |
+| Toba 5 -> 7 (885 -> 926) | -20.4 | -19.5 (463, 96 %) | -16.9 |
+| Azarov 2 -> 7 (786 -> 976), 1 -> 10/11 | +139 / +165 | no cluster >= 20 points | not observed (carry) |
+
+Sign and size agree on all five measurable returns (within 1-2 deg for the view pairs). The curve is
+coarser: 3-7 deg off on four of seven returns - that is the precision of d(t) itself. Azarov was checked
+BY LOOKING: the visit-A frame whose counted heading is visit B's minus 139 deg (813.3 s vs 977.8 s) shows
+the same generator / tyre stack / trees from the same side; no visit-A frame exists near "minus 3".
+
+**Verdicts** (six trials; times since the session's first event; the intro fly-by before the first own
+status is cut - it is the game's camera, and "losses" of 30-40 deg there rested on 1-2 pairs):
+- **H2 confirmed for CARRIES - the large losses.** While carried the counts are zero (Azarov 903.9-914.6:
+  0-2 mouse events per 0.2 s) and the picture turns: lag-3 pairs 909.6-911.9 shift +3...+4.5 deg per
+  0.2 s on 61-151 points, the killer turning the survivor's camera. Azarov 2 -> 7 and 1 -> 10/11, the only
+  returns that straddle a carry, are the only ~150-deg losses; every carry-free return loses 3-20 deg.
+  No pair can span a carry (the player is elsewhere afterwards), so the size per carry is NOT measured;
+  `heading_drift.lost_heading_intervals` marks carried + 2 s as heading-lost.
+- **H1 (camera locked while we count): killed for the states seen.** Lag-1 counted/picture ratio while
+  hooked 0.944 (Azarov, 50 pairs) / 0.893 (Chapel, 62), at generators 0.885 / 1.001, healing 0.956 /
+  0.738 - the camera follows the mouse. While carried the player hardly moves the mouse, so H1 for carries
+  is untestable and irrelevant (the counts are ~0).
+- **H3 (speed-dependent gain): not supported.** Observed drift change per category (all six trials):
+  links with a peak counted rate >= 300 deg/s are 8-58 s per trial and their net change is -41...+31
+  (sign varies by trial), the same order as slow links. At generator stops large turns produce ALTERNATING
+  excursions of 10-25 deg (Ormond 2756-2776, 2858-2876, 3028-3104; Toba 479-538), and 6 of 11 Ormond
+  ones with |counted| > 30 deg have the OPPOSITE sign to the turn (a clamp would give the same sign).
+  These excursions are the method's noise floor in close-up generator scenes, or a real effect that
+  cancels - not separable on this data.
+- **H4 (gating at focus / menu changes): killed.** No InputFocusChanged inside any of the six trials;
+  0 counts dropped by the gate.
+- **H5 (recording): counts are not lost but arrive LATE when threads are starved.** Toba 420-1140 s
+  (the lead measured 3-6 fps capture there - the background digest held the GIL): 33-77 % of the counts
+  per minute come in events of > 200 counts after silences of p99 560-860 ms (Azarov, 30 fps: 0-1 %,
+  p99 120-400 ms; Toba's own last two minutes at 30 fps: 0-1 %). The counted heading lags the camera by up
+  to ~0.9 s during a stall; such stretches are a different regime for both sensors. **Toba numbers below
+  (and Chapel 7-126 s, 11 fps) come from starved stretches.** Azarov, Ormond, Freddy and Mother's were
+  recorded at a clean 30 fps.
+- **Turn-rate scale: not the cause.** d = a x counted heading fits with a = +0.025, -0.033, -0.053,
+  +0.001, -0.003, +0.045 (Azarov, Ormond, Freddy, Chapel, Mother's, Toba): no common sign; rms 5.9-20 deg
+  either way.
+
+**Per trial (drift curve after the intro; "observed" = links spanned by at least one pair):**
+
+| trial | observed (standing / moving) | d range | net d standing / moving | well-covered jumps |
+|---|---|---|---|---|
+| Azarov 222643 | 48 % (80 / 19) | -51..+13 | +6 / -15 | 4, all 7-8 deg |
+| Ormond 225642 | 62 % (93 / 19) | -8..+91 | +42 / +27 | 27, alternating at gen stops |
+| Freddy 225642 | 59 % (86 / 15) | -12..+40 | +20 / -2 | 4 (largest -15 at 3913) |
+| Chapel 155752 | 53 % (80 / 21) | -14..+37 | +19 / +2 | 8 (401-410: -7, -18, +21) |
+| Mother's 165507 | 50 % (86 / 15) | -51..+22 | -17 / -22 | 12, 6-12 deg |
+| Toba 183932 (starved) | 42 % (87 / 4) | -30..+52 | -21 / -3 | 28, alternating at gen stops |
+
+Where the carry-free losses accrue: Chapel 7 -> 9 mostly at 401-426 s (the player crouch-strafes along
+a wall into a building, then repairs; looked at 407.5-410.5 s frame by frame: no visible camera snap -
+not explained); Ormond 7 -> 8 within one generator stop 3028-3110 s with many flicks (excursions of
++-10-27); Toba 5 -> 7 as a creep of 1-3 deg/s around interaction changes 888-894, 909-912, 924-931 s
+(starved). Interaction starts / ends in general: |change| median 2 deg (15 events) against 0.6 / p90
+6 deg in random windows - no camera snap at interactions.
+
+**How much of the route error it explains.** The pieces of each route BETWEEN carries already have
+these sizes (min bounding box over rotations, m): Toba 172 x 36 (map 110 x 93) before its first carry,
+Ormond 89 x 109 (96 x 96, no carry until 3211 s), Mother's 93 x 118 (112 x 96), Azarov 89 x 52, Chapel
+60 x 83 / 46 x 78, Freddy 57 x 75. Carries explain the 150-deg loop-closure errors (Azarov) but NOT
+Toba's oversized route: its first carry-free piece alone is longer than the map (1672 m dead-reckoned in
+881 s = 1.9 m/s vs 1.4-1.6 on the other trials; the picture never stood still while the route moved).
+Applying the picture-observed drift (without carries) does not make routes fit better (Chapel 76 x 160
+-> 138 x 101, Azarov 73 x 71 -> 54 x 90): its 5-7-deg precision and 50 % coverage are not a correction.
+
+**Correction built (offline, pure, not wired):** `heading_drift.solve_drift(..., free_intervals=
+lost_heading_intervals(statuses))` frees the heading across carries so that a return measured from the
+picture places the loss inside the carry (tested), and `correct_samples` re-integrates a stored track
+with d(t) removed. No before/after on the real routes: the dominating cause (carries) needs a return
+across the carry, and no automatic matcher accepted one on these trials (Azarov 2 -> 7: no cluster of
+>= 20 points under the strict thresholds; the place lane's 2 of 2 were below its own acceptance line).
+
+**Proposed live contract (lead decides; nothing changed in core/app/match_model):**
+1. No new event for the carry: `PlayerStatusObserved(CARRIED)` exists. Consumer: Localizer - from the
+   carry start to 2 s after the next status, treat the heading as LOST: widen the per-particle heading
+   offset to uniform +-180 (or a heading bank) and keep the route pieces apart in `trial_tracks`
+   (`Route.carries` already splits position). False-LOCKED risk: lower, not higher - it removes a false
+   certainty; risk is losing a correct lock after a hook (bench row: carry with a known 120-deg turn,
+   LOCKED before / after).
+2. Later, `HeadingLossObserved(t_a_ns, t_b_ns, loss_deg, sigma_deg, source)` from perception (view-shift
+   pairs, place returns) -> Localizer applies it as a heading constraint between two poses. Risk: a wrong
+   match (HUD, pivot asset, repeated generator) rotates every particle consistently -> confident wrong
+   pose; needs the same bench rows plus a "wrong match" row before it is armed.
+
+Cost: ORB on ~4 keyframes/s + matching against the last 60 s: 214-430 s per trial offline (one thread).
+Not checked: other HUD scales / FOV settings, killer trials, whether a hook drop or a mori also turns the
+camera (no return straddles a hook without a carry), the exact size of any single carry's loss.
+
+
 ## Known limitations / roadmap
 - Outline alone is weak on real maps (no structures yet): NO_FIX / SEARCHING, never LOCKED. Main
   building / shack footprints as solids are used immediately (occupancy) when the map lane adds them.
