@@ -203,4 +203,10 @@ class PlaceSignaturesLearner:
         return min(1.0, 0.05 * int(knowledge.get("places", 0)))
 
 
-LEARNERS = [PlaceSignaturesLearner()]
+# HELD BACK by the lead (2026-11-10): not registered, so the digest does not run it. On the six recorded
+# trials the signature misses every return after more than a minute (0 of 14) and the other side of an
+# object, so the format will change; storing v1 for ever (0.5-3 MB and about a minute of CPU per trial,
+# on a drive that is tight) buys nothing yet. The newest trials keep their video (10 GB budget), which is
+# what the cross-trial test needs. Register it again - ``LEARNERS = [PlaceSignaturesLearner()]`` - when a
+# signature that survives long returns exists (docs/MAP_DETECTION.md "Place recognition").
+LEARNERS: list[PlaceSignaturesLearner] = []
