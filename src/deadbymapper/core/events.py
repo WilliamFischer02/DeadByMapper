@@ -230,6 +230,16 @@ class MapAmbiguous(Event):
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
+class MapCleared(Event):
+    """The map shown so far belongs to an EARLIER trial and no longer applies: a new trial is loading, or
+    one has begun without its title being read. Everything that holds a map goes back to "no map" - the
+    previous trial's map under this trial's dot is wrong information (seen live on 2026-11-10: the pane
+    kept The Game through a trial on Trickster's Delusion). Published by ``MapIdentifier`` only."""
+
+    reason: str = ""
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
 class InteractionObserved(Event):
     kind: InteractionKind
     active: bool  # True when the interaction starts, False when it ends

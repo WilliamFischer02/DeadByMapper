@@ -27,7 +27,7 @@ from typing import Any
 
 from ..config.paths import recordings_dir
 from .labels import manual_labels
-from .learner import DigestInterrupted, Learner, LearnerContext, ordered
+from .learner import DigestInterrupted, Learner, LearnerContext, ordered, pausing
 from .session import SessionData
 from .store import KnowledgeStore
 
@@ -162,9 +162,16 @@ def digest_session(
     *,
     force: bool = False,
     should_stop: Callable[[], bool] | None = None,
+    wait: Callable[[], None] | None = None,
 ) -> DigestReport:
     """Extract this session's evidence with every learner that has not seen it at its current version,
-    then re-aggregate the affected knowledge sections and record metrics."""
+    then re-aggregate the affected knowledge sections and record metrics.
+
+    ``wait`` blocks while a trial is loading or running (the worker process pauses, see
+    learning/worker.py); ``should_stop`` ends the digest for good. A digest that was stopped does NOT
+    aggregate: the sections it touched are noted in the ledger (``aggregate_pending``) and rebuilt by the
+    next digest - an interrupted digest used to aggregate anyway, straight through the trial that had
+    interrupted it (2026-11-10)."""
     t0 = time.perf_counter()
     store = store or KnowledgeStore()
     learners = ordered(learners if learners is not None else default_learners())
@@ -190,6 +197,8 @@ def digest_session(
     entry["audio_game_only"] = game_audio
     try:
         for ln in learners:
+            if wait is not None:
+                wait()
             if should_stop is not None and should_stop():
                 report.skipped[ln.name] = "interrupted"
                 continue
@@ -229,6 +238,7 @@ def digest_session(
                 session_evidence,
                 store.evidence_dir(ln.name, session.id),
                 should_stop=should_stop or (lambda: False),
+                wait=wait or (lambda: None),
             )
             try:
                 items = ln.extract(session, ctx)
@@ -248,12 +258,26 @@ def digest_session(
             report.extracted[ln.name] = len(items)
             touched.append(ln)
             changed.add(ln.name)
+            # Written down at once, with the section it leaves owing: a digest that is ended here (the
+            # app closes while the worker is deep in the next learner) keeps this learner's work.
+            owed_now = {x.name for x in touched} | set(ledger.get("aggregate_pending", []))
+            ledger["aggregate_pending"] = [x.name for x in learners if x.name in owed_now]
+            store.write_ledger(ledger)
     finally:
         session.close()
     entry["digested_unix"] = time.time()
     entry["media"] = media
+    # What must be rebuilt is written down BEFORE it is rebuilt: a digest that is stopped (or killed)
+    # half-way leaves the note behind and the next one finishes the job.
+    owed = {ln.name for ln in touched} | set(ledger.get("aggregate_pending", []))
+    ledger["aggregate_pending"] = [ln.name for ln in learners if ln.name in owed]
     store.write_ledger(ledger)
-    report.gains, report.metrics = _aggregate(store, touched)
+    report.gains, report.metrics, left = _aggregate(
+        store, [ln for ln in learners if ln.name in owed], should_stop=should_stop, wait=wait
+    )
+    _note_aggregates(store, left)
+    if left:
+        report.skipped["aggregate"] = "interrupted"
     report.seconds = time.perf_counter() - t0
     if report.metrics or report.extracted:
         store.append_metrics(
@@ -262,36 +286,94 @@ def digest_session(
     return report
 
 
-def _aggregate(store: KnowledgeStore, learners: list[Learner]) -> tuple[list[str], dict[str, dict[str, float]]]:
+def _aggregate(
+    store: KnowledgeStore,
+    learners: list[Learner],
+    *,
+    should_stop: Callable[[], bool] | None = None,
+    wait: Callable[[], None] | None = None,
+) -> tuple[list[str], dict[str, dict[str, float]], list[str]]:
+    """Rebuild these sections from all their evidence. Returns (gains, metrics, names NOT rebuilt because
+    the digest was stopped). Between two learners - and wherever a learner calls ``breathe()`` - the
+    work pauses while a trial runs."""
     gains: list[str] = []
     metrics: dict[str, dict[str, float]] = {}
-    for ln in learners:
+    for i, ln in enumerate(learners):
+        if wait is not None:
+            wait()
+        if should_stop is not None and should_stop():
+            return gains, metrics, [x.name for x in learners[i:]]
         ctx = LearnerContext(store)
         evidence = store.evidence(ln.name)
         before = ln.describe(store.section(ln.name))
         try:
-            knowledge = ln.aggregate(evidence, ctx)
-            knowledge["_meta"] = {
-                "learner": ln.name,
-                "version": ln.version,
-                "sessions": len({e["_session"] for e in evidence}),
-                "items": len(evidence),
-                "built_unix": time.time(),
-            }
-            store.write_section(ln.name, knowledge)
-            metrics[ln.name] = ln.evaluate(evidence, knowledge)
+            with pausing(wait):
+                knowledge = ln.aggregate(evidence, ctx)
+                knowledge["_meta"] = {
+                    "learner": ln.name,
+                    "version": ln.version,
+                    "sessions": len({e["_session"] for e in evidence}),
+                    "items": len(evidence),
+                    "built_unix": time.time(),
+                }
+                store.write_section(ln.name, knowledge)
+                metrics[ln.name] = ln.evaluate(evidence, knowledge)
         except Exception:
             log.exception("learner %s failed to aggregate", ln.name)
             continue
         after = ln.describe(knowledge)
         gains.extend(line for line in after if line not in before)
-    return gains, metrics
+    return gains, metrics, []
+
+
+def aggregates_owed(store: KnowledgeStore) -> list[str]:
+    """Sections whose evidence changed in a digest that was stopped before it could rebuild them."""
+    owed = store.ledger().get("aggregate_pending", [])
+    return [str(n) for n in owed] if isinstance(owed, list) else []
+
+
+def _note_aggregates(store: KnowledgeStore, names: list[str]) -> None:
+    ledger = store.ledger()
+    if names:
+        ledger["aggregate_pending"] = names
+    elif "aggregate_pending" in ledger:
+        del ledger["aggregate_pending"]
+    else:
+        return
+    store.write_ledger(ledger)
+
+
+def finish_aggregates(
+    store: KnowledgeStore | None = None,
+    learners: list[Learner] | None = None,
+    *,
+    should_stop: Callable[[], bool] | None = None,
+    wait: Callable[[], None] | None = None,
+) -> DigestReport:
+    """Rebuild the sections an earlier, stopped digest left owing (no session involved)."""
+    t0 = time.perf_counter()
+    store = store or KnowledgeStore()
+    learners = ordered(learners if learners is not None else default_learners())
+    owed = set(aggregates_owed(store))
+    report = DigestReport(session="")
+    report.gains, report.metrics, left = _aggregate(
+        store, [ln for ln in learners if ln.name in owed], should_stop=should_stop, wait=wait
+    )
+    # a section nobody provides any more (a learner was removed) is not owed for ever
+    _note_aggregates(store, left)
+    if left:
+        report.skipped["aggregate"] = "interrupted"
+    if report.metrics:
+        store.append_metrics({"session": "", "rebuild": True, "metrics": report.metrics, "gains": report.gains})
+    report.seconds = time.perf_counter() - t0
+    return report
 
 
 def rebuild(store: KnowledgeStore | None = None, learners: list[Learner] | None = None) -> dict[str, dict[str, float]]:
     """Re-aggregate every knowledge section from stored evidence (after an algorithm change)."""
     store = store or KnowledgeStore()
-    _gains, metrics = _aggregate(store, ordered(learners if learners is not None else default_learners()))
+    _gains, metrics, _left = _aggregate(store, ordered(learners if learners is not None else default_learners()))
+    _note_aggregates(store, [])
     if metrics:
         store.append_metrics({"session": "", "rebuild": True, "metrics": metrics})
     return metrics

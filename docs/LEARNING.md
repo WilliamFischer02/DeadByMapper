@@ -16,7 +16,7 @@ trial (see "Post-match alignment").
 ## The pipeline: sessions -> evidence -> knowledge
 ```
 recordings/<stamp>/           raw session: events.jsonl + frames_NNN.mp4 + audio_NNN.wav   (large, temporary)
-        |  digest (background thread, only while no trial is running)
+        |  digest (a worker PROCESS at idle priority, paused while a trial loads or runs)
         v
 knowledge/evidence/<learner>/<session>.json (+ small sidecars)     labelled slivers      (small, kept forever)
         |  aggregate (always over ALL evidence, never incremental)
@@ -60,6 +60,31 @@ knowledge/ledger.json, metrics.json                                 provenance +
 - **Metrics** (`knowledge/metrics.json`) are appended after every digest: each learner scores its own
   knowledge, on held-out sessions where it can. That history is the honest answer to "is it getting
   better?" and drives the level meters in the dashboard.
+
+## The digest never gets in the way (learning/worker.py)
+The app starts the digest as a child process: the same executable with `--digest-worker --session <dir>`
+(or `--aggregates`), no window, idle priority, at most two maths threads. One worker per session.
+- **Pause, not abort.** While a trial is loading or running the app holds up `<user dir>/run/digest.pause`.
+  Every `ctx.checkpoint()` in an extraction, every gap between two learners and every `breathe()` inside
+  a long `aggregate` / `evaluate` loop waits on it and carries on afterwards. Nothing is thrown away: a
+  25-minute session used to be re-extracted from the start after every public match and never finished.
+- **Stop.** When the app closes it raises `digest.stop` and gives the worker three seconds. An app that
+  crashed cannot raise a flag: the worker's standard input is a pipe whose other end the app holds and
+  never writes to; when the app ends, that end closes, the worker's read returns and it leaves within
+  five seconds. No process is opened or queried for this (`tests/test_input_privacy.py` forbids
+  `OpenProcess` in shipped code). What each learner finished is in the ledger at once (written after
+  every learner), so the next digest continues with the next learner.
+- **A stopped digest owes, it does not aggregate.** The sections whose evidence changed are listed in
+  the ledger (`aggregate_pending`) and rebuilt by the next digest, or on their own when the app is idle.
+- The worker writes its own log (`logs/digest.log`) and reports through `run/digest.result.json`. The
+  knowledge folder is shared by two processes: every document is replaced as a whole (temp file per
+  process + replace, with a short retry for the instant the other side has it open).
+- Why a process: the digest as a thread took the interpreter lock from the live pipeline. Capture fell
+  from 30 to 3 frames a second through whole trials (2026-11-10), and the slower everything got the
+  longer it took to reach the next checkpoint. `scratchpad/lead/capture_rate.py` shows a session's
+  recorded and reported frame rate per minute - look there first when a trial "felt wrong".
+- Tests and `tools/learn.py` still digest in-process (`LearnService(isolate=False)`): there a digest is
+  abandoned when a trial starts, as before.
 
 ## Why it genuinely improves with data (not a progress bar)
 The sensors label each other. One sensor that is certain about a moment labels the others for free:

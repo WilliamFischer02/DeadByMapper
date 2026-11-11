@@ -9,7 +9,7 @@
    labelled; the UI shows uncertainty spatially.
 5. **Parallelisable by agents:** narrow typed contracts, one owner per directory.
 
-## Process / thread layout (single process, Python 3.12 + PySide6)
+## Process / thread layout (one live process + a digest worker process, Python 3.12 + PySide6)
 ```
  ┌───────────────────────────── DeadByMapper.exe ─────────────────────────────┐
  │  Qt GUI thread ── AppBridge (30 Hz poll of App.snapshot()) ── QML windows    │
@@ -29,6 +29,12 @@
   rate (flow 15 Hz, prompts <= 5 Hz, HUD 4 Hz, OCR on demand) and publish observations.
 - If profiling shows GIL contention, move perception into a worker *process* fed by shared memory;
   the event contracts do not change.
+- **Nothing that computes for minutes runs in this process.** The learning digest is a child process
+  (`learning/worker.py`: the same executable started with `--digest-worker`, idle priority, paused by
+  a flag file while a trial loads or runs). As a thread it shared the interpreter lock with the
+  threads above: measured on 2026-11-10, the capture fell from 30 to 3 frames a second for whole
+  trials and a 75-second aggregate took 40 minutes. The thread `learn.digest` that remains only
+  starts the worker, holds the pause flag and reads the result.
 
 ## Modules
 | Package | Responsibility | Key types |

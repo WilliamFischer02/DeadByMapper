@@ -14,6 +14,13 @@ Decision rules: manual always wins and sticks for the trial; a verified log rule
 OCR needs 2 agreeing reads >= 0.85 (or one >= 0.97); two maps within 5 points -> `MapAmbiguous` ->
 one-tap chip on the pane. Identification resets on LOBBY/MENU.
 
+**A map belongs to one trial.** `MapIdentifier` publishes `MapCleared` when the map on show is the
+previous trial's: a loading screen follows the menus, or a trial begins and no map has come since the
+last one was left more than 20 s ago (a shorter spell outside IN_MATCH is a misread screen: the map
+stays). `MatchModel`, `Localizer` and the session context go back to "no map". Before, a trial whose
+title was not read kept the last trial's map on the pane for its whole length (2026-11-10: The Game
+under a trial on Trickster's Delusion). No map is the honest display; the player can pick one.
+
 Fuzzy matching (`MapRegistry.match_text`): accent/case/punctuation-insensitive, leading "the" dropped,
 common OCR digit confusions fixed (0->o, 1->l, 5->s), rapidfuzz scoring against every alias. Test cases
 in tests/test_maps.py. The intro's second line (the realm) is a consistency check: a candidate whose

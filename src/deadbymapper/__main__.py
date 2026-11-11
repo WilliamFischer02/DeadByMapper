@@ -56,6 +56,13 @@ def _status_line(snap: object) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
+    args_in = sys.argv[1:] if argv is None else argv
+    if args_in[:1] == ["--digest-worker"]:
+        # The app's own digest in a process of its own (learning/worker.py): no window, no sensors, no
+        # instance lock - it only reads recordings and writes knowledge.
+        from .learning.worker import worker_main
+
+        return worker_main(args_in[1:])
     ap = argparse.ArgumentParser(
         prog="deadbymapper", description="Glanceable live minimap companion for Dead by Daylight"
     )

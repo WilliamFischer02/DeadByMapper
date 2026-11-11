@@ -18,6 +18,7 @@ from ..core.events import (
     InteractionKind,
     InteractionObserved,
     KillerTerrorRadiusSet,
+    MapCleared,
     MapIdentified,
     MatchState,
     MatchStateChanged,
@@ -231,6 +232,7 @@ class MatchModel:
     # ------------------------------------------------------------------ wiring
     def attach(self, bus: EventBus) -> None:
         bus.subscribe(MapIdentified, self._on_map)
+        bus.subscribe(MapCleared, self._on_map_cleared)
         bus.subscribe(UserMapOverride, self._on_map)
         bus.subscribe(MatchStateChanged, self._on_state)
         bus.subscribe(PoseEstimate, self._on_pose)
@@ -266,6 +268,16 @@ class MatchModel:
         if self._snap.map is not None and self._snap.map.id == e.map_id:
             return  # same map confirmed again mid-trial: keep gen states and trail (new trials reset in _on_state)
         self._load_map(e.map_id)
+
+    def _on_map_cleared(self, e: MapCleared) -> None:
+        """The map on show was the previous trial's: back to "no map" until this trial's is known."""
+        if self._snap.map is None:
+            return
+        self._gens = {}
+        self._gates = {}
+        self._trail.clear()
+        self._full_path.clear()
+        self._publish(map=None, gens=(), gates=(), trail=(), strategy=None)
 
     def _load_map(self, map_id: str) -> None:
         if map_id not in self.registry:

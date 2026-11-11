@@ -26,7 +26,7 @@ import numpy as np
 from ...audio import cues as cuelib
 from ...audio.training import audio16k, cue_moments, from_pcm16, timeline_of, to_pcm16, trial_spans
 from ...core.events import TrialCue
-from ..learner import LearnerContext
+from ..learner import LearnerContext, breathe
 from ..session import SessionData
 
 log = logging.getLogger(__name__)
@@ -302,6 +302,7 @@ def evaluate_cue(
     hits, lat = 0, []
     tested = 0
     for i, pe in enumerate(examples):
+        breathe()  # one model fit per example, a minute of work in all: never straight through a trial
         train = [x for j, x in enumerate(examples) if j != i and (not by_session or x.session != pe.session)]
         negs = [st for s, v in negatives_by_session.items() if not by_session or s != pe.session for st in v]
         if not train or not negs:
@@ -324,6 +325,7 @@ def evaluate_cue(
     fa, hours = 0, 0.0
     if all_neg:
         for s in sessions:
+            breathe()
             negs_s = negatives_by_session.get(s, [])
             if not negs_s:
                 continue

@@ -44,6 +44,7 @@ def _sample_events() -> list[ev.Event]:
         ev.TerrorRadiusObserved(ts_ns=7, tier=2, bpm=95.0),
         ev.UserFix(ts_ns=8, pos_m=(10.5, 20.0)),
         ev.MapAmbiguous(ts_ns=9, candidates=("a.b", "c.d")),
+        ev.MapCleared(ts_ns=9, reason="the next trial is loading"),
         ev.PoseEstimate(
             ts_ns=10,
             status=ev.PoseStatus.LOCKED,

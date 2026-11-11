@@ -66,7 +66,8 @@ def _tell_user(report: Path | None) -> None:
     msg += f"A crash report was saved to:\n{report}" if report else "No crash report could be written."
     if sys.stderr is not None:
         print(msg, file=sys.stderr)
-    if FROZEN and sys.platform == "win32" and "--headless" not in sys.argv:
+    # never a dialog from a background run: the digest worker would put it over the game
+    if FROZEN and sys.platform == "win32" and not {"--headless", "--digest-worker"} & set(sys.argv):
         with contextlib.suppress(Exception):
             import ctypes
 
@@ -144,7 +145,8 @@ def run() -> int:
     try:
         from deadbymapper.__main__ import main
 
-        if FROZEN and sys.platform == "win32" and not {"--headless", "--screenshot"} & set(sys.argv):
+        windowless = {"--headless", "--screenshot", "--digest-worker"}
+        if FROZEN and sys.platform == "win32" and not windowless & set(sys.argv):
             age = _process_age_s()
             # Process age at this point = time spent before the first line of Python ran.
             pre_python = None if age is None else max(0.0, age - (time.perf_counter() - _T0))

@@ -32,6 +32,7 @@ from .core.events import (
     LogLine,
     MapAmbiguous,
     MapCandidate,
+    MapCleared,
     MapIdentified,
     MatchState,
     MatchStateChanged,
@@ -90,6 +91,7 @@ REDERIVED_IN_MEDIA_REPLAY: tuple[type, ...] = (
     ScreenObserved,
     MapCandidate,
     MapIdentified,
+    MapCleared,
     MapAmbiguous,
     GenCounterObserved,
     InteractionObserved,
@@ -248,6 +250,7 @@ class App:
         self.bus.subscribe(GameWindowChanged, self._on_win)
         self.bus.subscribe(MapAmbiguous, self._on_ambiguous)
         self.bus.subscribe(MapIdentified, self._on_map_for_context)
+        self.bus.subscribe(MapCleared, self._on_map_cleared_for_context)
 
         if record or settings.record_sessions:
             # Recorded on purpose: learn mode may add picture and sound to it, but never thins or deletes it.
@@ -265,6 +268,8 @@ class App:
             auto=mode == "live" and settings.learn.auto_digest,
             busy=self._trial_in_progress,
             on_digested=self._on_knowledge_changed,
+            # in a process of its own: as a thread it starved the live capture (learning/worker.py)
+            isolate=mode == "live",
         )
         self.services.add(self.digest)
         self._learn_state = MatchState.OFFLINE
@@ -832,6 +837,11 @@ class App:
 
     def _on_map_for_context(self, e: MapIdentified) -> None:
         self._map_evt = e
+
+    def _on_map_cleared_for_context(self, e: MapCleared) -> None:
+        self._map_evt = None
+        with self._lock:
+            self._ambiguous = ()  # the one-tap choice was about the previous trial's title
 
     def _on_ambiguous(self, e: MapAmbiguous) -> None:
         with self._lock:

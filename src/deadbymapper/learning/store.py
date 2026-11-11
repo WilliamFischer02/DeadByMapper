@@ -15,6 +15,7 @@ from what the player saw and heard (docs/FAIR_PLAY.md). Writes are atomic (temp 
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import threading
 import time
@@ -26,20 +27,41 @@ from ..config.paths import knowledge_dir
 STORE_SCHEMA = 1
 
 
+# The app and its digest worker PROCESS share this folder (learning/worker.py). A document is replaced
+# as a whole, so a reader sees the old or the new one - but on Windows the replace itself is refused
+# for the instant another process has the file open, and so is a read during the replace. Both retry.
+_RETRIES = 8
+_RETRY_S = 0.03
+
+
 def _read_json(path: Path, default: Any) -> Any:
-    if not path.exists():
-        return default
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return default
+    for attempt in range(_RETRIES):
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return default
+        except PermissionError:
+            if attempt == _RETRIES - 1:
+                return default
+            time.sleep(_RETRY_S)
+        except (OSError, ValueError):
+            return default
+    return default
 
 
 def _write_json(path: Path, data: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp = path.with_suffix(f"{path.suffix}.{os.getpid()}.tmp")  # one per process: never each other's
     tmp.write_text(json.dumps(data, indent=1, sort_keys=True), encoding="utf-8")
-    tmp.replace(path)
+    for attempt in range(_RETRIES):
+        try:
+            tmp.replace(path)
+            return
+        except PermissionError:
+            if attempt == _RETRIES - 1:
+                tmp.unlink(missing_ok=True)
+                raise
+            time.sleep(_RETRY_S)
 
 
 class KnowledgeStore:

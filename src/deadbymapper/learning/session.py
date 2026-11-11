@@ -18,7 +18,15 @@ from typing import Any, TypeVar
 
 import numpy as np
 
-from ..core.events import Event, MapIdentified, MatchState, MatchStateChanged, PlayerStatus, PlayerStatusObserved
+from ..core.events import (
+    Event,
+    MapCleared,
+    MapIdentified,
+    MatchState,
+    MatchStateChanged,
+    PlayerStatus,
+    PlayerStatusObserved,
+)
 from ..recording.media import read_audio_index, read_frames_index
 from ..recording.replayer import read_events
 
@@ -277,8 +285,16 @@ class SessionData:
         return trials
 
     def _trial(self, index: int, start_ns: int, end_ns: int) -> Trial:
-        maps = [e for e in self.events_of(MapIdentified) if e.ts_ns <= end_ns]
-        map_id = maps[-1].map_id if maps else None
+        # The last word before the trial ended, in RECORDED order (a title frame analysed late carries an
+        # earlier timestamp than the state change it follows): a map, or "the old map no longer applies".
+        map_id = None
+        for e in self.events:
+            if e.ts_ns > end_ns:
+                continue
+            if isinstance(e, MapIdentified):
+                map_id = e.map_id
+            elif isinstance(e, MapCleared):
+                map_id = None
         outcome = ""
         for s in self.events_of(PlayerStatusObserved, start_ns, end_ns):
             if s.status == PlayerStatus.DEAD:

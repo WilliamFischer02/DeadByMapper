@@ -1,0 +1,362 @@
+"""The digest never gets in the way of the game or of the app's own live pipeline.
+
+Seen on 2026-11-10 in the installed app: the digest ran as a thread, an interrupted digest aggregated
+anyway, and one 75-second aggregate took 40 minutes next to the live threads while the capture fell
+from 30 to 3 frames a second - through three trials. Now: the app runs the digest in a worker PROCESS
+(learning/worker.py) that pauses while a trial loads or runs; a digest that is stopped leaves what it
+owes in the ledger instead of aggregating.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from deadbymapper.core.bus import EventBus
+from deadbymapper.core.clock import ManualClock
+from deadbymapper.learning import digest as dg
+from deadbymapper.learning import worker as wk
+from deadbymapper.learning.learner import DigestInterrupted, LearnerContext, breathe, pausing
+from deadbymapper.learning.service import PAUSED, LearnService
+from deadbymapper.learning.session import SessionData
+from deadbymapper.learning.store import KnowledgeStore
+from test_learning_core import CountingLearner, make_session
+
+
+def _wait_for(pred, timeout_s: float = 30.0) -> bool:
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < timeout_s:
+        if pred():
+            return True
+        time.sleep(0.05)
+    return False
+
+
+class Slow(CountingLearner):
+    """Checkpoints on every frame, like a real video learner."""
+
+    name = "slow"
+
+    def extract(self, session: SessionData, ctx: LearnerContext) -> list[dict[str, Any]]:
+        for _ts, _img in session.iter_frames():
+            ctx.checkpoint()
+        return [{"bright": 1}]
+
+
+# --------------------------------------------------------------------------- a stopped digest owes
+def test_a_stopped_digest_does_not_aggregate_and_the_next_one_pays_the_debt(tmp_path):
+    store = KnowledgeStore(tmp_path / "know")
+    a = make_session(tmp_path / "rec", "a")
+    learners = [CountingLearner(), Slow()]
+    aggregated: list[str] = []
+    for ln in learners:
+        ln.aggregate = lambda ev, ctx, _ln=ln, _f=ln.aggregate: aggregated.append(_ln.name) or _f(ev, ctx)  # type: ignore[method-assign]
+    calls = [0]
+
+    def trial_starts_during_the_second_learner() -> bool:
+        calls[0] += 1
+        return calls[0] > 2  # asked before "bright", before "slow", then inside slow's frames
+
+    report = dg.digest_session(a, store, learners, should_stop=trial_starts_during_the_second_learner)
+    assert report.extracted == {"bright": 1} and report.skipped["slow"] == "interrupted"
+    assert report.skipped["aggregate"] == "interrupted"
+    assert aggregated == [] and store.section("bright") == {}  # nothing was rebuilt through the trial
+    assert dg.aggregates_owed(store) == ["bright"]
+    # what "bright" extracted is in the ledger already: it is not done again
+    assert store.ledger()["sessions"]["a"]["learners"]["bright"] == {"version": 1, "items": 1}
+
+    done = dg.digest_session(a, store, learners)
+    assert done.ok and done.extracted == {"slow": 1}
+    assert aggregated == ["bright", "slow"]
+    assert store.section("bright")["bright"] == 9 and dg.aggregates_owed(store) == []
+    assert "aggregate_pending" not in store.ledger()
+
+
+def test_owed_sections_are_rebuilt_without_a_session_and_the_service_does_it_when_idle(tmp_path):
+    store = KnowledgeStore(tmp_path / "know")
+    root = tmp_path / "rec"
+    a = make_session(root, "a")
+    learners = [CountingLearner()]
+    calls = [0]
+
+    def stop_after_the_extract() -> bool:
+        calls[0] += 1
+        return calls[0] > 1
+
+    report = dg.digest_session(a, store, learners, should_stop=stop_after_the_extract)
+    assert report.extracted == {"bright": 1} and report.skipped == {"aggregate": "interrupted"}
+    assert not dg.needs_digest(a, store, learners)  # the session itself is done ...
+    assert dg.aggregates_owed(store) == ["bright"]  # ... its knowledge is not
+
+    in_trial = [True]
+    svc = LearnService(
+        EventBus(synchronous=True), ManualClock(), store=store, learners=learners, root=root, busy=lambda: in_trial[0]
+    )
+    assert svc.step() is False and svc.view().state == "waiting"
+    assert store.section("bright") == {}
+    in_trial[0] = False
+    assert svc.step() is True
+    assert store.section("bright")["bright"] == 9 and dg.aggregates_owed(store) == []
+    assert svc.view().last_gain == ("9 bright frames",)
+    assert svc.step() is False and svc.view().state == "idle"
+
+
+# --------------------------------------------------------------------------- pausing
+def test_a_checkpoint_waits_first_and_only_then_asks_whether_to_stop():
+    order: list[str] = []
+    ctx = LearnerContext(
+        KnowledgeStore.__new__(KnowledgeStore),
+        wait=lambda: order.append("wait"),
+        should_stop=lambda: bool(order.append("stop")) or len(order) > 2,
+    )
+    ctx.checkpoint()
+    assert order == ["wait", "stop"]
+    with pytest.raises(DigestInterrupted):
+        ctx.checkpoint()
+
+
+def test_aggregation_pauses_between_learners_and_wherever_a_learner_breathes(tmp_path):
+    store = KnowledgeStore(tmp_path / "know")
+    a = make_session(tmp_path / "rec", "a")
+    waits: list[str] = []
+    where = ["extract"]
+
+    class Breathing(CountingLearner):
+        def aggregate(self, evidence: list[dict[str, Any]], ctx: LearnerContext) -> dict[str, Any]:
+            where[0] = "aggregate"
+            breathe()
+            return super().aggregate(evidence, ctx)
+
+        def evaluate(self, evidence: list[dict[str, Any]], knowledge: dict[str, Any]) -> dict[str, float]:
+            where[0] = "evaluate"
+            breathe()
+            return super().evaluate(evidence, knowledge)
+
+    report = dg.digest_session(a, store, [Breathing()], wait=lambda: waits.append(where[0]))
+    assert report.ok
+    # before the learner's extract, before its aggregate, inside aggregate, inside evaluate
+    assert waits == ["extract", "extract", "aggregate", "evaluate"]
+    breathe()  # outside a digest: nothing to wait for
+    with pausing(lambda: waits.append("nested")):
+        breathe()
+    breathe()
+    assert waits[-1] == "nested" and len(waits) == 5
+
+
+# --------------------------------------------------------------------------- the worker's gate
+def test_the_gate_pauses_on_the_flag_and_stops_on_the_stop_flag(tmp_path):
+    gate = wk.Gate(tmp_path, poll_s=0.01)
+    assert gate.stop() is False
+    gate.wait()  # nothing held up: returns at once
+    wk.set_flag(tmp_path, wk.PAUSE_FLAG, True)
+    time.sleep(0.02)
+    released = threading.Event()
+    t = threading.Thread(target=lambda: (gate.wait(), released.set()), daemon=True)
+    t.start()
+    assert not released.wait(0.3)  # paused while the flag is up
+    wk.set_flag(tmp_path, wk.PAUSE_FLAG, False)
+    assert released.wait(2.0)
+
+    wk.set_flag(tmp_path, wk.PAUSE_FLAG, True)
+    time.sleep(0.02)
+    released.clear()
+    t = threading.Thread(target=lambda: (gate.wait(), released.set()), daemon=True)
+    t.start()
+    assert not released.wait(0.2)
+    wk.set_flag(tmp_path, wk.STOP_FLAG, True)  # the app closes while the worker is paused
+    assert released.wait(2.0) and gate.stop() is True
+
+
+def test_the_gate_stops_when_the_app_that_started_the_worker_is_gone(tmp_path):
+    orphaned = threading.Event()
+    gate = wk.Gate(tmp_path, orphaned, poll_s=0.0)
+    assert gate.stop() is False
+    orphaned.set()
+    assert gate.stop() is True
+
+
+def test_a_held_worker_leaves_by_itself_when_the_apps_end_of_the_pipe_closes(tmp_path):
+    """The app crashed: nobody raises the stop flag. The worker notices that the app's end of its
+    standard-input pipe is closed - no process is opened or queried for this (fair play)."""
+    know, control = tmp_path / "know", tmp_path / "run"
+    control.mkdir()
+    a = make_session(tmp_path / "rec", "a", media=False)
+    wk.set_flag(control, wk.PAUSE_FLAG, True)  # a trial is running: the worker is held
+    proc = wk.spawn(["--session", str(a), "--knowledge", str(know), "--control", str(control)])
+    try:
+        time.sleep(4.0)
+        assert proc.poll() is None and wk.read_result(control) is None  # held
+        assert proc.stdin is not None
+        proc.stdin.close()  # what the operating system does with our end when we die
+        assert proc.wait(timeout=20) in (0, 3)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+    result = wk.read_result(control)
+    if result is not None:  # it reached a checkpoint in time and left tidily
+        assert "interrupted" in result["skipped"].values()
+    assert dg.needs_digest(a, KnowledgeStore(know), dg.default_learners())  # still to be learned from
+
+
+def test_no_shipped_code_opens_a_process():
+    """The worker watches a pipe, not its parent process (tests/test_input_privacy.py pins the rule)."""
+    text = Path(wk.__file__).read_text(encoding="utf-8")
+    assert "OpenProcess" not in text
+
+
+def test_the_worker_command_is_this_program_again(monkeypatch):
+    assert wk.worker_command(["--aggregates"])[1:] == ["-m", "deadbymapper", "--digest-worker", "--aggregates"]
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", r"C:\Programs\DeadByMapper\DeadByMapper.exe")
+    assert wk.worker_command(["--aggregates"]) == [
+        r"C:\Programs\DeadByMapper\DeadByMapper.exe",
+        "--digest-worker",
+        "--aggregates",
+    ]
+
+
+# --------------------------------------------------------------------------- a real worker process
+def _run_worker(args: list[str], timeout_s: float = 120.0) -> int:
+    proc = wk.spawn(args)
+    try:
+        return proc.wait(timeout=timeout_s)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+
+
+def test_a_worker_process_digests_a_session_with_the_built_in_learners(tmp_path):
+    know, control = tmp_path / "know", tmp_path / "run"
+    control.mkdir()
+    a = make_session(tmp_path / "rec", "a", media=False)
+    code = _run_worker(["--session", str(a), "--knowledge", str(know), "--control", str(control)])
+    assert code == 0
+    result = wk.read_result(control)
+    assert result is not None and result["session"] == "a" and result["errors"] == {}
+    assert result["extracted"].get("sessions", 0) >= 1
+    store = KnowledgeStore(know)
+    assert "a" in store.ledger()["sessions"] and dg.aggregates_owed(store) == []
+    assert store.section("sessions")  # aggregated by the worker, read here by another process
+    log = Path(tmp_path / "user" / "logs" / "digest.log")
+    assert log.exists() and "digest worker" in log.read_text(encoding="utf-8")
+
+
+def test_a_worker_that_fails_says_so_in_its_result_and_never_raises_a_dialog(tmp_path):
+    control = tmp_path / "run"
+    control.mkdir()
+    code = _run_worker(
+        [
+            "--session",
+            str(tmp_path / "no such session"),
+            "--knowledge",
+            str(tmp_path / "know"),
+            "--control",
+            str(control),
+        ]
+    )
+    assert code == 1
+    result = wk.read_result(control)
+    assert result is not None and "crashed" in result
+
+
+def _isolated_service(tmp_path, busy) -> tuple[LearnService, KnowledgeStore]:
+    store = KnowledgeStore(tmp_path / "know")
+    control = tmp_path / "run"
+    control.mkdir(exist_ok=True)
+    svc = LearnService(
+        EventBus(synchronous=True),
+        ManualClock(),
+        store=store,
+        root=tmp_path / "rec",
+        keep_media_gb=10.0,
+        busy=busy,
+        isolate=True,
+        control=control,
+    )
+    return svc, store
+
+
+def test_the_service_runs_the_digest_in_a_worker_and_holds_it_while_a_trial_runs(tmp_path):
+    make_session(tmp_path / "rec", "a", media=False)
+    in_trial = [False]
+    svc, store = _isolated_service(tmp_path, lambda: in_trial[0])
+    spawned: list[subprocess.Popen[bytes]] = []
+    real_spawn = svc._spawn
+
+    def spawn_and_the_trial_loads(args: list[str]) -> subprocess.Popen[bytes]:
+        proc = real_spawn(args)
+        spawned.append(proc)
+        in_trial[0] = True  # the loading screen comes up right after the worker was started
+        wk.set_flag(tmp_path / "run", wk.PAUSE_FLAG, True)  # (the service does this within its poll)
+        return proc
+
+    svc._spawn = spawn_and_the_trial_loads  # type: ignore[method-assign]
+    out: list[bool] = []
+    t = threading.Thread(target=lambda: out.append(svc.step()), daemon=True)
+    t.start()
+    assert _wait_for(lambda: svc.view().detail == PAUSED)
+    time.sleep(4.0)  # far longer than the worker needs for this session
+    assert t.is_alive() and spawned[0].poll() is None  # held, not finished and not abandoned
+    assert "a" not in store.ledger()["sessions"]
+    assert svc.view().state == "waiting"
+    in_trial[0] = False  # the trial is over
+    t.join(timeout=60)
+    assert out == [True]
+    assert "a" in store.ledger()["sessions"] and store.section("sessions")
+    v = svc.view()
+    assert (v.state, v.sessions_digested, v.sessions_pending) == ("idle", 1, 0)
+    assert not (tmp_path / "run" / wk.PAUSE_FLAG).exists()
+
+
+def test_closing_the_app_ends_a_held_worker_at_once(tmp_path):
+    make_session(tmp_path / "rec", "a", media=False)
+    svc, _store = _isolated_service(tmp_path, lambda: False)
+    spawned: list[subprocess.Popen[bytes]] = []
+    real_spawn = svc._spawn
+
+    def spawn_held(args: list[str]) -> subprocess.Popen[bytes]:
+        wk.set_flag(tmp_path / "run", wk.PAUSE_FLAG, True)
+        spawned.append(real_spawn(args))
+        return spawned[-1]
+
+    svc._spawn = spawn_held  # type: ignore[method-assign]
+    svc.busy = lambda: bool(spawned)  # a trial from the moment the worker runs
+    out: list[bool] = []
+    t = threading.Thread(target=lambda: out.append(svc.step()), daemon=True)
+    t.start()
+    assert _wait_for(lambda: bool(spawned))
+    time.sleep(1.0)
+    t0 = time.monotonic()
+    svc._stop.set()
+    t.join(timeout=15)
+    assert out == [False] and time.monotonic() - t0 < 8.0
+    assert spawned[0].poll() is not None  # no worker is left behind
+
+
+def test_a_worker_that_cannot_be_started_is_an_error_not_a_crash(tmp_path):
+    make_session(tmp_path / "rec", "a", media=False)
+    svc, _store = _isolated_service(tmp_path, lambda: False)
+
+    def no_spawn(args: list[str]) -> subprocess.Popen[bytes]:
+        raise OSError("blocked")
+
+    svc._spawn = no_spawn  # type: ignore[method-assign]
+    assert svc.step() is True  # reported, and the session is not retried until the next start
+    assert svc.view().sessions_pending == 0
+    assert svc.step() is False
+
+
+def test_result_file_round_trips_a_report(tmp_path):
+    report = dg.DigestReport(session="a", extracted={"x": 1}, gains=["one"], metrics={"x": {"m": float("nan")}})
+    from dataclasses import asdict
+
+    (tmp_path / wk.RESULT_FILE).write_text(json.dumps(asdict(report)), encoding="utf-8")
+    back = wk.read_result(tmp_path)
+    assert back is not None and back["extracted"] == {"x": 1} and back["gains"] == ["one"]

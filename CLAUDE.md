@@ -22,7 +22,7 @@ require it, stop and ask. The fair-play-reviewer agent audits every milestone.
 | Capture, raw input, audio loopback | Verified on the user's PC (M1). Capture/analysis width is 1280 px in every mode. |
 | Perception (`perception/`) | Runs on real frames: screen state, map name from the intro title (OCR), HUD generator counter incl. the gates-powered icon, action labels (repair/heal/mend/cleanse/unhook), own status incl. hook stages, death and escape, teammates' hooks/sacrifices, exit-gate-opened (collapse timer), Visual Terror Radius heart, optical flow (`MotionObserved`). Verified on 3 recorded survivor trials, two of them held out (1920x1080, HUD 100, en). Exit-gate SIGHTING needs two sessions in which the player opens a gate (appearance is learned, silent until then). Killer HUD, TAB overlay, other HUD scales/languages: never seen. |
 | Audio (`audio/`) | Learned cue detector (generator done: 8 examples, listening; hook scream: 16; sacrifice from 3 examples; gates powered / gate opened need more examples) and a learned "terror radius audible" model labelled by the visual heart (80 % across sessions). Sound is stored and learned ONLY from process loopback. Distance tiers are NOT calibrated - the UI says "near", never metres. |
-| Learn mode (`learning/`, `recording/media*.py`) | Sessions (picture + game audio + gated input) -> evidence -> knowledge, auto-digested between trials, raw media pruned. Menus leave a five-minute rolling tail; a session without a trial is deleted after its digest. Learners are auto-discovered from `learning/learners/`. docs/LEARNING.md. |
+| Learn mode (`learning/`, `recording/media*.py`) | Sessions (picture + game audio + gated input) -> evidence -> knowledge, auto-digested by a worker PROCESS (`learning/worker.py`: idle priority, paused while a trial loads or runs), raw media pruned. Menus leave a five-minute rolling tail; a session without a trial is deleted after its digest. Learners are auto-discovered from `learning/learners/`. docs/LEARNING.md. |
 | Map data | 38 of 47 real maps are `partial`: real metric outline from the wiki's tile-layout diagrams + a registered community callout schematic (user's private overlays folder, never in git). No generator/gate candidates - they are learned from play. 9 maps also carry the layout diagrams' main building / shack / maze tiles / gate hints (unverified, `fixed: false`, not on the live pane, not used by the localizer). 9 multi-floor/unsourced maps stay `stub`. |
 | Localization | Authored maps: particle filter + path matcher (bench unchanged, 0 % false-LOCKED). Real maps (outline only): global search with a turn-scale bank, whole-trial batch alignment, learned spots from placed routes; an ESTIMATE from the first generator on, never a pose off the map, no confidence when the route cannot fit (round three). On the six recorded trials: NO FIX, then an estimate at 1-2 % mass, never LOCKED - maps do not yet improve by themselves (no automatic placement). Mouse turn rate is learned from play (settled after 3 trials). Benches: `tools/bench_localization.py`, `bench_global.py`, `bench_learning.py`. |
 | UI | One live copy per user folder (a second launch brings the running dashboard to the front). See-through pane (opacity setting), trial states (loading / in trial / gates powered / escaped / died), heartbeat meter without a fix, reference underlay, found objects (generators worked on, remembered exit gates), icon rail (Live / Routes / Learning / Calibrate / Maps), minimap Auto/On/Off (F7 in the game shows / hides it for now, never saved), overlay or normal-window mode (`ui/pane_window.py`), calibration page, routes page (place a trial's route on its map). Rendered offscreen only so far - needs the user's eyes on the real display. |
@@ -231,3 +231,21 @@ quit, tell me the folder name." Recordings land in `%LOCALAPPDATA%\DeadByMapper\
   every merged learner run in the owner's digest.
 - A wrong LOCKED is the worst bug and it hides in new evidence paths: every new constraint (learned
   spots, closures, a turn rate with wide uncertainty) needs its own false-LOCKED row in a bench.
+- The digest never runs inside the live app's interpreter: `LearnService(isolate=True)` starts
+  `learning/worker.py` (the same exe with `--digest-worker`). As a thread it took the interpreter lock
+  from capture, perception and audio: 3 fps capture through whole trials, 80-140 false sound cues per
+  trial against 2 in a clean one, a 75 s aggregate lasting 40 min (2026-11-10). Anything that computes
+  for more than a moment and is not real-time gets a process of its own. When a trial "felt wrong",
+  look at the session's capture rate FIRST (`ServiceHealth capture.wgc` in events.jsonl;
+  `scratchpad/lead/capture_rate.py` prints it per minute): 30 fps is healthy.
+- The worker learns that its app is gone from its standard-input PIPE, read with `os.read(0, 1)` -
+  never through `sys.stdin` (a daemon thread blocked in the buffered object crashes the interpreter at
+  exit) and never by opening the parent process: no shipped file may call `OpenProcess`
+  (`tests/test_input_privacy.py`), not even on ourselves.
+- A digest that is stopped does not aggregate (`ledger["aggregate_pending"]` is paid by the next one);
+  long `aggregate` / `evaluate` loops call `learner.breathe()`; `ctx.checkpoint()` first waits (the
+  worker pauses for a trial) and only then asks whether to stop.
+- A map belongs to ONE trial: `MapCleared` (published by `MapIdentifier` only) empties the model, the
+  localizer and the session context when a loading screen follows the menus, or a trial begins without
+  a title having been read. Never keep the last map "until a better one comes": the pane showed The
+  Game through a whole trial on Trickster's Delusion.

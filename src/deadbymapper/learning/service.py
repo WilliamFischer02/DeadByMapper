@@ -1,16 +1,24 @@
-"""Background digest worker: turns finished learn sessions into knowledge without the player doing
-anything, and never competes with the game for CPU during a trial.
+"""Background digest: turns finished learn sessions into knowledge without the player doing anything,
+and never competes with the game - or with the app's own live pipeline - for the processor.
 
 Thread ``learn.digest`` wakes every ``poll_s`` (or when ``request()`` is called):
-  * a trial is running or loading (``busy()``)  -> state "waiting", do nothing;
-  * otherwise digest the oldest pending session (never the one being recorded), re-aggregate, prune
-    raw media down to the budget, refresh the view.
+  * a trial is running or loading (``busy()``)  -> state "waiting", nothing is started;
+  * otherwise the oldest pending session (never the one being recorded) is digested, the knowledge
+    re-aggregated, raw media pruned down to the budget, the view refreshed.
+
+In the app the digest itself runs in a WORKER PROCESS (``isolate=True``, learning/worker.py): this
+thread only starts it, holds the pause flag up while a trial loads or runs, and reads its result. As
+a thread in the app's own interpreter the digest took the interpreter lock from the live threads: the
+capture fell to 3 frames a second and a 75-second aggregate lasted 40 minutes (2026-11-10). Without
+``isolate`` (tests, tools) the digest runs on this thread and is abandoned when a trial starts.
 The view (``LearnView`` parts) is an immutable snapshot swapped under a lock; the UI polls it.
 """
 
 from __future__ import annotations
 
+import contextlib
 import logging
+import subprocess
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -20,11 +28,16 @@ from ..core.bus import EventBus
 from ..core.clock import Clock
 from ..core.lifecycle import Service
 from . import digest as dg
+from . import worker as wk
 from .learner import Learner
 from .store import KnowledgeStore
 from .view import LearnTopic
 
 log = logging.getLogger(__name__)
+
+WORKER_POLL_S = 0.5  # how often the pause flag follows the game while a worker runs
+STOP_GRACE_S = 3.0  # the app is closing: this long for the worker to stop by itself, then it is ended
+PAUSED = "Paused while you play"
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,6 +92,8 @@ class LearnService(Service):
         busy: Callable[[], bool] | None = None,
         poll_s: float = 5.0,
         on_digested: Callable[[], None] | None = None,
+        isolate: bool = False,
+        control: Path | None = None,
     ) -> None:
         super().__init__(bus, clock)
         self.store = store or KnowledgeStore()
@@ -98,6 +113,12 @@ class LearnService(Service):
         self._levels: dict[str, float] = {}
         self._last_gain: tuple[str, ...] = ()
         self._failed: set[str] = set()  # sessions that raised: not retried until restart
+        # The digest in a process of its own (the app). It runs the DEFAULT learners on the store's
+        # folder; custom learners (tests) need the in-process path.
+        self.isolate = isolate
+        self._control = control  # flags + result of the worker (default: <user folder>/run)
+        self._spawn = wk.spawn
+        self._owed_failed = False  # rebuilding owed sections raised: not retried until restart
         self._tidied = False  # empty sessions left by an earlier run are looked for once
 
     # ------------------------------------------------------------------ lifecycle
@@ -149,7 +170,8 @@ class LearnService(Service):
             self._refresh("idle", "")
             return False
         pending = self._pending()
-        if not pending:
+        owed = [] if pending else self._owed()
+        if not pending and not owed:
             if not self._tidied and not self.busy():
                 self._tidied = True
                 self._discard_empty()
@@ -158,17 +180,22 @@ class LearnService(Service):
         if self.busy():
             self._refresh("waiting", "Waiting for the trial to end")
             return False
-        session_dir = pending[0]
-        self._refresh("digesting", f"Learning from {session_dir.name}")
-        self.set_health("ok", f"Learning from {session_dir.name}")
+        session_dir = pending[0] if pending else None  # None: only sections a stopped digest left owing
+        name = session_dir.name if session_dir is not None else ""
+        label = f"Learning from {name}" if name else "Putting together what was learned"
+        self._refresh("digesting", label)
+        self.set_health("ok", label)
         before = {ln.name: 0.0 for ln in self.learners}  # a topic that did not exist yet starts from zero
         before.update({t.key: t.level for t in self.view().topics})
-        report = dg.digest_session(
-            session_dir, self.store, self.learners, should_stop=lambda: self._stop.is_set() or self.busy()
-        )
+        report = self._digest(session_dir, label)
+        if report is None:
+            return False  # the app is closing
         if report.errors:
-            self._failed.add(session_dir.name)
-            log.warning("digest of %s had errors: %s", session_dir.name, report.errors)
+            if name:
+                self._failed.add(name)
+            else:
+                self._owed_failed = True
+            log.warning("digest of %s had errors: %s", name or "owed sections", report.errors)
         if "interrupted" in report.skipped.values():
             self._refresh("waiting", "Waiting for the trial to end")
             return False
@@ -180,7 +207,11 @@ class LearnService(Service):
             log.info("pruned raw media of %d digested session(s)", len(pruned))
         self._discard_empty()
         self._refresh("idle", "")
-        self.set_health("ok", f"Learned from {session_dir.name} in {report.seconds:.0f} s")
+        done = f"Learned from {name}" if name else "Knowledge rebuilt"
+        if report.errors:
+            self.set_health("degraded", f"{done}, but not everything worked: {'; '.join(report.errors.values())}")
+        else:
+            self.set_health("ok", f"{done} in {report.seconds:.0f} s")
         if self.on_digested is not None:
             try:
                 self.on_digested()
@@ -189,6 +220,83 @@ class LearnService(Service):
         if len(pending) > 1:
             self._wake.set()  # keep going
         return True
+
+    def _owed(self) -> list[str]:
+        if self._owed_failed:
+            return []
+        known = {ln.name for ln in self.learners}
+        return [n for n in dg.aggregates_owed(self.store) if n in known]
+
+    def _digest(self, session_dir: Path | None, label: str) -> dg.DigestReport | None:
+        """Digest one session (or rebuild what is owed). None: stopped because the app is closing."""
+        if self.isolate:
+            return self._digest_in_worker(session_dir, label)
+
+        def stop() -> bool:
+            return self._stop.is_set() or self.busy()
+
+        if session_dir is None:
+            return dg.finish_aggregates(self.store, self.learners, should_stop=stop)
+        return dg.digest_session(session_dir, self.store, self.learners, should_stop=stop)
+
+    def _digest_in_worker(self, session_dir: Path | None, label: str) -> dg.DigestReport | None:
+        name = session_dir.name if session_dir is not None else ""
+        control = self._control or wk.control_dir()
+        wk.set_flag(control, wk.PAUSE_FLAG, False)
+        wk.set_flag(control, wk.STOP_FLAG, False)
+        (control / wk.RESULT_FILE).unlink(missing_ok=True)
+        args = ["--session", str(session_dir)] if session_dir is not None else ["--aggregates"]
+        args += ["--knowledge", str(self.store.root), "--control", str(control)]
+        failed = dg.DigestReport(session=name)
+        try:
+            proc = self._spawn(args)
+        except OSError as exc:
+            failed.errors["worker"] = f"could not start the digest worker: {exc}"
+            return failed
+        paused = False
+        try:
+            while True:
+                try:
+                    proc.wait(timeout=WORKER_POLL_S)
+                    break
+                except subprocess.TimeoutExpired:
+                    pass
+                if self._stop.is_set():
+                    wk.set_flag(control, wk.STOP_FLAG, True)
+                    try:
+                        proc.wait(timeout=STOP_GRACE_S)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()  # our own child; what it had finished is in the ledger
+                        proc.wait(timeout=5.0)
+                    return None
+                busy = bool(self.busy())
+                if busy != paused:
+                    paused = busy
+                    wk.set_flag(control, wk.PAUSE_FLAG, busy)
+                    self._refresh("waiting" if busy else "digesting", PAUSED if busy else label)
+        finally:
+            wk.set_flag(control, wk.PAUSE_FLAG, False)
+            if proc.stdin is not None:  # our end of the pipe the worker watches (never written to)
+                with contextlib.suppress(OSError):
+                    proc.stdin.close()
+        result = wk.read_result(control)
+        if result is None or "crashed" in result:
+            why = (
+                result["crashed"]
+                if result
+                else f"the digest worker ended without a result (exit code {proc.returncode})"
+            )
+            failed.errors["worker"] = f"{why} - see logs/digest.log"
+            return failed
+        return dg.DigestReport(
+            session=str(result.get("session", name)),
+            extracted=dict(result.get("extracted", {})),
+            skipped=dict(result.get("skipped", {})),
+            errors=dict(result.get("errors", {})),
+            gains=list(result.get("gains", [])),
+            metrics=dict(result.get("metrics", {})),
+            seconds=float(result.get("seconds", 0.0)),
+        )
 
     def _discard_empty(self) -> None:
         """A session in which nothing was played (the game sat in a menu) is not worth a byte once the

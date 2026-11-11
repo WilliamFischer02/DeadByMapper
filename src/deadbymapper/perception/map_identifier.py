@@ -7,6 +7,10 @@ Sources, strongest first:
     OCR_MENU    the map name in the pause/TAB menu (player can open it if detection is unsure)
     VISUAL      future image classifier
 Ambiguity (two maps within 5 points) -> MapAmbiguous for a one-tap confirm chip in the UI.
+
+A map belongs to ONE trial. ``MapCleared`` is published when the map shown so far is the previous
+trial's: a loading screen follows the menus, or a trial begins without a title having been read since
+the last one ended. A short spell outside IN_MATCH (a misread screen) is not a new trial.
 """
 
 from __future__ import annotations
@@ -20,6 +24,7 @@ from ..core.events import (
     LogEvent,
     MapAmbiguous,
     MapCandidate,
+    MapCleared,
     MapIdentified,
     MapSource,
     MatchState,
@@ -33,6 +38,9 @@ log = logging.getLogger(__name__)
 OCR_ACCEPT = 0.85
 OCR_READS = 2
 AMBIGUITY_MARGIN = 0.05
+# Out of IN_MATCH for less than this and back in: the same trial (a misread screen), its map stays.
+# Between two real trials lie the tally screen, the lobby and a loading screen: a minute at least.
+NEW_TRIAL_GAP_NS = 20_000_000_000
 
 
 def candidates_from_text(registry: MapRegistry, text: str, source: MapSource, ts_ns: int) -> list[MapCandidate]:
@@ -50,19 +58,57 @@ class MapIdentifier:
         self.current: str | None = None
         self.current_source: MapSource | None = None
         self._ocr_votes: dict[str, list[float]] = defaultdict(list)
+        self.shown: str | None = None  # the map the rest of the app holds (whoever published it)
+        self._state = MatchState.OFFLINE
+        self._left_trial_ns: int | None = None  # IN_MATCH was left then and no map has come since
 
     def attach(self, bus: EventBus) -> None:
         self.bus = bus
         bus.subscribe(MapCandidate, self.on_candidate)
-        bus.subscribe(UserMapOverride, lambda e: self._identify(e.map_id, 1.0, MapSource.MANUAL, e.ts_ns))
+        bus.subscribe(UserMapOverride, self._on_override)
         bus.subscribe(LogEvent, self._on_log)
         bus.subscribe(MatchStateChanged, self._on_state)
+        # also the maps we did not publish ourselves (demo driver, a replayed session's context)
+        bus.subscribe(MapIdentified, self._on_identified)
+
+    def _on_override(self, e: UserMapOverride) -> None:
+        self._identify(e.map_id, 1.0, MapSource.MANUAL, e.ts_ns)
+        self._fresh(e.map_id)  # the model and the localizer take the player's pick directly
+
+    def _on_identified(self, e: MapIdentified) -> None:
+        self._fresh(e.map_id)
+
+    def _fresh(self, map_id: str) -> None:
+        if map_id in self.registry:
+            self.shown = map_id
+            self._left_trial_ns = None
 
     def _on_state(self, e: MatchStateChanged) -> None:
+        prev, self._state = self._state, e.state
         if e.state in (MatchState.LOBBY, MatchState.MENU, MatchState.OFFLINE):
             self.current = None
             self.current_source = None
             self._ocr_votes.clear()
+        if e.state == MatchState.IN_MATCH:
+            if prev != MatchState.IN_MATCH and self._left_trial_ns is not None:
+                if e.ts_ns - self._left_trial_ns >= NEW_TRIAL_GAP_NS:
+                    self._clear(e.ts_ns, "a trial began and its map is not known")
+                self._left_trial_ns = None  # a short gap: the same trial goes on with its map
+        elif prev == MatchState.IN_MATCH:
+            self._left_trial_ns = e.ts_ns
+        elif e.state == MatchState.LOADING and prev != MatchState.LOADING:
+            self._clear(e.ts_ns, "the next trial is loading")
+
+    def _clear(self, ts_ns: int, reason: str) -> None:
+        self.current = None
+        self.current_source = None
+        self._ocr_votes.clear()
+        if self.shown is None:
+            return
+        log.info("map cleared (%s): %s", self.shown, reason)
+        self.shown = None
+        if self.bus:
+            self.bus.publish(MapCleared(ts_ns=ts_ns, reason=reason))
 
     def _on_log(self, e: LogEvent) -> None:
         if e.kind != "map_hint":

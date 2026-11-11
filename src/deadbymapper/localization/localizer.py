@@ -30,6 +30,7 @@ from ..core.events import (
     InteractionKind,
     InteractionObserved,
     KeyEvent,
+    MapCleared,
     MapIdentified,
     MatchState,
     MatchStateChanged,
@@ -255,6 +256,7 @@ class Localizer:
     def attach(self, bus: EventBus) -> None:
         self.bus = bus
         bus.subscribe(MapIdentified, lambda e: self.set_map(e.map_id))
+        bus.subscribe(MapCleared, lambda e: self.clear_map())
         bus.subscribe(UserMapOverride, lambda e: self.set_map(e.map_id))
         bus.subscribe(MatchStateChanged, self._on_state)
         for t in (KeyEvent, MouseDelta, MouseButton, InputFocusChanged):
@@ -319,6 +321,26 @@ class Localizer:
         if not self.global_from_bounds or self.occ is None:
             return False
         return (self.gens is None and self.gates is None) or self.learned_candidates
+
+    def clear_map(self) -> None:
+        """The map held so far was the previous trial's (``MapCleared``): back to NO_MAP. The breadcrumb
+        of the trial in progress is kept - ``set_map`` replays it once this trial's map is known."""
+        if self.map is None:
+            return
+        self.map = None
+        self.occ = None
+        self.matcher = None
+        self.gens = None
+        self.gates = None
+        self.learned_candidates = False
+        self.p_unknown = None
+        self.pf = None
+        self.outline = None
+        self._box = (0.0, 0.0)
+        self._last_xy = None
+        self.status = PoseStatus.NO_MAP
+        self._was_locked = False
+        self._reset_grid()
 
     def _reset_grid(self, *, replay: bool = False) -> None:
         """(Re)start the start-pose grid for this trial; ``replay`` feeds the trial's steps so far (the

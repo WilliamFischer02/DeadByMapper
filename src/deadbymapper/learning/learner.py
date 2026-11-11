@@ -18,7 +18,9 @@ Rules for evidence (docs/FAIR_PLAY.md):
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import threading
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
@@ -39,12 +41,19 @@ class LearnerContext:
     store: KnowledgeStore
     session_evidence: dict[str, list[dict[str, Any]]] = field(default_factory=dict)  # by learner name
     sidecar_dir: Path | None = None  # where this learner may write binary evidence for this session
-    # Long extractions (video decoding, OCR, optical flow) must poll this every second or so of work
-    # and raise DigestInterrupted when it returns True: learning never competes with a running trial.
+    # Long extractions (video decoding, OCR, optical flow) must call ``checkpoint()`` every second or so
+    # of work: learning never competes with a running trial.
     should_stop: Callable[[], bool] = lambda: False
+    # Blocks while the game needs the machine (a trial is loading or running) and returns when the work
+    # may go on - the digest worker process PAUSES instead of throwing a long extraction away (a
+    # 25-minute session never finished in the two minutes between two public matches). Without it
+    # (in-process digests: tests, tools/learn.py) nothing waits and ``should_stop`` alone decides.
+    wait: Callable[[], None] = lambda: None
 
     def checkpoint(self) -> None:
-        """Call inside long loops: raises DigestInterrupted when the digest must yield."""
+        """Call inside long loops: pauses while a trial runs; raises DigestInterrupted when the digest
+        must give up (the app is closing, or - in-process - a trial started)."""
+        self.wait()
         if self.should_stop():
             raise DigestInterrupted
 
@@ -55,6 +64,29 @@ class LearnerContext:
     def knowledge(self, section: str) -> dict[str, Any]:
         """Current aggregated knowledge (from earlier sessions) - e.g. calibrated HUD regions."""
         return self.store.section(section)
+
+
+_pause = threading.local()
+
+
+def breathe() -> None:
+    """Call inside long ``aggregate`` / ``evaluate`` loops (roughly once a second of work). They get no
+    ``checkpoint``: an aggregate is never abandoned half-way, but it must not run through a trial either
+    - the digest sets what this waits for (``pausing``). Outside a digest it does nothing."""
+    wait = getattr(_pause, "wait", None)
+    if wait is not None:
+        wait()
+
+
+@contextmanager
+def pausing(wait: Callable[[], None] | None) -> Iterator[None]:
+    """While the block runs on this thread, ``breathe()`` calls ``wait``."""
+    before = getattr(_pause, "wait", None)
+    _pause.wait = wait
+    try:
+        yield
+    finally:
+        _pause.wait = before
 
 
 @runtime_checkable
