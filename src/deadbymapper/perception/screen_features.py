@@ -12,7 +12,7 @@ Features
   synthetic rhombus OUTLINES on the gradient image at the four measured slot centres. Colour-free, so
   perk rarity / colour-blind modes do not matter. ~0.5 on the HUD, < 0.25 elsewhere.
 * ``dark_fraction``       share of near-black pixels (loading screen, fades, letterbox).
-* ``letterbox_score``     intro camera: black bars top and bottom, a lit picture between them.
+* ``letterbox_score``     intro camera: pure-black bars top and bottom, a picture that starts right at them.
 * ``loading_bar_score``   the loading screen's thin horizontal progress bar on black.
 * ``band_texture``        the offering reveal's featureless smoke above and below the offerings.
 """
@@ -117,23 +117,40 @@ def dark_fraction(gray: np.ndarray, level: int = 16) -> float:
     return float(np.count_nonzero(gray < level)) / gray.size
 
 
-def letterbox_score(gray: np.ndarray) -> float:
-    """1.0 when the top and bottom ~5 % rows are black and the picture between is lit (intro camera).
+# Intro letterbox (measured on every recorded frame of ten learn sessions, 136 k frames, 8 intros incl. the
+# night-sky intro of Trickster's Delusion; docs/MAP_DETECTION.md "Intro letterbox on dark maps"):
+BAR_BLACK = 4  # a bar pixel is black at <= 4 (intro bars: 0, video ringing up to 5 on < 0.05 % of them)
+BAR_LIT_MAX = 0.01  # share of bar pixels above BAR_BLACK: < 0.0005 on all 550 intro frames, >= 0.137 on the
+#                     settings menu, whose dark-grey vignette (2-7) is the nearest barred non-intro screen
+EDGE_BLACK = 8  # a picture pixel next to a bar is "not black" above this
+EDGE_LIT_MIN = 0.12  # share of picture pixels above EDGE_BLACK next to EACH bar: >= 0.26 on every intro
+#                      frame, 0.00 on a lit window centred on black (a browser overlay, a logo on a fade)
+MID_MEAN_MIN = 18.0  # mean of the middle 70 % (a fade to black is darker)
 
-    Measured: bars are 40 px of 720 (5.6 %) on the intro shot; we test rows 0.5-4.5 % and 95.5-99.5 %.
+
+def letterbox_score(gray: np.ndarray) -> float:
+    """1.0 on the intro camera: pure-black bars top and bottom, a picture that starts right at them.
+
+    The bars are 40 px of 720 (5.6 %); we test rows 0.5-4.5 % and 95.5-99.5 % for the bars and rows
+    6-9 % / 91-94 % for the picture next to them. The test is the CONTRAST across the bar edge, not a
+    brightness level: a night map's intro (dark sky under the top bar) has most picture pixels below 20
+    there, but still >= 26 % above the black level, while the bars are exactly black. Screens with dark
+    but not black edges (the settings menu's vignette) fail the bar test; a lit window or logo in the
+    middle of a black frame fails the edge test.
     """
     h = gray.shape[0]
     top = gray[int(0.005 * h) : int(0.045 * h)]
     bot = gray[int(0.955 * h) : int(0.995 * h)]
-    # bars: (almost) every pixel black - at most 1 % above 14 (cheaper than a 99th percentile)
-    if np.count_nonzero(top > 14) > 0.01 * top.size or np.count_nonzero(bot > 14) > 0.01 * bot.size:
-        return 0.0
+    for bar in (top, bot):
+        if np.count_nonzero(bar > BAR_BLACK) > BAR_LIT_MAX * bar.size:
+            return 0.0
     mid = gray[int(0.15 * h) : int(0.85 * h)]
-    if float(mid.mean()) < 18:
+    if float(mid.mean()) < MID_MEAN_MIN:
         return 0.0
-    # lit picture right next to the bars (not a fade to black with a small logo)
-    edge_rows = np.concatenate([gray[int(0.07 * h) : int(0.10 * h)], gray[int(0.90 * h) : int(0.93 * h)]])
-    return 1.0 if float(np.mean(edge_rows > 20)) > 0.5 else 0.0
+    for edge in (gray[int(0.06 * h) : int(0.09 * h)], gray[int(0.91 * h) : int(0.94 * h)]):
+        if np.count_nonzero(edge > EDGE_BLACK) < EDGE_LIT_MIN * edge.size:
+            return 0.0
+    return 1.0
 
 
 def loading_bar_score(gray: np.ndarray, bar: Region) -> float:
