@@ -241,6 +241,14 @@ learn sessions on one map. The `place_signatures` learner (signatures that survi
 video, `maps_with_repeat_sessions`) exists but is HELD BACK - not registered, so the digest does not run
 it - until a signature survives long returns; the newest trials keep their video for that test.
 
+**Heading audit follow-up (2026-11-10, docs/LOCALIZATION.md "Heading audit").** The returns with
++139 / +165 deg are the only labelled returns that straddle a CARRY (the killer turns the survivor's
+camera; counts are zero meanwhile); every carry-free return loses 3-20 deg, re-measured independently
+within 1-2 deg. `PLACE_MASK_OUT` misses screen-space status-effect icons and their labels at the right
+edge (ELUSIVE / HASTE / ENDURANCE after an unhook): they match at zero shift whatever the heading.
+`perception/view_shift.StaticMask` learns and removes such points per trial; the place signatures
+should use it before the learner is registered again.
+
 ## Optical flow (MotionObserved) on real frames
 
 `perception/motion_flow.py`, live from the pipeline on every in-trial HUD frame (10 Hz live). Grey frame
