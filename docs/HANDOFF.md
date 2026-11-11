@@ -16,8 +16,12 @@ what's next, what we need from the user. Details go in DECISIONS.md, ROADMAP.md 
 ---
 
 ## 2026-11-10 (midnight) - M8 / review 5 - Place recognition merged (held back); review 5 fixes; heading jumps
-**State:** main = this commit; full suite green, ruff clean. exe rebuilt from this state but NOT installed (the
-owner is playing on the 19:59 copy of build `f3e954e`; the installer refuses while it runs).
+**State:** main = `ba650af` + this note; full suite green (the whole run, while the game was running), ruff
+clean. **exe rebuilt and INSTALLED at 22:07** (the owner had closed both copies at about 22:00); the installed
+exe was checked with two real launches on a throw-away folder: the second exits 0 within a second, the first
+shows its dashboard. NOT done: his `settings.json` still says `pane_mode: off` and `learn.enabled: false` from
+the mix-up - the edit needs his explicit OK (`scratchpad/lead/restore_after_mixup.py`, only while the app is
+closed), or he clicks Auto and Learn on the dashboard himself.
 
 **Fair-play review 5** (`b721602..2285d12`: tile layout, single-instance guard, place recognition):
 **PASS WITH FIXES, no fair-play or privacy violation.** Both FIX items are applied:
