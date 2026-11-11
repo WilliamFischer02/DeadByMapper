@@ -200,7 +200,11 @@ def test_batched_loop_does_not_spin():
         time.sleep(2.0)
     finally:
         _stop(lst)
-    assert lst.wakes <= lst.processor.messages + 10
+    # A wake can find the queue already drained by the read before it (the message that caused it was
+    # picked up one batch early), so busy hands give more wakes than messages: 108 against 91 and 158
+    # against 120 were measured while the owner was playing during a test run (2026-11-11). A loop that
+    # spins wakes tens of thousands of times in these two seconds.
+    assert lst.wakes <= 2 * lst.processor.messages + 20
 
 
 def test_mouse_parsing_on_hardware_is_sane():
