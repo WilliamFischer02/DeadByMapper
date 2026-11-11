@@ -16,6 +16,7 @@ wrong lock is corrected at the next landmark instead of persisting.
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import math
 
@@ -24,6 +25,7 @@ import numpy as np
 from ..core.bus import EventBus
 from ..core.clock import Clock, ns_to_s, s_to_ns
 from ..core.events import (
+    HeadingAnchorObserved,
     InputFocusChanged,
     InteractionKind,
     InteractionObserved,
@@ -51,9 +53,9 @@ from ..input.keymap import KeyMap
 from ..world.map_model import MapData, SpawnCandidate
 from ..world.map_registry import MapRegistry
 from .global_match import Mode, StartPoseGrid
-from .grid_feed import KBankFeeder
+from .grid_feed import KBankFeeder, extent_fits
 from .measurements import EXIT_GATE_STANDOFF_M, GENERATOR_STANDOFF_M, heading_loglik, near_candidates_loglik
-from .motion_model import Gait, SurvivorSpeeds, command_from_input
+from .motion_model import Gait, MotionCommand, SurvivorSpeeds, command_from_input
 from .occupancy import Occupancy
 from .outline import OutlineFields
 from .particle_filter import MOVING_GATE, ParticleFilter, PFConfig
@@ -89,6 +91,36 @@ EXPECTED_GEN_SPOTS = 14
 # (replays the trial, ~0.1-0.5 s, only after a loop closure or a burst of flow evidence).
 REBUILD_K_FRAC = 0.025
 TURN_APPLY_S = 1.0  # cadence of applying new turn-scale evidence to the particles' own k
+# ABSOLUTE fit of the route to the outline (round 3, 2026-11-10). The grid's posterior is normalised:
+# when the dead-reckoned route fits inside the map under NO placement (a wrong turn rate: the owner's
+# Mother's Dwelling trial, route 431 x 487 m on a 112 x 96 m map) the least-bad edge-hugging placements
+# still end up with ~100 % of the mass, and the grid confirmed them -> CONVERGING / LOCKED on nonsense.
+# The misfit is what the BEST placement pays for the last FIT_WINDOW_M of outline points (global_match:
+# StartPoseGrid.misfit); a route that fits pays ~0 (tools: scratch diag, docs/LOCALIZATION.md round 3).
+FIT_WINDOW_M = 160.0
+FIT_MIN_M = 60.0  # no verdict on less route than this
+FIT_BAD_NATS = 8.0  # the route does not fit: NO_FIX, no hand-over, the filter is dropped, the bank refits
+FIT_OK_NATS = 3.0  # fits (real trials at the learned rate: <= 1.4); the most hand-over / LOCKED / CONVERGING allow
+FIT_CLEAR_M = 80.0  # after "does not fit", it must fit again for this much route before anything is shown
+# Turn-scale self-recovery: "the route must fit the map" is evidence about k. When nothing fits, a NEW,
+# wider bank around the best-fitting scale replays the last REFIT_TAIL_M of route (queued work).
+REFIT_MAX = 3  # per trial
+REFIT_TAIL_M = 160.0
+REFIT_SIGMA_MIN = 0.10
+REFIT_SIGMA_MAX = 0.35
+REFIT_K_MIN = 0.3  # bank slices stay above this turn scale (a mirrored / near-zero rate is never "fitted")
+# Extent test (grid_feed.extent_fits): independent of the grid's 40 m re-anchoring (which lets any route
+# "fit" stretch by stretch), the last 200 m / 600 m of route must fit the map's bounding box under some
+# rotation, with the drift tolerance of that length. Necessary, not sufficient - it catches gross errors.
+EXTENT_WINDOWS_M = (200.0, 600.0)
+EXTENT_EVERY_M = 10.0
+EXTENT_SCAN_K = np.geomspace(0.3, 3.0, 41)  # scales scanned when the bank's do not fit (refit centre)
+OFFMAP_SNAP_M = 3.0  # a published map dot off the walkable area moves to the nearest walkable cell this close,
+#                      further away it is not published (NO_FIX for that tick)
+# The owner's "outer wall first" habit (settings.localization.wall_first, opt-in): the first time the player
+# is blocked while pushing forward before the first generator, he is most likely at the OUTER wall, facing it.
+WALL_BLOCK_S = 0.6  # input says moving, optical flow says not, for this long
+WALL_WEIGHT = 1.0
 
 
 class Localizer:
@@ -109,8 +141,10 @@ class Localizer:
         require_match_state: bool = True,
         global_from_bounds: bool = True,
         flow_yaw_gain: float | None = None,
+        wall_first: bool = False,
     ) -> None:
         self.clock = clock
+        self.wall_first = wall_first  # the player's "outer wall first" habit is switched on (settings)
         self.registry = registry
         self.input = InputState(keymap or KeyMap.load())
         self.cfg = PFConfig(n=n_particles)
@@ -137,6 +171,18 @@ class Localizer:
         self._turn_applied: np.ndarray | None = None
         self._turn_apply_t = 0.0
         self._flow_prev: tuple[int, float] | None = None  # (ts, yaw deg) at the last MotionObserved
+        self._nofit = False  # the route fits inside the map under no placement of the bank (see FIT_*)
+        self._misfit = 0.0
+        self._fit_t = -1e9
+        self._refits = 0
+        self._k_refit = False  # the bank's span is governed by the fit (refit), not by the turn estimator
+        self._wall_used = False
+        self._blocked_s = 0.0
+        self._extent_len, self._extent_ok, self._good_since = -1e9, True, None
+        self._box = (0.0, 0.0)  # walkable bounding box of the map (w, h)
+        self.diag: dict[str, int] = dict.fromkeys(
+            ("nofit", "refits", "offmap_snapped", "offmap_dropped", "nofit_dropped_filter"), 0
+        )
         self.speeds = speeds or SurvivorSpeeds.load()
         self.rng = np.random.default_rng(seed)
         self.publish_period_ns = int(1e9 / publish_hz)
@@ -179,6 +225,7 @@ class Localizer:
             half = max(0.2, 3.0 * sig)
             init_sigma, lo, hi = sig, max(0.4, 1.0 - half), min(1.9, 1.0 + half)
         self.cfg.yaw_scale_init_sigma, self.cfg.yaw_scale_min, self.cfg.yaw_scale_max = init_sigma, lo, hi
+        self._yaw_span = (lo, hi)  # restored at every trial start (a refit may widen it for one trial)
         self.turn = TurnScaleEstimator(init_sigma, flow_gain=getattr(self, "flow_yaw_gain", None))
 
     def set_flow_gain(self, gain: float | None) -> None:
@@ -216,6 +263,7 @@ class Localizer:
         bus.subscribe(MotionObserved, self._on_motion)
         bus.subscribe(InteractionObserved, self._on_interaction)
         bus.subscribe(ObjectSighted, self._on_sighted)
+        bus.subscribe(HeadingAnchorObserved, self._on_anchor)
         bus.subscribe(UserMark, self._on_mark)
         bus.subscribe(UserFix, self._on_user_fix)
         bus.subscribe(UserHeadingFix, self._on_heading_fix)
@@ -257,6 +305,10 @@ class Localizer:
         self.status = PoseStatus.NO_FIX if self.occ is not None else PoseStatus.NO_MAP
         self._was_locked = False
         self.outline = OutlineFields(self.map, self.occ) if self.occ is not None else None
+        if self.occ is not None:
+            rows = np.flatnonzero(self.occ.walkable.any(axis=1))
+            cols = np.flatnonzero(self.occ.walkable.any(axis=0))
+            self._box = ((cols[-1] - cols[0] + 1) * self.occ.res, (rows[-1] - rows[0] + 1) * self.occ.res)
         self._reset_grid(replay=True)
 
     # ------------------------------------------------------------------ bounds-only global mode
@@ -272,6 +324,10 @@ class Localizer:
         """(Re)start the start-pose grid for this trial; ``replay`` feeds the trial's steps so far (the
         map became known mid-trial)."""
         self._grid_confirmed = False
+        self._nofit, self._misfit, self._fit_t = False, 0.0, -1e9
+        self._refits, self._k_refit, self._refit_len = 0, False, -1e9
+        self._extent_len, self._extent_ok, self._good_since = -1e9, True, None
+        self.cfg.yaw_scale_min, self.cfg.yaw_scale_max = self._yaw_span
         self._est: tuple[float, float, float] | None = None  # placement being shown: (psi, origin x, origin y)
         self._est_mass, self._est_sigma, self._est_fresh = 0.0, GRID_CONFIRM_RADIUS_M, True
         self._grid_cache = (0.0, [])
@@ -341,15 +397,13 @@ class Localizer:
         others as ghost rings (SEARCHING), or the honest relative breadcrumb (NO_FIX) while no mode
         stands out at all. Confirms (hands over to the particle filter) at GRID_CONFIRM_MASS."""
         assert self.feed is not None and self.occ is not None
-        modes = self._grid_modes(ts)
+        # Nothing fits (or a refit's replay is still being worked off): no placement is worth showing.
+        modes = [] if self._nofit or self.feed.catching_up else self._grid_modes(ts)
         if not modes:
             self.status = PoseStatus.NO_FIX
-            return PoseEstimate(
-                ts_ns=ts, status=PoseStatus.NO_FIX, x=self.rel_x, y=self.rel_y,
-                heading_deg=wrap_deg(yaw_counts * self.dpc), relative=True,
-            )  # fmt: skip
+            return self._relative_pose(ts, yaw_counts)
         top = modes[0]  # the heaviest: only this one may confirm
-        if top.mass >= GRID_CONFIRM_MASS and self.feed.grid.n_points >= 5:
+        if top.mass >= GRID_CONFIRM_MASS and self.feed.grid.n_points >= 5 and self._fit_ok():
             # one place holds most of the mass: reseed the filter from the grid and let it take over
             self._grid_confirmed = True
             self.pf = ParticleFilter(self.cfg, self.occ, self.rng, self.dpc)
@@ -377,6 +431,132 @@ class Localizer:
             rel_xy=(self.rel_x, self.rel_y),
         )
 
+    def _relative_pose(self, ts: int, yaw_counts: int, status: PoseStatus = PoseStatus.NO_FIX) -> PoseEstimate:
+        """The honest answer while no map position is worth showing: the breadcrumb, in its own frame."""
+        return PoseEstimate(
+            ts_ns=ts, status=status, x=self.rel_x, y=self.rel_y,
+            heading_deg=wrap_deg(yaw_counts * self.dpc), relative=True,
+        )  # fmt: skip
+
+    # ------------------------------------------------------------------ absolute fit / turn-scale refit
+    def _fit_ok(self) -> bool:
+        """The route fits the map well enough for a hand-over, CONVERGING or LOCKED (True off the grid path)."""
+        if self.feed is None:
+            return True
+        return not self._nofit and not self.feed.catching_up and self._misfit <= FIT_OK_NATS and self._extent_ok
+
+    def _update_fit(self, ts_ns: int) -> None:
+        """Absolute evidence test, at most every GRID_READOUT_S: how much does the BEST placement pay to
+        keep the last FIT_WINDOW_M of route inside the map? A lot = no placement fits = the turn rate (or
+        the map) is wrong: show nothing, drop a handed-over filter, and look for a turn scale that fits."""
+        f = self.feed
+        if f is None:
+            return
+        t = ts_ns / 1e9
+        if t - self._fit_t < GRID_READOUT_S:
+            return
+        self._fit_t = t
+        if self.rel_len - self._extent_len >= EXTENT_EVERY_M:
+            self._extent_len = self.rel_len
+            self._extent_ok = bool(self._extent_fits(f.ks).any())
+        if f.catching_up or f.length < FIT_MIN_M:
+            return  # verdict unchanged until there is enough (processed) route
+        self._misfit = f.misfit(FIT_WINDOW_M)
+        good = self._misfit <= FIT_OK_NATS and self._extent_ok
+        if not good:
+            self._good_since = None
+        elif self._good_since is None:
+            self._good_since = self.rel_len
+        if self._misfit >= FIT_BAD_NATS or not self._extent_ok:
+            if not self._nofit:
+                self._nofit = True
+                self.diag["nofit"] += 1
+                if self._grid_confirmed:  # the filter was seeded from a placement that no longer fits
+                    self._grid_confirmed = False
+                    self.pf = None
+                    self._was_locked = False
+                    self.diag["nofit_dropped_filter"] += 1
+            if f.length >= self._refit_len + 0.5 * REFIT_TAIL_M:
+                self._refit()
+        elif self._nofit and self._good_since is not None and self.rel_len - self._good_since >= FIT_CLEAR_M:
+            self._nofit = False  # fitted again for FIT_CLEAR_M of route on end
+            self._grid_readout_t = -1e9
+
+    _refit_len = -1e9  # route length (of the bank) at the last refit
+
+    def _extent_fits(self, ks: np.ndarray) -> np.ndarray:
+        """Per turn scale: do the last EXTENT_WINDOWS_M of route fit the map's bounding box under some
+        rotation (grid_feed.extent_fits)? Carries inside a window loosen it by their radius."""
+        assert self.feed is not None
+        ok = np.ones(len(ks), dtype=bool)
+        for w in EXTENT_WINDOWS_M:
+            carried = sum(r for at, r in self._carries if at >= self.rel_len - w)
+            ok &= extent_fits(self.feed.steps, ks, w, self._box, carried)
+        return ok
+
+    def _refit(self) -> None:
+        """No scale of the bank fits: a new, wider bank (REFIT_*). Centre: when the route's extent rules
+        out every scale of the bank, the middle of the nearest run of scales whose extent fits (a scan
+        of EXTENT_SCAN_K); else the slice that pays the least misfit. If no scale at all fits, there is
+        nothing to refit to: NO_FIX stays (honest)."""
+        f = self.feed
+        if f is None or self._refits >= REFIT_MAX:
+            return
+        sigma = min(max(2.0 * f.prior_sigma, REFIT_SIGMA_MIN), REFIT_SIGMA_MAX)
+        if not self._extent_ok:
+            mask = self._extent_fits(EXTENT_SCAN_K)
+            if not mask.any():
+                self._refit_len = f.length  # look again after another half tail of route
+                return
+            idx = np.flatnonzero(mask)
+            i = int(idx[np.argmin(np.abs(np.log(EXTENT_SCAN_K[idx] / f.k_center)))])  # nearest feasible scale
+            lo = hi = i
+            while lo > 0 and mask[lo - 1]:
+                lo -= 1
+            while hi + 1 < len(mask) and mask[hi + 1]:
+                hi += 1
+            k_lo, k_hi = float(EXTENT_SCAN_K[lo]), float(EXTENT_SCAN_K[hi])
+            k_best = 0.5 * (k_lo + k_hi)
+            sigma = min(max(0.25 * (k_hi - k_lo), REFIT_SIGMA_MIN), REFIT_SIGMA_MAX)
+        else:
+            by = f.misfit_by_slice(FIT_WINDOW_M)
+            k_best = min(by, key=lambda kv: kv[1])[0]
+        sigma = max(min(sigma, 0.5 * (k_best - REFIT_K_MIN)), 0.05)  # the bank's low edge stays above REFIT_K_MIN
+        k_c = max(k_best, REFIT_K_MIN + 2.0 * sigma)
+        log.info("route fits the map under no turn scale of the bank: refit around k=%.2f +- %.2f", k_c, sigma)
+        f.refit(k_c, sigma, REFIT_TAIL_M)
+        self._refits += 1
+        self.diag["refits"] += 1
+        self._k_refit = True
+        self._refit_len = f.length
+        # particles seeded after a hand-over must be able to carry the bank's scales
+        lo, hi = float(f.ks.min()), float(f.ks.max())
+        self.cfg.yaw_scale_min = max(0.2, min(self.cfg.yaw_scale_min, lo - 0.5 * sigma))
+        self.cfg.yaw_scale_max = max(self.cfg.yaw_scale_max, hi + 0.5 * sigma)
+        self._est = None
+        self._grid_cache = (0.0, [])
+        self._grid_readout_t = -1e9
+        self._grid_agree = (-1e9, 0.0)
+        self._grid_next_inject = f.length + GRID_INJECT_EVERY_M
+
+    # ------------------------------------------------------------------ the dot stays on the map
+    def _keep_on_map(self, p: PoseEstimate, yaw_counts: int) -> PoseEstimate:
+        """A published map position lies on the walkable area: a dot up to OFFMAP_SNAP_M off it moves to
+        the nearest walkable cell; further away the pose is not published (relative NO_FIX this tick)."""
+        if p.relative or self.occ is None:
+            return p
+        spot = self.occ.nearest_walkable(p.x, p.y, OFFMAP_SNAP_M)
+        if spot is None:
+            self.diag["offmap_dropped"] += 1
+            return self._relative_pose(p.ts_ns, yaw_counts)
+        if spot != (p.x, p.y):
+            self.diag["offmap_snapped"] += 1
+            hyps = (
+                ((round(spot[0], 2), round(spot[1], 2), p.hypotheses[0][2]), *p.hypotheses[1:]) if p.hypotheses else ()
+            )
+            return dataclasses.replace(p, x=spot[0], y=spot[1], hypotheses=hyps)
+        return p
+
     def _same_placement(self, a: Mode, b: Mode) -> bool:
         return (
             math.hypot(a.x - b.x, a.y - b.y) <= EST_SAME_M
@@ -400,12 +580,16 @@ class Localizer:
             c, s = math.cos(r), math.sin(r)
             # where that placement puts the player now
             kept = Mode(x0 + c * f.x - s * f.y, y0 + s * f.x + c * f.y, psi, self._est_mass, self._est_sigma)
-            if not self._est_fresh:
+            if self.occ is not None and self.occ.nearest_walkable(kept.x, kept.y, OFFMAP_SNAP_M) is None:
+                # moved along the breadcrumb, the kept placement walked off the map: it is wrong
+                kept, self._est = None, None
+            elif not self._est_fresh:
                 return kept
+        if kept is not None:
             same = next((md for md in modes if self._same_placement(md, kept)), None)
             if same is None:
                 mass = f.mass_near((kept.x, kept.y), GRID_CONFIRM_RADIUS_M)
-                same = Mode(kept.x, kept.y, psi, mass, GRID_CONFIRM_RADIUS_M) if mass > 0.0 else None
+                same = Mode(kept.x, kept.y, kept.psi_deg, mass, GRID_CONFIRM_RADIUS_M) if mass > 0.0 else None
             if same is not None and same.mass * EST_SWITCH_RATIO >= top.mass:
                 top = same
         self._est_fresh = False
@@ -449,7 +633,7 @@ class Localizer:
             self._grid_readout_t = -1e9  # slice weights changed
             self._grid_agree = (-1e9, 0.0)
             k = self.turn.mean()
-            if not self._in_bank(k):  # the estimate left the bank's span: re-centre (replays the trial)
+            if not self._k_refit and not self._in_bank(k):  # left the bank's span: re-centre (replays the trial)
                 f.rebuild(k, max(self.turn.std(), REBUILD_K_FRAC))
 
     def _on_state(self, e: MatchStateChanged) -> None:
@@ -464,6 +648,7 @@ class Localizer:
                 self.turn.reset_path()
                 self._carry_t0 = None
                 self._grid_anchor = False
+                self._wall_used, self._blocked_s = False, 0.0
                 self._reset_grid()
             self.in_match = True
         else:
@@ -480,6 +665,7 @@ class Localizer:
         self._last_landmark_ns = {}
         self._steps = []
         self._last_repair_ns: int | None = None
+        self._carries: list[tuple[float, float]] = []  # (route length, radius) of each carry this trial
 
     def _on_status(self, e: PlayerStatusObserved) -> None:
         if e.status == PlayerStatus.CARRIED and self.player_status != PlayerStatus.CARRIED:
@@ -493,6 +679,7 @@ class Localizer:
             radius = self.speeds.carried * secs
             self._carry_t0 = None
             self.turn.add_break(radius)
+            self._carries.append((self.rel_len, radius))
             if self.feed is not None:
                 self.feed.carry(radius)
                 self._grid_readout_t = -1e9
@@ -580,6 +767,42 @@ class Localizer:
         if self.pf is not None:
             heads = self.pf.world_heading(self.input.snapshot().yaw_counts)
             self.pf.update(w * outline.gate_sighted_particles(self.pf.x, self.pf.y, heads, bearing, rng_m))
+            self.pf.maybe_resample()
+
+    def _on_anchor(self, e: HeadingAnchorObserved) -> None:
+        """A far-away fixed feature (moon, sun) at a bearing on screen: its world azimuth never changes
+        within a trial, so camera heading + bearing must repeat - a heading loop closure (turn_scale)."""
+        if not self.in_match or e.confidence < 0.3:
+            return
+        yaw_deg = self.input.snapshot().yaw_counts * self.dpc
+        if self.turn.anchor(e.anchor, yaw_deg, float(e.bearing_deg), float(e.confidence)):
+            self._apply_turn_evidence(force=True)
+
+    def _wall_check(self, cmd: MotionCommand, yaw_deg: float, dt: float, flow_fresh: bool) -> None:
+        """The owner's habit (opt-in): walk to the nearest OUTER wall first. The first time input says
+        "pushing forward" and the optical flow says "not moving" for WALL_BLOCK_S before the first
+        generator, the player most likely stands at the outer wall facing it (outline.wall_here_*, a
+        mixture: a tree or a teammate cannot make it confidently wrong)."""
+        pushing = (
+            flow_fresh
+            and cmd.intent_deg is not None
+            and cmd.gait in (Gait.RUN, Gait.WALK, Gait.CROUCH)
+            and abs(wrap_deg(cmd.intent_deg + 180.0) - 180.0) <= 45.0  # W, W+A, W+D: facing the obstacle
+            and cmd.translating_prob < MOVING_GATE
+        )
+        self._blocked_s = self._blocked_s + dt if pushing else 0.0
+        if self._blocked_s < WALL_BLOCK_S or self.outline is None:
+            return
+        self._wall_used = True
+        outline = self.outline
+        push = float(cmd.intent_deg)
+        if self.feed is not None:
+            self.feed.field(lambda g, rel, head: outline.wall_here_grid(g, rel, head, push), WALL_WEIGHT, yaw_deg)
+            self._grid_readout_t = -1e9
+            self._grid_agree = (-1e9, 0.0)
+        if self.pf is not None:
+            heads = self.pf.world_heading(self.input.snapshot().yaw_counts) + push
+            self.pf.update(WALL_WEIGHT * outline.wall_here_particles(self.pf.x, self.pf.y, heads))
             self.pf.maybe_resample()
 
     def _on_mark(self, e: UserMark) -> None:
@@ -728,6 +951,9 @@ class Localizer:
             speeds=self.speeds,
         )
         self._rel_t += dt
+        if self.wall_first and not self._wall_used and not self._grid_anchor:
+            fresh = e.ts_ns - self._flow_ns <= FLOW_STALE_S * 1e9
+            self._wall_check(cmd, snap.yaw_counts * self.dpc, dt, fresh)
         moving = cmd.translating_prob >= MOVING_GATE
         if moving and cmd.gait not in (Gait.IDLE, Gait.LOCKED, Gait.CARRIED) and cmd.intent_deg is not None:
             yaw_deg = snap.yaw_counts * self.dpc
@@ -748,6 +974,7 @@ class Localizer:
             self.pf.maybe_resample()
         if self.feed is not None:
             self.feed.tick()
+            self._update_fit(e.ts_ns)
         if self.turn.flow_gain is not None and self._rel_t - self._turn_apply_t >= TURN_APPLY_S:
             self._turn_apply_t = self._rel_t
             self._apply_turn_evidence()
@@ -760,6 +987,10 @@ class Localizer:
     # ------------------------------------------------------------------ output
     def current_pose(self, ts_ns: int | None = None) -> PoseEstimate:
         ts = self.clock.now_ns() if ts_ns is None else ts_ns
+        yaw_counts = self.input.snapshot().yaw_counts
+        return self._keep_on_map(self._pose(ts), yaw_counts)
+
+    def _pose(self, ts: int) -> PoseEstimate:
         snap = self.input.snapshot()
         if self.grid is not None and not self._grid_confirmed:
             return self._grid_pose(ts, snap.yaw_counts)
@@ -793,11 +1024,12 @@ class Localizer:
             # only one of several plausible ones (e.g. after an unsettled turn rate bent the route).
             # LOCKED needs both to agree; a wrong LOCKED is the worst output we can give.
             locked = False
-        if locked:
+        fits = self._fit_ok()  # outline path: the route must fit the map for anything better than SEARCHING
+        if locked and fits:
             status = PoseStatus.LOCKED
         elif self._was_locked and sigma > 12.0:
             status = PoseStatus.LOST
-        elif mass >= 0.4 and sigma <= 6.0:
+        elif mass >= 0.4 and sigma <= 6.0 and fits:
             status = PoseStatus.CONVERGING
         else:
             status = PoseStatus.SEARCHING

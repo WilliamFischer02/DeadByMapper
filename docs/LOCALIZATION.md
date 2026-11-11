@@ -70,6 +70,13 @@ later fixes (60-80 % if the filter disagrees or the fix is inconsistent: "sensor
 
 On maps located through the outline (no or only learned candidates) LOCKED additionally needs the
 outline grid to put >= 75 % of its mass within 5 m of the dot - the filter alone may not claim it.
+Since round 3 three more rules hold for every published pose (details in "Round 3" below):
+- **the route must fit the map** (absolute fit): when the dead-reckoned route fits inside the outline
+  under no placement and no turn scale of the bank, the pane says NO_FIX - no estimate, no hand-over,
+  never CONVERGING / LOCKED; a handed-over filter is dropped;
+- **the dot never leaves the map**: a map position off the walkable area moves to the nearest walkable
+  cell within 3 m; further off it is not published (NO_FIX for that tick);
+- CONVERGING / LOCKED / the hand-over need the route to fit well (misfit <= 3 nats per 160 m).
 
 ## Calibration (deg per count) - learned from normal play, no ritual
 `learning/learners/mouse_yaw.py` + `localization/yaw_calibration.py`, measured on learn-mode recordings:
@@ -287,6 +294,89 @@ alignment item for that trial (other owners' labels are untouched) and re-learns
 `{"kind": "alignment", "trial": i, "x0": m, "y0": m, "psi_deg": deg, "dpc": deg/count the route was
 drawn with, "placed_unix": s}` - `dpc` makes the placement reproducible after the calibration changes.
 
+## Round 3 (2026-11-10): the route must fit the map, the dot stays on it, wall first, heading anchors
+Trigger: the owner's Mother's Dwelling trial (`2026-11-10_165507`): "most of the time my player dot was
+off the map / stuck to an edge". Cause 1 (fixed by the lead in `mouse_yaw` v3): the learned turn rate was
+corrupted to -0.01188 deg/count (true ~0.1017), so the dead-reckoned route spanned ~400 x 440 m on a
+112 x 96 m map. Cause 2 (this round): the localizer still reported CONVERGING for minutes and LOCKED at
+321-326 s and 936-940 s (session time). Reproduced offline with `tools/replay_localizer.py
+2026-11-10_165507 --dpc -0.01188 --rel-sigma 0.25`: the grid confirmed (handed over) and the filter said
+CONVERGING for 474 s.
+
+**Why it happened.** The outline grid's posterior is normalised and re-anchored every 40 m (each
+hypothesis moves to the cell of its current point, targets just outside snap back inside). A route that
+fits nowhere is then judged 40 m at a time; the least-bad edge-hugging placements keep ~100 % of the
+RELATIVE mass and the 75 % hand-over rule confirmed them. Nothing in the grid measured how well the best
+placement explains the route in ABSOLUTE terms.
+
+**Absolute fit (`StartPoseGrid.misfit`, `Localizer._update_fit`).** Two tests, both cheap:
+1. *Misfit*: before an outline point every hypothesis has logp <= 0 with the best at 0, so
+   `-max(logp + ll)` after the point is what the BEST placement paid for it. Summed over the last 160 m
+   of route (`FIT_WINDOW_M`) it is ~0 for a route that fits. Measured (gate off, scratch diagnostic):
+   simulator trials at the right scale (+2 %, -5 %): median 0.0, max 0.4 nats; the five real trials at
+   the learned rate: median 0.0-0.2, max 1.4; the real Mother's trial at -0.01188: median 12, p90 33;
+   simulator x0.1: median 30; x0.5: median 1-5, p90 30; x2 and a mirrored (sign-flipped) rate: ~0 -
+   an over-turning or mirrored route is compact and fits a map just as well (see the bench rows: the
+   other guards keep those honest).
+2. *Extent* (`grid_feed.extent_fits`): independent of re-anchoring, the last 200 m and 600 m of route
+   must fit the map's walkable bounding box under some rotation (5 deg steps) with the drift tolerance
+   of that length (4 m + 4 % of the length + the radius of any carry inside the window). Necessary, not
+   sufficient: it catches gross errors (a ~straight 400 m route) the 40 m re-anchoring forgives.
+Misfit >= 8 nats or the extent failing = **does not fit**: NO_FIX (relative breadcrumb), no hand-over,
+a handed-over filter is dropped, and the bank refits (below). It counts as fitting again only after
+misfit <= 3 and extent OK for 80 m of route on end. Hand-over, CONVERGING and LOCKED need misfit <= 3
+and extent OK at that moment.
+
+**Turn-scale self-recovery (`KBankFeeder.refit`).** "The route must fit the map" is evidence about k.
+When nothing in the bank fits: if the extent rules out every slice, a scan of 41 scales (0.3-3.0,
+geometric) finds the run of scales whose extent fits; the new bank is centred on that run (sigma = a
+quarter of its width, 0.10-0.35); else the new bank is centred on the slice with the least misfit at
+twice the old sigma. The new bank replays only the last 160 m of route from a uniform grid (the older
+route did not fit anyway) and its grid work is QUEUED and worked off at 2 operations per tick (~5 s),
+never in one tick; the pane says NO_FIX meanwhile. At most 3 refits per trial; the particles' k range
+is widened to the new bank. The turn estimator no longer re-centres a refitted bank. A turn rate whose
+error the scan cannot reach (x0.1, a sign flip) stays NO_FIX - honest, not fixable from the outline.
+
+**The dot stays on the map (`Localizer._keep_on_map`).** Every published map position is checked
+against the walkable area: within 3 m (`OFFMAP_SNAP_M`) it moves to the nearest walkable cell (cluster
+means and the sticky estimate's breadcrumb can sit just inside a wall), further off the pose is replaced
+by NO_FIX for that tick. The sticky estimate (`_shown_mode`) also drops a kept placement whose current
+point walked off the map, instead of following it out.
+
+**The owner's "outer wall first" habit (`Localizer(wall_first=True)`, `settings.localization.wall_first`,
+opt-in).** Before the first generator / gate, the first time the input says "pushing forward" (W, W+A,
+W+D at run / walk / crouch) while the optical flow says "not moving" (`MotionObserved.translating_prob`
+< 0.35, fresh) for 0.6 s, the grid (and the filter, if any) gets `OutlineFields.wall_here_*`: a mixture
+0.7 x [root 0.5 +- 1.2 m inside the outline AND the point 2.5 m along the push direction at / beyond it
+(facing the wall)] + 0.3 x uniform - a tree, a rock or a teammate costs at most the uniform floor. Used
+once per trial. Not built: "a long stretch walked afterwards is parallel to the wall" (psi modulo 90 deg
+on axis-aligned outlines) - a candidate for the next round once the first rows are confirmed on real play.
+
+**Heading anchors (`HeadingAnchorObserved`, `TurnScaleEstimator.anchor`).** A far-away feature (moon,
+sun) has a fixed world azimuth within a trial, so between two sightings k x (yaw_j - yaw_i) =
+bearing_i - bearing_j (mod 360). Consecutive accepted sightings of one anchor id are compared (chain;
+a sighting counts once the camera turned >= 60 deg since the previous one); the likelihood is a wrapped
+normal (sigma 3 deg x sqrt 2, an assumption: the detector does not exist yet) mixed 0.9 x confidence /
+uniform. It feeds the same k posterior as loop closures (bank slice weights, particles' own k). If the
+event never arrives nothing changes. The particles' heading offset psi is NOT corrected by anchors (only
+k is); per-particle anchor azimuths would be the next step. The simulator emits a virtual moon
+(`SimConfig.anchor_azimuth_deg`, 2 Hz while within the 95 deg field of view, 1.5 deg noise).
+
+| constant | value | why |
+|---|---|---|
+| `FIT_WINDOW_M` / `FIT_MIN_M` | 160 m / 60 m | four re-anchor stretches; no verdict on less |
+| `FIT_BAD_NATS` / `FIT_OK_NATS` | 8 / 3 nats per 160 m | fitting routes pay <= 1.4 (real) / 0.4 (sim); x0.1 pays ~30 |
+| `FIT_CLEAR_M` | 80 m | a route that stopped fitting must fit again for this long before anything is shown |
+| `EXTENT_WINDOWS_M` / tolerance | 200 + 600 m / 4 m + 4 % + carries | the grid's drift model; necessary condition only |
+| `EXTENT_SCAN_K` | 41 scales 0.3-3.0 | where a refit may look |
+| `REFIT_MAX` / `REFIT_TAIL_M` / sigma | 3 / 160 m / 0.10-0.35 | bounded CPU; a replay is queued, 2 ops per tick |
+| `OFFMAP_SNAP_M` | 3 m | cluster means next to walls; beyond = the estimate is off the map, not shown |
+| `WALL_BLOCK_S` | 0.6 s | blocked while pushing forward (input vs. optical flow) |
+| `WALL_HIT` / stand-in / facing | 0.7 / 0.5 +- 1.2 m / 2.5 m ahead, sigma 1 m (**assumptions**) | the owner "usually" does it; capsule radius |
+| `ANCHOR_SIGMA_DEG` / `ANCHOR_HIT` / min turn | 3 deg / 0.9 / 60 deg (**assumptions**) | no detector yet |
+
+ROUND3_BENCH_PLACEHOLDER
+
 ## Simulator benchmarks (2026-11-10, round 2; before = round-1 code 4f5c871 with the same simulator and bench)
 Outline columns: runs (of 20) whose dot was ever within 5 m of the truth, median [p25-p75] time when
 it first was; "settled" = from then on >= 80 % of samples within 5 m; FALSE-LOCKED = LOCKED samples
@@ -374,6 +464,37 @@ What each further trial buys there: with one placed route, its 5 repair stops be
 spots; a second trial on the same map that repairs at two of them confirms them (>= 2 trials ->
 used live) and is itself placed from the outline + spots when its stops agree.
 
+## What the player's own actions can buy (ranked, round 3)
+Measured cheaply where possible (simulator, the five recorded trials); costs are what the PLAYER pays.
+1. **Place the route after a trial** (Routes page, ~10 s, exists). Learned generator spots are the
+   strongest lever measured (round 2: 10 spots settle 12/20 simulated trials within 5 m, outline only
+   0/20). Every placed trial makes the next one on that map better.
+2. **Return to a generator worked on before** (free, exists - loop closure -> turn scale). Fired in the
+   replays: Mother's Dwelling 4 closures (k 1.045 +- 0.013 at the end, vs. the prior 6.9 %), Ormond 1,
+   Azarov / Freddy / Father Campbell's 0. Common in real play, nothing to ask.
+3. **One slow full camera circle while repairing** (~4 s, once after a sensitivity / FOV change). The
+   camera is free while M1 is held; "stationary" in the mouse_yaw learner means no movement key, so a
+   repair window qualifies, and the 360-degree closure (FOV- and parallax-free) needs >= 0.6 x 360 deg
+   of turn inside one such window. Real trials (`scratch: repair_turns.py`): of 29 repairs, two already
+   contain >= 360 deg of still-standing turn (Ormond 364 deg, Mother's Dwelling 726 deg); the largest
+   still-standing turns per trial are 289 / 730 / 456 / 543 / 726 deg. Whether the closure detector fires
+   on those windows is NOT verified (the learner has only reported a closure-free Azarov session). Buys:
+   a settled turn rate (closure sigma ~0.6 % vs. 6.9 % from flow), i.e. the dominant heading drift
+   shrinks ~10x. A LIVE version (closure inside the current trial) needs the frames -> vision lane;
+   offline it already benefits the next trial. Recommended as a one-line tip on the calibration page.
+4. **Outer wall first** (opt-in, built this round): see the bench rows - a few seconds' detour the owner
+   already takes "usually".
+5. **Touch a corner** (not built): blocked twice in perpendicular directions within a few metres = an
+   outline corner (<= 4-8 per map) - the strongest outline fix there is, for a few seconds' detour.
+   Natural extension of the wall habit once that is confirmed on real play.
+6. **Heading anchor in view** (moon / sun, nothing to do but look; depends on the vision lane's detector):
+   see the anchor bench rows - it pins the turn scale during the trial.
+7. **Being hooked / unhooking at a hook** (free): hooks are fixed objects - a learned "hook" spot kind
+   would give 3-6 landmarks per trial; needs a map-model field (lead / map lane).
+8. **Exit gate**: already "on the outer wall" (position). Its FACING is not usable: the camera is free
+   while the switch is held, and the gate's side is not known on outline-only maps.
+9. **Tap the map** (`UserFix`, exists): exact, but needs a hand off the keyboard mid-trial - last resort.
+
 ## Known limitations / roadmap
 - Outline alone is weak on real maps (no structures yet): NO_FIX / SEARCHING, never LOCKED. Main
   building / shack footprints as solids are used immediately (occupancy) when the map lane adds them.
@@ -388,6 +509,7 @@ used live) and is itself placed from the outline + spots when its stops agree.
   it is wall-following (corner-to-corner lengths identify the wall). Reuse `OutlineFields.gate_here_grid`
   as the field; keep it a mixture (p ~ 0.7) so a tree cannot make it confidently wrong; it needs its own
   false-LOCKED row (habit followed / not followed) before it may feed anything but the estimate.
+  **Built in round 3** (opt-in, see "Round 3"); the wall-following part (psi modulo 90 deg) is not.
 - The estimate shown from the first generator (see the status table) is only as good as the outline
   posterior: in the owner's trial on Father Campbell's Chapel the heaviest placement held 1-2 % of the
   mass for most of the trial. What makes it good: learned generator spots (place routes), main building

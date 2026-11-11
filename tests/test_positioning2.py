@@ -455,7 +455,7 @@ def test_trial_tracks_uses_timeline_windows_statuses_and_flow(tmp_path, arena):
             "kind": "trial",
             "index": 0,
             "start_ns": int(1e9),
-            "end_ns": int(t_end),
+            "end_ns": max(int(t_end), int(47e9)),  # trial_tracks v3 skips trials under 45 s
             "role": "survivor",
             "map_id": arena.id,
         },
@@ -475,7 +475,8 @@ def test_extractions_yield_to_a_trial(tmp_path, arena):
     res = run_gen_scenario(arena, n_visits=2, seed=12, deg_per_count_true=DPC)
     d = _write_session(tmp_path / "rec", "s1", res.events)
     store = KnowledgeStore(tmp_path / "kb")
-    stop = LearnerContext(store, {"trial_timeline": []}, should_stop=lambda: True)
+    long_trial = {"kind": "trial", "index": 0, "start_ns": 0, "end_ns": max(res.events[-1].ts_ns, int(47e9))}
+    stop = LearnerContext(store, {"trial_timeline": [long_trial]}, should_stop=lambda: True)  # >= 45 s: extracted
     with pytest.raises(DigestInterrupted):
         TrialTracksLearner().extract(SessionData(d), stop)
     item = _track_item(res, 0, arena.id)

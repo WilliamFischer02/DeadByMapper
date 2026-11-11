@@ -18,6 +18,7 @@ from ..core.clock import s_to_ns
 from ..core.events import (
     Event,
     GenCounterObserved,
+    HeadingAnchorObserved,
     InteractionKind,
     InteractionObserved,
     KeyEvent,
@@ -166,6 +167,12 @@ class SimConfig:
     repair_s: tuple[float, float] = (4.0, 7.0)
     look_around_while_repairing: bool = True
     seed: int = 7
+    # A virtual heading anchor (moon / sun): a fixed world azimuth, reported while inside the field of view
+    # as HeadingAnchorObserved (bearing + N(0, anchor_noise_deg)). None = the map has none.
+    anchor_azimuth_deg: float | None = None
+    anchor_hz: float = 2.0
+    anchor_noise_deg: float = 1.5
+    hfov_deg: float = 95.0
 
 
 @dataclass
@@ -193,6 +200,8 @@ class SurvivorSim:
         self._count_residual = 0.0
         self._keys_down: set[int] = set()
         self._next_flow_t = 0.0
+        self._next_anchor_t = 0.0
+        self._anchor_rng = np.random.default_rng(self.cfg.seed + 991)  # own stream: same route with or without
         self._moved_frac = 1.0
 
     # ------------------------------------------------------------------ primitives
@@ -217,9 +226,13 @@ class SurvivorSim:
             self.emit(MouseDelta(ts_ns=self._ts(), dx=counts, dy=0))
             st.cam_heading = wrap_deg(st.cam_heading + counts * self.cfg.deg_per_count_true)
 
-    def _step(self, st: TruthState, moving: bool, speed: float) -> None:
+    def _step(self, st: TruthState, moving: bool, speed: float, *, blocked: bool = False) -> None:
+        """One tick. ``blocked``: the keys push but something not in the map (a tree, a rock) stops the
+        player - the truth stands still and the optical flow says so."""
         dt = 1.0 / self.cfg.tick_hz
-        if moving:
+        if moving and blocked:
+            self._moved_frac = 0.0
+        elif moving:
             h = math.radians(st.cam_heading)  # W held -> intent 0 -> move along camera
             dx, dy = math.sin(h) * speed * dt, -math.cos(h) * speed * dt
             nx, ny = st.x + dx, st.y + dy
@@ -242,6 +255,31 @@ class SurvivorSim:
             self._next_flow_t = self.t + 1.0 / self.cfg.flow_hz
             p = (0.93 if self._moved_frac > 0.5 else 0.1) if moving else 0.05
             self.emit(MotionObserved(ts_ns=self._ts(), translating_prob=p))
+        az = self.cfg.anchor_azimuth_deg
+        if az is not None and self.t >= self._next_anchor_t:
+            self._next_anchor_t = self.t + 1.0 / self.cfg.anchor_hz
+            bearing = angle_diff_deg(az, st.cam_heading)
+            if abs(bearing) < 0.5 * self.cfg.hfov_deg:
+                noisy = bearing + float(self._anchor_rng.normal(0.0, self.cfg.anchor_noise_deg))
+                self.emit(HeadingAnchorObserved(ts_ns=self._ts(), anchor="moon", bearing_deg=noisy, confidence=0.8))
+
+    def push(self, st: TruthState, seconds: float, *, blocked: bool = False) -> None:
+        """Hold W for ``seconds`` without turning (into a wall: the map stops the player; ``blocked``:
+        something the map does not have stops him)."""
+        self._set_keys({VK["W"]})
+        for _ in range(int(seconds * self.cfg.tick_hz)):
+            self._step(st, True, 2.26, blocked=blocked)
+        self._set_keys(set())
+
+    def face(self, st: TruthState, heading_deg: float) -> None:
+        """Turn the camera to a heading at the controller's turn rate (standing)."""
+        for _ in range(240):
+            err = angle_diff_deg(heading_deg, st.cam_heading)
+            if abs(err) < 1.0:
+                return
+            step = self.cfg.max_turn_dps / self.cfg.tick_hz
+            self._turn(st, max(-step, min(step, err)))
+            self._step(st, False, 0.0)
 
     # ------------------------------------------------------------------ behaviours
     def walk_to(self, st: TruthState, goal: Point, *, arrive_m: float = 0.5, timeout_s: float = 90.0) -> None:
@@ -371,10 +409,13 @@ def run_wander_scenario(
     run_speed: float = 4.0,
     spawn_index: int | None = None,
     pause_prob: float = 0.25,
+    anchor_azimuth_deg: float | None = None,
 ) -> SimResult:
     """Spawn, then roam between random walkable goals (sometimes pausing to look around) - the
     'searching for generators' part of a trial, with no landmark interactions at all."""
-    cfg = SimConfig(seed=seed, deg_per_count_true=deg_per_count_true, run_speed=run_speed)
+    cfg = SimConfig(
+        seed=seed, deg_per_count_true=deg_per_count_true, run_speed=run_speed, anchor_azimuth_deg=anchor_azimuth_deg
+    )
     sim = SurvivorSim(m, cfg)
     rng = sim.rng
     st = _spawn(sim, m, spawn_index)
@@ -407,6 +448,58 @@ class TrialPlan:
     end_at_gate: bool = False  # finish by opening an exit gate (gate sightings while approaching)
     sight_range_m: float = 24.0
     sight_hz: float = 2.0
+    # How the trial starts: "" straight to the generators; "wall": the owner's habit - walk to the nearest
+    # OUTER wall, bump into it, follow it ~25 m toward the first generator; "tree": bump into something the
+    # map does not have (a tree) in the middle of the map instead.
+    start: str = ""
+
+
+def nearest_on_outline(m: MapData, x: float, y: float) -> tuple[Point, float, float]:
+    """Nearest point of the bounds polygon to (x, y), the heading from (x, y) to it (outward from
+    inside) and the distance."""
+    poly = m.bounds_polygon_m or []
+    best: tuple[Point, float, float] = ((x, y), 0.0, float("inf"))
+    for i in range(len(poly)):
+        ax, ay = poly[i]
+        bx, by = poly[(i + 1) % len(poly)]
+        vx, vy = bx - ax, by - ay
+        L2 = vx * vx + vy * vy
+        t = 0.0 if L2 <= 0 else min(max(((x - ax) * vx + (y - ay) * vy) / L2, 0.0), 1.0)
+        qx, qy = ax + t * vx, ay + t * vy
+        d = math.hypot(qx - x, qy - y)
+        if d < best[2]:
+            best = ((qx, qy), heading_of(qx - x, qy - y), d)
+    return best
+
+
+def _start_at_wall(sim: SurvivorSim, st: TruthState, toward: Point) -> None:
+    """Walk to the nearest outer wall, bump into it, follow it ~25 m in the direction of ``toward``."""
+    m = sim.map
+    q, h_out, _d = nearest_on_outline(m, st.x, st.y)
+    ux, uy = math.sin(math.radians(h_out)), -math.cos(math.radians(h_out))
+    sim.walk_to(st, sim.planner.nearest_free((q[0] - 1.2 * ux, q[1] - 1.2 * uy)), arrive_m=0.4, timeout_s=40.0)
+    sim.face(st, h_out)
+    sim.push(st, 1.6)
+    tangents = (wrap_deg(h_out + 90.0), wrap_deg(h_out - 90.0))
+    want = heading_of(toward[0] - st.x, toward[1] - st.y)
+    along = min(tangents, key=lambda h: abs(angle_diff_deg(h, want)))
+    tx, ty = math.sin(math.radians(along)), -math.cos(math.radians(along))
+    goal = (q[0] + 25.0 * tx - 1.5 * ux, q[1] + 25.0 * ty - 1.5 * uy)
+    sim.walk_to(st, sim.planner.nearest_free(goal), timeout_s=20.0)
+
+
+def _start_at_tree(sim: SurvivorSim, st: TruthState) -> None:
+    """Walk to a spot well inside the map and bump into something the map does not have."""
+    rng = np.random.default_rng(sim.cfg.seed + 4242)
+    goal = (st.x, st.y)
+    for _ in range(200):
+        gx, gy = sim.occ.sample_uniform(1, rng)
+        cand = (float(gx[0]), float(gy[0]))
+        if nearest_on_outline(sim.map, *cand)[2] >= 12.0 and 8.0 <= math.hypot(cand[0] - st.x, cand[1] - st.y) <= 35.0:
+            goal = cand
+            break
+    sim.walk_to(st, sim.planner.nearest_free(goal), timeout_s=30.0)
+    sim.push(st, 1.6, blocked=True)
 
 
 def run_trial_scenario(
@@ -418,16 +511,20 @@ def run_trial_scenario(
     run_speed: float = 4.0,
     spawn_index: int | None = None,
     emit_preamble: bool = True,
+    anchor_azimuth_deg: float | None = None,
 ) -> SimResult:
     """A whole survivor trial: generators (7 of the map's spots spawn) repaired one after another,
     some repairs interrupted by a chase and resumed later (same generator = a loop closure), an
     optional down -> carry -> hook (the killer moves the player while the keys wiggle), and an optional
     exit gate at the end. Emits what perception would: InteractionObserved, PlayerStatusObserved,
-    MotionObserved, ObjectSighted(exit_gate) while a gate is in view."""
+    MotionObserved, ObjectSighted(exit_gate) while a gate is in view, HeadingAnchorObserved while a
+    virtual anchor (``anchor_azimuth_deg``) is in the field of view."""
     from ..core.events import ObjectSighted, PlayerStatus, PlayerStatusObserved
 
     plan = plan or TrialPlan()
-    cfg = SimConfig(seed=seed, deg_per_count_true=deg_per_count_true, run_speed=run_speed)
+    cfg = SimConfig(
+        seed=seed, deg_per_count_true=deg_per_count_true, run_speed=run_speed, anchor_azimuth_deg=anchor_azimuth_deg
+    )
     sim = SurvivorSim(m, cfg)
     rng = sim.rng
     ids = [g.id for g in m.generators]
@@ -512,11 +609,16 @@ def run_trial_scenario(
     # walk_to drives _step; sightings hook into it through this wrapper
     orig_step = sim._step
 
-    def step_and_sight(s: TruthState, moving: bool, speed: float) -> None:
-        orig_step(s, moving, speed)
+    def step_and_sight(s: TruthState, moving: bool, speed: float, *, blocked: bool = False) -> None:
+        orig_step(s, moving, speed, blocked=blocked)
         sight()
 
     sim._step = step_and_sight  # type: ignore[method-assign]
+    if plan.start == "wall" and todo:
+        first = min(todo, key=lambda i: math.hypot(gens[i].pos_m[0] - st.x, gens[i].pos_m[1] - st.y))
+        _start_at_wall(sim, st, gens[first].pos_m)
+    elif plan.start == "tree":
+        _start_at_tree(sim, st)
     pending_return: str | None = None
     while sim.t < plan.duration_s and (todo or pending_return):
         if not carried and plan.carry_at_s is not None and sim.t >= plan.carry_at_s:

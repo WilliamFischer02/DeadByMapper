@@ -45,6 +45,12 @@ FLOW_MAX_RATE_DPS = 300.0
 FLOW_SIGMA_FRAC = 0.25  # one flow sample's relative noise
 FLOW_SYS_FRAC = 0.04  # systematic floor: the calibrated gain itself is uncertain
 FLOW_MAX_WEIGHT = 400.0  # cap on effective flow samples (correlated frames are not independent)
+# Heading anchors (moon / sun, HeadingAnchorObserved): one sighting's bearing error. ASSUMPTION - the
+# detector does not exist yet; a screen-x error of ~1 % of the width through a ~95 deg FOV plus an
+# FOV-setting error of a few % at the screen edge.
+ANCHOR_SIGMA_DEG = 3.0
+ANCHOR_HIT = 0.9  # P(the sighting is the anchor) x its confidence; the rest is uniform over 360 deg
+ANCHOR_MIN_TURN_DEG = 60.0  # sightings closer in camera yaw carry ~nothing about k (sigma_k ~ 4 deg / turn)
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,6 +76,7 @@ class TurnScaleEstimator:
         self.closures = 0
         self.last_was_return = False  # the latest repair() was (probably) a generator repaired before
         self.closure_log: list[tuple[float, float, float, float]] = []  # (path m, gap at mean k, min gap, k there)
+        self.anchor_closures = 0
         self.reset_path()
 
     def reset_path(self) -> None:
@@ -79,6 +86,7 @@ class TurnScaleEstimator:
         self.length = 0.0
         self.break_m = 0.0  # summed radii of carries so far (unknown displacements of the route)
         self.stops: list[tuple[F64, F64, float, float]] = []  # (x bank, y bank, path length, break_m)
+        self._anchors: dict[str, tuple[float, float]] = {}  # anchor id -> (yaw deg, bearing) of the last sighting used
 
     # ------------------------------------------------------------------ inputs
     def add_break(self, radius_m: float) -> None:
@@ -135,6 +143,32 @@ class TurnScaleEstimator:
         self.stops.append((self.x.copy(), self.y.copy(), self.length, self.break_m))
         return closed
 
+    def anchor(self, anchor_id: str, yaw_deg: float, bearing_deg: float, confidence: float = 1.0) -> bool:
+        """A far-away fixed feature (HeadingAnchorObserved) at ``bearing_deg`` from the camera's forward
+        direction while the camera yaw (counts x deg/count, unscaled) is ``yaw_deg``. Its world azimuth
+        psi + k x yaw + bearing never changes within the trial, so between two sightings
+        k x (yaw_j - yaw_i) = bearing_i - bearing_j (mod 360): a heading loop closure. Consecutive accepted
+        sightings of one anchor are compared (chain); the likelihood is a wrapped normal mixed with a
+        uniform (a misdetection cannot veto the truth). Returns True when evidence was added."""
+        ref = self._anchors.get(anchor_id)
+        if ref is None:
+            self._anchors[anchor_id] = (yaw_deg, bearing_deg)
+            return False
+        dyaw = yaw_deg - ref[0]
+        if abs(dyaw) < ANCHOR_MIN_TURN_DEG:
+            return False  # too little turned in between to say anything about k
+        sig = ANCHOR_SIGMA_DEG * math.sqrt(2.0)
+        r = (self.k * dyaw + bearing_deg - ref[1] + 180.0) % 360.0 - 180.0
+        # wrapped normal ~ normal for sig << 360; the uniform covers a wrong detection
+        hit = np.exp(-0.5 * (r / sig) ** 2) / (math.sqrt(2.0 * math.pi) * sig)
+        p = ANCHOR_HIT * min(max(confidence, 0.0), 1.0)
+        ll = np.log(p * hit + (1.0 - p) / 360.0)
+        self.logp += ll - float(np.max(ll))
+        self.logp -= float(np.max(self.logp))
+        self._anchors[anchor_id] = (yaw_deg, bearing_deg)
+        self.anchor_closures += 1
+        return True
+
     def flow(self, yaw_rate_dps: float, count_rate_dps: float, quality: float = 1.0) -> None:
         """Measured camera yaw rate vs. the rate the counts predict at k = 1 (both deg/s)."""
         if self.flow_gain is None or quality < 0.5:
@@ -179,7 +213,7 @@ class TurnScaleEstimator:
 
     @property
     def informed(self) -> bool:
-        return self.closures > 0 or self._flow_n >= 20
+        return self.closures > 0 or self._flow_n >= 20 or self.anchor_closures > 0
 
     def summary(self) -> TurnScaleSummary:
         return TurnScaleSummary(self.mean(), self.std(), self.closures, self._flow_n)

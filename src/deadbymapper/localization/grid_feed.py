@@ -29,6 +29,7 @@ KBANK_SINGLE_SIGMA = 0.025  # a calibration this sure needs one slice (its resid
 KBANK_DROP_W = 1e-3  # slices below this weight are dropped (after KBANK_DROP_AFTER_M of route)
 KBANK_DROP_AFTER_M = 60.0
 KBANK_SLICES_PER_TICK = 2  # grid updates are spread over ticks: <= 2 slices do work per tick
+KBANK_BACKLOG_PENDING = 3  # more queued operations than this on a slice = a refit's replay is being worked off
 
 
 @dataclass(frozen=True, slots=True)
@@ -214,13 +215,18 @@ class GridFeeder:
             self._op("field", ((self.x, self.y), ev, self.heading_offset_deg(ev.yaw_deg)))
 
     # ------------------------------------------------------------------ rebuild
-    def rebuild(self, k: float, sigma_k: float) -> None:
-        """Re-run the whole trial at a new turn scale (a few hundred ms for a long trial)."""
+    def rebuild(self, k: float, sigma_k: float, *, start_step: int = 0, flush: bool = True) -> None:
+        """Re-run the trial at a new turn scale (a few hundred ms for a long trial). ``start_step`` > 0
+        starts a fresh (uniform) grid at that step and replays only the rest - the route before it is
+        forgotten; ``flush=False`` leaves the replayed grid work queued (deferred feeders: ticks run it)."""
         steps, events = self.steps, self.events
         self.k, self.sigma_k = float(k), float(sigma_k)
         self._start()
         ei = 0
-        for i, (yaw, intent, d) in enumerate(steps):
+        while ei < len(events) and events[ei][0] < start_step:
+            ei += 1  # events before the replayed tail belong to the forgotten part
+        for i in range(start_step, len(steps)):
+            yaw, intent, d = steps[i]
             while ei < len(events) and events[ei][0] <= i:
                 self._apply_event(events[ei][1])
                 ei += 1
@@ -229,7 +235,49 @@ class GridFeeder:
             self._apply_event(events[ei][1])
             ei += 1
         self.steps, self.events = steps, events
-        self.flush()
+        if flush:
+            self.flush()
+
+    def misfit(self, window_m: float) -> float:
+        """Nats the best placement paid over the last ``window_m`` of route (processed points only)."""
+        return self.grid.misfit_since(self.length - window_m)
+
+
+EXTENT_ANGLES = np.radians(np.arange(0.0, 180.0, 5.0))
+EXTENT_BASE_TOL_M = 4.0  # outline drawing error + standoff
+EXTENT_DRIFT_FRAC = 0.04  # same drift model as the grid (DRIFT_FRAC)
+
+
+def extent_fits(
+    steps: list[tuple[float, float, float]],
+    ks: np.ndarray,
+    window_m: float,
+    box: tuple[float, float],
+    extra_tol_m: float = 0.0,
+) -> np.ndarray:
+    """For each turn scale in ``ks``: can the last ``window_m`` of route fit inside a ``box`` (w, h) - the
+    map's walkable bounding box - under SOME rotation (5 deg steps), with the drift tolerance of that
+    length? A necessary condition, independent of the grid's re-anchoring: a route whose recent stretch
+    is longer in every direction than the map cannot be on the map, whatever the placement. Cheap: one
+    vectorised integration of the window for all ks (~1 ms)."""
+    acc, start = 0.0, len(steps)
+    while start > 0 and acc < window_m:
+        start -= 1
+        acc += steps[start][2]
+    if start >= len(steps):
+        return np.ones(len(ks), dtype=bool)
+    a = np.asarray(steps[start:], dtype=np.float64)
+    yaw, intent, d = a[:, 0], a[:, 1], a[:, 2]
+    keep = np.flatnonzero(np.diff(np.floor(np.cumsum(d)), prepend=-1.0) > 0)  # ~one sample per metre
+    h = np.radians(np.asarray(ks, dtype=np.float64)[:, None] * yaw[None, :] + intent[None, :])
+    x = np.cumsum(np.sin(h) * d, axis=1)[:, keep]
+    y = np.cumsum(-np.cos(h) * d, axis=1)[:, keep]
+    c, s = np.cos(EXTENT_ANGLES), np.sin(EXTENT_ANGLES)
+    u = x[:, :, None] * c + y[:, :, None] * s  # (K, P, A)
+    v = -x[:, :, None] * s + y[:, :, None] * c
+    tol = EXTENT_BASE_TOL_M + EXTENT_DRIFT_FRAC * acc + extra_tol_m
+    ok = (np.ptp(u, axis=1) <= box[0] + tol) & (np.ptp(v, axis=1) <= box[1] + tol)
+    return ok.any(axis=1)
 
 
 def bank_scales(k_center: float, sigma_k: float) -> tuple[list[float], float]:
@@ -284,19 +332,55 @@ class KBankFeeder:
         self.flush_all()
 
     def tick(self) -> None:
-        """Run the queued grid work of at most KBANK_SLICES_PER_TICK slices (round robin)."""
-        if len(self.slices) == 1:
-            return
+        """Run the queued grid work of at most KBANK_SLICES_PER_TICK slices (round robin). A replayed
+        backlog (``refit``) is worked off at KBANK_BACKLOG_OPS_PER_TICK operations per tick."""
         busy = [i for i, f in enumerate(self.slices) if f.pending]
         if not busy:
             return
         n = len(self.slices)
         start = self._rr % n
         order = sorted(busy, key=lambda i: (i - start) % n)[:KBANK_SLICES_PER_TICK]
+        backlog = self.catching_up
         for i in order:
-            self.slices[i].flush()
+            self.slices[i].flush(1 if backlog else None)
         self._rr = order[-1] + 1
-        self._prune()
+        if not backlog:
+            self._prune()
+
+    @property
+    def catching_up(self) -> bool:
+        """A refit's replayed grid work is still queued: read-outs are not trustworthy yet."""
+        return any(f.pending > KBANK_BACKLOG_PENDING for f in self.slices)
+
+    def misfit(self, window_m: float) -> float:
+        """ABSOLUTE fit of the route to the outline: nats the best placement of the read-out slice paid
+        over the last ``window_m`` of route (~0 when the route fits the map)."""
+        return self.best.misfit(window_m)
+
+    def misfit_by_slice(self, window_m: float) -> list[tuple[float, float]]:
+        return [(f.k, f.misfit(window_m)) for f in self.slices]
+
+    def refit(self, k_center: float, sigma_k: float, tail_m: float) -> None:
+        """The route fits the map under none of this bank's turn scales: a NEW bank (another centre,
+        wider) replays only the last ``tail_m`` of route from a uniform grid. Its grid work is queued
+        and worked off over the following ticks (``catching_up``)."""
+        steps = self.steps
+        events = self.slices[0].events
+        acc, start = 0.0, len(steps)
+        while start > 0 and acc < tail_m:
+            start -= 1
+            acc += steps[start][2]
+        ks, residual = bank_scales(k_center, sigma_k)
+        multi = len(ks) > 1
+        fresh = [GridFeeder(self.occ, None, k, residual, evidence=multi, defer=True) for k in ks]
+        for f in fresh:
+            f.steps = list(steps)
+            f.events = list(events)
+            f.rebuild(f.k, f.sigma_k, start_step=start, flush=False)
+        self.slices = fresh
+        self.k_center = float(k_center)
+        self.prior_sigma = max(float(sigma_k), 1e-3)
+        self._rr = 0
 
     def flush_all(self) -> None:
         for f in self.slices:

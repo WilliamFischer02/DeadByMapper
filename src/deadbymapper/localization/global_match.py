@@ -163,6 +163,11 @@ class StartPoseGrid:
         # the prior-weighted mean likelihood of every update, summed (off online: it costs one exp).
         self.track_evidence = False
         self.log_evidence = 0.0
+        # ABSOLUTE fit (normalisation hides it): what the BEST placement pays for each outline point.
+        # Before a point every hypothesis' logp <= 0 with the best at 0, so -max(logp + ll) is the cost
+        # of the best-explaining hypothesis. A route that fits the map pays ~0; one that fits under no
+        # placement keeps paying while normalisation still turns the least-bad edge-hugger into 100 %.
+        self.misfit: list[tuple[float, float]] = []  # (route length m, nats) per outline point
         # Re-anchoring moves each hypothesis to the cell of its current point. A cell centre can be
         # just outside walkable space while the true point is inside (2.5 m cells along a wall): snap
         # such targets to the nearest walkable cell within SNAP_CELLS instead of deleting the mass.
@@ -181,23 +186,36 @@ class StartPoseGrid:
         oy = self.s * px + self.c * py
         return self.x0[:, None] + ox[None, :], self.y0[:, None] + oy[None, :]
 
-    def _normalise(self) -> None:
-        self.logp -= self.logp.max()
+    def _normalise(self) -> float:
+        """Shift the best hypothesis to 0 (floor the rest); returns the max before the shift."""
+        top = float(self.logp.max())
+        self.logp -= np.float32(top)
         np.maximum(self.logp, -LOGP_FLOOR, out=self.logp)
+        return top
 
     def _set_posterior(self, p: F64) -> None:
         with np.errstate(divide="ignore"):
             self.logp = np.log(p).astype(np.float32)
         self._normalise()
 
-    def apply_loglik(self, ll: NDArray[np.floating]) -> None:
-        """Multiply the posterior by a likelihood given as an (H, P) log array (any constant offset)."""
+    def apply_loglik(self, ll: NDArray[np.floating]) -> float:
+        """Multiply the posterior by a likelihood given as an (H, P) log array (any constant offset).
+        Returns the best hypothesis' new log score (<= max(ll); the posterior's max was 0)."""
         if self.track_evidence:
             m = float(np.max(ll))
             p = np.exp(self.logp)  # max is 0 (normalised)
             self.log_evidence += m + math.log(float(np.sum(p * np.exp(ll - m))) / float(np.sum(p)) + 1e-300)
         self.logp += ll
-        self._normalise()
+        return self._normalise()
+
+    def misfit_since(self, length_m: float) -> float:
+        """Nats the best placement paid for the outline points at route length >= ``length_m``."""
+        total = 0.0
+        for length, nats in reversed(self.misfit):
+            if length < length_m:
+                break
+            total += nats
+        return total
 
     def outside_of(self, rel: tuple[float, float]) -> NDArray[np.float32]:
         """Distance (m) outside walkable space of a breadcrumb point under every hypothesis (H, P)."""
@@ -246,7 +264,8 @@ class StartPoseGrid:
         d -= np.float32(tol)
         np.clip(d, 0.0, OUTSIDE_COST_CAP / OUTSIDE_COST_PER_M, out=d)
         d *= np.float32(-weight * OUTSIDE_COST_PER_M)
-        self.apply_loglik(d)
+        top = self.apply_loglik(d)
+        self.misfit.append((float(path_len_m), max(0.0, -top)))
         self.n_points += 1
 
     def diffuse(self, radius_m: float) -> None:
