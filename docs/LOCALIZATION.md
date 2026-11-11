@@ -375,7 +375,84 @@ k is); per-particle anchor azimuths would be the next step. The simulator emits 
 | `WALL_HIT` / stand-in / facing | 0.7 / 0.5 +- 1.2 m / 2.5 m ahead, sigma 1 m (**assumptions**) | the owner "usually" does it; capsule radius |
 | `ANCHOR_SIGMA_DEG` / `ANCHOR_HIT` / min turn | 3 deg / 0.9 / 60 deg (**assumptions**) | no detector yet |
 
-ROUND3_BENCH_PLACEHOLDER
+### Round 3 benches (2026-11-10; before = round-2 code ff1bbbe, same simulator and bench file)
+All rows were run one process at a time on the i5-13600K (the owner may have been playing). New
+columns: the turn-scale error at the end (|k estimate - truth|, median) and "dots off the map" = published
+map poses off the walkable area, summed over all runs (must be 0).
+
+**Landmark path** (bench_localization, 50 seeds, authored Test Arena): unchanged - fix 1/2/3/4 within
+3 m 10 / 22 / 72 / 96 %, final median 1.13 m (p90 1.69 m), first LOCKED median 51 s (29/50), **false
+LOCKED 0.00 %**, 1.37 -> 1.41 ms per tick.
+
+**A wrong turn rate the app is not told about** (new false-LOCKED rows; `--scenario trial --carry-at 120
+--duration 240 --seeds 10 --dpc-scale X`, told sigma 6.9 %):
+| believed deg/count | map | first within 5 m before -> after | LOCKED before -> after | FALSE-LOCKED before -> after | dots off the map before -> after |
+|---|---|---|---|---|---|
+| x0.1 | Test Arena (outline) | 2/10 -> 2/10 | 2/10 -> 0/10 | **100 % (120/120) -> 0 %** | 35827 -> 0 |
+| x0.1 | Azarov-like + 2 structures | 2/10 -> 0/10 | 0 -> 0 | 0 % -> 0 % | 44687 -> 0 |
+| sign flipped (x-1) | Test Arena | 8/10 -> 8/10 | 0 -> 0 | 0 % -> 0 % | 7965 -> 0 |
+| sign flipped (x-1) | Azarov-like + 2 structures | 6/10 -> 6/10 | 0 -> 0 | 0 % -> 0 % | 9105 -> 0 |
+| x0.5 | Test Arena | 4/10 -> 6/10 | 0 -> 0 | 0 % -> 0 % | 20861 -> 0 |
+| x0.5 | Azarov-like + 2 structures | 5/10 -> 4/10 | 3/10 -> 0/10 | **100 % (116/116) -> 0 %** | 25656 -> 0 |
+| x2 | Test Arena | 5/10 -> 4/10 | 0 -> 0 | 0 % -> 0 % | 19347 -> 0 |
+| x2 | Azarov-like + 2 structures | 3/10 -> 3/10 | 0 -> 0 | 0 % -> 0 % | 12605 -> 0 |
+The turn-scale refit does NOT recover these gross errors in the simulator (k error at the end 50-90 % for
+x0.5 / x2, ~700 % for x0.1): the extent test only rules scales out, and with a 240 s trial on these maps
+it rarely singles out the right one. What it buys is honesty: never LOCKED, NO_FIX instead of an edge-
+hugging dot. The x2 and mirrored routes are compact and fit the map (misfit ~0); no false LOCKED there,
+before or after - the symmetric outlines and the 75 % hand-over rule never let them confirm in 10 seeds.
+ms/tick after: 0.35-0.76 mean, p99 4-10 ms.
+
+**Whole trials, right turn rate** (`--scenario trial --carry-at 120 --gate --duration 300`, 20 seeds, +-3 %):
+| map | first within 5 m before -> after | settled | within 5 m at the end | FALSE-LOCKED | dots off the map before -> after | ms/tick before -> after |
+|---|---|---|---|---|---|---|
+| Test Arena (outline) | 15/20: 108 s -> 15/20: 104 s | 6/20 -> 6/20 | 7/20 -> 7/20 | 0 % -> 0 % | 14397 -> 0 | 0.08 / 1.3 -> 0.11 / 1.6 |
+| Azarov-like (symmetric) | 12/20: 181 s -> same | 0 -> 0 | 0 -> 0 | 0 % -> 0 % | 26736 -> 0 | 0.11 / 2.0 -> 0.14 / 2.2 |
+| Azarov-like + 2 structures | 13/20: 146 s -> same | 0 -> 0 | 0 -> 0 | 0 % -> 0 % | 26176 -> 0 | 0.11 / 1.7 -> 0.14 / 2.0 |
+Same accuracy (the absolute-fit test never fires on a fitting route); the dot never leaves the map.
+
+**Outer wall first** (`--start wall|tree --duration 240 --carry-at 120`, 20 seeds, +-3 %; "off" = the
+player follows the habit but the switch is off):
+| map | habit off | habit on, followed | habit on, NOT followed (bumps into a tree mid-map) |
+|---|---|---|---|
+| Test Arena: first within 5 m | 16/20: 92 s | 16/20: **75 s** | 13/20: 109 s |
+| Test Arena: within 5 m at the end / FALSE-LOCKED | 8/20 / 0 % | 7/20 / 0 % | 4/20 / 0 % |
+| Azarov-like + structures: first within 5 m | 6/20: 104 s | **13/20: 76 s** | 7/20: 73 s |
+| Azarov-like + structures: at the end / FALSE-LOCKED | 1/20 / 0 % | 2/20 / 0 % | 0/20 / 0 % |
+The "tree" column is a different route (it starts mid-map), so it is not a paired comparison; it shows
+the mixture keeps a wrong wall assumption from locking. No row LOCKED at all (outline only, 240 s).
+
+**Heading anchor (virtual moon)** (`--turn-sigma 0.07 [--anchor]`, 20 seeds, 240 s): turn-scale error at
+the end 1.3 % -> **0.2 %** (Test Arena), 1.5 % -> **0.3 %** (Azarov + structures); position: first within
+5 m 16/20 -> 16/20 (126 -> 116 s) and 10/20 -> 8/20; FALSE-LOCKED 0 % both. Cost: 0.67 -> 1.02 ms mean,
+p99 8.8 -> 17.2 ms on Azarov - a sharp turn-scale estimate leaves the bank's span and triggers the
+existing full bank rebuild (`_apply_turn_evidence`). Dormant (the vision lane found no sky anchor on five
+maps); if a detector appears, rebuild the bank incrementally first.
+
+**Real trials, replayed** (`tools/replay_localizer.py <session>`; deg/count 0.10172 +- 6.9 % unless
+noted; facts from the recorded events, or for the 2026-11-09 sessions from the trial_timeline evidence,
+read only). **No ground truth exists for any of them** - self-consistency only. "inside" = map-frame
+poses on the outline's walkable area; jumps = > 15 m between consecutive map poses < 1 s apart.
+| trial | before: statuses (s) / inside / jumps | after: statuses (s) / inside / jumps | misfit /160 m (median / max) | closures |
+|---|---|---|---|---|
+| Azarov's Resting Place, 472 s | NO_FIX 14, SEARCHING 458 / 85 % / 8 | NO_FIX 14, SEARCHING 457 / **100 %** / 7 | 0.2 / 0.4 | 0 |
+| Ormond Lake Mine, 640 s | NO_FIX 24, SEARCHING 616 / 83 % / 12 | NO_FIX 29, SEARCHING 611 / **100 %** / 10 | 0.2 / 1.4 | 1 |
+| Freddy Fazbear's Pizza, 545 s | NO_FIX 43, SEARCHING 503 / 93 % / 10 | NO_FIX 43, SEARCHING 502 / **100 %** / 8 | 0.1 / 0.6 | 0 |
+| Father Campbell's Chapel, 642 s (map by hand) | NO_FIX 46, SEARCHING 597 / 80 % / 6 | NO_FIX 53, SEARCHING 590 / **100 %** / 7 | 0.2 / 1.3 | 0 |
+| Mother's Dwelling, 1158 s | NO_FIX 24, SEARCHING 1134 / 88 % / 16 | NO_FIX 36, SEARCHING 1121 / **100 %** / 14 | 0.0 / 0.6 | 4 (k 1.045 +- 0.013) |
+| Mother's Dwelling at the corrupted -0.01188 (rel sigma 0.25) | NO_FIX 24, SEARCHING 660, **CONVERGING 474** / 79 % / 58 (live app: CONVERGING 256, **LOCKED 9.3 s**, 89 %, 360 jumps) | NO_FIX 677, SEARCHING 481, never CONVERGING / LOCKED / 100 % / 7 | 1.6 / 27 (4 "does not fit" episodes, 3 refits) | 0 |
+| Mother's Dwelling, `--wall-first` (the habit switched on; unknown whether he did it) | - | NO_FIX 36, SEARCHING 1121 / 100 % / 14 | 0.0 / 0.6 | 4 |
+Route extent at the learned rate: 64 x 72, 107 x 97, 99 x 62, 137 x 93, 108 x 113 m (maps 96 x 144,
+96 x 96, 112 x 96, 96 x 128, 112 x 96 m). No trial reached CONVERGING or LOCKED before or after at the
+learned rate. Time to the first map pose is unchanged (14-46 s, from the first generator; Father
+Campbell's 46 -> 53 s). In the corrupted-rate replay 481 s of SEARCHING remain: confidence median 0.011,
+p90 0.28, max 0.83 (around 600-700 s, after the third refit) - an estimate that is wrong but never
+promoted; the remaining weakness of this path. Cost per tick: the replays ran while the machine was
+busy and the timings vary run to run (Azarov: before 0.53 ms in one run, new 1.57 / 1.88 ms in two
+others; under a profiler old 2.17 vs new 1.88 ms) - **not resolved**; the simulator rows above (paired,
+same load) show +0.03 ms; a last unprofiled run of the OLD code on Azarov under the same load gave 1.79 /
+32.4 ms, i.e. the machine load, not the new code, explains most of it. The `--wall-first` replay gives the
+same numbers as without it (whether a wall push was detected was not logged - unknown).
 
 ## Simulator benchmarks (2026-11-10, round 2; before = round-1 code 4f5c871 with the same simulator and bench)
 Outline columns: runs (of 20) whose dot was ever within 5 m of the truth, median [p25-p75] time when
@@ -523,6 +600,20 @@ Measured cheaply where possible (simulator, the five recorded trials); costs are
 - Online fixed-lag smoothing of pre-lock interactions: offline it is done (batch smoother); online
   the UI maps route-frame objects through the pose's psi/rel_xy.
 - Floors, vault/pallet lunges, killer mode, KLD-adaptive particle count: unchanged from round 1.
+- **The estimate still jumps** (owner's Toba Landing trial `2026-11-10_183932`, build 23be04d: > 15 m
+  between consecutive poses 29 times in 14 min at ~2 % mass; the replays above show 7-14 per trial).
+  The sticky estimate switches at 1.5x mass; at 2 % mass, two placements are both near-meaningless and
+  each switch is a jump. Not addressed this round (needs: no switch unless the new placement holds a
+  minimum absolute mass, or show the halo only).
+- **Finds and the route are drawn through the k = 1 breadcrumb** (the UI maps `rel_xy` rigidly through the
+  current pose's psi). When the best bank slice's turn scale is not 1 the older part of the route lands
+  elsewhere than the estimator believes (Toba Landing: three of five generators outside the map through
+  the final pose). This branch does NOT yet expose a k-consistent track of past route points; the data is
+  there (`KBankFeeder.best` is a `GridFeeder` with its own `k` and the full `steps` list, so the route at
+  that k is one cumsum away) - a `Localizer.route_points(...)` read-out for the UI is the fix (contract:
+  lead).
+- Gross turn-rate errors (x0.1, x0.5, x2, sign flip) are NOT recovered by the refit in the simulator; only
+  the honesty (NO_FIX, no LOCKED) is guaranteed by the benches.
 
 ## Simulator benchmarks, round 1 (2026-11-09, kept for reference)
 **Landmark path** (tools/bench_localization.py, 50 seeds, Test Arena, authored candidates, 1.5 % yaw
