@@ -153,6 +153,10 @@ class LearnService(Service):
         while not self._stop.is_set():
             try:
                 self.step()
+            except PermissionError:
+                # The worker (or a virus scanner) has a knowledge file open this instant and the retries
+                # ran out: nothing is wrong, the next poll looks again.
+                log.warning("knowledge folder busy - looking again at the next poll", exc_info=True)
             except Exception as exc:  # degrade, never crash
                 log.exception("learn digest worker failed")
                 self._refresh("error", f"{type(exc).__name__}: {exc}")
@@ -334,19 +338,23 @@ class LearnService(Service):
             log.warning("could not tidy the recordings folder", exc_info=True)
 
     def _refresh(self, state: str, detail: str) -> None:
-        ledger = self.store.ledger()
-        sessions = ledger["sessions"]
+        with self._lock:
+            before = self._view
+        try:
+            digested = len(self.store.ledger()["sessions"])
+        except OSError:  # a ledger that cannot be read raises (it is never "empty"): keep the last number
+            digested = before.sessions_digested
         try:
             pending = len(self._pending())
         except OSError:
-            pending = 0
+            pending = before.sessions_pending
         trials = int(self.store.section("sessions").get("trials", 0))
         try:
             gb = dg.media_bytes(self.root) / 1e9
         except OSError:
             gb = 0.0
         view = DigestView(
-            sessions_digested=len(sessions),
+            sessions_digested=digested,
             sessions_pending=pending,
             trials_learned=trials,
             media_gb=round(gb, 2),

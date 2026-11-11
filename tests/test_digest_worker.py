@@ -255,6 +255,39 @@ def test_a_ledger_that_cannot_be_read_is_not_an_empty_ledger(tmp_path, monkeypat
     assert store.section("anything") == {}  # a section may read as empty: nothing is written back from it
 
 
+def test_a_busy_knowledge_folder_neither_kills_nor_degrades_the_service(tmp_path, monkeypatch):
+    """The ledger raises when it stays locked (never "empty"). The service thread must live through
+    that - also inside its own error handling - and look again at the next poll."""
+    store = KnowledgeStore(tmp_path / "know")
+    root = tmp_path / "rec"
+    make_session(root, "a", media=False)
+    svc = LearnService(
+        EventBus(synchronous=True), ManualClock(), store=store, learners=[CountingLearner()], root=root, poll_s=0.05
+    )
+    svc._refresh("idle", "")
+    assert svc.view().sessions_pending == 1
+    locked = [True]
+    real = KnowledgeStore.ledger
+
+    def ledger(self: KnowledgeStore) -> dict[str, Any]:
+        if locked[0]:
+            raise PermissionError("in use")
+        return real(self)
+
+    monkeypatch.setattr(KnowledgeStore, "ledger", ledger)
+    svc._refresh("idle", "")  # keeps the last numbers instead of raising
+    assert svc.view().sessions_pending == 1 and svc.view().sessions_digested == 0
+    svc.start()
+    try:
+        time.sleep(0.4)  # several polls against a locked ledger
+        assert svc._thread is not None and svc._thread.is_alive()
+        assert svc.health == "ok"
+        locked[0] = False
+        assert _wait_for(lambda: svc.view().sessions_pending == 0 and svc.view().sessions_digested == 1, 10.0)
+    finally:
+        svc.stop()
+
+
 # --------------------------------------------------------------------------- pausing
 def test_a_checkpoint_waits_first_and_only_then_asks_whether_to_stop():
     order: list[str] = []
