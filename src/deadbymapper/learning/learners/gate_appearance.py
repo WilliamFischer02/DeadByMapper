@@ -4,7 +4,10 @@ Positives come for free: while the player opens an exit gate (an ``interaction``
 ``what == "exit_gate"`` in the trial_timeline evidence - a manual label, or the language-free
 inference in perception/exit_gate.py) the camera is held on the switch box and the gate. ``extract``
 samples frames inside that span and keeps the ORB keypoints that stay put (the static scene in front
-of the camera) as a binary sidecar: descriptors + positions, never pixels.
+of the camera) as a binary sidecar: descriptors + positions, never pixels. The player looks around
+while holding the switch, so the harvest is taken per still-camera window (the session's gated mouse
+counts say when the camera did not move): 2026-11-10_155752 537-556 s gave 9 stable keypoints over
+the whole opening, 374-499 in each of its four still windows; 2026-11-10_165507 1166-1172 s gave 63.
 
 ``aggregate`` intersects harvests from DIFFERENT sessions (exit_gate.intersect_harvests): what
 survives is the gate's own appearance, not the scenery around one gate spot. One harvest is not
@@ -31,6 +34,46 @@ MODEL_FILE = "gate_model.npz"
 VIEW_EVERY_S = 0.5
 MAX_VIEWS = 16
 EDGE_S = (2.0, 1.0)  # skip the first / last seconds of the opening (walking up, letting go)
+MIN_HARVEST_POINTS = 10
+
+
+STILL_STEP_S = 0.25  # camera stillness is judged per step of this length ...
+STILL_COUNTS = 4.0  # ... allowing this many gated mouse counts per step (~0.4 deg at 0.1 deg/count)
+STILL_MIN_S = 1.5  # a still window must last this long (>= 5 views at STILL_VIEW_S)
+STILL_VIEW_S = 0.25
+
+
+def still_windows(
+    ts: np.ndarray, yaw: np.ndarray, pitch: np.ndarray, start_ns: int, end_ns: int
+) -> list[tuple[int, int]]:
+    """Windows inside [start, end] in which the player did not move the camera (gated mouse counts,
+    ``InputTrace`` arrays). The player looks around while holding a gate switch (2026-11-10_155752:
+    five still windows of 1.5-3.6 s in a 20 s opening); keypoints only stay put within one of them."""
+    if end_ns <= start_ns:
+        return []
+
+    def at(t: int) -> tuple[float, float]:
+        i = int(np.searchsorted(ts, t, side="right")) - 1
+        return (float(yaw[i]), float(pitch[i])) if i >= 0 else (0.0, 0.0)
+
+    step = int(STILL_STEP_S * 1e9)
+    out: list[tuple[int, int]] = []
+    run: int | None = None
+    t = start_ns
+    while t + step <= end_ns:
+        y0, p0 = at(t)
+        y1, p1 = at(t + step)
+        still = abs(y1 - y0) + abs(p1 - p0) <= STILL_COUNTS
+        if still and run is None:
+            run = t
+        elif not still and run is not None:
+            if t - run >= STILL_MIN_S * 1e9:
+                out.append((run, t))
+            run = None
+        t += step
+    if run is not None and t - run >= STILL_MIN_S * 1e9:
+        out.append((run, t))
+    return out
 
 
 def _trial_map(timeline: list[dict[str, Any]], t_ns: int) -> str:
@@ -43,7 +86,7 @@ def _trial_map(timeline: list[dict[str, Any]], t_ns: int) -> str:
 class GateAppearanceLearner:
     name = SECTION
     title = "Recognising exit gates"
-    version = 1
+    version = 2  # 2: one harvest per still-camera window (mouse counts), not over the whole opening
     requires: tuple[str, ...] = ("trial_timeline",)
     needs_media = True
 
@@ -66,33 +109,41 @@ class GateAppearanceLearner:
         cv2.setNumThreads(1)
         out_dir = ctx.sidecar_dir or ctx.store.evidence_dir(self.name, session.id)
         items: list[dict[str, Any]] = []
+        from ...localization.input_trace import InputTrace
+
+        trace = InputTrace.from_events(session.events)
         for k, it in enumerate(spans):
             a = int(it["t0_ns"]) + int(EDGE_S[0] * 1e9)
             b = int(it["t1_ns"]) - int(EDGE_S[1] * 1e9)
-            views = []
-            for _ts, img in session.iter_frames(a, b, every_s=VIEW_EVERY_S):
-                ctx.checkpoint()
-                views.append(orb_keypoints(img, HARVEST_ROI))
-                if len(views) >= MAX_VIEWS:
-                    break
-            kp = stable_keypoints(views, min_views=max(3, len(views) // 2))
-            if len(kp) < 10:
-                items.append({"kind": "gate_harvest", "t0_ns": a, "t1_ns": b, "points": len(kp), "file": ""})
-                continue
-            fname = f"gate_{k:02d}.npz"
-            np.savez_compressed(out_dir / fname, pts=kp.pts, size=kp.size, desc=kp.desc)
-            items.append(
-                {
-                    "kind": "gate_harvest",
-                    "t0_ns": a,
-                    "t1_ns": b,
-                    "map_id": _trial_map(timeline, a),
-                    "points": len(kp),
-                    "views": len(views),
-                    "file": fname,
-                    "source": it.get("source") or it.get("detail") or "timeline",
-                }
-            )
+            # One harvest per still-camera window (the player looks around while holding the switch;
+            # over the whole opening only a handful of keypoints stay put). Without mouse data (a
+            # gamepad, an old recording) the whole opening is one window, as before.
+            windows = still_windows(trace.ts, trace.yaw, trace.pitch, a, b) if len(trace) else []
+            every = STILL_VIEW_S if windows else VIEW_EVERY_S
+            for w, (wa, wb) in enumerate(windows or [(a, b)]):
+                views = []
+                for _ts, img in session.iter_frames(wa, wb, every_s=every):
+                    ctx.checkpoint()
+                    views.append(orb_keypoints(img, HARVEST_ROI))
+                    if len(views) >= MAX_VIEWS:
+                        break
+                kp = stable_keypoints(views, min_views=max(3, len(views) // 2))
+                item: dict[str, Any] = {"kind": "gate_harvest", "t0_ns": wa, "t1_ns": wb, "points": len(kp)}
+                item["still"] = bool(windows)
+                if len(kp) < MIN_HARVEST_POINTS:
+                    items.append({**item, "file": ""})
+                    continue
+                fname = f"gate_{k:02d}_{w:02d}.npz"
+                np.savez_compressed(out_dir / fname, pts=kp.pts, size=kp.size, desc=kp.desc)
+                item.update(
+                    {
+                        "map_id": _trial_map(timeline, wa),
+                        "views": len(views),
+                        "file": fname,
+                        "source": it.get("source") or it.get("detail") or "timeline",
+                    }
+                )
+                items.append(item)
         return items
 
     # ------------------------------------------------------------------ aggregate

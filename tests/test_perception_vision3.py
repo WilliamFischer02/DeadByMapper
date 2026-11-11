@@ -189,3 +189,55 @@ def test_a_trial_fragment_is_reported_but_is_not_a_trial(registry):
     frags = [i for i in run.items if i["kind"] == "trial_fragment"]
     assert len(frags) == 1 and frags[0]["end_ns"] - frags[0]["start_ns"] < MIN_TRIAL_S * S
     assert len(trials) == 1 and trials[0]["index"] == 0 and trials[0]["start_ns"] > frags[0]["end_ns"]
+
+
+# --------------------------------------------------------------------------- exit-gate harvest
+def test_still_windows_follow_the_gated_mouse_counts():
+    from deadbymapper.learning.learners.gate_appearance import still_windows
+
+    ts = np.array([0, 5 * S, 9 * S, 9 * S + 100_000_000], np.int64)
+    yaw = np.array([0.0, 200.0, 202.0, 400.0])  # turns at 5 s and 9.1 s; 2 counts of jitter at 9 s
+    pitch = np.zeros(4)
+    w = still_windows(ts, yaw, pitch, 1 * S, 12 * S)
+    assert w == [(1 * S, int(4.75 * S)), (5 * S, 9 * S), (int(9.25 * S), 12 * S)]
+    assert still_windows(ts, yaw, pitch, 4 * S, int(5.5 * S)) == []  # nothing still for 1.5 s
+
+
+def test_gate_harvest_is_taken_per_still_window_while_the_player_looks_around(tmp_path):
+    """The camera turns twice while the switch is held: over the whole opening almost nothing stays
+    put, inside each still window the whole static scene does."""
+    from deadbymapper.core.events import MouseDelta
+    from deadbymapper.learning.learner import LearnerContext
+    from deadbymapper.learning.learners.gate_appearance import GateAppearanceLearner
+    from deadbymapper.learning.store import KnowledgeStore
+    from test_perception_vision2 import _gate_pattern, _scene
+
+    pat = _gate_pattern()
+    turns = [(16 * S, 120), (22 * S, -260)]  # (time, counts): the view shifts by counts / 2 px
+
+    class LookingAround:
+        id, has_video = "s1", True
+        events = tuple(MouseDelta(ts_ns=t, dx=dx, dy=0) for t, dx in turns)
+
+        def iter_frames(self, a, b, *, every_s=0.0):
+            t, k = a, 0
+            base = _scene(11, pattern=pat)
+            while t <= b:
+                shift = sum(dx for tt, dx in turns if tt <= t) // 2
+                img = np.roll(base, -shift, axis=1)
+                noise = np.random.default_rng(k).integers(-3, 4, img.shape)
+                yield t, np.clip(img.astype(np.int16) + noise, 0, 255).astype(np.uint8)
+                t += int(every_s * S)
+                k += 1
+
+    store = KnowledgeStore(tmp_path / "k")
+    timeline = [
+        {"kind": "trial", "start_ns": 0, "end_ns": 100 * S, "map_id": "m"},
+        {"kind": "interaction", "t0_ns": 10 * S, "t1_ns": 30 * S, "what": "exit_gate", "conf": 0.7},
+    ]
+    ctx = LearnerContext(store=store, session_evidence={"trial_timeline": timeline})
+    items = GateAppearanceLearner().extract(LookingAround(), ctx)
+    good = [i for i in items if i["file"]]
+    assert len(items) == 3 and all(i["still"] for i in items)  # 12-16 s, 16-22 s, 22-29 s
+    assert len(good) == 3 and min(i["points"] for i in good) >= 20
+    assert all(i["t1_ns"] - i["t0_ns"] >= 1.5 * S for i in items)
