@@ -14,20 +14,20 @@ the player could not perceive (killer position/identity, hidden auras). Breaking
 user's account under BHVR's "third-party software ... unfair advantage" rule. If a task seems to
 require it, stop and ask. The fair-play-reviewer agent audits every milestone.
 
-## 1. Current state (after the 2026-11-09 learn-mode session - details in docs/HANDOFF.md)
+## 1. Current state (after the 2026-11-11 fix round - details in docs/HANDOFF.md)
 | Area | State |
 |---|---|
 | Core (events, bus, clock, geometry, lifecycle) | Implemented + tested. `core/events.py` is THE contract. |
 | Game link | Process/window tracking verified on hardware. **The game's log is ENCRYPTED and is never decrypted** - the log tail reports `disabled`; map and trial state come from the screen. |
 | Capture, raw input, audio loopback | Verified on the user's PC (M1). Capture/analysis width is 1280 px in every mode. |
-| Perception (`perception/`) | Runs on real frames: screen state, map name from the intro title (OCR), HUD generator counter incl. the gates-powered icon, action labels (repair/heal/mend/cleanse/unhook), own status incl. hook stages, death and escape, teammates' hooks/sacrifices, exit-gate-opened (collapse timer), Visual Terror Radius heart, optical flow (`MotionObserved`). Verified on 3 recorded survivor trials, two of them held out (1920x1080, HUD 100, en). Exit-gate SIGHTING needs two sessions in which the player opens a gate (appearance is learned, silent until then). Killer HUD, TAB overlay, other HUD scales/languages: never seen. |
+| Perception (`perception/`) | Runs on real frames: screen state, map name from the intro title (OCR; matched as a whole line, never stored as read; a map belongs to ONE trial), HUD generator counter incl. the gates-powered icon, action labels (repair/heal/mend/cleanse/unhook), own status incl. hook stages, death and escape, teammates' hooks/sacrifices, exit-gate-opened (collapse timer), Visual Terror Radius heart, optical flow (`MotionObserved`). Verified on 3 recorded survivor trials, two of them held out (1920x1080, HUD 100, en). Exit-gate SIGHTING needs two sessions in which the player opens a gate (appearance is learned, silent until then). Killer HUD, TAB overlay, other HUD scales/languages: never seen. |
 | Audio (`audio/`) | Learned cue detector (generator done: 8 examples, listening; hook scream: 16; sacrifice from 3 examples; gates powered / gate opened need more examples) and a learned "terror radius audible" model labelled by the visual heart (80 % across sessions). Sound is stored and learned ONLY from process loopback. Distance tiers are NOT calibrated - the UI says "near", never metres. |
 | Learn mode (`learning/`, `recording/media*.py`) | Sessions (picture + game audio + gated input) -> evidence -> knowledge, auto-digested by a worker PROCESS (`learning/worker.py`: idle priority, paused while a trial loads or runs), raw media pruned. Menus leave a five-minute rolling tail; a session without a trial is deleted after its digest. Learners are auto-discovered from `learning/learners/`. docs/LEARNING.md. |
 | Map data | 38 of 47 real maps are `partial`: real metric outline from the wiki's tile-layout diagrams + a registered community callout schematic (user's private overlays folder, never in git). No generator/gate candidates - they are learned from play. 9 maps also carry the layout diagrams' main building / shack / maze tiles / gate hints (unverified, `fixed: false`, not on the live pane, not used by the localizer). 9 multi-floor/unsourced maps stay `stub`. |
 | Localization | Authored maps: particle filter + path matcher (bench unchanged, 0 % false-LOCKED). Real maps (outline only): global search with a turn-scale bank, whole-trial batch alignment, learned spots from placed routes; an ESTIMATE from the first generator on, never a pose off the map, no confidence when the route cannot fit (round three). On the six recorded trials: NO FIX, then an estimate at 1-2 % mass, never LOCKED - maps do not yet improve by themselves (no automatic placement). Mouse turn rate is learned from play (settled after 3 trials). Benches: `tools/bench_localization.py`, `bench_global.py`, `bench_learning.py`. |
 | UI | One live copy per user folder (a second launch brings the running dashboard to the front). See-through pane (opacity setting), trial states (loading / in trial / gates powered / escaped / died), heartbeat meter without a fix, reference underlay, found objects (generators worked on, remembered exit gates), icon rail (Live / Routes / Learning / Calibrate / Maps), minimap Auto/On/Off (F7 in the game shows / hides it for now, never saved), overlay or normal-window mode (`ui/pane_window.py`), calibration page, routes page (place a trial's route on its map). Rendered offscreen only so far - needs the user's eyes on the real display. |
 | Simulator, `--demo`, `--replay` | Demo exercises loading, cues, gates, escape. `--replay <learn session>` runs the WHOLE live pipeline on the recorded picture and sound. |
-| Packaging | exe build + installer (`packaging/build.ps1`): rebuilt and reinstalled 2026-11-10 22:07 at `ba650af` (single-copy guard, F7 for-now, review 5 fixes; the installed exe refuses a second copy - checked). Earlier the same day with the learn-mode work and the F7 key; a recorded trial was replayed through the installed exe (frozen OCR, learned audio, `qwebp.dll` all work). |
+| Packaging | exe build + installer (`packaging/build.ps1`): rebuilt and reinstalled 2026-11-11 01:35 at `ec01b38` (digest worker process, map per trial, dark-map intro, whole-line titles, reviews 6 and 6b). Checked on the built exe with a throw-away folder: the worker digests a copied session, is held while a real trial runs, stops when the app closes and leaves by itself when the app is gone. The build of 00:28 (`03ec32e`) was used by the owner for three trials: maps identified and cleared per trial, capture at 30 fps. |
 
 ## 2. Commands (Windows, from repo root; Claude Code's shell is Git Bash - these work there too)
 ```
@@ -231,6 +231,17 @@ quit, tell me the folder name." Recordings land in `%LOCALAPPDATA%\DeadByMapper\
   every merged learner run in the owner's digest.
 - A wrong LOCKED is the worst bug and it hides in new evidence paths: every new constraint (learned
   spots, closures, a turn rate with wide uncertainty) needs its own false-LOCKED row in a bench.
+- The intro title fades in line by line, the REALM line first. Only a read the identifier would believe
+  (>= `OCR_ACCEPT`) counts toward the "three reads, stop reading" rule of the pipeline: three weak
+  matches of realm fragments once stopped the reader a second before the title was there (Gas Heaven,
+  2026-11-11). A counter that ends a search must count believable results only.
+- The killer CARRYING the survivor turns the camera while the mouse counts are zero: the dead-reckoned
+  heading is lost across a carry (the +139 / +165 deg on Azarov), and the intro fly-by is not the
+  player's camera either (30-40 deg "lost" in the first 8-9 s). docs/LOCALIZATION.md "Heading audit";
+  `tools/heading_audit.py`. Not yet handled live.
+- Judge positioning and sound only on recordings made at a healthy capture rate: Toba Landing
+  (`183932`) and the three trials of 2026-11-10 22:48-23:29 were recorded while the digest starved the
+  app (3-9 fps, mouse counts arriving in bursts).
 - The digest never runs inside the live app's interpreter: `LearnService(isolate=True)` starts
   `learning/worker.py` (the same exe with `--digest-worker`). As a thread it took the interpreter lock
   from capture, perception and audio: 3 fps capture through whole trials, 80-140 false sound cues per

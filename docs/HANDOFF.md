@@ -15,6 +15,118 @@ what's next, what we need from the user. Details go in DECISIONS.md, ROADMAP.md 
 
 ---
 
+## 2026-11-11 (after midnight) - fix round - Map not detected / old map kept; the digest starved the live app; heading audit; review 6
+**State:** main = `ec01b38` + this note; full suite green (642 passed, 2 skipped), ruff clean.
+**exe rebuilt and INSTALLED on 2026-11-11 at 01:35 (`ec01b38`; the owner had closed the app).** Verified on the built exe (throw-away user folder, a copy of
+one recorded session): the worker alone digests a 2-minute session in 8 s (OCR and audio learners included);
+started by the app during a REAL trial it was held for the whole 105 s and ended tidily when the app closed;
+with its app "gone" (the app's end of the pipe closed) it leaves by itself in 0.4 s.
+
+**The owner's report (2026-11-10, 23:30):** "the program didn't seem to detect the map of the next trial ...
+getting stuck ... on the last map". Read from his log and the recordings `2026-11-10_231840` and `2026-11-11_010429` - four causes:
+1. **The intro of Trickster's Delusion was not recognised.** The title was on screen for 4.5 s and OCR reads it
+   on all 13 recorded frames, but `letterbox_score` wants a lit picture next to the black bars and this map
+   has a night sky there (share of pixels above 20 in the top edge rows: 0.03-0.22). No `intro` label -> the
+   title reader never ran. Fixed by `m3/intro-dark-maps` (merged, `9a5cbad`): the test
+   is now the CONTRAST at the bar edge (bars: at most 1 % of pixels above 4; picture next to each bar: at
+   least 12 % above 8). 16 frames gained (Trickster's Delusion, 3 of Mother's Dwelling), none lost, no new
+   false intro in 136 k recorded frames; replaying the session identifies the map 1.0 s into the intro.
+2. **The pane kept the previous trial's map** (The Game) for the whole trial: nothing ever cleared a map.
+   Now `MapCleared` (docs/MAP_DETECTION.md "A map belongs to one trial").
+3. **The digest starved the live app** - the larger problem, and older than tonight. `learn.digest` was a
+   thread; it shared the interpreter lock with capture, perception, audio and the localizer. Whenever it
+   computed while the game was past the main menu the capture fell from 30 fps to 3-9 fps and recorded video
+   from 15 to 1-7 fps. An INTERRUPTED digest still aggregated (no stop check), and next to the live threads the
+   audio-cue evaluation (75 s on its own) took 40 MINUTES - through three trials tonight. Per session
+   (`scratchpad/lead/capture_rate.py`): Toba Landing (`183932`) 3-6 fps for most of the trial; tonight's Dead
+   Dawg Saloon, The Game and Trickster's Delusion 3-9 fps throughout; Chapel 11 fps for its first two minutes;
+   Azarov, Ormond and Mother's Dwelling a clean 30. In the starved trials the audio detector raised 80-143 cues
+   per trial (generator done / hooked / sacrificed) against 2 in a clean one: much of what "looked wrong" on
+   those trials. Now the digest is a worker PROCESS (docs/LEARNING.md "The digest never gets in the way").
+
+4. **A second way to miss a title, found in his next session** (Gas Heaven, 01:08, on the 00:28 build): the
+   realm line fades in BEFORE the map name. Three fragments of "AUTOHAVEN WRECKERS" were read as the title and
+   matched Wreckers' Yard at 0.64-0.68; the pipeline's "three agreeing reads, stop" rule then stopped the title
+   reader a second before the title was complete. Fixed twice over: titles are matched as a whole line (those
+   fragments match nothing), and only a read the identifier would believe counts toward stopping. Replaying
+   both recordings through the app identifies Trickster's Delusion and Gas Heaven.
+
+**In the field already:** the owner started the 00:28 build (`03ec32e`) himself at 00:31 and played Nostromo
+Wreckage and Thompson House. From his log and recording: both maps identified, `map cleared (nostromo_wreckage):
+the next trial is loading` between them, capture at 30 fps in lobby, loading and trial while the worker ran or
+was held (`digest.pause` up from the loading screen on); the worker took 15 s for the Chapel session. When he
+closed the app the worker was rebuilding sections for the Mother's Dwelling session: all eight are noted as owed
+in the ledger and are rebuilt at the next start. The third trial (Gas Heaven) showed no map - see 4.
+
+**Fair-play review 6** (`505e4d0..03ec32e`): **PASS WITH FIXES, no fair-play violation.** Applied (`2ebee26`):
+F1 a learner being redone is taken off the ledger before its evidence is cleared; F2 the "sound is not ours"
+branch always records; F3 a loading screen clears the map only when the trial it came from was left 20 s ago
+or more (two misread screens in a row keep it; a pick in the lobby survives). Notes N1 N2 N4 N5 N6 N7 applied
+(locked ledger raises, labels and gate model replaced as a whole, pause flag re-asserted every poll, result
+token, worker fault log, finds cleared with the map). Open: N3 `relearn_map` (Routes page) and the worker can
+both rewrite `map_layout.json` (one update lost, healed by the next digest).
+**Fair-play review 6b** (`03ec32e..9a5cbad`): **PASS WITH FIXES, no fair-play violation.** Applied (`7cb1a62`):
+F-A when a learner's evidence is replaced, everything built on it comes off the ledger in the same write (a
+digest STOPPED after the upstream learner left its dependents "current"); F-B sound that is not provably the
+game's own: ledger first, then the purge (knowledge from other apps' sound could stay behind); F-C a locked
+ledger waits longer, and the service lives through it (`341d716`); F-D PRIVACY, older than this round: the title
+is matched as a whole line and its OCR text is never stored - `match_text` scored the word FATHER at 97, and a
+chat line containing a map name the same, and the matched line went into events and evidence verbatim (the
+title corner is the chat on lobby and tally screens). `trial_timeline` is not bumped: what is stored today are
+the game's own titles. Open from 6b: a stale map can still survive when the state machine never leaves IN_MATCH
+between two trials (tally and lobby both unread) and loading plus intro take under 20 s; a map picked on the
+tally screen counts for the NEXT trial; the letterbox thresholds were measured on recorded (compressed) frames
+- a live trial on a dark map is the real check; a letterboxed store video with 5.6 % black bars would read as
+an intro; `digest_session(force=True)` has no ended-digest test.
+One rule the review enforced on the lead: the worker first watched its parent with `OpenProcess`;
+`tests/test_input_privacy.py` forbids that call in shipped code - it now watches a pipe.
+
+**Merged: `m5/heading-audit`** (vision; `perception/view_shift.py`, `localization/heading_drift.py`,
+`tools/heading_audit.py`, docs/LOCALIZATION.md "Heading audit"). Research-grade, not wired into the live app.
+- **Carries cause the big heading jumps.** While the killer carries the survivor the mouse counts are zero and
+  the picture turns (Azarov 909.6-911.9 s: +3 to +4.5 deg per 0.2 s). The +139 / +165 deg on Azarov are the
+  only labelled returns that straddle a carry; every carry-free return loses 3-20 deg.
+- The place lane's small numbers hold up (independent matcher within 1-2 deg). Where the carry-free losses
+  build up is located (Chapel 401-426 s, Ormond 3028-3110 s, Toba around interaction changes) but not explained.
+- Killed: camera ignoring the mouse while hooked / repairing / healing (H1), interaction starts and ends (H2
+  for those), a speed-dependent gain (H3), our gating (H4), a turn-rate scale error. Counts are not lost, but
+  arrive late in starved recordings (H5: Toba, 33-77 % of a minute's counts in bursts) - the digest again.
+- The intro fly-by is not the player's camera: every trial "loses" 30-40 deg in its first 8-9 s.
+- Routes are still oversized inside carry-free pieces (Toba 1672 m in 881 s = 1.9 m/s): the heading is not
+  the only error. Applying the picture-observed drift did not make routes fit better.
+- Static HUD trap: status-effect icons at the right edge match at zero shift whatever the heading
+  (`view_shift.StaticMask` learns and drops them); the place signatures have the same blind spot.
+
+**Next (in order):**
+1. owner: play with the new build. Everything below needs trials recorded at a healthy 30 fps - the starved
+   ones (Toba, tonight's three) are not fit for judging positioning or sound.
+2. localization (contract proposal from the audit, lead decides): heading is LOST from the start of a carry
+   until 2 s after the next own-status change (widen to +-180 or a heading bank). Needs a bench row: a carry
+   with a known 120-deg turn, LOCKED before and after, and a false-LOCKED row.
+3. audio: cues in the first seconds of a trial (even the clean Mother's Dwelling trial has a false "generator
+   done" 0.7 s after the trial begins); re-check every cue number on clean recordings only.
+4. lead: map set-up off the bus thread (0.15-0.25 s); should a detected trial hide the dashboard at all;
+   `relearn_map` against the worker (N3); aggregation is still "everything, every time" (75 s per digest).
+5. vision: TAB / pause-menu map name as a second source (a missed title has no way back in a trial);
+   `place.PLACE_MASK_OUT` from the regions + the status-effect column before the learner is registered.
+6. Unchanged from before: pose graph / merging trials, `Localizer.route_points()`, wall-first switch and its
+   verification on a real trial, review-3 FIX-3 benches, gate recognition, false `injured` while hooked, atomic
+   install, M8b export.
+
+**Needs from the user:** nothing to do by hand. Start DeadByMapper from the desktop shortcut and play; Learn
+on or off, both are safe now. If a trial starts and the minimap shows no map, the title was missed: say so
+(with Learn on, the recording holds the rest). A trial on a night map (Trickster's Delusion, Midwich, Lery's)
+is the live check of the new intro test.
+
+**Open questions / risks:**
+- The worker is new in the field: `logs/digest.log` and the Learning page's status line are where to look.
+  The backlog (about eight sessions) will be digested in the pauses between trials over the next sessions.
+- `settings.json`: the owner set Auto and Learn himself on 2026-11-10 at 23:03 / 23:18 - nothing is owed there.
+- The reviewer's repro scripts left a few small `tmp*/know` folders in `%LOCALAPPDATA%\Temp` (not removed: they
+  cannot be told apart from others there).
+- Harness-locked merged worktrees are still on disk (about 500 MB each): positioning-3, place-recognition,
+  heading-audit, two older ones. Removing them needs the owner's OK.
+
 ## 2026-11-10 (midnight) - M8 / review 5 - Place recognition merged (held back); review 5 fixes; heading jumps
 **State:** main = `ba650af` + this note; full suite green (the whole run, while the game was running), ruff
 clean. **exe rebuilt and INSTALLED at 22:07** (the owner had closed both copies at about 22:00); the installed
