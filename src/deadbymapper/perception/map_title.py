@@ -8,6 +8,11 @@ matcher still maps to the right map with a lower score).
 
 The realm line is a consistency check: when it is read and clearly names a different realm than the
 candidate map's, the candidate is dropped (a wrong map is worse than none).
+
+A title is the WHOLE line (``MapRegistry.match_title``), and what was read is never kept: a candidate
+and a ``TitleRead`` carry the map's own name, an unmatched read carries nothing. The corner this reader
+looks at is the chat on lobby and tally screens; should a frame there ever be taken for the intro, a
+chat line that happens to contain a map name must neither identify a map nor be stored (review 6b).
 """
 
 from __future__ import annotations
@@ -27,8 +32,8 @@ REALM_MIN = 70.0  # rapidfuzz score below which a read realm line contradicts th
 @dataclass(frozen=True, slots=True)
 class TitleRead:
     ts_ns: int
-    title: str  # the map-name line (public game text, no player names)
-    realm: str
+    title: str  # the matched map's NAME as the registry spells it ("" when nothing matched) - never OCR text
+    realm: str  # the matched map's realm when the realm line agreed, else ""
     map_id: str | None
     score: float  # 0..100
     realm_ok: bool | None  # None = no realm line read
@@ -79,7 +84,7 @@ class MapTitleReader:
             return []
         out: list[MapCandidate] = []
         best: TitleRead | None = None
-        for m in self.registry.match_text(title):
+        for m in self.registry.match_title(title):
             ok: bool | None = None
             if realm:
                 ok = realm_score(self.registry, m.map_id, realm) >= REALM_MIN
@@ -91,12 +96,14 @@ class MapTitleReader:
                     map_id=m.map_id,
                     confidence=round(m.score / 100.0, 4),
                     source=self.source,
-                    raw_text=title,
+                    raw_text=m.matched_alias,
                 )
             )
             if best is None:
-                best = TitleRead(ts_ns, title, realm, m.map_id, m.score, ok)
-        self.reads.append(best or TitleRead(ts_ns, title, realm, None, 0.0, None))
+                best = TitleRead(
+                    ts_ns, m.matched_alias, self.registry.get(m.map_id).realm if ok else "", m.map_id, m.score, ok
+                )
+        self.reads.append(best or TitleRead(ts_ns, "", "", None, 0.0, None))
         # the best candidate plus close runners-up (so MapIdentifier can raise MapAmbiguous); far
         # runners-up would only add noise to its votes
         return [c for c in out if out and c.confidence >= out[0].confidence - 0.05]

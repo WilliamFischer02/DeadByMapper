@@ -86,11 +86,20 @@ The app starts the digest as a child process: the same executable with `--digest
   `map_layout.json` in the app while the worker may be rebuilding it - one of the two updates can be
   lost (it is rebuilt from evidence by the next digest).
 - **A digest can be ENDED anywhere** (the app closes: three seconds, then the worker is ended; the app
-  is gone: five). The ledger therefore never claims more than the disk holds: a learner that is being
-  redone is taken off the record before its old evidence is cleared, every finished learner is
-  written down at once, and what a section still owes is noted before it is rebuilt.
-  `tests/test_digest_worker.py` ends a digest inside every learner in turn and requires the next
-  clean digest to leave every learner's evidence and a finished session.
+  is gone: five) and STOPPED between any two learners. The ledger therefore never claims more than
+  the disk holds:
+  - a learner that is being redone is taken off the record before its old evidence is cleared;
+  - when a learner's evidence is replaced, everything built on it (`requires` / `uses`, through any
+    number of learners) comes off the record in the same write - a digest stopped right there used to
+    leave the dependents "current" on the old upstream, and the session's media was pruned;
+  - every finished learner is written down at once, and what a section owes is noted before it is rebuilt;
+  - sound that is not provably the game's own: the ledger is written first (off the record, section
+    owed), then the evidence is purged - ended in between, the session is pending and the section is
+    rebuilt without it. Knowledge from other apps' sound must never be left with nothing to remove it;
+  - a learner on record as done but with no evidence document is redone (`needs_digest`).
+  `tests/test_digest_worker.py` ends a digest inside every learner in turn, stops one after the
+  upstream learner of a chain and ends the purge at its worst moment; each time the next clean digest
+  must leave every learner's evidence, a finished session and a rebuilt section.
 - The app never starts a worker in a loop: a worker that stops early three times without being told
   to, or a session that is still pending after a clean digest, waits for the next start of the app
   (health `degraded`, with the reason).

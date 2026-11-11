@@ -37,13 +37,14 @@ _RETRY_S = 0.03
 def _read_json(path: Path, default: Any, *, strict: bool = False) -> Any:
     """``strict``: a file that exists but stays locked raises instead of reading as "nothing" - for the
     ledger, "nothing" would be written back and wipe the record of every digested session."""
-    for attempt in range(_RETRIES):
+    tries = _RETRIES * 5 if strict else _RETRIES  # the ledger waits more than a second before it gives up
+    for attempt in range(tries):
         try:
             return json.loads(path.read_text(encoding="utf-8"))
         except FileNotFoundError:
             return default
         except PermissionError:
-            if attempt == _RETRIES - 1:
+            if attempt == tries - 1:
                 if strict:
                     raise
                 return default
@@ -51,6 +52,20 @@ def _read_json(path: Path, default: Any, *, strict: bool = False) -> Any:
         except (OSError, ValueError):
             return default
     return default
+
+
+def replace_file(tmp: Path, path: Path) -> None:
+    """Put a finished temp file in the place of a document that both processes read: retried while the
+    other side has it open; on failure the temp file is removed and the old document stays."""
+    for attempt in range(_RETRIES):
+        try:
+            tmp.replace(path)
+            return
+        except PermissionError:
+            if attempt == _RETRIES - 1:
+                tmp.unlink(missing_ok=True)
+                raise
+            time.sleep(_RETRY_S)
 
 
 def read_json(path: Path, default: Any) -> Any:
@@ -67,15 +82,7 @@ def _write_json(path: Path, data: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(f"{path.suffix}.{os.getpid()}.tmp")  # one per process: never each other's
     tmp.write_text(json.dumps(data, indent=1, sort_keys=True), encoding="utf-8")
-    for attempt in range(_RETRIES):
-        try:
-            tmp.replace(path)
-            return
-        except PermissionError:
-            if attempt == _RETRIES - 1:
-                tmp.unlink(missing_ok=True)
-                raise
-            time.sleep(_RETRY_S)
+    replace_file(tmp, path)
 
 
 class KnowledgeStore:

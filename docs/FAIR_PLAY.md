@@ -71,7 +71,9 @@ fair-play-reviewer agent blocks anything outside it.
   gated inputs of the player's own trials, in `%LOCALAPPDATA%\DeadByMapper\recordings`. Sound is
   stored ONLY from the game's own audio stream (process loopback); if Windows falls back to
   device loopback - every app's audio, voice chat included - the recorder refuses it. The in-trial
-  column of other players' names is blacked out in stored video. The digest keeps small evidence in
+  column of other players' names is blacked out in stored video. Text read from the screen is never
+  stored as read: the map title is recorded as the map's own name from the map list, action labels
+  as whitelisted phrases. The digest keeps small evidence in
   `...\knowledge` (timestamps, numbers, and short raw GAME-audio snippets: a few seconds around each
   cue plus up to 3 minutes of in-trial background per session as counter-examples) and prunes the
   raw media. Nothing is uploaded; no game art or audio is committed.

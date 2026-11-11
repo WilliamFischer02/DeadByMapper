@@ -213,6 +213,96 @@ def test_the_sound_is_not_ours_branch_is_on_record_even_when_its_evidence_was_al
     assert store.ledger()["sessions"]["a"]["learners"]["snips"] == {"version": ln.version, "items": 0}
 
 
+def test_a_digest_stopped_after_the_upstream_learner_still_redoes_what_was_built_on_it(tmp_path):
+    """Review 6b, F-A: the upstream learner got better and was re-extracted, then the digest was STOPPED
+    (the app closed) before the learners built on it had their turn. They stayed "current" on the old
+    upstream: the session was no longer pending and its media was pruned."""
+
+    class Second(CountingLearner):  # built on "down", which is built on "up": the chain counts
+        name = "second"
+        needs_media = False
+        requires = ("down",)
+
+        def extract(self, session: SessionData, ctx: LearnerContext) -> list[dict[str, Any]]:
+            return [{"bright": ctx.evidence_of("down")[0]["bright"] + 100}]
+
+    store = KnowledgeStore(tmp_path / "know")
+    root = tmp_path / "rec"
+    a = make_session(root, "a")
+    up, down, second = Upstream(), Downstream(), Second()
+    learners = [up, down, second]
+    assert dg.digest_session(a, store, learners).ok
+    _evidence_is_whole(store, a, learners)
+
+    up.version = 2
+    asked = [0]
+
+    def the_app_closes_after_the_first_learner() -> bool:
+        asked[0] += 1
+        return asked[0] > 1
+
+    report = dg.digest_session(a, store, learners, should_stop=the_app_closes_after_the_first_learner)
+    assert report.extracted == {"up": 1} and report.skipped["down"] == "interrupted"
+    on_record = store.ledger()["sessions"]["a"]["learners"]
+    assert "down" not in on_record and "second" not in on_record  # built on what was replaced: not done
+    assert dg.needs_digest(a, store, learners)
+    assert dg.prune_media(store, 0.0, learners, root) == []
+    done = dg.digest_session(a, store, learners)
+    assert done.ok and done.extracted == {"down": 1, "second": 1}
+    _evidence_is_whole(store, a, learners)
+
+
+class NotOurs(CountingLearner):
+    name = "snips"
+    game_audio_only = True  # make_session's sound is not vouched for
+
+
+def test_sound_that_is_not_the_games_never_stays_in_a_section_when_a_digest_is_ended(tmp_path, monkeypatch):
+    """Review 6b, F-B (docs/FAIR_PLAY.md: sound is learned only from process loopback). A session from
+    before sound was vetted: evidence with items, a section built from them. The purge is ended at its
+    worst moment - whichever that is, the next digest leaves a section WITHOUT this session."""
+    ln = NotOurs()
+
+    def before_vetting(name: str) -> tuple[KnowledgeStore, Path]:
+        store = KnowledgeStore(tmp_path / name / "know")
+        a = make_session(tmp_path / name / "rec", "a")
+        store.write_evidence("snips", "a", ln.version, [{"bright": 3}])
+        ledger = store.ledger()
+        ledger["sessions"]["a"] = {"learners": {"snips": {"version": ln.version, "items": 1}}, "audio_game_only": False}
+        store.write_ledger(ledger)
+        dg.rebuild(store, [ln])
+        assert store.section("snips")["bright"] == 3
+        return store, a
+
+    # 1) ended between the ledger and the purge (the order now): pending, owed, healed
+    store, a = before_vetting("one")
+    real_clear = KnowledgeStore.clear_evidence
+
+    def ended(self: KnowledgeStore, learner: str, session_id: str) -> None:
+        raise Killed
+
+    monkeypatch.setattr(KnowledgeStore, "clear_evidence", ended)
+    with pytest.raises(Killed):
+        dg.digest_session(a, store, [ln])
+    monkeypatch.setattr(KnowledgeStore, "clear_evidence", real_clear)
+    assert dg.needs_digest(a, store, [ln]) and dg.aggregates_owed(store) == ["snips"]
+    assert dg.digest_session(a, store, [ln]).ok
+    assert store.evidence_doc("snips", "a")["items"] == [] and store.section("snips")["bright"] == 0
+    assert not dg.needs_digest(a, store, [ln]) and dg.aggregates_owed(store) == []
+
+    # 2) as a build before this fix left it: evidence already emptied, ledger and section untouched
+    store, a = before_vetting("two")
+    store.write_evidence("snips", "a", ln.version, [])
+    assert dg.digest_session(a, store, [ln]).ok
+    assert store.section("snips")["bright"] == 0  # rebuilt without the session
+    assert store.ledger()["sessions"]["a"]["learners"]["snips"] == {"version": ln.version, "items": 0}
+
+    # 3) vetted once: nothing is written again on every later look
+    writes: list[str] = []
+    monkeypatch.setattr(KnowledgeStore, "write_evidence", lambda self, *a, **k: writes.append("evidence"))
+    assert dg.digest_session(a, store, [ln]).ok and writes == []
+
+
 def test_done_on_record_without_evidence_on_disk_is_redone(tmp_path):
     """What the build of 2026-11-11 00:28 could leave behind (review 6, F1) heals by itself."""
     store = KnowledgeStore(tmp_path / "know")

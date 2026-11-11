@@ -51,6 +51,22 @@ def test_ocr_needs_two_agreeing_reads(ident, registry):
     assert ids and ids[-1].map_id == CT
 
 
+def test_reads_from_before_the_loading_screen_do_not_count_as_this_trials_title(ident):
+    bus, mi, out = ident
+    bus.publish(MatchStateChanged(ts_ns=1, state=MatchState.LOBBY, role=Role.UNKNOWN))
+    bus.publish(MapCandidate(ts_ns=2, map_id=CT, confidence=0.90, source=MapSource.OCR_INTRO))  # one stray read
+    bus.publish(MatchStateChanged(ts_ns=3, state=MatchState.LOADING, role=Role.UNKNOWN))
+    bus.publish(MapCandidate(ts_ns=4, map_id=CT, confidence=0.90, source=MapSource.OCR_INTRO))
+    assert not [e for e in out if isinstance(e, MapIdentified)]  # the trial's own first read: one is not two
+    bus.publish(MapCandidate(ts_ns=5, map_id=CT, confidence=0.90, source=MapSource.OCR_INTRO))
+    assert [e.map_id for e in out if isinstance(e, MapIdentified)] == [CT]
+
+
+def test_a_candidate_from_text_carries_the_maps_name_not_the_text(registry):
+    (c, *_rest) = candidates_from_text(registry, "c0al t0wer!!", MapSource.OCR_MENU, 1)
+    assert c.map_id == CT and c.raw_text == "Coal Tower"
+
+
 def test_manual_override_wins_and_sticks(ident):
     bus, mi, out = ident
     bus.publish(UserMapOverride(ts_ns=1, map_id="ormond.ormond_lake_mine"))

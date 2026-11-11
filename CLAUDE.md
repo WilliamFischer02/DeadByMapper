@@ -251,9 +251,20 @@ quit, tell me the folder name." Recordings land in `%LOCALAPPDATA%\DeadByMapper\
   one comes": the pane showed The Game through a whole trial on Trickster's Delusion. And never clear
   on a single state change: two misread screens in a row (tally, then loading) must not cost a running
   trial its map - the title is not shown twice.
-- A digest can be ENDED at any line (the app closes or crashes; the worker is a process). The ledger
-  must never claim more than the disk holds: take a learner off the record BEFORE clearing its
-  evidence to redo it, write the ledger after every learner, note what a section owes before
-  rebuilding it. A new branch in `digest_session` needs a row in the "ended at any learner" test.
-- Everything in the knowledge folder is written by `store.write_json` (or temp file + replace): the app
-  and the worker share it. A ledger that cannot be read raises - it is never "empty".
+- A digest can be ENDED at any line (the app closes or crashes; the worker is a process), and STOPPED
+  between any two learners. The ledger must never claim more than the disk holds. The order is always:
+  to REMOVE or redo, the ledger first (off the record, section owed), then the disk; to ADD, the disk
+  first, then the ledger. When a learner's evidence is replaced, every learner built on it
+  (`requires` / `uses`, transitively) comes off the record in the same ledger write. Review 6 and 6b
+  each found two ways to break this: a new branch in `digest_session` needs its own test that ends
+  and stops the digest there, then requires a clean digest to leave every learner's evidence, a
+  finished session and a rebuilt section (`tests/test_digest_worker.py`).
+- Every document that BOTH processes read is replaced as a whole (`store.write_json`,
+  `store.replace_file`): sections, evidence documents, the ledger, the manual labels, the gate model.
+  Evidence sidecars are written directly - only the worker reads them. A ledger that cannot be read
+  raises (it is never "empty"); whoever reads it on a thread that must live catches `OSError`.
+- A title is the WHOLE line: `MapRegistry.match_title` (plain edit similarity). `match_text` also finds
+  a name inside a longer line - the single word FATHER scored 97 for Father Campbell's Chapel, a chat
+  line containing a map name scores the same. And OCR text is never stored: a `MapCandidate` and a
+  `TitleRead` carry the map's own name as the registry spells it (the title corner is the chat on
+  lobby and tally screens).

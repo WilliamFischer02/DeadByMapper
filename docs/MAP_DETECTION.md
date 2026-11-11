@@ -28,11 +28,22 @@ Before, a trial whose title was not read kept the last trial's map on the pane f
 (2026-11-10: The Game under a trial on Trickster's Delusion). No map is the honest display; the player
 can pick one.
 
-Fuzzy matching (`MapRegistry.match_text`): accent/case/punctuation-insensitive, leading "the" dropped,
-common OCR digit confusions fixed (0->o, 1->l, 5->s), rapidfuzz scoring against every alias. Test cases
-in tests/test_maps.py. The intro's second line (the realm) is a consistency check: a candidate whose
+Fuzzy matching: accent/case/punctuation-insensitive, leading "the" dropped, common OCR digit
+confusions fixed (0->o, 1->l, 5->s), rapidfuzz scoring against every alias. Test cases in
+tests/test_maps.py. The intro's second line (the realm) is a consistency check: a candidate whose
 realm clearly disagrees with the read realm line (rapidfuzz < 70) is dropped. Aliases for other
 languages are harvested by the user playing one trial per language with `--learn`.
+- **The intro title is matched as a WHOLE line** (`MapRegistry.match_title`, plain edit similarity).
+  `match_text` (kept for free text such as a future menu read) also scores a name found INSIDE a longer
+  line: on the stored reads of 2026-11-10 the single word `FATHER` - a title fading out - scored 97 for
+  Father Campbell's Chapel, enough for a one-read identification; as a whole line it scores 41. Every
+  complete read of the seven recorded intros scores 95-100 either way; the fading fragments (63-77)
+  no longer count.
+- **What was read is never stored.** A `MapCandidate.raw_text`, a `TitleRead` and the timeline's
+  `map_text` carry the map's own name as the registry spells it; an unmatched read carries nothing.
+  The title corner is the chat on lobby and tally screens: should a frame there ever be taken for the
+  intro, a chat line containing a map name is not kept and cannot identify a map on one read
+  (review 6b). Reads from before a loading screen do not count as votes for the trial's title.
 
 ## Perception on real frames (M3, vision lane)
 

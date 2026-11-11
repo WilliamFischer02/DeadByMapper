@@ -20,11 +20,16 @@ try:  # rapidfuzz is a hard dependency, but keep a stdlib fallback for minimal e
     def _score(a: str, b: str) -> float:
         return float(max(fuzz.ratio(a, b), fuzz.token_set_ratio(a, b) * 0.97, fuzz.partial_ratio(a, b) * 0.9))
 
+    def _whole(a: str, b: str) -> float:
+        return float(fuzz.ratio(a, b))
+
 except ImportError:  # pragma: no cover
     import difflib
 
     def _score(a: str, b: str) -> float:
         return 100.0 * difflib.SequenceMatcher(None, a, b).ratio()
+
+    _whole = _score
 
 
 _OCR_DIGIT_FIX = str.maketrans({"0": "o", "1": "l", "5": "s", "8": "b", "|": "l"})
@@ -96,6 +101,22 @@ class MapRegistry:
 
     def by_log_token(self, token: str) -> str | None:
         return self._log_index.get(token.casefold())
+
+    def match_title(self, text: str, *, limit: int = 3, min_score: float = 60.0) -> list[NameMatch]:
+        """Match a line that is supposed to BE a map title (the intro title): the WHOLE line against the
+        whole name, plain edit similarity. ``match_text`` also finds a name INSIDE a longer line - a chat
+        line "<name>: coal tower again" scores 97 there, and the single word FATHER scored 97 for Father
+        Campbell's Chapel (a fading title, 2026-11-10). Neither is a title: here they score 42-55."""
+        q = normalize_name(text)
+        if not q:
+            return []
+        variants = {q, normalize_name(text.translate(_OCR_DIGIT_FIX))}
+        best: dict[str, NameMatch] = {}
+        for norm, map_id, original in self._alias_index:
+            s = max(_whole(v, norm) for v in variants)
+            if s >= min_score and (map_id not in best or s > best[map_id].score):
+                best[map_id] = NameMatch(map_id, s, original)
+        return sorted(best.values(), key=lambda m: -m.score)[:limit]
 
     def match_text(self, text: str, *, limit: int = 3, min_score: float = 60.0) -> list[NameMatch]:
         """Fuzzy-match OCR'd text (any language present in aliases) to map ids."""

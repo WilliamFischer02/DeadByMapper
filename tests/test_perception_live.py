@@ -497,6 +497,76 @@ def test_map_title_reader_uses_the_realm_line_as_a_check(registry):
     assert wrong.reads and wrong.reads[0].map_id is None
 
 
+def test_a_title_is_the_whole_line_and_what_was_read_is_never_kept(registry):
+    """Review 6b: the corner the title reader looks at is the chat on lobby and tally screens. Should a
+    frame there ever be taken for the intro, a chat line that happens to contain a map name is never
+    stored and cannot identify a map on one read - and a real title is stored as the registry spells
+    it, not as it was read."""
+    reg = load_regions()["intro_map_title"]
+
+    def reader(*lines: str) -> MapTitleReader:
+        return MapTitleReader(reg, TextSpotter(MarkerOcr({MARK_TITLE: list(lines)})), registry)
+
+    for chat in (
+        "xXSomePlayerXx: coal tower again",
+        "gg wp ironworks of misery",
+        "FATHER",
+        "lol azarovs resting place",
+    ):
+        rd = reader(chat)
+        cands = rd.update(intro_frame(), 1)
+        # never enough to be believed on one read (a short prefix before a whole map name still scores
+        # about 0.86: it would take two such lines on two frames taken for the intro)
+        assert all(c.confidence < 0.97 for c in cands), chat
+        assert all(c.raw_text != chat for c in cands)
+        assert rd.reads and rd.reads[0].title != chat and rd.reads[0].realm == ""
+
+    rd = reader("AZAR0V'S RESTING PEACE", "AUTOHAVEN WRECKER5")  # a real title, read with errors
+    (cand,) = rd.update(intro_frame(), 1)
+    assert cand.map_id == AZAROV and cand.confidence >= 0.9
+    assert cand.raw_text == "Azarov's Resting Place"  # the map's own name, not the OCR line
+    assert rd.reads[0].title == "Azarov's Resting Place" and rd.reads[0].realm == registry.get(AZAROV).realm
+
+    whole = {m.map_id: m.score for m in registry.match_title("FATHER")}
+    inside = {m.map_id: m.score for m in registry.match_text("FATHER")}
+    chapel = "crotus_prenn_asylum.father_campbells_chapel"
+    assert inside[chapel] >= 97 and whole.get(chapel, 0.0) < 60  # one word of a fading title is not the title
+
+
+def _vignette_frame(share: float) -> np.ndarray:
+    """An intro-like frame whose bars are not black everywhere: ``share`` of each bar (8x8 blocks, spread
+    evenly) is dark grey (6), the rest is 3 - as at the edge of the settings menu's vignette (measured
+    there: 13.7 % and more of the bar pixels above 4)."""
+    img = intro_frame(3)
+    for rows in (slice(0, 40), slice(680, H)):
+        small = np.full((5, W // 8), 3, np.uint8)
+        n = round(share * small.size)
+        if n:
+            small.flat[np.linspace(0, small.size - 1, n).astype(int)] = 6
+        img[rows] = cv2.cvtColor(cv2.resize(small, (W, 40), interpolation=cv2.INTER_NEAREST), cv2.COLOR_GRAY2BGR)
+    return img
+
+
+def test_letterbox_bars_must_be_black_not_dark():
+    assert letterbox_score(analysis_gray(_vignette_frame(0.0))) == 1.0  # bars at 3: black enough
+    assert letterbox_score(analysis_gray(_vignette_frame(0.005))) == 1.0  # video ringing: a few stray blocks
+    for share in (0.04, 0.14):  # above the 1 % limit, down to the nearest screen ever measured
+        assert letterbox_score(analysis_gray(_vignette_frame(share))) == 0.0, share
+
+
+def test_letterbox_needs_a_picture_right_at_both_bars():
+    def frame(top_lit: float, bottom_lit: float) -> np.ndarray:
+        g = np.zeros((H, W), np.uint8)
+        g[40:240] = _blocks(200, 10, 16, 1, lit_share=top_lit)
+        g[240:480] = _blocks(240, 25, 60, 2)
+        g[480:680] = _blocks(200, 12, 30, 3, lit_share=bottom_lit)
+        return cv2.cvtColor(g, cv2.COLOR_GRAY2BGR)
+
+    assert letterbox_score(analysis_gray(frame(0.30, 1.0))) == 1.0
+    assert letterbox_score(analysis_gray(frame(0.05, 1.0))) == 0.0  # nothing under the top bar: a window on black
+    assert letterbox_score(analysis_gray(frame(1.0, 0.05))) == 0.0  # ... or above the bottom bar
+
+
 # --------------------------------------------------------------------------- pipeline end to end
 def _trial_script():
     frames = []

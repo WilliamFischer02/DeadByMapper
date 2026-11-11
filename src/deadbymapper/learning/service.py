@@ -219,7 +219,11 @@ class LearnService(Service):
         self._levels = before
         self._last_gain = tuple(report.gains)
         protect = (self.active_session,) if self.active_session else ()
-        pruned = dg.prune_media(self.store, self.keep_media_gb, self.learners, self.root, protect=protect)
+        try:
+            pruned = dg.prune_media(self.store, self.keep_media_gb, self.learners, self.root, protect=protect)
+        except OSError:  # the ledger is busy this instant: prune after the next digest
+            log.warning("could not prune recordings this time", exc_info=True)
+            pruned = []
         if pruned:
             log.info("pruned raw media of %d digested session(s)", len(pruned))
         self._discard_empty()

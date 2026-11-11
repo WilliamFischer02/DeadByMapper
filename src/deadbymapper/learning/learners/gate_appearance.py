@@ -27,6 +27,7 @@ import numpy as np
 
 from ..learner import LearnerContext
 from ..session import SessionData
+from ..store import replace_file
 
 log = logging.getLogger(__name__)
 
@@ -170,7 +171,7 @@ class GateAppearanceLearner:
             # as a whole: the app loads this file while the digest worker rebuilds it
             tmp = directory / f"{MODEL_FILE}.{os.getpid()}.tmp.npz"
             np.savez_compressed(tmp, **model.to_arrays())
-            tmp.replace(directory / MODEL_FILE)
+            replace_file(tmp, directory / MODEL_FILE)
         else:
             (directory / MODEL_FILE).unlink(missing_ok=True)
         return {

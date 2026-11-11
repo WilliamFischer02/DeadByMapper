@@ -16,7 +16,7 @@ Trial boundaries follow the live state machine: the game's Esc menu during a tri
 ends nothing unless it stays MENU_ENDS_TRIAL_NS (pipeline.py); a trial's end is its last trial frame,
 never a menu frame.
 
-Nothing here contains raw OCR text except ``map_text`` (the map title - public game text).
+Nothing here contains raw OCR text: ``map_text`` is the matched map's own name as the registry spells it.
 """
 
 from __future__ import annotations
@@ -244,9 +244,9 @@ def run_frames(
         if len(pipeline.title.reads) < seen_title:  # reset at a new trial
             seen_title = 0
         for tr in pipeline.title.reads[seen_title:]:
-            # Raw OCR text is kept ONLY for a read that matched a known map (then it is that map's title
-            # as printed). An unmatched read may be anything that was in that corner of the screen -
-            # chat, a name - so only its score survives (docs/FAIR_PLAY.md).
+            # No OCR text is kept at all: a matched read carries the map's own name (``TitleRead.title``
+            # is the registry's spelling), an unmatched one carries nothing - it may be anything that
+            # was in that corner of the screen, chat or a name (docs/FAIR_PLAY.md).
             matched = tr.map_id is not None
             run.title_reads.append(
                 {

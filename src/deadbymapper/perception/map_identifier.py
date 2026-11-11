@@ -46,8 +46,9 @@ NEW_TRIAL_GAP_NS = 20_000_000_000
 
 
 def candidates_from_text(registry: MapRegistry, text: str, source: MapSource, ts_ns: int) -> list[MapCandidate]:
+    # raw_text: the map's own name, never the text that was read (it may be more than a title)
     return [
-        MapCandidate(ts_ns=ts_ns, map_id=m.map_id, confidence=m.score / 100.0, source=source, raw_text=text)
+        MapCandidate(ts_ns=ts_ns, map_id=m.map_id, confidence=m.score / 100.0, source=source, raw_text=m.matched_alias)
         for m in registry.match_text(text)
     ]
 
@@ -100,8 +101,10 @@ class MapIdentifier:
                 self._left_trial_ns = None  # a short gap: the same trial goes on with its map
         elif prev == MatchState.IN_MATCH:
             self._left_trial_ns = e.ts_ns
-        elif e.state == MatchState.LOADING and prev != MatchState.LOADING and stale:
-            self._clear(e.ts_ns, "the next trial is loading")
+        elif e.state == MatchState.LOADING and prev != MatchState.LOADING:
+            self._ocr_votes.clear()  # whatever was read before the loading screen was not this trial's title
+            if stale:
+                self._clear(e.ts_ns, "the next trial is loading")
 
     def _clear(self, ts_ns: int, reason: str) -> None:
         self.current = None

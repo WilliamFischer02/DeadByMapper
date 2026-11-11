@@ -207,17 +207,27 @@ def digest_session(
                 continue
             if getattr(ln, "game_audio_only", False) and not game_audio:
                 had = store.evidence_doc(ln.name, session.id)
-                if had is None or had.get("items") or had.get("version") != ln.version:
+                had_v = had.get("version") if had is not None else None
+                # (an evidence document of a NEWER build is not rewritten downwards, only emptied)
+                purge = had is None or bool(had.get("items")) or not isinstance(had_v, int) or had_v < ln.version
+                if purge or (entry["learners"].get(ln.name) or {}).get("items"):
+                    # Its section was (or may have been) built with this session's sound: it is owed a
+                    # rebuild without it. The ledger FIRST - off the record and owing - and only then the
+                    # purge: a digest ended in between leaves the session pending and the section owed,
+                    # never knowledge from sound that is not the game's with nothing left to remove it
+                    # (review 6b; docs/FAIR_PLAY.md).
+                    touched.append(ln)
+                    changed.add(ln.name)
+                    entry["learners"].pop(ln.name, None)
+                    _owe(ledger, learners, touched)
+                    store.write_ledger(ledger)
+                if purge:
                     store.clear_evidence(ln.name, session.id)  # snippets included
                     store.write_evidence(ln.name, session.id, ln.version, [])
-                    touched.append(ln)  # re-aggregate without this session
-                    changed.add(ln.name)
-                if not _is_current(entry["learners"].get(ln.name), ln) or entry["learners"][ln.name].get("items"):
-                    # ALWAYS on record, also when the (empty) evidence was already there: a digest that
-                    # was ended between the evidence and the ledger left the session pending for ever
-                    # (review 6: a worker process every five seconds).
+                if not _is_current(entry["learners"].get(ln.name), ln):
+                    # ALWAYS on record, also when the (empty) evidence was already there: otherwise the
+                    # session stays pending for ever (review 6: a worker process every five seconds).
                     entry["learners"][ln.name] = {"version": ln.version, "items": 0}
-                    _owe(ledger, learners, touched)
                     store.write_ledger(ledger)
                 session_evidence[ln.name] = []
                 report.skipped[ln.name] = "sound is not provably the game's own"
@@ -269,6 +279,11 @@ def digest_session(
             store.write_evidence(ln.name, session.id, ln.version, items)
             session_evidence[ln.name] = items
             entry["learners"][ln.name] = {"version": ln.version, "items": len(items)}
+            # Everything built on the evidence that was just replaced is no longer done - in the SAME
+            # ledger write. This run redoes it next (``stale``), but a digest that is stopped or ended
+            # here used to leave the dependents "current" on the old upstream for good (review 6b).
+            for dep in _dependents(learners, ln.name):
+                entry["learners"].pop(dep, None)
             report.extracted[ln.name] = len(items)
             touched.append(ln)
             changed.add(ln.name)
@@ -336,6 +351,20 @@ def _aggregate(
         after = ln.describe(knowledge)
         gains.extend(line for line in after if line not in before)
     return gains, metrics, []
+
+
+def _dependents(learners: list[Learner], name: str) -> set[str]:
+    """Every learner that reads ``name``'s evidence, directly or through another learner."""
+    out: set[str] = set()
+    frontier = {name}
+    while frontier:
+        frontier = {
+            ln.name
+            for ln in learners
+            if ln.name != name and ln.name not in out and (set(ln.requires) | set(getattr(ln, "uses", ()))) & frontier
+        }
+        out |= frontier
+    return out
 
 
 def _owe(ledger: dict[str, Any], learners: list[Learner], touched: list[Learner]) -> set[str]:
