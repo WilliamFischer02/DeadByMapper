@@ -15,6 +15,8 @@ from deadbymapper.config.settings import Settings, load_settings
 from deadbymapper.core.bus import EventBus
 from deadbymapper.core.clock import ManualClock
 from deadbymapper.core.events import (
+    GameProcessChanged,
+    GameWindowChanged,
     GenCounterObserved,
     InputFocusChanged,
     KeyEvent,
@@ -150,6 +152,30 @@ def test_menus_thin_out_to_an_idle_trail_only_while_detection_is_alive(monkeypat
 
 
 # --------------------------------------------------------------------------- trial cues in the match model
+def test_a_session_started_later_still_knows_the_game_was_running(monkeypatch):
+    """Learn mode switched on (or a session rotated) while the app is already running: the session's
+    first events say what was true when it began, so it can be replayed and learned from on its own."""
+    from deadbymapper.recording.replayer import read_events
+
+    monkeypatch.setattr(app_mod.App, "_build_live", _fake_live)
+    app = App("live", Settings())
+    app.start()
+    try:
+        t = app.clock.now_ns()
+        app.bus.publish(GameProcessChanged(ts_ns=t, running=True, pid=7, exe="DeadByDaylight.exe"))
+        app.bus.publish(GameWindowChanged(ts_ns=t, hwnd=5, client_rect=(0, 0, 1920, 1080), focused=True))
+        assert _wait_for(lambda: app._win is not None and app.state_machine.state == MatchState.MENU)
+        app.set_learn(True)
+        assert app.recorder is not None
+        session = app.recorder.dir
+        app.set_learn(False)  # closes the session: the file is complete
+        first = list(read_events(session, skip_types=()))[:3]
+        assert [type(e).__name__ for e in first] == ["GameProcessChanged", "GameWindowChanged", "MatchStateChanged"]
+        assert first[0].running is True and first[2].state == MatchState.MENU
+    finally:
+        app.stop()
+
+
 def test_walking_keeps_the_recorder_at_full_rate_whatever_the_screen_says(monkeypatch):
     """A blind screen detector must not cost a trial: a movement key held for a second is walking, and
     while the player walks the recorder is not idle. Typing in a menu (taps) changes nothing."""

@@ -238,12 +238,14 @@ class App:
         self._health: dict[str, tuple[str, str]] = {}
         self._proc: GameProcessChanged | None = None
         self._win: GameWindowChanged | None = None
+        self._map_evt: MapIdentified | None = None  # the map of the trial in progress (session context)
         self._ambiguous: tuple[str, ...] = ()
         self._pane_toggles = 0  # in-game minimap key presses (request_pane_toggle)
         self.bus.subscribe(ServiceHealth, self._on_health)
         self.bus.subscribe(GameProcessChanged, self._on_proc)
         self.bus.subscribe(GameWindowChanged, self._on_win)
         self.bus.subscribe(MapAmbiguous, self._on_ambiguous)
+        self.bus.subscribe(MapIdentified, self._on_map_for_context)
 
         if record or settings.record_sessions:
             # Recorded on purpose: learn mode may add picture and sound to it, but never thins or deletes it.
@@ -614,6 +616,7 @@ class App:
                 return
             if self.recorder is None:
                 self.recorder = SessionRecorder(notes="mode=live", meta=self._session_meta(learn=True))
+                self._write_session_context(self.recorder)
                 self.recorder.attach(self.bus)
                 self._learn_owns_recorder = True
             else:
@@ -644,6 +647,27 @@ class App:
                 self.recorder.idle = lambda m=media: m.idle
             self._session_had_trial = False
             self.digest.active_session = self.recorder.dir.name
+
+    def _write_session_context(self, recorder: SessionRecorder) -> None:
+        """A session that starts while the app is already running (learn mode switched on later, or the
+        next session after a trial) must still be replayable and learnable on its own: what was true
+        when it began - the game process and its window, the match state, the map of a trial in
+        progress - becomes its first events. Without them a replay of the session never leaves OFFLINE
+        (seen on 2026-11-10_165507) and a session cut mid-trial has no map (2026-11-10_155752)."""
+        import dataclasses
+
+        now = self.clock.now_ns()
+        with self._lock:
+            proc, win = self._proc, self._win
+        context: list[Event] = [dataclasses.replace(e, ts_ns=now) for e in (proc, win) if e is not None]
+        sm = self.state_machine
+        if sm.state != MatchState.OFFLINE:
+            context.append(MatchStateChanged(ts_ns=now, state=sm.state, role=sm.role, manual=sm.manual))
+            in_trial = sm.state in (MatchState.LOADING, MatchState.IN_MATCH)
+            if in_trial and self._map_evt is not None:
+                context.append(dataclasses.replace(self._map_evt, ts_ns=now))
+        for e in context:
+            recorder.write(e)
 
     def _stored_video_mask(self) -> tuple[tuple[float, float, float, float], ...]:
         """Rectangles blacked out in stored learn video: the in-trial column of other players' names.
@@ -744,6 +768,8 @@ class App:
             MatchState.IN_MATCH,
         )
         self._learn_state, self._learn_state_ns = e.state, e.ts_ns
+        if e.state in (MatchState.MENU, MatchState.LOBBY, MatchState.OFFLINE):
+            self._map_evt = None  # the next trial brings its own map
         if entering:
             # A trial begins: use the newest knowledge (the digest may have improved it since the last one).
             # The localizer has already reset its breadcrumb for this event (it subscribed first).
@@ -799,6 +825,9 @@ class App:
     def _on_win(self, e: GameWindowChanged) -> None:
         with self._lock:
             self._win = e
+
+    def _on_map_for_context(self, e: MapIdentified) -> None:
+        self._map_evt = e
 
     def _on_ambiguous(self, e: MapAmbiguous) -> None:
         with self._lock:
