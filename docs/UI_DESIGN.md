@@ -36,8 +36,11 @@ Anything else lives in the dashboard, which you read when you are not playing.
 - **Honest states.** BREADCRUMB, NO FIX, ESTIMATE, LOCATING and LOCKED look different. A "locked-looking"
   dot that is wrong is the worst possible bug (the false-lock rate is benchmarked).
 - **ESTIMATE (owner's request, 2026-11-10).** From the first generator (or gate) the player works on, the
-  pane always shows the best placement it has - dot, recent route, and what was found, all drawn through
-  the same placement so they move together when it is corrected. It is never dressed as LOCKED: the
+  pane always shows the best placement it has - the dot and the recent route drawn through it. What was
+  FOUND is pinned where the player was when they found it (`DiscoveredView.mx/my/pin`): it does not
+  follow later changes of the estimate (29 in one real trial) and never leaves the map outline. A find
+  pinned under an estimate is drawn DIMMED and is never snapped onto a map spot; it turns solid when the
+  player is back at it under a lock or when the first lock arrives (then it moves once). It is never dressed as LOCKED: the
   status reads ESTIMATE, the halo is wide while the estimate is weak, alternatives stay visible as ghost
   rings, and the hint says "Rough estimate - it corrects itself as you play". The dot does not hop: the
   shown placement is kept until another is clearly (1.5x) more likely. Before the first generator on an

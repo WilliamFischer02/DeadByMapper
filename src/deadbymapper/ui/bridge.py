@@ -269,11 +269,17 @@ def discovered_view(items: Any, pose: Any, gens: Any = (), gates: Any = ()) -> d
     out = []
     for d, (px, py) in zip(items, pts, strict=True):
         x, y, facing = px, py, -1.0
-        if frame == "map" and d.kind == "generator":
+        # Pinned under a mere estimate (or not pinned at all): the spot is approximate. It is drawn
+        # dimmed and never snapped onto one of the map's own spots - a guess must not look exact.
+        # (a find without a pin is drawn through the pose of the moment: as good as that pose)
+        pinned = getattr(d, "mx", None) is not None and getattr(d, "my", None) is not None
+        quality = int(getattr(d, "pin", 0) or 0) if pinned else (2 if pose.status == PoseStatus.LOCKED else 1)
+        approx = frame == "map" and quality < 2
+        if not approx and frame == "map" and d.kind == "generator":
             spot = _snap(px, py, gens, SNAP_GEN_M)
             if spot is not None:
                 x, y = _f(spot.x), _f(spot.y)
-        elif frame == "map" and d.kind == "exit_gate":
+        elif not approx and frame == "map" and d.kind == "exit_gate":
             spot = _snap(px, py, gates, SNAP_GATE_M)
             if spot is not None:
                 x, y, facing = _f(spot.x), _f(spot.y), _f(getattr(spot, "facing_deg", None), -1.0)
@@ -285,6 +291,7 @@ def discovered_view(items: Any, pose: Any, gens: Any = (), gates: Any = ()) -> d
                 "state": str(d.state),
                 "visits": _i(d.visits),
                 "facing": facing,
+                "approx": approx,
             }
         )
     return {"frame": frame, "items": out}

@@ -18,6 +18,10 @@ Item {
     property bool calm: false      // post-match: nothing moves
     property real k: 1
     property bool vertical: false  // a gate on an east / west wall: the badge stands upright
+    // found while the position was only an ESTIMATE: the spot is approximate, so the marker is dimmed
+    // (it turns solid when the player comes back to it under a lock, or when the first lock arrives)
+    property bool approx: false
+    opacity: approx ? 0.5 : 1.0
     width: 0
     height: 0
 

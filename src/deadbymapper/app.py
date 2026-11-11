@@ -654,8 +654,10 @@ class App:
         """A session that starts while the app is already running (learn mode switched on later, or the
         next session after a trial) must still be replayable and learnable on its own: what was true
         when it began - the game process and its window, the match state, the map of a trial in
-        progress - becomes its first events. Without them a replay of the session never leaves OFFLINE
-        (seen on 2026-11-10_165507) and a session cut mid-trial has no map (2026-11-10_155752)."""
+        progress - becomes its first events. Without the process / window events an in-app replay of
+        the session never leaves OFFLINE (seen on 2026-11-10_165507). The state and map events are for
+        the learners and `tools/replay_localizer.py`; the in-app replay re-derives both from the
+        picture and skips the recorded ones."""
         import dataclasses
 
         now = self.clock.now_ns()

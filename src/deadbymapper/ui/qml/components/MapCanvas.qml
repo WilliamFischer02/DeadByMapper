@@ -195,6 +195,7 @@ Item {
             x: Math.round(cv.px(modelData.x)); y: Math.round(cv.py(modelData.y))
             kind: modelData.kind
             discState: modelData.state
+            approx: modelData.approx === true
             powered: cv.gatesPowered && !cv.review
             calm: cv.review
             k: cv.k

@@ -490,6 +490,15 @@ def test_a_find_is_pinned_where_the_player_was_and_does_not_follow_later_guesses
     repair(120)
     second = model.snapshot().discovered[1]
     assert (second.mx, second.my, second.visits) == (72.0, 66.0, 2)
+    # a find pinned under an estimate is marked approximate for the pane, and is never snapped to a map spot
+    from types import SimpleNamespace
+
+    from deadbymapper.ui.bridge import discovered_view as view_of
+
+    spot = SimpleNamespace(x=73.0, y=66.5, state="unknown")  # one of the map's own generator spots, 1 m away
+    est = view_of(model.snapshot().discovered, model.snapshot().pose, gens=[spot])
+    assert [i["approx"] for i in est["items"]] == [True, True]
+    assert (est["items"][1]["x"], est["items"][1]["y"]) == (72.0, 66.0)  # not pulled onto the spot
     # the first lock: finds pinned under a mere estimate move once to where the lock says they are ...
     pose(200, PoseStatus.LOCKED, 50.0, 50.0, rel=(45.0, 30.0))
     locked = model.snapshot().discovered
@@ -503,6 +512,7 @@ def test_a_find_is_pinned_where_the_player_was_and_does_not_follow_later_guesses
 
     view = discovered_view(model.snapshot().discovered, model.snapshot().pose)
     assert view["frame"] == "map" and [(i["x"], i["y"]) for i in view["items"]] == [(10.0, 20.0), (50.0, 50.0)]
+    assert [i["approx"] for i in view["items"]] == [False, False]  # pinned under a lock: solid
 
 
 def test_a_pin_is_never_drawn_outside_the_map():
