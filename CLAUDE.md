@@ -173,6 +173,9 @@ quit, tell me the folder name." Recordings land in `%LOCALAPPDATA%\DeadByMapper\
   screen as the user's minimap position. Never edit the user's `settings.json` while the app runs (it
   rewrites the file from memory) - wait until the dashboard is closed (`scratchpad/lead/fix_pane_spot.py`
   shows the safe pattern).
+- When reading a session's events by hand, use ONE clock: seconds since the session's FIRST event. A script
+  that sets its zero at the first PoseEstimate is trial-relative and made the lead report two detection
+  errors that did not exist (2026-11-10).
 - A learned number that steers the live app (turn rate, flow gain, ...) needs a plausibility range, a
   minimum amount of evidence and a combination no single measurement can decide: formal fit errors lie.
   When a trial looks absurd (dot off the map), check `knowledge/mouse_yaw.json` first.

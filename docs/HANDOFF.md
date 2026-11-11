@@ -28,6 +28,7 @@ given -0.0086 +- 0.0009 and the weighted median followed its tiny formal sigma. 
 changed, so the dead-reckoned route was a 431 x 487 m drift on a 112 x 96 m map (106 x 126 m with 0.10172 -
 `tools/route_from_recording.py`). Consequences seen live: dot off the map, generator marks off the map (10 REPAIR
 starts were detected; the marks were simply drawn outside), and **LOCKED was reported at 321-326 s and 936-940 s**
+(times on the POSE clock = seconds since the first PoseEstimate, i.e. trial-relative; session clock = +103.2 s)
 although nothing could fit (false LOCKED - the worst bug; lane item 1 below).
 - The DPI switch is NOT the cause: degrees per mouse count do not depend on DPI, and the flow-based estimates of
   all trials agree (0.079, 0.079, 0.088).
@@ -49,9 +50,17 @@ although nothing could fit (false LOCKED - the worst bug; lane item 1 below).
 - localization: absolute-fit test (no confidence when the route cannot fit), turn-scale self-recovery, the dot
   never leaves the map, `tools/replay_localizer.py` + a table on the five real trials, `wall_first`, the consumer
   for `HeadingAnchorObserved`, a ranked list of player actions that help.
-- vision: an interaction that does not end (generator "active" 208.6-285.4 s and 1076.1-1143.3 s across downed /
-  carried / hooked), a false `dead` at 1157.6 s while the player opened a gate, the sky-compass spike on the five
-  recorded maps, the offline timeline vs the Esc menu, gate harvest per static-camera window.
+- vision (`m3/vision-3`, MERGED 2a8888e): **the two "perception errors" the lead reported were the lead's own
+  clock mix-up** (status times printed trial-relative, +103.2 s, next to session-relative interaction times).
+  Checked on the session clock: every repair ended when it should, and `dead` at 1260.8 s is the real end of the
+  trial (sacrificed). All 10 repair starts were detected, none missed, none false (about 9 distinct generators).
+  Delivered: the Esc-menu rule in the pipeline and the offline timeline, fragments under 45 s are
+  `trial_fragment` items (trial_timeline v3; re-extraction ~23 min CPU plus dependents), an own-state read ends a
+  running action at once, gate harvest per still-camera window (9 -> 379-499 keypoints per window, but two
+  different gates share only 4-9 points: still NO gate model - appearance differs per gate). **Sky compass:
+  NEGATIVE on all five recorded maps** (no moon or sun disc; the bright blobs are lamps and fires) - not built,
+  `HeadingAnchorObserved` stays unpublished (docs/MAP_DETECTION.md has the table and the method to re-check on
+  a map that does have a moon). Open: a false `injured` at 1250 s while hooked (see-through portrait).
 - Then: merge one at a time, full suite, fair-play review of the merged diff, rebuild.
 
 **Needs from the user:** nothing new. Worth telling him: one slow full camera circle while repairing a generator
