@@ -328,6 +328,7 @@ def test_gate_appearance_learner_harvests_from_exit_gate_interactions(tmp_path):
     class FakeSession:
         def __init__(self, sid: str, bg: int) -> None:
             self.id, self.bg, self.has_video = sid, bg, True
+            self.events: list = []  # no mouse data: the whole opening is one window
 
         def iter_frames(self, a, b, *, every_s=0.0):
             t = a
@@ -373,6 +374,7 @@ def test_learner_extract_yields_to_a_starting_trial(tmp_path):
 
     class FakeSession:
         id, has_video = "s", True
+        events = ()
 
         def iter_frames(self, a, b, *, every_s=0.0):
             for k in range(100):

@@ -112,6 +112,9 @@ def main() -> int:
                 f"role {it['role']}  map {it['map_id']} ('{it['map_text']}', score {it['map_score']})  "
                 f"outcome {it['outcome'] or '?'}"
             )
+        elif it["kind"] == "trial_fragment":
+            dur = (it["end_ns"] - it["start_ns"]) / 1e9
+            print(f"  fragment {_fmt(it['start_ns'], t0)} -> {_fmt(it['end_ns'], t0)} ({dur:.0f} s): {it['why']}")
     print("\n== map title reads")
     for tr in run.title_reads:
         print(f"  {_fmt(tr['t_ns'], t0)}  '{tr['text']}' / '{tr['realm']}' -> {tr['map_id']} ({tr['score']})")

@@ -492,7 +492,7 @@ def test_pipeline_drives_the_state_machine_and_map_identifier(registry):
 def test_timeline_items_follow_the_frozen_schema(registry):
     from deadbymapper.perception.timeline import run_frames
 
-    run = run_frames(iter(_trial_script()), PerceptionPipeline(registry, MarkerOcr()))
+    run = run_frames(iter(_trial_script()), PerceptionPipeline(registry, MarkerOcr()), min_trial_s=0.0)  # short script
     kinds = {i["kind"] for i in run.items}
     assert {"state", "trial", "gen_counter", "interaction", "status"} <= kinds
     trial = next(i for i in run.items if i["kind"] == "trial")
@@ -575,6 +575,7 @@ def test_trial_timeline_learner_contract(tmp_path, monkeypatch):
     ln = LEARNERS[0]
     assert isinstance(ln, TrialTimelineLearner) and ln.needs_media
     monkeypatch.setattr(TrialTimelineLearner, "ocr_factory", staticmethod(MarkerOcr))
+    monkeypatch.setattr(TrialTimelineLearner, "min_trial_s", 0.0)  # the drawn trial lasts seconds
     store = KnowledgeStore(tmp_path / "knowledge")
     sess = _make_video_session(tmp_path / "rec")
     # a developer labelled the trial's gen counter by hand: manual wins over detection
