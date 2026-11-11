@@ -171,6 +171,47 @@ def test_mouse_yaw_aggregate_prefers_closure_learns_parallax_and_keys_by_setting
     assert isinstance(ln.evaluate(ev, k), dict)
 
 
+def test_one_bad_measurement_cannot_take_over_the_learned_turn_rate(tmp_path):
+    """2026-11-10: a 7.5 s trial fragment gave -0.0086 deg/count with a formal sigma of 0.0009; the
+    weighted median followed it, the result (-0.012, "settled") was applied live and a whole trial's
+    route became a 400 m drift on a 112 m map. The real numbers of that day, and two variations."""
+    gs = {"SurvivorMouseSensitivity": "50", "FieldOfView": "95"}
+    key = settings_key(gs)
+
+    def flow(v: float, sigma: float, session: str) -> dict:
+        return {**_yaw_item(key, flow=v, sigma=sigma), "_session": session}
+
+    good = [
+        flow(0.07855, 0.01038, "a"),
+        {**_yaw_item(key, flow=0.0790, closure=0.10172), "closure_sigma": 0.00798, "_session": "b"},
+        flow(0.07899, 0.01378, "b"),
+        flow(0.08801, 0.01519, "d"),
+    ]
+    want = aggregate_yaw(good)["by_settings"][key]
+    assert want["usable"] and 0.08 < want["deg_per_count"] < 0.11
+
+    negative = aggregate_yaw([*good, flow(-0.00862, 0.00086, "c")])["by_settings"][key]
+    assert negative["rejected"] == 1 and negative["usable"]
+    assert negative["deg_per_count"] == pytest.approx(want["deg_per_count"], rel=0.02)
+    assert negative["rel_sigma"] > 0
+
+    # a positive but absurd one with a tiny sigma: an outlier against the others, and no lone decider
+    tiny = aggregate_yaw([*good, flow(0.004, 0.00001, "c")])["by_settings"][key]
+    assert tiny["rejected"] == 1 and tiny["deg_per_count"] == pytest.approx(want["deg_per_count"], rel=0.02)
+    # two measurements that disagree: neither wins by its claimed precision alone
+    two = aggregate_yaw([flow(0.080, 0.012, "a"), flow(0.160, 0.00001, "b")])["by_settings"][key]
+    assert not two["settled"]
+
+    # knowledge an older build wrote must never be handed out either
+    store = KnowledgeStore(tmp_path / "kb")
+    bad = {"deg_per_count": -0.01188, "rel_sigma": -8.4, "settled": True, "usable": True, "motion_flow_gain": -5.77}
+    store.write_section("mouse_yaw", {"by_settings": {key: bad}})
+    assert learned_yaw(store, gs) is None and learned_deg_per_count(store, gs) is None
+    from deadbymapper.learning.learners.mouse_yaw import learned_flow_gain
+
+    assert learned_flow_gain(store, gs) is None
+
+
 def test_uncertain_yaw_is_not_usable_and_flow_without_parallax_is_inflated():
     key = settings_key({})
     k = aggregate_yaw([{**_yaw_item(key, flow=0.08, sigma=0.03), "_session": "a"}])

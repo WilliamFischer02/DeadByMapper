@@ -311,6 +311,10 @@ class App:
             except Exception:
                 gs = {}
         learned = learned_turn_rate(self.knowledge, gs)
+        if learned is not None and not (0.002 <= learned[0] <= 1.0 and 0.0 < learned[1] <= 0.25):
+            # never steer by an impossible turn rate, whatever is in the knowledge folder
+            log.error("learned turn rate %r is not plausible - ignored", learned)
+            learned = None
         entry: dict[str, object] = {}
         try:
             from .learning.learners.mouse_yaw import settings_key

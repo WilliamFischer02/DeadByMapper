@@ -46,6 +46,53 @@ ROUTE_MIN_CONF = 0.75  # map_layout batch alignment confidence before its turn s
 ROUTE_MAX_K_SIGMA = 0.03
 ROUTE_SIGMA_INFLATE = 1.5  # the k grid posterior is optimistic (correlated route points)
 ROUTE_MIN_REL = 0.03
+# Sanity of a turn-rate measurement. On 2026-11-10 a 7.5 s trial fragment (the Esc menu had split a
+# trial) gave -0.0086 deg/count with a formal sigma of 0.0009; the weighted median followed it, the
+# result (-0.012, "settled") was applied live, and a whole trial's route came out as a 400 m drift on a
+# 112 m map. Three independent guards, any one of which would have stopped it:
+MIN_TRIAL_S = 45.0  # a shorter stretch of play gives no estimate at all
+DPC_PLAUSIBLE = (0.002, 1.0)  # deg per mouse count a real mouse / sensitivity can produce; never <= 0
+MIN_REL_SIGMA_ONE = 0.03  # no single trial pins the rate better than this: formal fit errors are optimistic
+OUTLIER_FACTOR = 2.0  # with three or more measurements, one this far from their median is a failure
+MAX_WEIGHT_SHARE = 0.45  # ... and none may carry more of the total weight than this (no lone decider)
+
+
+def plausible_dpc(value: Any) -> bool:
+    """A deg-per-count value a real setup can have (positive, finite, inside DPC_PLAUSIBLE)."""
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return False
+    return math.isfinite(v) and DPC_PLAUSIBLE[0] <= v <= DPC_PLAUSIBLE[1]
+
+
+def robust_measurements(vals: list[float], sigs: list[float]) -> tuple[list[float], list[float], int]:
+    """Measurements fit to be combined: outliers against the plain median dropped (three or more),
+    every sigma floored at MIN_REL_SIGMA_ONE of its value, and no single weight (1 / sigma^2) above
+    MAX_WEIGHT_SHARE of the total. Returns (values, sigmas, number dropped). The weighted median that
+    follows can then never be decided by one measurement alone."""
+    dropped = 0
+    if len(vals) >= 3:
+        med = float(np.median(vals))
+        keep = [med / OUTLIER_FACTOR <= v <= med * OUTLIER_FACTOR for v in vals]
+        dropped = keep.count(False)
+        vals = [v for v, k in zip(vals, keep, strict=True) if k]
+        sigs = [s for s, k in zip(sigs, keep, strict=True) if k]
+    sigs = [
+        max(s, MIN_REL_SIGMA_ONE * v) if math.isfinite(s) and s > 0 else 0.1 * v
+        for v, s in zip(vals, sigs, strict=True)
+    ]
+    if len(vals) >= 2:
+        w = [1.0 / (s * s) for s in sigs]
+        for _ in range(len(w)):
+            i = max(range(len(w)), key=w.__getitem__)
+            rest = sum(w) - w[i]
+            cap = MAX_WEIGHT_SHARE / (1.0 - MAX_WEIGHT_SHARE) * rest
+            if w[i] <= cap * (1.0 + 1e-9):
+                break
+            w[i] = cap
+        sigs = [1.0 / math.sqrt(x) for x in w]
+    return vals, sigs, dropped
 
 
 def settings_key(game_settings: dict[str, str]) -> str:
@@ -356,7 +403,7 @@ def analyze_trial_yaw(
 
 class MouseYawLearner:
     name = NAME
-    version = 2  # 2: trial windows from trial_timeline (menus skipped), checkpointed
+    version = 3  # 3: no estimate from fragments under MIN_TRIAL_S; implausible values are dropped
     requires: tuple[str, ...] = ("trial_timeline",)
     needs_media = True
     title = "Mouse turn rate"
@@ -373,6 +420,8 @@ class MouseYawLearner:
         items: list[dict[str, Any]] = []
         for index, start, end in trial_windows(session, ctx):
             ctx.checkpoint()
+            if end - start < int(MIN_TRIAL_S * 1e9):
+                continue  # a fragment: too little turning to measure anything
             cal, _series = analyze_trial_yaw(
                 session,
                 start,
@@ -381,7 +430,7 @@ class MouseYawLearner:
                 fov_setting=fov if math.isfinite(fov) else None,
                 checkpoint=ctx.checkpoint,
             )
-            if cal.deg_per_count is None:
+            if cal.deg_per_count is None or not plausible_dpc(cal.deg_per_count):
                 continue
             item = cal.to_item()
             item.update(
@@ -454,7 +503,7 @@ def learned_flow_gain(store: KnowledgeStore, game_settings: dict[str, str]) -> f
     if not entry or not entry.get("settled"):
         return None
     g = entry.get("motion_flow_gain")
-    return float(g) if g else None
+    return float(g) if isinstance(g, int | float) and 0.2 <= float(g) <= 2.0 else None
 
 
 def route_turn_estimates(store: KnowledgeStore) -> list[dict[str, Any]]:
@@ -499,11 +548,16 @@ def aggregate_yaw(
         vals: list[float] = []
         sigs: list[float] = []
         n_closure = 0
+        rejected = 0
         for e in items:
-            if e.get("closure_deg_per_count"):
+            if plausible_dpc(e.get("closure_deg_per_count")):
                 vals.append(float(e["closure_deg_per_count"]))
                 sigs.append(float(e.get("closure_sigma") or 0.01 * float(e["closure_deg_per_count"])))
                 n_closure += 1
+            elif e.get("closure_deg_per_count") or (
+                e.get("flow_deg_per_count") and not plausible_dpc(e.get("flow_deg_per_count"))
+            ):
+                rejected += 1  # negative, absurdly small or large: a failed measurement, not a turn rate
             elif e.get("flow_deg_per_count"):
                 v = float(e["flow_deg_per_count"])
                 s = float(e.get("flow_sigma") or 0.1 * v)
@@ -514,11 +568,15 @@ def aggregate_yaw(
                     s = math.hypot(s, 0.08 * v)  # unknown parallax bias: be honest about it
                 vals.append(v)
                 sigs.append(s)
-        routes = [r for r in route_estimates or [] if r.get("settings") == key]
+        routes = [r for r in route_estimates or [] if r.get("settings") == key and plausible_dpc(r.get("dpc"))]
         for r in routes:
             vals.append(float(r["dpc"]))
             sigs.append(float(r["sigma"]))
+        vals, sigs, outliers = robust_measurements(vals, sigs)
+        rejected += outliers
         comb = yc.combine_estimates(vals, sigs) if vals else None
+        if comb is not None and not plausible_dpc(comb[0]):
+            comb = None
         hf = [float(e["hfov_deg"]) for e in items if e.get("hfov_deg")]
         axes = [e.get("fov_axis") for e in items if e.get("fov_axis")]
         lat = [float(e["latency_ms"]) for e in items if e.get("latency_ms") is not None]
@@ -528,17 +586,18 @@ def aggregate_yaw(
             "trials": len(items),
             "closure_trials": n_closure,
             "route_trials": len(routes),
+            "rejected": rejected,
             "hfov_deg": float(np.median(hf)) if hf else None,
             "fov_axis": max(set(axes), key=axes.count) if axes else "",
             "latency_ms": float(np.median(lat)) if lat else None,
         }
-        rel = comb[1] / comb[0] if comb else float("inf")
+        rel = abs(comb[1] / comb[0]) if comb else float("inf")
         entry["rel_sigma"] = rel if math.isfinite(rel) else None
         entry["settled"] = bool(
-            rel <= MAX_REL_SIGMA_FOR_USE and (n_closure > 0 or parallax is not None or len(items) >= 3)
+            rel <= MAX_REL_SIGMA_FOR_USE and (n_closure > 0 or parallax is not None or len(vals) >= 3)
         )
         entry["usable"] = bool(rel <= MAX_REL_SIGMA_USABLE)
-        flows = [float(e["motion_flow_dpc"]) for e in items if e.get("motion_flow_dpc")]
+        flows = [float(e["motion_flow_dpc"]) for e in items if plausible_dpc(e.get("motion_flow_dpc"))]
         entry["motion_flow_gain"] = (
             float(np.median(flows)) / float(entry["deg_per_count"]) if flows and entry["deg_per_count"] else None
         )
@@ -551,11 +610,14 @@ def learned_yaw(store: KnowledgeStore, game_settings: dict[str, str]) -> tuple[f
     """(deg/count, relative 1-sigma, settled) for the current game settings, or None when nothing
     usable has been learned for them."""
     entry = store.section(NAME).get("by_settings", {}).get(settings_key(game_settings))
-    if not entry or not entry.get("usable") or not entry.get("deg_per_count"):
+    if not entry or not entry.get("usable") or not plausible_dpc(entry.get("deg_per_count")):
+        return None  # also knowledge written by an older build: never hand out an impossible rate
+    rel = entry.get("rel_sigma")
+    if not isinstance(rel, int | float) or not 0.0 < float(rel) <= MAX_REL_SIGMA_USABLE:
         return None
     return (
         float(entry["deg_per_count"]),
-        float(entry.get("rel_sigma") or MAX_REL_SIGMA_USABLE),
+        float(rel),
         bool(entry.get("settled")),
     )
 
