@@ -794,6 +794,7 @@ class Localizer:
         if self._blocked_s < WALL_BLOCK_S or self.outline is None:
             return
         self._wall_used = True
+        self.diag["wall_at_s"] = round(self._rel_t, 1)  # when the cue fired (seconds of trial), for the replay tool
         outline = self.outline
         push = float(cmd.intent_deg)
         if self.feed is not None:
