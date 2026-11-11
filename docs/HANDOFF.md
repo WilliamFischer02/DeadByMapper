@@ -15,6 +15,51 @@ what's next, what we need from the user. Details go in DECISIONS.md, ROADMAP.md 
 
 ---
 
+## 2026-11-10 (late evening) - M5 - Trial 5 post-mortem: a corrupted turn rate; positioning round three started
+**Owner's report after trial 5 (Mother's Dwelling, `2026-11-10_165507`, sacrificed):** "Most of the time ... my
+player dot was off the map / stuck to an edge", "despite me doing at least 4 different generators it only ... marked
+2", he opened an exit gate, his mouse's DPI switch had been raised by accident (now back), "the mapping data looks
+wrong so I would be careful with allowing it to inform the program", and: "Do more locator / location detection
+algorithm work and continue to come up with clever simple ways my actions can help the program triangulate".
+
+**Root cause (found in the recording, fixed):** the learned mouse turn rate in his knowledge folder was
+**-0.01188 deg/count, "settled"**. The 7.5 s trial fragment left by the Esc-menu split (`2026-11-10_155540`) had
+given -0.0086 +- 0.0009 and the weighted median followed its tiny formal sigma. Live, the camera heading barely
+changed, so the dead-reckoned route was a 431 x 487 m drift on a 112 x 96 m map (106 x 126 m with 0.10172 -
+`tools/route_from_recording.py`). Consequences seen live: dot off the map, generator marks off the map (10 REPAIR
+starts were detected; the marks were simply drawn outside), and **LOCKED was reported at 321-326 s and 936-940 s**
+although nothing could fit (false LOCKED - the worst bug; lane item 1 below).
+- The DPI switch is NOT the cause: degrees per mouse count do not depend on DPI, and the flow-based estimates of
+  all trials agree (0.079, 0.079, 0.088).
+- Nothing was learned from the bad trial: no route is placed, `map_layout` has 0 learned spots, and that session's
+  localization learners had not run when the app closed.
+
+**Done by the lead (commits b5ef947, ff1bbbe, 23be04d):**
+- `learning/learners/mouse_yaw.py` v3: no estimate from a fragment under 45 s; values outside 0.002..1.0 deg/count
+  are failed measurements; outlier rule; sigma floor 3 %; no measurement above 45 % of the weight; positive
+  rel_sigma or unusable; `learned_yaw` / `learned_flow_gain` / the app refuse implausible stored values.
+- The owner's knowledge folder repaired by hand (the fragment's estimate emptied, section re-aggregated: 0.10172;
+  backup of the bad item in `scratchpad/lead/bad_yaw_155540.json`).
+- Contracts for round three: `HeadingAnchorObserved` (a far-away fixed feature - a sky compass),
+  `settings.localization.wall_first` (the owner's habit, off by default, nothing consumes it yet).
+- `app._write_session_context`: a session started while the app is running begins with the game process, window,
+  match state and (mid-trial) the map - `2026-11-10_165507` could not be replayed (never left OFFLINE).
+
+**In progress - two lanes in worktrees (branches `m5/positioning-3`, `m3/vision-3`):**
+- localization: absolute-fit test (no confidence when the route cannot fit), turn-scale self-recovery, the dot
+  never leaves the map, `tools/replay_localizer.py` + a table on the five real trials, `wall_first`, the consumer
+  for `HeadingAnchorObserved`, a ranked list of player actions that help.
+- vision: an interaction that does not end (generator "active" 208.6-285.4 s and 1076.1-1143.3 s across downed /
+  carried / hooked), a false `dead` at 1157.6 s while the player opened a gate, the sky-compass spike on the five
+  recorded maps, the offline timeline vs the Esc menu, gate harvest per static-camera window.
+- Then: merge one at a time, full suite, fair-play review of the merged diff, rebuild.
+
+**Needs from the user:** nothing new. Worth telling him: one slow full camera circle while repairing a generator
+measures the turn rate exactly (the camera is free while M1 is held) - pending the lane's check that the closure
+detector fires there.
+
+---
+
 ## 2026-11-10 (evening) - M5/M7 - Estimate from the first generator, gate label; owner feedback after trial 4
 **State:** 517 tests passing, 2 skipped (full suite on the final code); ruff clean; exe rebuilt and installed with
 everything up to this entry (Esc-menu fix, review-3 fixes, pane position, estimate, gate label); a recorded trial

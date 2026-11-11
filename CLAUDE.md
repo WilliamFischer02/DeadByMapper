@@ -173,6 +173,11 @@ quit, tell me the folder name." Recordings land in `%LOCALAPPDATA%\DeadByMapper\
   screen as the user's minimap position. Never edit the user's `settings.json` while the app runs (it
   rewrites the file from memory) - wait until the dashboard is closed (`scratchpad/lead/fix_pane_spot.py`
   shows the safe pattern).
+- A learned number that steers the live app (turn rate, flow gain, ...) needs a plausibility range, a
+  minimum amount of evidence and a combination no single measurement can decide: formal fit errors lie.
+  When a trial looks absurd (dot off the map), check `knowledge/mouse_yaw.json` first.
+- Sessions rotate per trial: anything a later session needs to stand alone goes into
+  `App._write_session_context` (process, window, state, map).
 - On outline-only maps the pane shows an ESTIMATE from the first generator on (owner's request): SEARCHING
   with no mass floor, sticky (`Localizer._shown_mode`), drawn through `bridge.MAPPED_STATUSES`. It must
   never look or count as LOCKED, and only the heaviest mode may confirm.
