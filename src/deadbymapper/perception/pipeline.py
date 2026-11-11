@@ -4,7 +4,7 @@
 readers by state (all rates are maxima; each reader also self-throttles on ``ts_ns``):
 
     state            readers
-    intro / early    map title OCR (4 Hz, stops after 3 agreeing reads)
+    intro / early    map title OCR (4 Hz, stops after 3 agreeing reads the identifier would believe)
     in_match         gen counter (4 Hz), progress label OCR (3 Hz), portraits (2 Hz), collapse bar (2 Hz),
                      heart + optical flow (every call)
     tally / result   match-result words (from the classifier's text anchors) -> own DEAD / ESCAPED
@@ -41,6 +41,7 @@ from .digits import GlyphDigitReader
 from .exit_gate import GateModel, GateOpeningInference, GateSighter
 from .heart import HeartSample, VisualHeartReader
 from .hud_reader import CollapseBarReader, GenCounterReader, PortraitTracker
+from .map_identifier import OCR_ACCEPT
 from .map_title import MapTitleReader
 from .motion_flow import HFOV_DEG, FlowMotionEstimator
 from .ocr import OcrBackend
@@ -221,7 +222,11 @@ class PerceptionPipeline:
             title_frame = label == "intro" or (label == "in_match" and age_s <= TITLE_WINDOW_S)
             if title_frame and max(self._title_votes.values(), default=0) < 3:
                 cands: list[MapCandidate] = self._timed("title_ocr", self.title.update, image_bgr, ts_ns)
-                if cands:
+                # Only a read the identifier would believe is a vote. The realm line fades in BEFORE the
+                # map name: on Gas Heaven three fragments of "AUTOHAVEN WRECKERS" were read as the title,
+                # matched Wreckers' Yard at 0.64-0.68 - and three "agreeing reads" stopped the reader a
+                # second before the real title appeared (2026-11-11, no map for that trial).
+                if cands and cands[0].confidence >= OCR_ACCEPT:
                     self._title_votes[cands[0].map_id] += 1
                 out.extend(cands)
             if label == "in_match":

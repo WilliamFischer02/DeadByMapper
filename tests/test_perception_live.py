@@ -533,6 +533,36 @@ def test_a_title_is_the_whole_line_and_what_was_read_is_never_kept(registry):
     assert inside[chapel] >= 97 and whole.get(chapel, 0.0) < 60  # one word of a fading title is not the title
 
 
+def test_weak_title_reads_do_not_stop_the_reader_before_the_title_is_there(registry):
+    """Seen live on Gas Heaven (2026-11-11): the realm line and then the map name fade in. Reads the
+    identifier does not believe (below 0.85) were counted as "agreeing reads"; after three of them the
+    pipeline stopped reading, a second before the title was complete - no map for the trial."""
+    gas = "autohaven_wreckers.gas_heaven"
+
+    class FadingTitle(MarkerOcr):
+        def __init__(self) -> None:
+            super().__init__({MARK_TITLE: ["GAS HE"]})
+            self.title_reads = 0
+
+        def read(self, image_bgr: np.ndarray) -> list[OcrResult]:
+            got = super().read(image_bgr)
+            if got and got[0].text == "GAS HE":
+                self.title_reads += 1
+                if self.title_reads > 5:  # the title is complete from the sixth look on
+                    return [OcrResult("GAS HEAVEN", 1.0), OcrResult("AUTOHAVEN WRECKERS", 1.0)]
+            return got
+
+    pipe = PerceptionPipeline(registry, FadingTitle(), flow_enabled=False, heart_enabled=False)
+    cands: list[MapCandidate] = []
+    for k in range(40):  # four seconds of intro at the live rate
+        cands += [e for e in pipe.process(intro_frame(k % 3), int(k * S / 10)).events if isinstance(e, MapCandidate)]
+    weak = [c for c in cands if c.confidence < 0.85]
+    good = [c for c in cands if c.confidence >= 0.97]
+    assert len(weak) >= 4 and all(c.map_id == gas for c in weak)  # a fragment: the right map, not believable
+    assert len(good) == 3 and all(c.map_id == gas and c.raw_text == "Gas Heaven" for c in good)
+    assert cands.index(good[0]) > cands.index(weak[-1])
+
+
 def _vignette_frame(share: float) -> np.ndarray:
     """An intro-like frame whose bars are not black everywhere: ``share`` of each bar (8x8 blocks, spread
     evenly) is dark grey (6), the rest is 3 - as at the edge of the settings menu's vignette (measured
