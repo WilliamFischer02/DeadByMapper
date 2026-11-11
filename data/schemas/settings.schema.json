@@ -157,6 +157,11 @@
           "default": 32.0,
           "title": "Default Terror Radius M",
           "type": "number"
+        },
+        "wall_first": {
+          "default": false,
+          "title": "Wall First",
+          "type": "boolean"
         }
       },
       "title": "LocalizationSettings",

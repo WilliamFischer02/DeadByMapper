@@ -48,6 +48,11 @@ class LocalizationSettings(_Base):
     n_particles: int = 4000
     tick_hz: float = 60.0
     default_terror_radius_m: float = 32.0
+    # The player's own habit, switched on by the player (docs/LOCALIZATION.md "wall first"): at the start
+    # of a trial they walk to the nearest OUTER wall and often follow it to their first generator. With it
+    # on, the first time the player is stopped by something before the first generator counts as the outer
+    # wall - softly (they do not always do it). Off: nothing is assumed.
+    wall_first: bool = False
 
 
 class UiSettings(_Base):

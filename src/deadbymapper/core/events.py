@@ -301,6 +301,29 @@ class ObjectSighted(Event):
     state: str = ""  # e.g. "completed" | "regressing" for generators
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class HeadingAnchorObserved(Event):
+    """A far-away fixed feature on the player's screen - the moon, the sun, a light on the horizon.
+
+    It is so far away that walking does not change its direction: every sighting of the SAME anchor
+    within one trial has the same world azimuth. Two sightings therefore close the heading loop
+    (how far did the camera really turn in between?) without anybody knowing where north is - a
+    compass for dead reckoning, whose main error is heading drift. Once a map's anchor azimuth has
+    been learned from aligned trials it also gives the absolute heading from the first glance.
+
+    Only what is on the player's own screen (docs/FAIR_PLAY.md); nothing is read through walls.
+
+    ``bearing_deg``: where the feature is relative to the camera's forward direction, clockwise
+    (0 = straight ahead, from its horizontal screen position through the horizontal field of view).
+    ``elevation_deg``: above the screen centre, None if not measured. ``anchor``: a stable id of the
+    feature within the trial ("moon"); sightings with different ids are never compared."""
+
+    anchor: str = "sky"
+    bearing_deg: float = 0.0
+    elevation_deg: float | None = None
+    confidence: float = 0.0
+
+
 # --------------------------------------------------------------------------- user intents (from UI)
 @dataclass(frozen=True, slots=True, kw_only=True)
 class UserFix(Event):
