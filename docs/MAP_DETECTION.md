@@ -15,11 +15,18 @@ OCR needs 2 agreeing reads >= 0.85 (or one >= 0.97); two maps within 5 points ->
 one-tap chip on the pane. Identification resets on LOBBY/MENU.
 
 **A map belongs to one trial.** `MapIdentifier` publishes `MapCleared` when the map on show is the
-previous trial's: a loading screen follows the menus, or a trial begins and no map has come since the
-last one was left more than 20 s ago (a shorter spell outside IN_MATCH is a misread screen: the map
-stays). `MatchModel`, `Localizer` and the session context go back to "no map". Before, a trial whose
-title was not read kept the last trial's map on the pane for its whole length (2026-11-10: The Game
-under a trial on Trickster's Delusion). No map is the honest display; the player can pick one.
+previous trial's: the trial it came from was left at least 20 s ago (`NEW_TRIAL_GAP_NS`), no map has
+come since, and now a loading screen shows or a trial begins. `MatchModel` (map, generators, gates,
+trail, finds), `Localizer` and the session context go back to "no map".
+- A shorter spell outside IN_MATCH is a misread screen - one, or several in a row (tally then loading,
+  each read for a moment: review 6) - and the map stays: the title is not shown a second time.
+- A map that arrived AFTER the last trial was left is this trial's: picked by hand in the lobby, or a
+  title read before the loading state was believed. The loading screen does not wipe it.
+- More than 20 s out of IN_MATCH and back in (an Esc menu held for over a minute ends the trial for
+  the state machine) is a new trial for everybody: the model resets, and the map goes too.
+Before, a trial whose title was not read kept the last trial's map on the pane for its whole length
+(2026-11-10: The Game under a trial on Trickster's Delusion). No map is the honest display; the player
+can pick one.
 
 Fuzzy matching (`MapRegistry.match_text`): accent/case/punctuation-insensitive, leading "the" dropped,
 common OCR digit confusions fixed (0->o, 1->l, 5->s), rapidfuzz scoring against every alias. Test cases

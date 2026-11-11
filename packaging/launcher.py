@@ -129,7 +129,10 @@ def _open_fault_log():  # type: ignore[no-untyped-def]
     """faulthandler output for native faults. NOTE: on Windows it also records access violations that
     the OS later handles (e.g. inside a window-procedure callback), so an entry is a bug signal, not
     necessarily a crash. Each launch writes a header so entries can be attributed."""
-    path = _logs_dir() / "faulthandler.log"
+    # the digest worker writes its own: faulthandler.log lists the starts of the APP (which copy owns
+    # the windows), and its size-triggered truncation must not be done under the running app
+    worker = "--digest-worker" in sys.argv
+    path = _logs_dir() / ("faulthandler-digest.log" if worker else "faulthandler.log")
     mode = "w" if path.exists() and path.stat().st_size > 1_000_000 else "a"
     f = path.open(mode, encoding="utf-8")
     f.write(f"--- {datetime.now().isoformat(timespec='seconds')} pid={os.getpid()} args={sys.argv[1:]}\n")

@@ -277,7 +277,10 @@ class MatchModel:
         self._gates = {}
         self._trail.clear()
         self._full_path.clear()
-        self._publish(map=None, gens=(), gates=(), trail=(), strategy=None)
+        self._active_gen = None
+        self._discovered = []  # the previous trial's finds were pinned on the map that just went
+        self._active_discovery = None
+        self._publish(map=None, gens=(), gates=(), trail=(), strategy=None, discovered=())
 
     def _load_map(self, map_id: str) -> None:
         if map_id not in self.registry:

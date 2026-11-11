@@ -29,11 +29,10 @@ person looking at a recording: learners prefer them over detected items and use 
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any
 
-from .store import KnowledgeStore
+from .store import KnowledgeStore, read_json, write_json
 
 TIMELINE_KINDS = ("state", "trial", "gen_counter", "interaction", "status", "cue", "terror", "alignment")
 
@@ -47,12 +46,7 @@ def manual_labels(store: KnowledgeStore, session_id: str) -> list[dict[str, Any]
     root = _labels_dir(store)
     out: list[dict[str, Any]] = []
     for path in sorted([root / f"{session_id}.json", *root.glob(f"{session_id}.*.json")]):
-        if not path.exists():
-            continue
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
+        data = read_json(path, None)  # the app writes labels while the digest worker reads them
         if isinstance(data, list):
             out.extend({**item, "source": "manual"} for item in data if isinstance(item, dict) and item.get("kind"))
     return out
@@ -62,10 +56,7 @@ def write_manual_labels(store: KnowledgeStore, session_id: str, items: list[dict
     """Replace ONE author's labels for a session (``owner=""`` is the shared file)."""
     name = f"{session_id}.{owner}.json" if owner else f"{session_id}.json"
     path = _labels_dir(store) / name
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(items, indent=1), encoding="utf-8")
-    tmp.replace(path)
+    write_json(path, items)
 
 
 def items_of(timeline: list[dict[str, Any]], kind: str) -> list[dict[str, Any]]:

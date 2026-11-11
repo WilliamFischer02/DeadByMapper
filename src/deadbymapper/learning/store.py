@@ -34,7 +34,9 @@ _RETRIES = 8
 _RETRY_S = 0.03
 
 
-def _read_json(path: Path, default: Any) -> Any:
+def _read_json(path: Path, default: Any, *, strict: bool = False) -> Any:
+    """``strict``: a file that exists but stays locked raises instead of reading as "nothing" - for the
+    ledger, "nothing" would be written back and wipe the record of every digested session."""
     for attempt in range(_RETRIES):
         try:
             return json.loads(path.read_text(encoding="utf-8"))
@@ -42,11 +44,23 @@ def _read_json(path: Path, default: Any) -> Any:
             return default
         except PermissionError:
             if attempt == _RETRIES - 1:
+                if strict:
+                    raise
                 return default
             time.sleep(_RETRY_S)
         except (OSError, ValueError):
             return default
     return default
+
+
+def read_json(path: Path, default: Any) -> Any:
+    """A JSON document in the shared knowledge folder (retries while the other process has it open)."""
+    return _read_json(path, default)
+
+
+def write_json(path: Path, data: Any) -> None:
+    """Replace a JSON document in the shared knowledge folder as a whole."""
+    _write_json(path, data)
 
 
 def _write_json(path: Path, data: Any) -> None:
@@ -130,7 +144,7 @@ class KnowledgeStore:
     # ------------------------------------------------------------------ ledger + metrics
     def ledger(self) -> dict[str, Any]:
         with self._lock:
-            data = _read_json(self.root / "ledger.json", {})
+            data = _read_json(self.root / "ledger.json", {}, strict=True)
         if not isinstance(data, dict):
             data = {}
         data.setdefault("schema", STORE_SCHEMA)

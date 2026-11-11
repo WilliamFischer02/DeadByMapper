@@ -207,9 +207,15 @@ def digest_session(
                 if had is None or had.get("items") or had.get("version") != ln.version:
                     store.clear_evidence(ln.name, session.id)  # snippets included
                     store.write_evidence(ln.name, session.id, ln.version, [])
-                    entry["learners"][ln.name] = {"version": ln.version, "items": 0}
                     touched.append(ln)  # re-aggregate without this session
                     changed.add(ln.name)
+                if not _is_current(entry["learners"].get(ln.name), ln) or entry["learners"][ln.name].get("items"):
+                    # ALWAYS on record, also when the (empty) evidence was already there: a digest that
+                    # was ended between the evidence and the ledger left the session pending for ever
+                    # (review 6: a worker process every five seconds).
+                    entry["learners"][ln.name] = {"version": ln.version, "items": 0}
+                    _owe(ledger, learners, touched)
+                    store.write_ledger(ledger)
                 session_evidence[ln.name] = []
                 report.skipped[ln.name] = "sound is not provably the game's own"
                 continue
@@ -232,6 +238,11 @@ def digest_session(
             if missing:
                 report.skipped[ln.name] = f"needs {', '.join(missing)}"
                 continue
+            if entry["learners"].pop(ln.name, None) is not None:
+                # It is being redone: until its new evidence is written it is NOT done. Otherwise a digest
+                # ended inside this extraction leaves "current" in the ledger and no evidence on disk -
+                # the session is never pending again and its media is pruned (review 6).
+                store.write_ledger(ledger)
             store.clear_evidence(ln.name, session.id)
             ctx = LearnerContext(
                 store,
@@ -260,8 +271,7 @@ def digest_session(
             changed.add(ln.name)
             # Written down at once, with the section it leaves owing: a digest that is ended here (the
             # app closes while the worker is deep in the next learner) keeps this learner's work.
-            owed_now = {x.name for x in touched} | set(ledger.get("aggregate_pending", []))
-            ledger["aggregate_pending"] = [x.name for x in learners if x.name in owed_now]
+            _owe(ledger, learners, touched)
             store.write_ledger(ledger)
     finally:
         session.close()
@@ -269,8 +279,7 @@ def digest_session(
     entry["media"] = media
     # What must be rebuilt is written down BEFORE it is rebuilt: a digest that is stopped (or killed)
     # half-way leaves the note behind and the next one finishes the job.
-    owed = {ln.name for ln in touched} | set(ledger.get("aggregate_pending", []))
-    ledger["aggregate_pending"] = [ln.name for ln in learners if ln.name in owed]
+    owed = _owe(ledger, learners, touched)
     store.write_ledger(ledger)
     report.gains, report.metrics, left = _aggregate(
         store, [ln for ln in learners if ln.name in owed], should_stop=should_stop, wait=wait
@@ -324,6 +333,13 @@ def _aggregate(
         after = ln.describe(knowledge)
         gains.extend(line for line in after if line not in before)
     return gains, metrics, []
+
+
+def _owe(ledger: dict[str, Any], learners: list[Learner], touched: list[Learner]) -> set[str]:
+    """Note in the ledger (not yet written) that the sections of ``touched`` must be rebuilt."""
+    owed = {ln.name for ln in touched} | set(ledger.get("aggregate_pending", []))
+    ledger["aggregate_pending"] = [ln.name for ln in learners if ln.name in owed]
+    return owed
 
 
 def aggregates_owed(store: KnowledgeStore) -> list[str]:

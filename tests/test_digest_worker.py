@@ -108,6 +108,129 @@ def test_owed_sections_are_rebuilt_without_a_session_and_the_service_does_it_whe
     assert svc.step() is False and svc.view().state == "idle"
 
 
+# --------------------------------------------------------------------------- a digest that is ended, not stopped
+class Killed(BaseException):
+    """The worker process is ended (the app closes, or is gone): nothing after this line runs."""
+
+
+class Upstream(CountingLearner):
+    name = "up"
+
+
+class Downstream(CountingLearner):
+    name = "down"
+    needs_media = False
+    uses = ("up",)
+    die = False
+
+    def extract(self, session: SessionData, ctx: LearnerContext) -> list[dict[str, Any]]:
+        if self.die:
+            raise Killed
+        return [{"bright": len(ctx.evidence_of("up"))}]
+
+
+def _evidence_is_whole(store: KnowledgeStore, session: Path, learners: list[Any]) -> None:
+    """After a clean digest: every learner's evidence is there and the session is done."""
+    for ln in learners:
+        assert store.evidence_doc(ln.name, session.name) is not None, ln.name
+    assert not dg.needs_digest(session, store, learners)
+
+
+def test_a_learner_being_redone_is_not_on_record_as_done(tmp_path):
+    """Review 6, F1: the upstream learner got better and was re-extracted, the one built on it had its
+    evidence cleared to be redone - and the worker was ended there. The ledger said "current": the
+    session was never pending again, the evidence was gone and the media would have been pruned."""
+    store = KnowledgeStore(tmp_path / "know")
+    a = make_session(tmp_path / "rec", "a")
+    up, down = Upstream(), Downstream()
+    learners = [up, down]
+    assert dg.digest_session(a, store, learners).ok
+    _evidence_is_whole(store, a, learners)
+
+    up.version = 2
+    down.die = True
+    with pytest.raises(Killed):
+        dg.digest_session(a, store, learners)
+    assert store.evidence_doc("down", "a") is None  # cleared to be redone ...
+    assert dg.needs_digest(a, store, learners)  # ... and therefore still to do
+    assert dg.prune_media(store, 0.0, learners, tmp_path / "rec") == []  # its media is not thrown away
+
+    down.die = False
+    assert dg.digest_session(a, store, learners).ok
+    _evidence_is_whole(store, a, learners)
+    assert store.section("down")["bright"] == 1
+
+
+def test_a_digest_ended_at_any_learner_is_finished_by_the_next_one(tmp_path):
+    """Ended inside each learner in turn, on a fresh session: a clean digest afterwards always leaves
+    every learner's evidence and a session that is done."""
+
+    class Snippets(CountingLearner):
+        name = "snips"
+        game_audio_only = True  # make_session's sound is not vouched for: the "not ours" branch
+
+    class Dying(CountingLearner):
+        die = False
+
+        def extract(self, session: SessionData, ctx: LearnerContext) -> list[dict[str, Any]]:
+            if self.die:
+                raise Killed
+            return super().extract(session, ctx)
+
+    for victim in range(3):
+        store = KnowledgeStore(tmp_path / f"know{victim}")
+        a = make_session(tmp_path / f"rec{victim}", "a")
+        first, second, third = Dying(), Dying(), Dying()
+        first.name, second.name, third.name = "one", "two", "three"
+        learners = [Snippets(), first, second, third]
+        dying = (first, second, third)[victim]
+        dying.die = True
+        with pytest.raises(Killed):
+            dg.digest_session(a, store, learners)
+        dying.die = False
+        for _ in range(2):  # the second run must find nothing left to do
+            assert dg.digest_session(a, store, learners).ok
+            _evidence_is_whole(store, a, learners)
+        assert dg.aggregates_owed(store) == []
+        assert store.section("one")["bright"] == 9
+
+
+def test_the_sound_is_not_ours_branch_is_on_record_even_when_its_evidence_was_already_there(tmp_path):
+    """Review 6, F2: evidence written, worker ended before the ledger: every later digest skipped the
+    learner without recording it and the session stayed pending for ever."""
+
+    class Snippets(CountingLearner):
+        name = "snips"
+        game_audio_only = True
+
+    store = KnowledgeStore(tmp_path / "know")
+    a = make_session(tmp_path / "rec", "a")
+    ln = Snippets()
+    store.write_evidence("snips", "a", ln.version, [])  # as the ended worker left it: no ledger entry
+    assert dg.needs_digest(a, store, [ln])
+    assert dg.digest_session(a, store, [ln]).ok
+    assert not dg.needs_digest(a, store, [ln])
+    assert store.ledger()["sessions"]["a"]["learners"]["snips"] == {"version": ln.version, "items": 0}
+
+
+def test_a_ledger_that_cannot_be_read_is_not_an_empty_ledger(tmp_path, monkeypatch):
+    """Two processes share the folder: a ledger that stays locked must raise, not read as "nothing"
+    (which would be written back and wipe the record of every digested session)."""
+    store = KnowledgeStore(tmp_path / "know")
+    store.write_ledger({"schema": 1, "sessions": {"a": {"learners": {}}}})
+    real = Path.read_text
+
+    def locked(self: Path, *args: Any, **kwargs: Any) -> str:
+        if self.name == "ledger.json":
+            raise PermissionError("in use")
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", locked)
+    with pytest.raises(PermissionError):
+        store.ledger()
+    assert store.section("anything") == {}  # a section may read as empty: nothing is written back from it
+
+
 # --------------------------------------------------------------------------- pausing
 def test_a_checkpoint_waits_first_and_only_then_asks_whether_to_stop():
     order: list[str] = []
@@ -351,6 +474,81 @@ def test_a_worker_that_cannot_be_started_is_an_error_not_a_crash(tmp_path):
     assert svc.step() is True  # reported, and the session is not retried until the next start
     assert svc.view().sessions_pending == 0
     assert svc.step() is False
+
+
+class _FakeWorker:
+    """A worker that has already ended, leaving this result behind."""
+
+    stdin = None
+    returncode = 0
+
+    def __init__(self, control: Path, result: dict[str, Any] | None, args: list[str] | None = None) -> None:
+        if result is not None:
+            token = args[args.index("--token") + 1] if args and "--token" in args else ""
+            (control / wk.RESULT_FILE).write_text(json.dumps({"token": token, **result}), encoding="utf-8")
+
+    def wait(self, timeout: float | None = None) -> int:
+        return 0
+
+    def kill(self) -> None:
+        pass
+
+
+def test_a_worker_that_keeps_stopping_early_is_not_started_for_ever(tmp_path):
+    make_session(tmp_path / "rec", "a", media=False)
+    svc, _store = _isolated_service(tmp_path, lambda: False)
+    starts = [0]
+
+    def spawn(args: list[str]) -> Any:
+        starts[0] += 1
+        return _FakeWorker(tmp_path / "run", {"session": "a", "skipped": {"sessions": "interrupted"}}, args)
+
+    svc._spawn = spawn  # type: ignore[method-assign,assignment]
+    for _ in range(10):
+        svc.step()
+    assert starts[0] == 3  # three tries, then it waits for the next start of the app
+    assert svc.view().sessions_pending == 0 and svc.view().state == "idle"
+
+
+def test_a_session_that_stays_pending_after_a_clean_digest_is_not_digested_in_a_loop(tmp_path):
+    make_session(tmp_path / "rec", "a", media=False)
+    svc, _store = _isolated_service(tmp_path, lambda: False)
+    starts = [0]
+
+    def spawn(args: list[str]) -> Any:
+        starts[0] += 1
+        return _FakeWorker(tmp_path / "run", {"session": "a", "extracted": {}, "skipped": {}, "errors": {}}, args)
+
+    svc._spawn = spawn  # type: ignore[method-assign,assignment]
+    for _ in range(5):
+        svc.step()
+    assert starts[0] == 1
+
+
+def test_a_worker_that_dies_without_a_result_is_reported_once(tmp_path):
+    make_session(tmp_path / "rec", "a", media=False)
+    svc, _store = _isolated_service(tmp_path, lambda: False)
+    starts = [0]
+
+    def spawn(args: list[str]) -> Any:
+        starts[0] += 1
+        return _FakeWorker(tmp_path / "run", None)
+
+    svc._spawn = spawn  # type: ignore[method-assign,assignment]
+    for _ in range(5):
+        svc.step()
+    assert starts[0] == 1 and svc.health == "degraded"
+
+
+def test_a_result_left_by_another_worker_is_not_taken_for_this_ones(tmp_path):
+    make_session(tmp_path / "rec", "a", media=False)
+    svc, _store = _isolated_service(tmp_path, lambda: False)
+
+    def spawn(args: list[str]) -> Any:
+        return _FakeWorker(tmp_path / "run", {"token": "somebody else", "session": "zzz", "errors": {}})
+
+    svc._spawn = spawn  # type: ignore[method-assign,assignment]
+    assert svc.step() is True and svc.health == "degraded"  # no result of its own: reported, not believed
 
 
 def test_result_file_round_trips_a_report(tmp_path):

@@ -9,8 +9,10 @@ Sources, strongest first:
 Ambiguity (two maps within 5 points) -> MapAmbiguous for a one-tap confirm chip in the UI.
 
 A map belongs to ONE trial. ``MapCleared`` is published when the map shown so far is the previous
-trial's: a loading screen follows the menus, or a trial begins without a title having been read since
-the last one ended. A short spell outside IN_MATCH (a misread screen) is not a new trial.
+trial's: the trial it came from was left at least ``NEW_TRIAL_GAP_NS`` ago, no map has come since, and
+now a loading screen shows or a trial begins. A shorter spell outside IN_MATCH - one misread screen or
+several in a row - is not a new trial, and a map that arrived AFTER the last trial (picked by hand in
+the lobby, a title read early) is this trial's and stays.
 """
 
 from __future__ import annotations
@@ -89,14 +91,16 @@ class MapIdentifier:
             self.current = None
             self.current_source = None
             self._ocr_votes.clear()
+        # ``_left_trial_ns``: the trial the shown map belongs to was left then, and no map has come since.
+        stale = self._left_trial_ns is not None and e.ts_ns - self._left_trial_ns >= NEW_TRIAL_GAP_NS
         if e.state == MatchState.IN_MATCH:
             if prev != MatchState.IN_MATCH and self._left_trial_ns is not None:
-                if e.ts_ns - self._left_trial_ns >= NEW_TRIAL_GAP_NS:
+                if stale:
                     self._clear(e.ts_ns, "a trial began and its map is not known")
                 self._left_trial_ns = None  # a short gap: the same trial goes on with its map
         elif prev == MatchState.IN_MATCH:
             self._left_trial_ns = e.ts_ns
-        elif e.state == MatchState.LOADING and prev != MatchState.LOADING:
+        elif e.state == MatchState.LOADING and prev != MatchState.LOADING and stale:
             self._clear(e.ts_ns, "the next trial is loading")
 
     def _clear(self, ts_ns: int, reason: str) -> None:

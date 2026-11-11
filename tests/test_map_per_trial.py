@@ -120,6 +120,53 @@ def test_a_misread_screen_in_the_middle_of_a_trial_keeps_its_map(rig):
     assert rig.loc.map is not None and rig.loc.map.id == CT
 
 
+def test_two_misread_screens_in_a_row_keep_the_map(rig):
+    """Review 6: tally then loading, each read for a moment in the middle of a trial, dropped the map
+    for the rest of it (the title is not shown again)."""
+    rig.trial(CT)
+    rig.state(MatchState.POST_MATCH, 200)
+    rig.state(MatchState.LOADING, 1)
+    rig.state(MatchState.IN_MATCH, 2)
+    assert rig.shown() == CT and rig.cleared == []
+    rig.state(MatchState.LOBBY, 100)
+    rig.state(MatchState.MENU, 1)
+    rig.state(MatchState.LOADING, 1)
+    rig.state(MatchState.POST_MATCH, 1)
+    rig.state(MatchState.IN_MATCH, 1)
+    assert rig.shown() == CT and rig.cleared == []
+    assert rig.loc.map is not None and rig.loc.map.id == CT
+
+
+def test_a_map_that_came_after_the_last_trial_is_this_trials(rig):
+    """Picked by hand in the lobby, or a title read before the loading state was believed: the loading
+    screen must not wipe it."""
+    rig.trial(CT)
+    rig.state(MatchState.POST_MATCH, 600)
+    rig.state(MatchState.LOBBY, 30)
+    rig.bus.publish(UserMapOverride(ts_ns=rig.t + 1, map_id=OLM))
+    rig.state(MatchState.LOADING, 30)
+    rig.state(MatchState.IN_MATCH, 30)
+    assert rig.shown() == OLM and rig.cleared == []
+    rig.state(MatchState.POST_MATCH, 600)
+    rig.state(MatchState.LOBBY, 30)
+    rig.title(CT)  # read early
+    rig.state(MatchState.LOADING, 5)
+    rig.state(MatchState.IN_MATCH, 5)
+    assert rig.shown() == CT and rig.cleared == []
+
+
+def test_clearing_the_map_takes_the_previous_trials_finds_with_it(rig):
+    from deadbymapper.core.events import InteractionKind, InteractionObserved
+
+    rig.trial(CT)
+    rig.bus.publish(InteractionObserved(ts_ns=rig.t + 1, kind=InteractionKind.GENERATOR, active=True))
+    rig.bus.publish(InteractionObserved(ts_ns=rig.t + 2, kind=InteractionKind.GENERATOR, active=False))
+    rig.state(MatchState.POST_MATCH, 600)
+    rig.state(MatchState.LOBBY, 30)
+    rig.state(MatchState.LOADING, 30)
+    assert rig.shown() is None and rig.model.snapshot().discovered == ()
+
+
 def test_a_map_picked_by_hand_while_the_trial_loads_or_runs_stays(rig):
     rig.trial(CT)
     rig.state(MatchState.POST_MATCH, 600)

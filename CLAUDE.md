@@ -246,6 +246,14 @@ quit, tell me the folder name." Recordings land in `%LOCALAPPDATA%\DeadByMapper\
   long `aggregate` / `evaluate` loops call `learner.breathe()`; `ctx.checkpoint()` first waits (the
   worker pauses for a trial) and only then asks whether to stop.
 - A map belongs to ONE trial: `MapCleared` (published by `MapIdentifier` only) empties the model, the
-  localizer and the session context when a loading screen follows the menus, or a trial begins without
-  a title having been read. Never keep the last map "until a better one comes": the pane showed The
-  Game through a whole trial on Trickster's Delusion.
+  localizer and the session context when the trial the map came from was left 20 s ago or more, no map
+  has come since, and a loading screen shows or a trial begins. Never keep the last map "until a better
+  one comes": the pane showed The Game through a whole trial on Trickster's Delusion. And never clear
+  on a single state change: two misread screens in a row (tally, then loading) must not cost a running
+  trial its map - the title is not shown twice.
+- A digest can be ENDED at any line (the app closes or crashes; the worker is a process). The ledger
+  must never claim more than the disk holds: take a learner off the record BEFORE clearing its
+  evidence to redo it, write the ledger after every learner, note what a section owes before
+  rebuilding it. A new branch in `digest_session` needs a row in the "ended at any learner" test.
+- Everything in the knowledge folder is written by `store.write_json` (or temp file + replace): the app
+  and the worker share it. A ledger that cannot be read raises - it is never "empty".

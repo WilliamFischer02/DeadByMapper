@@ -76,9 +76,24 @@ The app starts the digest as a child process: the same executable with `--digest
   every learner), so the next digest continues with the next learner.
 - **A stopped digest owes, it does not aggregate.** The sections whose evidence changed are listed in
   the ledger (`aggregate_pending`) and rebuilt by the next digest, or on their own when the app is idle.
-- The worker writes its own log (`logs/digest.log`) and reports through `run/digest.result.json`. The
-  knowledge folder is shared by two processes: every document is replaced as a whole (temp file per
-  process + replace, with a short retry for the instant the other side has it open).
+- The worker writes its own log (`logs/digest.log`) and reports through `run/digest.result.json`
+  (with the token the app gave it: a result left by an older worker is not believed). The knowledge
+  folder is shared by two processes: every document is replaced as a whole (temp file per process +
+  replace, with a short retry for the instant the other side has it open) - sections, evidence, the
+  ledger, the manual labels (`store.read_json` / `write_json`) and the gate model file. A ledger that
+  stays locked raises instead of reading as empty: an empty ledger written back would wipe the record
+  of every digested session. Known gap: the Routes page's `relearn_map` reads, changes and writes
+  `map_layout.json` in the app while the worker may be rebuilding it - one of the two updates can be
+  lost (it is rebuilt from evidence by the next digest).
+- **A digest can be ENDED anywhere** (the app closes: three seconds, then the worker is ended; the app
+  is gone: five). The ledger therefore never claims more than the disk holds: a learner that is being
+  redone is taken off the record before its old evidence is cleared, every finished learner is
+  written down at once, and what a section still owes is noted before it is rebuilt.
+  `tests/test_digest_worker.py` ends a digest inside every learner in turn and requires the next
+  clean digest to leave every learner's evidence and a finished session.
+- The app never starts a worker in a loop: a worker that stops early three times without being told
+  to, or a session that is still pending after a clean digest, waits for the next start of the app
+  (health `degraded`, with the reason).
 - Why a process: the digest as a thread took the interpreter lock from the live pipeline. Capture fell
   from 30 to 3 frames a second through whole trials (2026-11-10), and the slower everything got the
   longer it took to reach the next checkpoint. `scratchpad/lead/capture_rate.py` shows a session's

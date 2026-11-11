@@ -235,6 +235,7 @@ def worker_main(argv: list[str]) -> int:
     what.add_argument("--aggregates", action="store_true", help="rebuild the sections an earlier digest left owing")
     ap.add_argument("--knowledge", type=Path, default=None, help="knowledge folder (default: the user's)")
     ap.add_argument("--control", type=Path, default=None, help="folder with the pause / stop flags and the result")
+    ap.add_argument("--token", default="", help="copied into the result: whose result it is")
     ap.add_argument(
         "--watch-app",
         action="store_true",
@@ -268,7 +269,7 @@ def worker_main(argv: list[str]) -> int:
             report = dg.finish_aggregates(store, should_stop=gate.stop, wait=gate.wait)
     except Exception as exc:  # reported, never a dialog over the game
         log.exception("digest worker failed on %s", name)
-        _write_result(control, {"session": name, "crashed": f"{type(exc).__name__}: {exc}"})
+        _write_result(control, {"session": name, "token": args.token, "crashed": f"{type(exc).__name__}: {exc}"})
         return 1
     log.info(
         "digest worker %d done: %s in %.0f s (extracted %s, skipped %s, errors %s)",
@@ -279,5 +280,5 @@ def worker_main(argv: list[str]) -> int:
         report.skipped,
         report.errors,
     )
-    _write_result(control, asdict(report))
+    _write_result(control, {**asdict(report), "token": args.token})
     return 0

@@ -19,6 +19,7 @@ Live use: ``load_gate_models(store)`` -> ``PerceptionPipeline(..., gate_models=.
 from __future__ import annotations
 
 import logging
+import os
 from pathlib import Path
 from typing import Any
 
@@ -166,7 +167,10 @@ class GateAppearanceLearner:
         model = intersect_harvests(harvests)
         directory = ctx.store.section_dir(SECTION)
         if model is not None:
-            np.savez_compressed(directory / MODEL_FILE, **model.to_arrays())
+            # as a whole: the app loads this file while the digest worker rebuilds it
+            tmp = directory / f"{MODEL_FILE}.{os.getpid()}.tmp.npz"
+            np.savez_compressed(tmp, **model.to_arrays())
+            tmp.replace(directory / MODEL_FILE)
         else:
             (directory / MODEL_FILE).unlink(missing_ok=True)
         return {

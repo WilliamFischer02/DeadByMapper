@@ -20,6 +20,7 @@ import contextlib
 import logging
 import subprocess
 import threading
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -37,6 +38,7 @@ log = logging.getLogger(__name__)
 
 WORKER_POLL_S = 0.5  # how often the pause flag follows the game while a worker runs
 STOP_GRACE_S = 3.0  # the app is closing: this long for the worker to stop by itself, then it is ended
+MAX_WORKER_TRIES = 3  # a worker that stops early without being told to is started this often, no more
 PAUSED = "Paused while you play"
 
 
@@ -119,6 +121,7 @@ class LearnService(Service):
         self._control = control  # flags + result of the worker (default: <user folder>/run)
         self._spawn = wk.spawn
         self._owed_failed = False  # rebuilding owed sections raised: not retried until restart
+        self._gave_up: dict[str, int] = {}  # session -> workers that stopped early without being told to
         self._tidied = False  # empty sessions left by an earlier run are looked for once
 
     # ------------------------------------------------------------------ lifecycle
@@ -197,8 +200,18 @@ class LearnService(Service):
                 self._owed_failed = True
             log.warning("digest of %s had errors: %s", name or "owed sections", report.errors)
         if "interrupted" in report.skipped.values():
+            if self.isolate and not self._stop.is_set():
+                # A worker only stops when the app closes or is gone. One that stops although we are
+                # here would be started again every few seconds for ever: three tries, then it waits
+                # for the next start of the app.
+                self._gave_up[name] = self._gave_up.get(name, 0) + 1
+                if self._gave_up[name] >= MAX_WORKER_TRIES:
+                    self._give_up(name, "the digest worker keeps stopping early")
             self._refresh("waiting", "Waiting for the trial to end")
             return False
+        if session_dir is not None and not report.errors and dg.needs_digest(session_dir, self.store, self.learners):
+            # Finished without an error and still not done: a learner that can never run on this session.
+            self._give_up(name, "the digest finished but the session is still not learned from")
         self._levels = before
         self._last_gain = tuple(report.gains)
         protect = (self.active_session,) if self.active_session else ()
@@ -220,6 +233,15 @@ class LearnService(Service):
         if len(pending) > 1:
             self._wake.set()  # keep going
         return True
+
+    def _give_up(self, name: str, why: str) -> None:
+        """Not again until the app is started the next time (never a process every five seconds)."""
+        if name:
+            self._failed.add(name)
+        else:
+            self._owed_failed = True
+        log.warning("digest of %s: %s - not retried until the next start", name or "owed sections", why)
+        self.set_health("degraded", f"Learning from {name or 'earlier sessions'} is on hold: {why} (logs/digest.log)")
 
     def _owed(self) -> list[str]:
         if self._owed_failed:
@@ -246,7 +268,8 @@ class LearnService(Service):
         wk.set_flag(control, wk.STOP_FLAG, False)
         (control / wk.RESULT_FILE).unlink(missing_ok=True)
         args = ["--session", str(session_dir)] if session_dir is not None else ["--aggregates"]
-        args += ["--knowledge", str(self.store.root), "--control", str(control)]
+        token = uuid.uuid4().hex[:12]  # the result must be THIS worker's (an older one may still be leaving)
+        args += ["--knowledge", str(self.store.root), "--control", str(control), "--token", token]
         failed = dg.DigestReport(session=name)
         try:
             proc = self._spawn(args)
@@ -270,9 +293,10 @@ class LearnService(Service):
                         proc.wait(timeout=5.0)
                     return None
                 busy = bool(self.busy())
-                if busy != paused:
+                if busy != (control / wk.PAUSE_FLAG).exists():
+                    wk.set_flag(control, wk.PAUSE_FLAG, busy)  # every poll: a flag that could not be set or
+                if busy != paused:  # removed once is put right half a second later
                     paused = busy
-                    wk.set_flag(control, wk.PAUSE_FLAG, busy)
                     self._refresh("waiting" if busy else "digesting", PAUSED if busy else label)
         finally:
             wk.set_flag(control, wk.PAUSE_FLAG, False)
@@ -280,6 +304,8 @@ class LearnService(Service):
                 with contextlib.suppress(OSError):
                     proc.stdin.close()
         result = wk.read_result(control)
+        if result is not None and result.get("token") != token:
+            result = None  # somebody else's
         if result is None or "crashed" in result:
             why = (
                 result["crashed"]
