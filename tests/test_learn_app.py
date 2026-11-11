@@ -449,6 +449,74 @@ def test_generators_and_gates_are_logged_where_the_player_works_on_or_sees_them(
     assert model.snapshot().discovered == ()
 
 
+def test_a_find_is_pinned_where_the_player_was_and_does_not_follow_later_guesses():
+    """The owner's trial on Toba Landing: the estimate changed placement 29 times; drawn through the
+    final pose, three of five generators lay outside the map. A find is pinned through the pose of the
+    moment it is made and stays there - until the player is back at it, or the first lock arrives."""
+    from deadbymapper.core.events import InteractionKind, InteractionObserved, PoseEstimate, PoseStatus
+
+    model, bus = _model()
+
+    def pose(t: int, status: PoseStatus, x: float, y: float, rel: tuple[float, float], psi: float = 0.0) -> None:
+        bus.publish(
+            PoseEstimate(
+                ts_ns=t * S, status=status, x=x, y=y, heading_deg=0.0, psi_deg=psi, rel_xy=rel, confidence=0.02
+            )
+        )
+
+    def repair(t: int) -> None:
+        bus.publish(InteractionObserved(ts_ns=t * S, kind=InteractionKind.GENERATOR, active=True))
+        bus.publish(InteractionObserved(ts_ns=(t + 5) * S, kind=InteractionKind.GENERATOR, active=False))
+
+    # found before the trial has any placement: no pin yet
+    bus.publish(PoseEstimate(ts_ns=10 * S, status=PoseStatus.NO_FIX, x=5.0, y=0.0, heading_deg=0.0, relative=True))
+    repair(10)
+    (first,) = model.snapshot().discovered
+    assert (first.mx, first.my, first.pin) == (None, None, 0)
+    # the first estimate arrives 20 m further along the route: the early find is pinned through it
+    pose(30, PoseStatus.SEARCHING, 60.0, 40.0, rel=(25.0, 0.0))
+    (first,) = model.snapshot().discovered
+    assert (first.mx, first.my, first.pin) == (40.0, 40.0, 1)
+    # a second generator, found under the estimate: pinned where the player stands
+    pose(60, PoseStatus.SEARCHING, 80.0, 70.0, rel=(45.0, 30.0))
+    repair(60)
+    second = model.snapshot().discovered[1]
+    assert (second.mx, second.my, second.pin) == (80.0, 70.0, 1)
+    # the estimate jumps to another placement (and would put both far outside the map): the pins stay
+    pose(90, PoseStatus.SEARCHING, 5.0, 5.0, rel=(120.0, 90.0), psi=90.0)
+    assert [(d.mx, d.my) for d in model.snapshot().discovered] == [(40.0, 40.0), (80.0, 70.0)]
+    # back at the second generator under a different estimate: where the player stands now is the newest word
+    pose(120, PoseStatus.SEARCHING, 72.0, 66.0, rel=(46.0, 31.0))
+    repair(120)
+    second = model.snapshot().discovered[1]
+    assert (second.mx, second.my, second.visits) == (72.0, 66.0, 2)
+    # the first lock: finds pinned under a mere estimate move once to where the lock says they are ...
+    pose(200, PoseStatus.LOCKED, 50.0, 50.0, rel=(45.0, 30.0))
+    locked = model.snapshot().discovered
+    assert [(d.mx, d.my, d.pin) for d in locked] == [(10.0, 20.0, 2), (50.0, 50.0, 2)]
+    # ... and nothing after that moves them, not even losing the lock again
+    pose(260, PoseStatus.SEARCHING, 0.0, 0.0, rel=(0.0, 0.0), psi=180.0)
+    pose(300, PoseStatus.LOCKED, 99.0, 99.0, rel=(0.0, 0.0))
+    assert [(d.mx, d.my) for d in model.snapshot().discovered] == [(10.0, 20.0), (50.0, 50.0)]
+    # the pane draws the pins, whatever the pose of the moment says
+    from deadbymapper.ui.bridge import discovered_view
+
+    view = discovered_view(model.snapshot().discovered, model.snapshot().pose)
+    assert view["frame"] == "map" and [(i["x"], i["y"]) for i in view["items"]] == [(10.0, 20.0), (50.0, 50.0)]
+
+
+def test_a_pin_is_never_drawn_outside_the_map():
+    from deadbymapper.world.match_model import onto_map
+
+    square = [(0.0, 0.0), (100.0, 0.0), (100.0, 80.0), (0.0, 80.0)]
+    assert onto_map(40.0, 30.0, square) == (40.0, 30.0)  # inside: untouched
+    x, y = onto_map(113.6, 27.6, square)  # 13.6 m beyond the east wall (Toba Landing, 2026-11-10)
+    assert 98.0 <= x < 100.0 and abs(y - 27.6) < 1.5
+    x, y = onto_map(40.3, 95.0, square)
+    assert 78.0 <= y < 80.0 and abs(x - 40.3) < 1.5
+    assert onto_map(500.0, 500.0, None) == (500.0, 500.0)  # no outline known: nothing to hold on to
+
+
 def test_manual_labels_merge_per_owner_files(tmp_path):
     from deadbymapper.learning.labels import items_of, manual_labels, write_manual_labels
     from deadbymapper.learning.store import KnowledgeStore

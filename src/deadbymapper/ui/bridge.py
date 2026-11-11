@@ -251,11 +251,21 @@ def discovered_view(items: Any, pose: Any, gens: Any = (), gates: Any = ()) -> d
         frame = "route"
         pts = [(_f(d.rx), _f(d.ry)) for d in items]
     else:
-        mapped = [route_to_map(d.rx, d.ry, pose) for d in items]
-        if any(p is None for p in mapped):
+        # a find is drawn where it was PINNED (match_model.DiscoveredView); only one that has no pin
+        # yet goes through the current pose
+        mapped = [
+            (_f(d.mx), _f(d.my))
+            if getattr(d, "mx", None) is not None and getattr(d, "my", None) is not None
+            else route_to_map(d.rx, d.ry, pose)
+            for d in items
+        ]
+        # (one found before the trial had any placement, and still without one, is simply not drawn)
+        placed = [(d, p) for d, p in zip(items, mapped, strict=True) if p is not None]
+        if pose is None or not placed:
             return {"frame": "none", "items": []}
         frame = "map"
-        pts = [p for p in mapped if p is not None]
+        items = [d for d, _p in placed]
+        pts = [p for _d, p in placed]
     out = []
     for d, (px, py) in zip(items, pts, strict=True):
         x, y, facing = px, py, -1.0

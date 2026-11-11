@@ -57,6 +57,8 @@ DISCOVERABLE = {
 }
 SIGHTABLE = frozenset({"generator", "exit_gate"})  # ObjectSighted kinds worth remembering
 DISCOVERY_MERGE_M = 6.0  # same kind within this distance (route frame) = the same object again
+# Poses that place the route on the map: an estimate (the best placement so far) or a lock.
+_ESTIMATE_STATUSES = (PoseStatus.SEARCHING, PoseStatus.CONVERGING, PoseStatus.LOST)
 CUE_HISTORY = 8
 
 
@@ -92,12 +94,72 @@ class TerrorView:
     calibrated: bool = False  # False: presence/intensity only - no distance may be shown for it
 
 
+def pose_pin_quality(pose: PoseEstimate | None) -> int:
+    """How well a pose places the route on the map: 0 not at all, 1 an estimate, 2 a lock."""
+    if pose is None or pose.relative or pose.psi_deg is None or pose.rel_xy is None:
+        return 0
+    if not (math.isfinite(pose.x) and math.isfinite(pose.y) and math.isfinite(pose.psi_deg)):
+        return 0
+    if pose.status == PoseStatus.LOCKED:
+        return 2
+    return 1 if pose.status in _ESTIMATE_STATUSES else 0
+
+
+def route_to_map(rx: float, ry: float, pose: PoseEstimate | None) -> tuple[float, float] | None:
+    """A point of the trial's ROUTE frame -> map metres through a pose (world = R(psi) @ (p - rel_xy) +
+    (x, y), clockwise in the y-down frame). None when the pose places nothing. Only trustworthy close to
+    where the pose itself is: further back the route has drifted - hence the pins."""
+    if pose_pin_quality(pose) == 0:
+        return None
+    assert pose is not None and pose.psi_deg is not None and pose.rel_xy is not None
+    c, s = math.cos(math.radians(pose.psi_deg)), math.sin(math.radians(pose.psi_deg))
+    dx, dy = rx - pose.rel_xy[0], ry - pose.rel_xy[1]
+    return (c * dx - s * dy + pose.x, s * dx + c * dy + pose.y)
+
+
+def onto_map(x: float, y: float, polygon: list[tuple[float, float]] | None) -> tuple[float, float]:
+    """A find the player stood at is ON the map. If the placement of the moment puts it outside the
+    playable outline, pull it to the nearest point just inside (an estimate may be metres off, but it
+    never needs to draw a generator in the void)."""
+    if not polygon or len(polygon) < 3:
+        return (x, y)
+    n = len(polygon)
+    inside = False
+    for i in range(n):
+        (x1, y1), (x2, y2) = polygon[i], polygon[(i + 1) % n]
+        if (y1 > y) != (y2 > y) and x < (x2 - x1) * (y - y1) / (y2 - y1) + x1:
+            inside = not inside
+    if inside:
+        return (x, y)
+    best, best_d = (x, y), math.inf
+    for i in range(n):
+        (x1, y1), (x2, y2) = polygon[i], polygon[(i + 1) % n]
+        dx, dy = x2 - x1, y2 - y1
+        t = 0.0 if dx == dy == 0 else max(0.0, min(1.0, ((x - x1) * dx + (y - y1) * dy) / (dx * dx + dy * dy)))
+        px, py = x1 + t * dx, y1 + t * dy
+        d = math.hypot(x - px, y - py)
+        if d < best_d:
+            best, best_d = (px, py), d
+    cx = sum(q[0] for q in polygon) / n
+    cy = sum(q[1] for q in polygon) / n
+    back = math.hypot(cx - best[0], cy - best[1]) or 1.0
+    return (best[0] + (cx - best[0]) / back, best[1] + (cy - best[1]) / back)  # one metre inside
+
+
 @dataclass(frozen=True, slots=True)
 class DiscoveredView:
     """An object the player found during this trial: they worked on it (``touched``) or it was
     recognised on their screen (``seen``). Coordinates are metres in the trial's ROUTE frame - the
     same dead-reckoned frame as ``Localizer.rel_path`` - so a discovery is remembered from the first
-    second and lands on the map together with the route once the pose is known."""
+    second and lands on the map together with the route once the pose is known.
+
+    ``mx`` / ``my``: where it is PINNED on the map (metres), None while the trial has no placement at
+    all. A find is pinned through the pose of the moment it was made and then stays put: mapping an
+    old route point through today's pose drags it along with every change of hypothesis and with the
+    drift accumulated since (the owner's trial on Toba Landing, 2026-11-10: the estimate changed
+    placement 29 times, and through the final pose three of five generators lay outside the map).
+    ``pin``: how good the placement was - 0 none, 1 an estimate, 2 a lock. A pin only ever moves when
+    the player comes back to the object, or once when the first lock arrives (see ``_pin_all``)."""
 
     kind: str  # "generator" | "exit_gate" | "hook" | "chest" | "totem"
     rx: float
@@ -106,6 +168,9 @@ class DiscoveredView:
     visits: int
     first_ns: int
     last_ns: int
+    mx: float | None = None
+    my: float | None = None
+    pin: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -261,7 +326,29 @@ class MatchModel:
                 self._full_path.append((ns_to_s(e.ts_ns), e.x, e.y))
                 self._last_trail_t = e.ts_ns
                 changes["trail"] = tuple(self._trail)
+        quality = pose_pin_quality(e)
+        if quality and any(d.pin == 0 or (quality == 2 and d.pin == 1) for d in self._discovered):
+            self._pin_all(e, quality)
+            changes["discovered"] = tuple(self._discovered)
         self._publish(**changes)
+
+    def _pin_point(self, rx: float, ry: float, pose: PoseEstimate | None) -> tuple[float, float] | None:
+        xy = route_to_map(rx, ry, pose)
+        if xy is None:
+            return None
+        m = self._snap.map
+        polygon = getattr(m, "bounds_polygon_m", None) if m is not None else None
+        return onto_map(xy[0], xy[1], [(float(q[0]), float(q[1])) for q in polygon] if polygon else None)
+
+    def _pin_all(self, pose: PoseEstimate, quality: int) -> None:
+        """Pin what is not pinned yet (found before the trial had any placement), and - once, when the
+        first lock arrives - move the finds that were pinned under a mere estimate to where the lock
+        says they are. A find pinned under a lock is never moved by a later pose."""
+        for i, d in enumerate(self._discovered):
+            if d.pin == 0 or (quality == 2 and d.pin == 1):
+                xy = self._pin_point(d.rx, d.ry, pose)
+                if xy is not None:
+                    self._discovered[i] = replace(d, mx=round(xy[0], 2), my=round(xy[1], 2), pin=quality)
 
     def _on_status(self, e: PlayerStatusObserved) -> None:
         outcome = {PlayerStatus.DEAD: "dead", PlayerStatus.ESCAPED: "escaped"}.get(e.status, self._snap.outcome)
@@ -315,13 +402,21 @@ class MatchModel:
     def _discover(self, kind: str, rx: float, ry: float, ts_ns: int, how: str) -> int:
         """Add or refresh a discovered object; returns its index. Objects of one kind closer than
         DISCOVERY_MERGE_M are the same object seen again (a touch upgrades a sighting)."""
+        pose = self._snap.pose
+        quality = pose_pin_quality(pose)
+        xy = self._pin_point(rx, ry, pose) if quality else None
         for i, d in enumerate(self._discovered):
             if d.kind == kind and math.hypot(d.rx - rx, d.ry - ry) < DISCOVERY_MERGE_M:
                 state = d.state if how == "seen" else ("completed" if d.state == "completed" else "touched")
-                self._discovered[i] = replace(d, state=state, visits=d.visits + 1, last_ns=ts_ns)
+                again = replace(d, state=state, visits=d.visits + 1, last_ns=ts_ns)
+                if xy is not None and how != "seen" and quality >= d.pin:
+                    # back at it: where the player stands now is the newest word on where it is
+                    again = replace(again, mx=round(xy[0], 2), my=round(xy[1], 2), pin=quality)
+                self._discovered[i] = again
                 self._publish(discovered=tuple(self._discovered))
                 return i
-        self._discovered.append(DiscoveredView(kind, round(rx, 2), round(ry, 2), how, 1, ts_ns, ts_ns))
+        pinned = (None, None, 0) if xy is None else (round(xy[0], 2), round(xy[1], 2), quality)
+        self._discovered.append(DiscoveredView(kind, round(rx, 2), round(ry, 2), how, 1, ts_ns, ts_ns, *pinned))
         self._publish(discovered=tuple(self._discovered))
         return len(self._discovered) - 1
 
