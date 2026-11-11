@@ -217,6 +217,8 @@ class App:
             keymap=self.keymap,
             deg_per_count=0.05 * 1.01 if mode == "demo" else None,  # the simulator's value, slightly off on purpose
             n_particles=settings.localization.n_particles,
+            # the player's own habit (off unless they switched it on): outer wall first
+            wall_first=settings.localization.wall_first and mode != "demo",
         )
         self.localizer.attach(self.bus)
         self.turn_rate_source = "simulator" if mode == "demo" else "placeholder"
