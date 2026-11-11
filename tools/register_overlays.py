@@ -46,6 +46,7 @@ SNAP_TILES = 0.5  # vertices snap to 4 m
 MAX_ANISO = 0.05
 WIKI_PX_PER_TILE = 20.0
 NOTES_MARK = "[overlay registration]"
+LAYOUT_MARK = "[layout extraction]"  # tools/extract_layout.py's paragraph (kept on re-registration)
 MIN_IOU = 0.90
 
 
@@ -365,8 +366,12 @@ def apply_registration(data: dict, reg: Registration, site_attr: str, today: str
         f"tools/register_overlays.py."
     )
     prev = data.get("notes") or ""
-    keep = prev.split(NOTES_MARK)[0].strip() or None
-    out["notes"] = " ".join(x for x in (keep, " ".join(dims.split())) if x)
+    keep = prev.split(NOTES_MARK)[0].split(LAYOUT_MARK)[0].strip() or None
+    # a layout paragraph written by tools/extract_layout.py follows the registration paragraph: keep it
+    layout = (LAYOUT_MARK + prev.split(LAYOUT_MARK, 1)[1]).strip() if LAYOUT_MARK in prev else None
+    if layout and data.get("bounds_polygon_m") != out["bounds_polygon_m"]:
+        print(f"WARNING {reg.map_id}: bounds changed - re-run tools/extract_layout.py for its layout")
+    out["notes"] = " ".join(x for x in (keep, " ".join(dims.split()), layout) if x)
     MapData.model_validate(out)
     return out
 
