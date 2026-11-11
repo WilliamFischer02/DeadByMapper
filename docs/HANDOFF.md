@@ -49,14 +49,34 @@ sound examples) is kept for ever in the knowledge folder (40 MB) independent of 
 NOT yet improve with every trial: that needs each trial's placement on the map, the automatic batch alignment is
 4-13 % confident on his trials, and no route has been placed by hand. Automatic per-map building is the main gap.
 
-**In progress:** lane `m4/tile-layout` (map-data): main building / shack / maze tiles / exit-gate hints from the
-wiki layout diagrams (21 maps) into `structures`, `tile_slots`, new `exit_gate_hints`; nothing consumes them yet.
+**`m4/tile-layout` (map-data lane) MERGED:** main building, shack, maze tiles (`structures`, `tile_slots`) and
+gate bars (new `exit_gate_hints`, never candidates) for 9 of 19 single-floor diagrams; 10 refused (six diagrams
+show a pre-rework layout, three are ambiguous, one has a landmark outside the outline); 19 partial maps have no
+diagram at all, among them five of the six maps the owner has played. Side effect: the pane draws the main
+building / shack as dashed outlines on those 9 maps (existing UI behaviour for non-solid structures).
+
+**Two experiments by the lead on the recordings (scripts in `scratchpad/lead/`: `tile_test.py`, `speed_fit.py`):**
+- *Generators on landmark tiles?* Only one recorded trial has a diagram (Father Campbell's Chapel). Its 7
+  landmark squares cover 43 % of the map (with 3 m tolerance), so the prior is worth about 2:1 per generator -
+  a modest hint, not the breakthrough hoped for. The test itself was INCONCLUSIVE: no placement keeps that
+  trial's route 98.5 % inside the outline for k 0.88-1.14.
+- *Is the movement speed off?* Best share of route points inside the outline at speed scale 1.0: Azarov 1.000,
+  Ormond 1.000, Freddy's 1.000, Chapel 0.980, Mother's 0.992, **Toba 0.913 (route 211 x 128 m on 110 x 93 m;
+  it needs a speed scale of 0.6 to fit)**. One global speed scale is NOT the answer: three trials fit, two
+  nearly, one is far off - drift (heading, carries) is trial-specific.
+
+**New direction, lane `m8/place-recognition` (vision) RUNNING:** recognise places from the picture - a ring
+signature of keypoint descriptors with their camera bearing, built while the player stands at a generator.
+Within a trial: certain loop closures plus the heading offset between visits (the compass the sky could not
+give). Across trials: the data association automatic map building needs, and it survives the video. Phase 1
+is research on the six recordings with hand-made labels; phase 2 (builder, matcher, an offline learner) only
+if phase 1 holds.
 
 **Next (in order):**
-1. localization: test on the recorded trials whether generator stops sit on landmark tiles (constellation vs
-   tiles against a shuffled null). If yes: a soft "generator on a landmark tile" likelihood in the live grid and
-   the batch aligner, automatic acceptance of confident alignments, learned spots per map with a per-map
-   progress record (trials, spots, confirmations, spread) - which is also what the export (ROADMAP M8b) needs.
+1. localization (after the place-recognition verdict): a pose graph per trial (loop closures from place
+   signatures and from geometry) so the trial's own map is consistent, then merging trials of one map through
+   shared places; the tile squares as a soft (2:1) prior only; learned spots per map with a per-map progress
+   record (trials, spots, confirmations, spread) - which is also what the export (ROADMAP M8b) needs.
 2. localization: a k-consistent `Localizer.route_points()` for the route line and the review; fewer estimate
    jumps; dead-reckoning scale (route 20-40 % larger than the map); extent scans off the bus thread (review 4
    NOTE 1: plausibly 10-50 ms at a refit; replay shows tick mean 1.0 ms, max 11.9 ms).
