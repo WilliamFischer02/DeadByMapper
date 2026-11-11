@@ -15,6 +15,60 @@ what's next, what we need from the user. Details go in DECISIONS.md, ROADMAP.md 
 
 ---
 
+## 2026-11-10 (night) - M5 - Positioning round three merged, fair-play review 4, finds are pinned; exe installed
+**State:** main at `f3e954e`; 547 tests passing, 2 skipped on the merge (full suite re-running on the last UI fix);
+ruff clean; exe rebuilt and INSTALLED with everything (the owner had closed the app). Fair-play review 4
+(`53ed14f..b721602`): **PASS WITH FIXES, no violation**, FIX-1 / FIX-2 of review 3 closed; its FIX-A applied.
+
+**Owner after trial 6 (Toba Landing, `2026-11-10_183932`, repaired turn rate):** "the minimap did a much better
+job"; "the generator locations were mostly accurate, however now that the match is over ... 3 of them appear
+off-map"; he wants confirmation that learn-mode data survives the deletion of the recordings and makes each map
+more accurate every time he plays it; "continue to devise new, creative, clever methods for mapping and live
+updating".
+
+**What the recording showed:** never more than an ESTIMATE (2 % mass), 29 jumps > 15 m, 88 % of map poses inside
+the outline; finds were re-mapped through the pose of the moment, so through the final pose 3 of 5 lay outside.
+The dead-reckoned route spans 152 x 112 m on a 110 x 93 m map: dead reckoning is still 20-40 % too large.
+
+**Merged / done:**
+- `m5/positioning-3` (localization lane): misfit + extent tests - "the route cannot fit" gives NO_FIX, never a
+  hand-over / CONVERGING / LOCKED (new wrong-turn-rate bench rows: 100 % false LOCKED before at x0.1 and x0.5,
+  0 % after in all eight rows); every published pose lies on the walkable map (`_keep_on_map`); bank refit
+  (built; does NOT recover gross turn-rate errors in the simulator); `wall_first` (opt-in, mixture 0.7; bench: 6/20
+  -> 13/20 within 5 m on the Azarov-like map when the habit is followed, 0 % false LOCKED followed or not);
+  dormant `HeadingAnchorObserved` consumer; `tools/replay_localizer.py`; trial_tracks v3. Real-trial replays
+  (no ground truth): inside the outline 79-93 % -> 100 %, jumps slightly down, never LOCKED before or after.
+  On Toba Landing with the merged code: 100 % inside, 11 jumps (was 29).
+- `world/match_model.py` (lead): finds are PINNED (`DiscoveredView.mx/my/pin`) where the player was, kept inside
+  the outline, moved only on a return to the object or once at the first lock; review 4 FIX-A: estimate pins are
+  drawn dimmed and never snapped (`bridge.discovered_view` -> `approx`).
+- `app.py`: `wall_first` wired (off in the owner's settings; no UI switch yet).
+
+**Honest answer given to the owner on persistence:** per-trial data (route as input samples, stops, timeline,
+sound examples) is kept for ever in the knowledge folder (40 MB) independent of the media (10 GB cap). But maps do
+NOT yet improve with every trial: that needs each trial's placement on the map, the automatic batch alignment is
+4-13 % confident on his trials, and no route has been placed by hand. Automatic per-map building is the main gap.
+
+**In progress:** lane `m4/tile-layout` (map-data): main building / shack / maze tiles / exit-gate hints from the
+wiki layout diagrams (21 maps) into `structures`, `tile_slots`, new `exit_gate_hints`; nothing consumes them yet.
+
+**Next (in order):**
+1. localization: test on the recorded trials whether generator stops sit on landmark tiles (constellation vs
+   tiles against a shuffled null). If yes: a soft "generator on a landmark tile" likelihood in the live grid and
+   the batch aligner, automatic acceptance of confident alignments, learned spots per map with a per-map
+   progress record (trials, spots, confirmations, spread) - which is also what the export (ROADMAP M8b) needs.
+2. localization: a k-consistent `Localizer.route_points()` for the route line and the review; fewer estimate
+   jumps; dead-reckoning scale (route 20-40 % larger than the map); extent scans off the bus thread (review 4
+   NOTE 1: plausibly 10-50 ms at a refit; replay shows tick mean 1.0 ms, max 11.9 ms).
+3. `wall_first`: check on the recorded trials when "blocked while pushing forward" fires (risk: the intro, before
+   the player has control) BEFORE switching it on for the owner; then a switch on the Calibrate page.
+4. FIX-3 of review 3 (bench rows not run) is still open: `bench_learning.py`, the 15 % rows, the 50-seed sweep.
+5. vision: gate recognition needs another approach (two gates share 4-9 keypoints); false `injured` while hooked.
+
+**Needs from the user:** nothing blocking. Learn mode was OFF in his settings at install time - tell him.
+
+---
+
 ## 2026-11-10 (late evening) - M5 - Trial 5 post-mortem: a corrupted turn rate; positioning round three started
 **Owner's report after trial 5 (Mother's Dwelling, `2026-11-10_165507`, sacrificed):** "Most of the time ... my
 player dot was off the map / stuck to an edge", "despite me doing at least 4 different generators it only ... marked
