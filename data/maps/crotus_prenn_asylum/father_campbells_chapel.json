@@ -91,8 +91,127 @@
       "z_m": null
     }
   ],
-  "structures": [],
-  "tile_slots": [],
+  "structures": [
+    {
+      "id": "layout_killer_shack",
+      "type": "killer_shack",
+      "name": "Killer shack (wiki layout diagram, unverified)",
+      "polygon_m": [
+        [
+          24.7,
+          103.1
+        ],
+        [
+          40.7,
+          103.1
+        ],
+        [
+          40.7,
+          119.1
+        ],
+        [
+          24.7,
+          119.1
+        ]
+      ],
+      "floor": "ground",
+      "solid": false,
+      "fixed": false
+    },
+    {
+      "id": "layout_main_building",
+      "type": "main_building",
+      "name": "Main building (wiki layout diagram, unverified)",
+      "polygon_m": [
+        [
+          40.7,
+          55.1
+        ],
+        [
+          72.7,
+          55.1
+        ],
+        [
+          72.7,
+          87.1
+        ],
+        [
+          40.7,
+          87.1
+        ]
+      ],
+      "floor": "ground",
+      "solid": false,
+      "fixed": false
+    }
+  ],
+  "tile_slots": [
+    {
+      "id": "layout_tile_01",
+      "origin_m": [
+        40.7,
+        39.1
+      ],
+      "size_m": [
+        16.0,
+        16.0
+      ],
+      "allowed": [],
+      "note": "Maze tile on the wiki layout diagram (one published arrangement; contents random per trial; position not verified in game)."
+    },
+    {
+      "id": "layout_tile_02",
+      "origin_m": [
+        72.7,
+        39.1
+      ],
+      "size_m": [
+        16.0,
+        16.0
+      ],
+      "allowed": [],
+      "note": "Maze tile on the wiki layout diagram (one published arrangement; contents random per trial; position not verified in game)."
+    },
+    {
+      "id": "layout_tile_03",
+      "origin_m": [
+        72.7,
+        71.1
+      ],
+      "size_m": [
+        16.0,
+        16.0
+      ],
+      "allowed": [],
+      "note": "Maze tile on the wiki layout diagram (one published arrangement; contents random per trial; position not verified in game)."
+    },
+    {
+      "id": "layout_tile_04",
+      "origin_m": [
+        24.7,
+        87.1
+      ],
+      "size_m": [
+        16.0,
+        16.0
+      ],
+      "allowed": [],
+      "note": "Maze tile on the wiki layout diagram (one published arrangement; contents random per trial; position not verified in game)."
+    },
+    {
+      "id": "layout_tile_05",
+      "origin_m": [
+        56.7,
+        87.1
+      ],
+      "size_m": [
+        16.0,
+        16.0
+      ],
+      "allowed": [],
+      "note": "Maze tile on the wiki layout diagram (one published arrangement; contents random per trial; position not verified in game)."
+    }
+  ],
   "generators": [],
   "exit_gates": [],
   "hatches": [],
@@ -131,8 +250,43 @@
       "title": "Father Campbell's Chapel I - Map Layout outline (FatherCampbellsChapelOutline.png)",
       "url": "https://deadbydaylight.wiki.gg/wiki/Father_Campbell%27s_Chapel",
       "accessed": "2026-11-09"
+    },
+    {
+      "title": "Father Campbell's Chapel - official layout diagram (AltMapOutline_Asy_Chapel.png), BHVR art via the DBD Wiki",
+      "url": "https://deadbydaylight.wiki.gg/wiki/Father_Campbell%27s_Chapel",
+      "accessed": "2026-11-09"
     }
   ],
   "verified_patch": null,
-  "notes": "[overlay registration] SOURCED: playable shape and tile area (140 sqT = 8960 m2) from the DBD Wiki Map Layout outline. DERIVED: bounds traced from that outline (rectilinear on a 4 m grid, area 140 sqT); bbox 96 x 128 m; overlay affine fitted to the callouts image by image processing (x/y scale diff 0.2%, IoU 0.993 against the wiki shape). Orientation is the overlay image's as published - its relation to the in-game compass is UNVERIFIED. Not checked in game (overlay.calibrated=false). No generator/gate/hatch candidates (procedural; learned from play). Registered 2026-11-09 by tools/register_overlays.py."
+  "notes": "[overlay registration] SOURCED: playable shape and tile area (140 sqT = 8960 m2) from the DBD Wiki Map Layout outline. DERIVED: bounds traced from that outline (rectilinear on a 4 m grid, area 140 sqT); bbox 96 x 128 m; overlay affine fitted to the callouts image by image processing (x/y scale diff 0.2%, IoU 0.993 against the wiki shape). Orientation is the overlay image's as published - its relation to the in-game compass is UNVERIFIED. Not checked in game (overlay.calibrated=false). No generator/gate/hatch candidates (procedural; learned from play). Registered 2026-11-09 by tools/register_overlays.py. [layout extraction] SOURCED: the official layout diagram (BHVR art, shown on the DBD Wiki; crotus_prenn_asylum.father_campbells_chapel.official.png in the owner's overlays folder, never committed). DERIVED by tools/extract_layout.py on 2026-11-10 by image processing (confidence 0.83, medium): diagram registered to this frame by its outline (turned 180 deg, IoU 0.985, x/y scale diff 0.7%); 1 main building (brown tile), 1 killer shack (grey tile), 5 maze tiles (teal) as tile_slots; 16 m grid with lines at x = 8.67833 + 16k m, y = 7.12947 + 16k m (from the centres of 7 rectangles, largest residual 1.3 m; snapped); 2 exit-gate bars as exit_gate_hints (south wall at (33,128), west wall at (16,63)). UNVERIFIED: the diagram is ONE published arrangement and may predate a rework; maze-tile contents are random per trial; whether the main building, the shack and the gate positions are the same in every trial cannot be known from a picture (structures solid=false, fixed=false). Gate bars are hints only - they are NOT exit_gates candidates. Nothing here was checked in game.",
+  "exit_gate_hints": [
+    {
+      "id": "layout_gate_1",
+      "pos_m": [
+        32.9,
+        128.0
+      ],
+      "floor": "ground",
+      "sigma_m": 4.0,
+      "fixed": false,
+      "slot": null,
+      "note": "Green exit bar on the wiki layout diagram - not verified in game, not a candidate.",
+      "facing_deg": 180.0,
+      "edge": "south"
+    },
+    {
+      "id": "layout_gate_2",
+      "pos_m": [
+        16.0,
+        63.2
+      ],
+      "floor": "ground",
+      "sigma_m": 4.0,
+      "fixed": false,
+      "slot": null,
+      "note": "Green exit bar on the wiki layout diagram - not verified in game, not a candidate.",
+      "facing_deg": 270.0,
+      "edge": "west"
+    }
+  ]
 }

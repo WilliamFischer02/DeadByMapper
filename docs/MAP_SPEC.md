@@ -26,7 +26,11 @@ Synthetic test map: `data/maps/_test/test_arena.json`. Index: `data/maps/_index.
 - `generators[]`: every POSSIBLE spot. `sigma_m` = how precisely you know it (1 m for fixed main-building
   spots, 3-6 m for tile-dependent spots whose tile rotates). `fixed: true` if it always spawns.
   `slot` links tile-dependent spots to a `tile_slots[]` entry.
-- `exit_gates[]`: possible gate spots on the edge with `facing_deg` and `edge`.
+- `exit_gates[]`: possible gate spots on the edge with `facing_deg` and `edge`. This is the localizer's
+  AUTHORITATIVE candidate list: a wrong entry produces a confident wrong position.
+- `exit_gate_hints[]` (same shape as `exit_gates[]`, default empty): exit-gate bars seen on the wiki layout
+  diagram (`tools/extract_layout.py`). Not verified in game, NOT candidates - nothing may treat them as
+  `exit_gates` until an in-game check moves a spot over by hand.
 - `hatches[]`, `survivor_spawns[]`: optional priors.
 - `aliases[]`: the map name exactly as the game prints it in every language you play in (OCR matches
   these). `log_ids[]`: tokens the log uses for this map (filled after M3 log probing).
@@ -68,7 +72,7 @@ Variants in the manifest (Nov 2026):
 |---|---|---|---|
 | `callouts` | hens333.com/callouts (images by Lethia) | stylised outline, clock callouts 1-12, lettered landmark boxes; 2000x2200 px; some drawn turned 90/180 deg, some show pre-rework layouts | preferred overlay when it matches the wiki shape |
 | `outline` | DBD Wiki "Map Layout" (per map page) | rectilinear diagram on a 20 px/tile grid, edge lengths labelled in tiles/metres, tile area | source of the bounds; fallback overlay |
-| `official` | DBD Wiki (BHVR art from the Thai client) | official schematic with exit-gate marks; 22 maps; may predate reworks | reference only, not registered |
+| `official` | DBD Wiki (BHVR art from the Thai client) | official schematic with main building, shack, maze tiles, exit-gate bars; 22 maps; may predate reworks | read by `tools/extract_layout.py` (registered per run, not stored as an overlay) |
 | `outline_lower/_upper/_surface` | DBD Wiki | per-floor outlines of indoor maps | reference only (multi-floor not registered yet) |
 
 `tools/register_overlays.py` (local images only, no network) then, per single-floor map:
@@ -92,6 +96,49 @@ same for every map, or matches anything in game, is unverified until the M5 in-g
 8 m grid and a 32 m scale bar to `qa/screens/overlays/` (git-ignored; the PNG contains the third-party
 image - never commit or paste it). Look at every registration before committing.
 
+## Landmark layout from the wiki's official diagrams (M4)
+`tools/extract_layout.py` (local images only, no network, never writes to the overlays folder) reads
+`<map_id>.official.png` - BHVR's layout diagram as shown on the DBD Wiki: dark teal floor in grey walls,
+MAIN BUILDING = brown square (2x2 tiles), KILLER SHACK = grey square, MAZE TILES = teal 16 m squares,
+EXIT GATES = green bars on the outer wall - and writes, in map metres, for single-floor `partial` maps:
+- `structures[]` `layout_main_building` / `layout_killer_shack` (`solid: false` - enterable; `fixed: false` -
+  not known from a picture),
+- `tile_slots[]` `layout_tile_NN` (16 x 16 m, `allowed: []`),
+- `exit_gate_hints[]` `layout_gate_N` (`sigma_m` 4, `facing_deg` = outward normal of the outline edge),
+- a `sources` entry for the diagram and a `notes` paragraph after the marker `[layout extraction]` (SOURCED /
+  DERIVED / UNVERIFIED, the registration, the grid, anything left out). `tools/register_overlays.py` keeps
+  that paragraph and warns when the bounds change (then re-run the extractor).
+Entries whose id does not start with `layout_` are authored and never touched. Status is never changed.
+
+Method: colour segmentation; the region bounded by the wall CENTRE line (floor + wall band up to the measured
+background, minus half the 7 px band) is fitted to `bounds_polygon_m` under all 8 quarter-turns/mirrors
+(bbox start, then IoU-maximising scale/shift, x/y scale kept within 8 %). Squares are read in the metric frame;
+a 16 m grid is fitted to their CENTRES (the squares are drawn with insets and varying strokes) and, when every
+square is within 2 m of it, they are snapped to it (a phase within 1 m of the outline's 4 m grid is taken as
+on it); teal is then read cell by cell, so runs of adjacent tiles split cleanly. Gate bars must lie on an
+outline edge (<= 2.5 m, parallel, centre >= 2 m from the edge's ends).
+
+It REFUSES a map (writes nothing) when: the diagram's outline does not match (IoU < 0.93 - in Nov 2026 these
+are diagrams of an older/different layout), the x/y scales disagree > 4 %, a landmark square lies < 90 %
+inside the outline (diagram and outline describe different versions), confidence < 0.5, or several
+turns/mirrors fit about equally (within 0.02 IoU) and put the landmarks in different places. That last case
+may be settled ONLY by the map's registered callouts overlay: its black lettered landmark boxes must cover the
+chosen option's main building/shack (mean >= 0.5) clearly better (by >= 0.3) than any other option; the
+notes say so and the confidence is lowered. Multi-floor diagrams (`official_lower/_upper`) are out of scope.
+
+    uv run python tools/extract_layout.py --report [--only <id>] --preview <scratch dir>   # dry run + PNGs
+    uv run python tools/extract_layout.py --write
+
+The preview PNG shows the diagram warped by the fitted registration, the outline (red), main building
+(orange), shack (pink), tile slots (cyan) and gate hints (green bar + outward tick). It contains the
+third-party image: look at it, never commit it. `tools/overlay_preview.py` draws tile slots and gate hints
+too.
+
+**What a picture cannot tell:** the diagram is ONE published arrangement. Maze-tile contents are random per
+trial; whether the main building, the shack and the gates are in the same place in every trial (and whether
+the diagram predates a rework) is unknown until checked in game. The pane draws non-solid structures as dashed
+outlines; nothing else consumes the layout yet.
+
 ## Per-patch checklist
 - New chapter map? Add it to `tools/gen_map_stubs.py` MAPS and run the tool.
 - Map reworked (BHVR patch notes "map update")? Drop status to `partial`, re-verify.
@@ -101,3 +148,6 @@ image - never commit or paste it). Look at every registration before committing.
   `tools/fetch_overlays.py --only <id> --force` (a `NOTE ... changed upstream` line means the image
   changed), then `tools/register_overlays.py --only <id> --write` and `tools/overlay_preview.py <id>`.
   A changed callouts image that no longer matches the wiki shape falls back to the outline overlay.
+- Then `tools/extract_layout.py --only <id> --report --preview <dir>`, look at the preview, `--write`
+  (a reworked map's old `layout_*` entries are replaced; a refusal leaves the old ones - delete them by hand
+  if the map changed).

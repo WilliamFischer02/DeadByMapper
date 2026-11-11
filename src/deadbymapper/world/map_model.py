@@ -120,6 +120,13 @@ class MapData(_Base):
     tile_slots: list[TileSlot] = Field(default_factory=list)
     generators: list[SpawnCandidate] = Field(default_factory=list)
     exit_gates: list[ExitGateCandidate] = Field(default_factory=list)
+    exit_gate_hints: list[ExitGateCandidate] = Field(
+        default_factory=list,
+        description=(
+            "Exit-gate bars seen on the wiki layout diagram (tools/extract_layout.py): NOT verified in game and "
+            "NOT used as candidates - exit_gates is the localizer's authoritative list."
+        ),
+    )
     hatches: list[SpawnCandidate] = Field(default_factory=list)
     survivor_spawns: list[SpawnCandidate] = Field(default_factory=list)
     overlay: Overlay | None = None
@@ -145,6 +152,13 @@ class MapData(_Base):
                 seen.add(c.id)
                 if c.floor not in floor_ids:
                     raise ValueError(f"candidate {c.id!r} references unknown floor {c.floor!r}")
+        hint_ids: set[str] = set()
+        for c in self.exit_gate_hints:
+            if c.id in hint_ids or c.id in seen:
+                raise ValueError(f"duplicate exit-gate hint id {c.id!r}")
+            hint_ids.add(c.id)
+            if c.floor not in floor_ids:
+                raise ValueError(f"exit-gate hint {c.id!r} references unknown floor {c.floor!r}")
         for s in self.structures:
             if s.floor not in floor_ids:
                 raise ValueError(f"structure {s.id!r} references unknown floor {s.floor!r}")
@@ -165,7 +179,7 @@ class MapData(_Base):
                 raise ValueError(f"{self.id}: verified maps need >= 2 exit gate candidates")
         if self.width_m and self.height_m:
             tol = 2.0
-            for group in groups:
+            for group in [*groups, self.exit_gate_hints]:
                 for c in group:
                     x, y = c.pos_m
                     if not (-tol <= x <= self.width_m + tol and -tol <= y <= self.height_m + tol):

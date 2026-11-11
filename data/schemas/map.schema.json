@@ -649,6 +649,14 @@
       "title": "Exit Gates",
       "type": "array"
     },
+    "exit_gate_hints": {
+      "description": "Exit-gate bars seen on the wiki layout diagram (tools/extract_layout.py): NOT verified in game and NOT used as candidates - exit_gates is the localizer's authoritative list.",
+      "items": {
+        "$ref": "#/$defs/ExitGateCandidate"
+      },
+      "title": "Exit Gate Hints",
+      "type": "array"
+    },
     "hatches": {
       "items": {
         "$ref": "#/$defs/SpawnCandidate"

@@ -37,6 +37,9 @@ GRID_BGR = (90, 90, 90)
 GRID_MAJOR_BGR = (150, 150, 150)
 BBOX_BGR = (0, 200, 255)
 TEXT_BGR = (240, 240, 240)
+TILE_BGR = (230, 230, 60)  # cyan: tile slots
+STRUCT_BGR = {"main_building": (40, 140, 255), "killer_shack": (255, 120, 255)}  # orange MB, pink shack
+GATE_HINT_BGR = (60, 255, 60)  # green: exit-gate hints (not candidates)
 
 
 def affine_px_to_m(px_to_m: tuple[float, float, float, float, float, float]) -> np.ndarray:
@@ -57,7 +60,15 @@ def m_to_canvas(pts_m: list[tuple[float, float]], scale: float, margin: float) -
     return np.round((arr + margin) * scale).astype(np.int32)
 
 
-def render(m: MapData, overlays: Path | None, scale: float = 6.0, margin: float = MARGIN_M) -> np.ndarray:
+def render(
+    m: MapData,
+    overlays: Path | None,
+    scale: float = 6.0,
+    margin: float = MARGIN_M,
+    background: tuple[np.ndarray, tuple[float, ...]] | None = None,
+) -> np.ndarray:
+    """``background`` = (image, px_to_m) replaces the map's overlay (e.g. the wiki layout diagram with the
+    registration tools/extract_layout.py fitted, to check an extraction against the picture it came from)."""
     if not m.has_geometry:
         raise ValueError(f"{m.id} has no geometry (status {m.status})")
     assert m.width_m is not None and m.height_m is not None and m.bounds_polygon_m is not None
@@ -66,7 +77,13 @@ def render(m: MapData, overlays: Path | None, scale: float = 6.0, margin: float 
     canvas = np.full((h_px, w_px, 3), 24, dtype=np.uint8)
 
     note = "no overlay"
-    if m.overlay is not None and overlays is not None:
+    if background is not None:
+        img, aff = background
+        A = canvas_transform(scale, margin) @ np.vstack([affine_px_to_m(aff), [0, 0, 1]])  # type: ignore[arg-type]
+        warped = cv2.warpAffine(img, A[:2], (w_px, h_px), flags=cv2.INTER_LINEAR, borderValue=(24, 24, 24))
+        canvas = cv2.addWeighted(warped, 0.8, canvas, 0.2, 0)
+        note = "background: layout diagram (fitted by extract_layout)"
+    elif m.overlay is not None and overlays is not None:
         path = overlays / m.overlay.image
         img = cv2.imread(str(path), cv2.IMREAD_COLOR) if path.exists() else None
         if img is None:
@@ -90,8 +107,28 @@ def render(m: MapData, overlays: Path | None, scale: float = 6.0, margin: float 
     bbox = [(0.0, 0.0), (m.width_m, 0.0), (m.width_m, m.height_m), (0.0, m.height_m)]
     cv2.polylines(canvas, [m_to_canvas(bbox, scale, margin)], True, BBOX_BGR, 1, cv2.LINE_AA)
     cv2.polylines(canvas, [m_to_canvas(m.bounds_polygon_m, scale, margin)], True, BOUNDS_BGR, 2, cv2.LINE_AA)
+    for t in m.tile_slots:
+        (x, y), (w, h) = t.origin_m, t.size_m
+        p0, p1 = (tuple(p) for p in m_to_canvas([(x, y), (x + w, y + h)], scale, margin).tolist())
+        cv2.rectangle(canvas, p0, p1, TILE_BGR, 2)
     for s in m.structures:
-        cv2.polylines(canvas, [m_to_canvas(s.polygon_m, scale, margin)], True, (200, 160, 60), 1, cv2.LINE_AA)
+        col = STRUCT_BGR.get(s.type, (200, 160, 60))
+        cv2.polylines(canvas, [m_to_canvas(s.polygon_m, scale, margin)], True, col, 2, cv2.LINE_AA)
+        p = m_to_canvas([s.polygon_m[0]], scale, margin)[0]
+        label = {"main_building": "MB", "killer_shack": "SHACK"}.get(s.type, s.type)
+        cv2.putText(canvas, label, (int(p[0]) + 3, int(p[1]) + 14), cv2.FONT_HERSHEY_SIMPLEX, 0.45, col, 1)
+    for g in m.exit_gate_hints:
+        # a 8 m bar along the wall plus a tick along the outward normal
+        c = np.asarray(g.pos_m, float)
+        f = math.radians(g.facing_deg or 0.0)
+        n = np.array([math.sin(f), -math.cos(f)])
+        u = np.array([-n[1], n[0]])
+        a, b, tip = c - 4 * u, c + 4 * u, c + 4 * n
+        pa, pb, pc, pt = (
+            tuple(p) for p in m_to_canvas([tuple(a), tuple(b), tuple(c), tuple(tip)], scale, margin).tolist()
+        )
+        cv2.line(canvas, pa, pb, GATE_HINT_BGR, 3, cv2.LINE_AA)
+        cv2.line(canvas, pc, pt, GATE_HINT_BGR, 2, cv2.LINE_AA)
     for group, col in ((m.generators, (60, 220, 60)), (m.exit_gates, (60, 200, 255)), (m.hatches, (220, 60, 220))):
         for c in group:
             p = m_to_canvas([c.pos_m], scale, margin)[0]
