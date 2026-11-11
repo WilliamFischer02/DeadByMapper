@@ -171,6 +171,75 @@ spread, useless against a drift of a few degrees.
 A map with a visible moon may still work - the test above is the way to check it (one learn
 session on that map is enough).
 
+## Place recognition (2026-11-10, branch `m8/place-recognition`): "I stood here before" from the picture
+
+Question: can the scene around a standing interaction (repair, heal, totem, unhook, gate) be turned
+into a signature that recognises a RETURN to the same spot within a trial (loop closure) and measures
+the heading drift between the two visits? Six recorded trials (`222643` Azarov, `225642` Ormond +
+Freddy, `155752` Chapel, `165507` Mother's Dwelling, `183932` Toba; 1920x1080 at 1280 px, HUD 100).
+Times are seconds since the session's first event.
+
+**Ground truth (decided by looking at stills of every stop; index = stop number in the trial, stops
+>= 1.5 s, "other" = downed / recover excluded).** 70 stops -> 45 same-place pairs, 412 different-place
+pairs, 10 "near" pairs (a few metres apart, excluded from both).
+
+| trial | same place (stop: start s) | near / unsure |
+|---|---|---|
+| Azarov | {0: 719.4, 1: 728.4, 10: 1063.6, 11: 1077.2} indoor generator with the lamp table; {2: 786.3, 4: 887.1, 7: 975.9} generator by the tyre stack | heal 8 (1033.8) and gen 9 (1050.0) a few m from {2,4,7} |
+| Ormond | {3: 2925.2, 4: 2939.8} heals at the snowy rock; {7: 3028.4, 8: 3131.9} generator by the fence; {0: 2751.7, 2: 2847.0} likely, OTHER SIDE | |
+| Freddy | none | totem 9 (3504.9) next to gen 10 (3520.8) |
+| Chapel | {7: 394.3, 8: 411.9, 9: 450.0} indoor generator (the player walked out of the door and back between 7 and 8); {4, 5, 6: 349.9-379.9} heals | |
+| Mother's | {13: 649.8, 14, 15, 16: 714.6} generator at the house; {5..10: 478.2-543.8} totem / heals; {21: 970.2, 26: 1076.1} OTHER SIDE; {27, 28} exit gate; {17: 751.8, 23: 996.2, 24: 999.8} tree hook (same staircase and glowing stone behind) | hook 25 (1047.8) vs 17/23/24 |
+| Toba | {1: 567.5, 5: 884.8, 6: 913.5, 7: 926.1} generator by the blue crystal plant | |
+
+Two labels were corrected after the matcher pointed at them and the stills were re-checked (Toba 1 = 5,
+Mother's 17 = 23). Dead reckoning puts Toba 1 and 5 83 m apart and Azarov 1 / 11 29 m apart.
+
+**What the footage says about geometry.** DBD's camera orbits the character: matching frames inside a
+stop, the screen shift per mouse count is 0.087 deg/count in the top 30 % of the frame (far scenery)
+but 0.022 in the bottom half (ground, the object being worked on) against a turn rate of 0.10172. A
+keypoint's "bearing" is therefore only stable for far scenery, and the object at the orbit pivot (the
+generator!) stays at the same screen spot whatever the heading.
+
+**Signatures tried (score = separation on the labelled pairs):**
+
+| signature / matcher | different-place max | same accepted at 0 false accepts |
+|---|---|---|
+| (a) ORB landmarks pooled into a 360-degree bearing ring (tracked over frames), bearing-offset vote | 14 inliers | 5 / 40 (first label set) |
+| (b) gradient-orientation histograms per 15-degree heading sector, best circular shift | cosine 0.925 | 2 / 45 (AUC 0.42; 28 pairs share < 3 sectors) |
+| keyframe vs keyframe (all ORB keypoints of a frame every 1 s, up to 30 per stop), screen-translation consensus, inlier COUNT | 105 (two different generators) | 9 / 45 |
+| same, score = SPREAD (inliers per 8x4 screen cell, max 3 per cell) | 18 | 15 / 45 |
+| same, only "far" keypoints (screen shift >= 0.6 x heading change) | 7 | 0 / 45 (too few left) |
+| same + asset filter (keypoints matching across MAPS stripped), Hamming 40 / 20 | 9 / 15 | 7 / 45 (88 % stripped) / 12 / 45 |
+| **shipped `perception/place.py`**: <= 24 views x 300 keypoints, spread | 12 | **8 / 45 at spread >= 14** |
+
+The 8 accepted: Chapel 7-8 (drift +9.6 deg), 7-9 (+9.7), 8-9, 5-6; Ormond 7-8 (+20.4); Mother's 13-16
+(+3.8), 14-15; Toba 5-7 (-20.4). Returns after walking away (gap >= 10 s): 5 of 24 recognised;
+returns after MORE THAN A MINUTE: 0 of 14 (best: Azarov 1-11 spread 8, Toba 1-5 7). Other side of the
+same object: 0 of 2 (spread 6 and 6) - a "place" is a generator SIDE at about the same camera heading.
+
+**Heading drift between visits** (degrees the dead-reckoned heading of the later visit is ahead; the
+compact signature and the keyframe matcher agree within 1-5 deg on the strong matches): Chapel +9.6
+in 10-55 s, Ormond +20.4 in ~100 s, Mother's +3.8 in 65 s, Toba -20.4 in 41 s; below the threshold but
+consistent between both matchers and with the stills: Azarov +139 (2 -> 7) and +165 (1 -> 10 / 11).
+drift / net counted turn scatters (-0.06 ... +0.97): not a turn-rate scale error but discrete heading
+losses (the Azarov jump happened between 817 and 887 s with no carry). Toba 5-7's best view pair has
+zero screen shift - the pivot-object signature - so that value is the least certain.
+
+**Cost** (this PC, one thread): ORB at 640 px 4.3-5.5 ms per frame (p90 7.4); signature building +0.13
+ms per frame; signature median 49 KB (1200 descriptors, 4 views), max 295 KB; `match_places` median 5
+ms, p95 60 ms per pair of places. Live at 4 frames/s during a stop: ~2 % of a core; matching a finished
+stop against 10 earlier ones: 50-600 ms once, off the bus thread.
+
+**Verdicts.** Within-trial loop closure: NOT YET - precision is reachable (0 of 412) but only with a
+margin of 2 and for quick returns; the long returns the localizer needs are missed. Heading offset:
+YES when a match is accepted (consistent between pairs and matchers), and the numbers show the
+dead-reckoned heading losing 10-25 deg within a minute and ~150 deg on Azarov. Cross-trial: UNKNOWN -
+no map repeats in these six trials (six realms); the asset harvest shows generator / hook keypoints
+match across maps routinely, so cross-trial matching will meet the same asset trap. Test it with two
+learn sessions on one map: `place_signatures` keeps the signatures after the video is pruned and lists
+`maps_with_repeat_sessions`.
+
 ## Optical flow (MotionObserved) on real frames
 
 `perception/motion_flow.py`, live from the pipeline on every in-trial HUD frame (10 Hz live). Grey frame
