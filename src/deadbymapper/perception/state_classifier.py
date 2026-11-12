@@ -36,6 +36,7 @@ PERKS_IN_MATCH = 0.35  # reference session: max 0.22 outside trials, min 0.42 on
 LOADING_BAR = 0.75
 LOADING_DARK = 0.85
 FADE_DARK = 0.97
+RESULT_HEADING = "MATCH RESULT"  # an outcome word (SACRIFICED / ESCAPED / DEAD) counts only under it
 
 LABEL_TO_SCREEN = {
     "menu": "menu",
@@ -139,6 +140,13 @@ class ScreenClassifier:
             if r is None:
                 continue
             found = self.spotter.phrases(image_bgr, r, self.strings.screen_vocab(region))
+            if region == "match_result" and RESULT_HEADING not in found:
+                # An outcome word counts only under its heading, read in the SAME pass: DEAD is a
+                # common word in that corner (the main menu's DEAD BY DAYLIGHT logo, perks such as
+                # DEAD HARD) and would otherwise end a trial whose real result was missed as "dead"
+                # (fair-play review 7, NOTE 4). Verified: every result screen of the recordings shows
+                # the heading in the same read as the word (2026-11-10_155752, 2026-11-11_180136 ...).
+                found = ()
             for w in found:
                 words.append(w)
                 _reg, screen, st = self.strings.screen[w]

@@ -350,13 +350,20 @@ _NEXT = {
 class PortraitTracker:
     """Debounced per-slot states -> PlayerStatusObserved (slot 0) and TrialCueObserved (teammates)."""
 
-    def __init__(self, *, agree: int = 3, hud_scale: float = 1.0) -> None:
+    def __init__(self, *, agree: int = 3, hud_scale: float = 1.0, learn_refs: bool = True) -> None:
         self.agree = agree
         self.hud_scale = hud_scale
-        self.reset()
+        self.reset(learn_refs=learn_refs)
 
-    def reset(self) -> None:
+    def reset(self, *, learn_refs: bool = False) -> None:
+        """``learn_refs``: this is the REAL start of a trial (everyone shows their portrait), so each
+        slot's portrait may be learned. Anything else - the app or a replay started mid-trial, a trial
+        restarted after misread end screens - may show a status ICON, and an icon over a warm, still
+        scene passes the colour test as a face (fair-play review 7, FIX 1): the slot would then be
+        stuck on healthy and lose every hook. Without references the colour test decides alone, and
+        the down / carry rule and the cap still bound the hooks."""
         n = len(SLOT_YS)
+        self.learn_refs = learn_refs
         self.states: list[str | None] = [None] * n
         self._cand: list[tuple[str | None, int]] = [(None, 0)] * n
         self.hooks = 0  # times the player was hooked this trial (hook stages)
@@ -381,7 +388,7 @@ class PortraitTracker:
         ref = self.refs[slot]
         if ref is not None:
             return ncc(g, ref)
-        if self.states[slot] in GLYPH_STATES:
+        if not self.learn_refs or self.states[slot] in GLYPH_STATES:
             self._ref_buf[slot] = []
             return None
         if self._first_ns is not None and ts_ns - self._first_ns <= REF_WINDOW_S * 1e9:
@@ -435,6 +442,8 @@ class PortraitTracker:
                 if prev == "dead":
                     continue  # a dead teammate stays dead
                 self.states[slot] = r.state
+                # BEFORE the first-sighting check: a teammate first seen downed or carried (tracker
+                # started mid-trial) and then hooked is a real hook (test pins the order).
                 if r.state in ("downed", "carried"):
                     self._went_down[slot] = True
                 if prev is None:
@@ -447,6 +456,9 @@ class PortraitTracker:
                     # Only the killer hooks, and only a survivor it carries: a hook that does not follow
                     # a downed / carried portrait since the slot's last hook is the hooked icon coming
                     # back after a misread (or a misread itself); a fourth hook cannot exist.
+                    # Known loss: portraits are read on in_match frames only (pipeline.py). If an Esc
+                    # menu or a fade hides BOTH the down and the carry, this hook is dropped - and a
+                    # later read is "hooked == prev", which emits nothing. One missed hook per such gap.
                     if not self._went_down[slot] or self.teammate_hooks[slot] >= MAX_HOOKS:
                         continue
                     self._went_down[slot] = False
