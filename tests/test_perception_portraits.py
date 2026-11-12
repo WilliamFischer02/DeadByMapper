@@ -171,6 +171,19 @@ def test_own_carried_glyph_is_not_taken_for_the_own_portrait():
     assert own == ["healthy", "downed", "carried", "hooked"]
 
 
+def test_a_skull_needs_a_much_closer_match_before_the_portrait_overrules_it(monkeypatch):
+    """The skull is the most detailed glyph: 0.38 against one recorded face (2026-11-10_165507)."""
+    pt = PortraitTracker()
+    img = np.zeros((H, W, 3), np.uint8)
+    monkeypatch.setattr(pt, "_face_score", lambda *_a: 0.5)
+    for st, expect in (("dead", "dead"), ("hooked", "healthy"), ("carried", "healthy")):
+        monkeypatch.setattr(hr, "classify_slot", lambda _c, st=st: hr.SlotReading(st, 0, 0, 0, 0))
+        assert pt.read_slot(img, 1, 0).state == expect
+    monkeypatch.setattr(pt, "_face_score", lambda *_a: 0.3)
+    monkeypatch.setattr(hr, "classify_slot", lambda _c: hr.SlotReading("hooked", 0, 0, 0, 0))
+    assert pt.read_slot(img, 1, 0).state == "hooked"
+
+
 def _scripted(states_by_read: list[str]):
     """Patch classify_slot to return slot 1's scripted state (slot 0 / 2 / 3 healthy)."""
     calls = {"n": 0}

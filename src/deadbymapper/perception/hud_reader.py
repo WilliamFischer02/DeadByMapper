@@ -227,8 +227,11 @@ MAX_HOOKS = 3  # a survivor is sacrificed on the third hook at the latest
 # correlation min 0.48 (2nd percentile 0.53); status-glyph reads (downed, carried, hooked, skull; drawn
 # over the game scene without a backdrop): max 0.25. Rejected descriptors: plain grey levels (the own
 # carried glyph reached 0.48 against faces down to 0.43) and gradient magnitude (a carried glyph
-# reached 0.46 against a dark-haired face - its outline is the face's outline).
-FACE_NCC = 0.37
+# reached 0.46 against a dark-haired face - its outline is the face's outline). The skull is the most
+# detailed glyph: 0.38 against one face (2026-11-10_165507 slot 2, 1029 s - at 0.37 the sacrifice was
+# reported 134 s late), so a "dead" read needs a much closer match before the portrait overrules it.
+FACE_NCC = 0.43
+DEAD_FACE_NCC = 0.6
 REF_WINDOW_S = 45.0  # the reference is taken in the first seconds of the trial only
 REF_READS = 6  # consecutive reads that must agree with their median (3 s at the pipeline's 2 Hz)
 REF_STABLE = 0.8
@@ -388,7 +391,8 @@ class PortraitTracker:
         crop = slot_crop(image_bgr, slot, self.hud_scale)
         r = classify_slot(crop)
         face = self._face_score(slot, crop, ts_ns)
-        if face is not None and face >= FACE_NCC and r.state not in ("healthy", "injured"):
+        need = DEAD_FACE_NCC if r.state == "dead" else FACE_NCC
+        if face is not None and face >= need and r.state not in ("healthy", "injured"):
             # the slot's own portrait is on screen: light hair / a pale face is not a status glyph
             r = SlotReading("injured" if r.red >= 0.02 else "healthy", r.skin, r.red, r.light, r.aspect)
         return r
