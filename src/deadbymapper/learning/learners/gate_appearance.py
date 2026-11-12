@@ -196,7 +196,14 @@ class GateAppearanceLearner:
             return []
         if knowledge.get("model_points"):
             return [f"Recognises exit gates on screen (learned from {n} gate openings)"]
-        return [f"Saw you open {n} exit gate{'s' if n != 1 else ''} - needs one more trial to recognise them"]
+        seen = f"Saw you open {n} exit gate{'s' if n != 1 else ''}"
+        trials = int(knowledge.get("sessions", 0))
+        if trials < 2:
+            return [f"{seen} - needs one more trial to recognise them"]
+        # Two or more trials and still no model: what was kept of the openings does not agree across
+        # trials (2026-11-11: Chapel and Thompson House shared 4-15 consistent points, 20 needed) -
+        # another trial is not guaranteed to fix that, so do not promise it.
+        return [f"{seen} in {trials} trials - their views do not agree yet; more openings needed"]
 
     def level(self, knowledge: dict[str, Any]) -> float:
         return 1.0 if knowledge.get("model_points") else min(0.4, 0.2 * int(knowledge.get("harvests", 0)))

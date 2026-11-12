@@ -1,0 +1,238 @@
+"""Portrait column: confusions found on the owner's recordings, reproduced with DRAWN images.
+
+2026-11-11_174648 (Treatment Theatre): a teammate with white hair and a pale face has almost no
+skin-tone pixels, so the colour classifier took the HAIR for a status glyph (hooked / carried) on ~40 %
+of reads - 13 "hooks" of one slot live. The tracker now learns each slot's own portrait at the start
+of the trial and believes the portrait over the colours; a teammate hook also needs a downed / carried
+portrait before it (only the killer hooks, and only a survivor it carries), at most 3 per slot.
+"""
+
+from __future__ import annotations
+
+import cv2
+import numpy as np
+
+from deadbymapper.core.events import PlayerStatusObserved, TrialCue, TrialCueObserved
+from deadbymapper.perception import hud_reader as hr
+from deadbymapper.perception.hud_reader import SLOT_X, SLOT_YS, PortraitTracker, classify_slot, slot_crop
+
+W, H = 1280, 720
+S = 1_000_000_000
+HALF = S // 2  # the pipeline reads the portraits at 2 Hz
+
+
+def _noise(seed: int) -> np.ndarray:
+    rng = np.random.default_rng(seed)
+    small = rng.integers(25, 90, (H // 8, W // 8, 3), dtype=np.uint8)
+    return cv2.resize(small, (W, H), interpolation=cv2.INTER_NEAREST)
+
+
+def _centre(slot: int) -> tuple[int, int]:
+    return round(SLOT_X * W), round(SLOT_YS[slot] * H)
+
+
+def _face(img: np.ndarray, slot: int, *, injured: bool = False) -> None:
+    """A skin-toned face on the portrait's dark backdrop (the kind the colour test already reads)."""
+    cx, cy = _centre(slot)
+    cv2.circle(img, (cx, cy), 26, (20, 20, 20), -1)
+    cv2.ellipse(img, (cx, cy + 2), (12, 15), 0, 0, 360, (120, 160, 210), -1)
+    for dx in (-5, 5):
+        cv2.circle(img, (cx + dx, cy - 2), 2, (40, 50, 70), -1)
+    cv2.line(img, (cx - 4, cy + 8), (cx + 4, cy + 8), (60, 70, 110), 1)
+    if injured:
+        _slashes(img, cx, cy)
+
+
+def _pale_face(img: np.ndarray, slot: int, *, injured: bool = False, warm: bool = False) -> None:
+    """A grey-skinned face framed by thin WHITE hair strands: no skin-tone pixels, and the largest light
+    component (the hair) is a sparse, tall shape - what the colour test calls the hooked glyph. ``warm``:
+    the same face lit warmer (skin-tone pixels: the colour test reads a face) - the recorded portrait
+    flipped between the two readings with the lighting and the red pulse of the injured overlay."""
+    cx, cy = _centre(slot)
+    cv2.circle(img, (cx, cy), 26, (20, 20, 20), -1)
+    face = (95, 125, 160) if warm else (100, 104, 108)  # grey face, V < 140
+    cv2.ellipse(img, (cx, cy + 3), (10, 13), 0, 0, 360, face, -1)
+    for dx in (-4, 4):
+        cv2.circle(img, (cx + dx, cy), 2, (30, 30, 30), -1)
+    cv2.line(img, (cx - 3, cy + 9), (cx + 3, cy + 9), (45, 45, 50), 1)
+    hair = (215, 215, 220)
+    cv2.ellipse(img, (cx, cy - 2), (13, 13), 0, 180, 360, hair, 2)  # crown
+    for x0, x1 in ((-13, -12), (13, 12), (-9, -10), (9, 10)):
+        cv2.line(img, (cx + x0, cy - 2), (cx + x1, cy + 17), hair, 1)  # strands down the sides
+    if injured:
+        _slashes(img, cx, cy)
+
+
+def _slashes(img: np.ndarray, cx: int, cy: int) -> None:
+    for d in (-6, 0, 6):
+        cv2.line(img, (cx - 12 + d, cy + 12), (cx + 8 + d, cy - 12), (0, 0, 230), 2)
+
+
+def _glyph(img: np.ndarray, slot: int, state: str) -> None:
+    """Status glyphs are drawn over the game scene, without the portrait's backdrop."""
+    cx, cy = _centre(slot)
+    white = (235, 235, 235)
+    if state == "downed":
+        cv2.rectangle(img, (cx - 14, cy - 3), (cx + 14, cy + 4), white, -1)
+    elif state == "carried":
+        cv2.circle(img, (cx, cy), 8, white, -1)
+    elif state == "hooked":
+        cv2.line(img, (cx, cy - 14), (cx, cy + 9), white, 2)
+        cv2.ellipse(img, (cx - 5, cy + 9), (5, 4), 0, 0, 180, white, 1)
+    elif state == "dead":
+        cv2.circle(img, (cx, cy), 9, white, -1)
+        cv2.circle(img, (cx - 3, cy - 2), 2, (20, 20, 20), -1)
+        cv2.circle(img, (cx + 3, cy - 2), 2, (20, 20, 20), -1)
+
+
+def _frame(seed: int, slot1) -> np.ndarray:
+    img = _noise(seed)
+    _face(img, 0)
+    for s in (2, 3):
+        _face(img, s)
+    slot1(img)
+    return img
+
+
+def _run(pt: PortraitTracker, script: list) -> list:
+    out = []
+    for i, draw in enumerate(script):
+        out += pt.update(_frame(100 + i, draw), i * HALF)
+    return out
+
+
+def _hooks(out: list, slot: int = 1) -> list[TrialCueObserved]:
+    return [
+        e
+        for e in out
+        if isinstance(e, TrialCueObserved) and e.cue == TrialCue.SURVIVOR_HOOKED and e.detail == f"slot {slot}"
+    ]
+
+
+def test_pale_white_haired_portrait_is_a_glyph_to_the_colour_test():
+    """The confusion itself (reproduced): colours alone cannot tell this portrait from a glyph."""
+    img = _noise(1)
+    _pale_face(img, 1)
+    r = classify_slot(slot_crop(img, 1))
+    assert r.skin < 0.035
+    assert r.state in hr.GLYPH_STATES
+
+
+def _white_haired_script() -> list:
+    script = [lambda im: _pale_face(im, 1)] * 20  # 10 s healthy: the reference is learned
+    for _ in range(14):  # 84 s injured; the colour test flips between "injured" and "hooked"
+        script += [lambda im: _pale_face(im, 1, injured=True, warm=True)] * 4
+        script += [lambda im: _pale_face(im, 1, injured=True)] * 8
+    return script
+
+
+def test_the_drawn_white_haired_teammate_flips_between_face_and_glyph_for_colours():
+    img = _noise(2)
+    _pale_face(img, 1, injured=True, warm=True)
+    assert classify_slot(slot_crop(img, 1)).state == "injured"
+    img = _noise(3)
+    _pale_face(img, 1, injured=True)
+    assert classify_slot(slot_crop(img, 1)).state == "hooked"
+
+
+def test_white_haired_teammate_is_never_hooked_by_its_hair():
+    pt = PortraitTracker()
+    out = _run(pt, _white_haired_script())
+    assert pt.refs[1] is not None
+    assert _hooks(out) == []
+    assert pt.states[1] in ("healthy", "injured")
+
+
+def test_a_real_hook_of_the_white_haired_teammate_is_still_seen():
+    pt = PortraitTracker()
+    script = [lambda im: _pale_face(im, 1)] * 20
+    script += [lambda im: _glyph(im, 1, "downed")] * 8
+    script += [lambda im: _glyph(im, 1, "carried")] * 8
+    script += [lambda im: _glyph(im, 1, "hooked")] * 20
+    script += [lambda im: _pale_face(im, 1, injured=True)] * 20
+    out = _run(pt, script)
+    hooks = _hooks(out)
+    assert len(hooks) == 1
+    assert hooks[0].ts_ns == (20 + 8 + 8 + 2) * HALF  # third agreeing read of the hook glyph
+
+
+def test_own_carried_glyph_is_not_taken_for_the_own_portrait():
+    pt = PortraitTracker()
+    script: list = [lambda im: None] * 20
+    out = []
+    for i in range(20):
+        out += pt.update(_frame(i, script[i]), i * HALF)
+    assert pt.refs[0] is not None
+    for i, st in enumerate(["downed"] * 6 + ["carried"] * 6 + ["hooked"] * 6):
+        img = _noise(300 + i)
+        _glyph(img, 0, st)
+        out += pt.update(img, (20 + i) * HALF)
+    own = [e.status.value for e in out if isinstance(e, PlayerStatusObserved)]
+    assert own == ["healthy", "downed", "carried", "hooked"]
+
+
+def _scripted(states_by_read: list[str]):
+    """Patch classify_slot to return slot 1's scripted state (slot 0 / 2 / 3 healthy)."""
+    calls = {"n": 0}
+
+    def fake(_crop):
+        k = calls["n"]
+        calls["n"] += 1
+        slot = k % 4
+        st = states_by_read[k // 4] if slot == 1 else "healthy"
+        return hr.SlotReading(st, 0, 0, 0, 0)
+
+    return fake
+
+
+def _scripted_run(monkeypatch, seq: list[str], agree: int = 1, step_s: float = 3.0) -> list:
+    monkeypatch.setattr(hr, "classify_slot", _scripted(seq))
+    pt = PortraitTracker(agree=agree)
+    out = []
+    for i in range(len(seq)):
+        out += pt.update(np.zeros((H, W, 3), np.uint8), int(i * step_s * S))
+    return out
+
+
+def test_a_teammate_hook_needs_a_downed_or_carried_portrait_before_it(monkeypatch):
+    # injured <-> hooked misreads with no down in between: never a hook
+    seq = ["healthy"] + ["injured", "hooked"] * 20
+    assert _hooks(_scripted_run(monkeypatch, seq, step_s=11.0)) == []
+
+
+def test_a_teammate_is_hooked_at_most_three_times_and_never_after_its_skull(monkeypatch):
+    cycle = ["injured", "downed", "carried", "hooked"]
+    seq = ["healthy"] + cycle * 5 + ["dead"] + cycle
+    out = _scripted_run(monkeypatch, seq, step_s=11.0)
+    assert len(_hooks(out)) == 3
+    dead = [e for e in out if isinstance(e, TrialCueObserved) and e.cue == TrialCue.SURVIVOR_SACRIFICED]
+    assert len(dead) == 1
+    assert all(h.ts_ns < dead[0].ts_ns for h in _hooks(out))
+
+
+# --------------------------------------------------------------------------- match result
+def test_dead_is_a_match_result_word():
+    """Four of the owner's trials (2026-11-11_010429, 172957, 174648, 180136) ended "MATCH RESULT / DEAD"
+    (killed, not sacrificed): with only SACRIFICED / ESCAPED known they had no outcome."""
+    from deadbymapper.perception.screen_text import find_phrases, load_ui_strings
+
+    strings = load_ui_strings("en")
+    vocab = strings.screen_vocab("match_result")
+    assert "DEAD" in vocab
+    assert strings.screen["DEAD"][2] == "dead"
+    assert set(find_phrases(["MATCH RESULT", "DEAD"], vocab)) == {"MATCH RESULT", "DEAD"}
+    assert "DEAD" not in find_phrases(["DEADLINE"], vocab)  # a whole word, never part of one
+
+
+# --------------------------------------------------------------------------- gate appearance status line
+def test_gate_status_line_does_not_promise_a_model_it_cannot_build():
+    """The owner's knowledge (2026-11-11): 6 gate openings in 2 trials, no model, and the line said
+    "needs one more trial". Two trials ARE the documented minimum: the views did not agree."""
+    from deadbymapper.learning.learners.gate_appearance import GateAppearanceLearner
+
+    lr = GateAppearanceLearner()
+    one = lr.describe({"harvests": 3, "sessions": 1})
+    assert one == ["Saw you open 3 exit gates - needs one more trial to recognise them"]
+    line = lr.describe({"harvests": 6, "sessions": 2, "model_points": 0})[0]
+    assert "one more trial" not in line and "do not agree" in line
+    assert "Recognises" in lr.describe({"harvests": 6, "sessions": 2, "model_points": 40})[0]

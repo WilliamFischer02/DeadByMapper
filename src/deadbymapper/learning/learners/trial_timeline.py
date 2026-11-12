@@ -71,7 +71,9 @@ def merge_with_manual(detected: list[dict[str, Any]], manual: list[dict[str, Any
 class TrialTimelineLearner:
     name = "trial_timeline"
     title = "Reading the game screen"
-    version = 3  # 3: Esc menu is an overlay, trial fragments < 45 s are not trials, own state ends actions
+    version = 4  # 4: portraits judged against each slot's own start-of-trial portrait; a teammate hook
+    # needs a down / carry before it, at most 3 per slot (false hooks fed the audio lane's examples)
+    # 3: Esc menu is an overlay, trial fragments < 45 s are not trials, own state ends actions
     # 2: gates-powered icon, collapse cue, bar-continuous actions, new labels, inferred gates
     requires: tuple[str, ...] = ()
     needs_media = True

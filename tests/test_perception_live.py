@@ -439,7 +439,8 @@ def test_portrait_tracker_follows_own_status_and_teammate_deaths():
     for i, st in enumerate(seq):
         img = _noise(5)
         _portrait(img, 0, st)
-        _portrait(img, 1, "dead" if i >= 9 else ("hooked" if i >= 3 else "healthy"))
+        # a teammate is hooked only after a carry (a hook straight from a face is a misread)
+        _portrait(img, 1, "dead" if i >= 12 else "hooked" if i >= 6 else "carried" if i >= 3 else "healthy")
         _portrait(img, 2, "healthy")
         _portrait(img, 3, "healthy")
         out += pt.update(img, i * S)
