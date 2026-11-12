@@ -659,6 +659,53 @@ def test_pipeline_drives_the_state_machine_and_map_identifier(registry):
     )
 
 
+@pytest.mark.parametrize(
+    "lead_in, learns",
+    [
+        ([intro_frame(1)], True),  # the intro: a real trial start
+        ([loading_frame()] * 2, True),  # intro missed, but the HUD follows a loading screen
+        ([], False),  # the app / a replay started mid-trial: the HUD is the first thing seen
+    ],
+)
+def test_portrait_references_are_learned_only_at_a_real_trial_start(registry, lead_in, learns):
+    """Fair-play review 7, FIX 1: a reference learned mid-trial can be a status icon."""
+    pipe = PerceptionPipeline(registry, MarkerOcr(), flow_enabled=False, heart_enabled=False)
+    t = 0
+    for img in [*lead_in, hud_frame(2), hud_frame(3)]:
+        pipe.process(img, t)
+        t += S // 2
+    assert pipe.in_trial
+    assert pipe.portraits.learn_refs is learns
+
+
+def test_a_trial_end_forgets_the_portraits(registry):
+    pipe = PerceptionPipeline(registry, MarkerOcr(), flow_enabled=False, heart_enabled=False)
+    t = 0
+    for img in [intro_frame(1), *[hud_frame(i) for i in range(12)], tally_frame(1), tally_frame(2)]:
+        pipe.process(img, t)
+        t += S // 2
+    assert not pipe.in_trial
+    assert pipe.portraits.refs == [None] * 4 and not pipe.portraits.learn_refs
+
+
+@pytest.mark.parametrize(
+    "lines, status",
+    [
+        (["MATCH RESULT", "DEAD"], "dead"),  # the result screen
+        (["DEAD"], ""),  # DEAD BY DAYLIGHT logo, DEAD HARD ... without the heading: nothing
+        (["SACRIFICED"], ""),
+        (["MATCH RESULT", "ESCAPED"], "escaped"),
+    ],
+)
+def test_an_outcome_word_counts_only_under_its_heading(lines, status):
+    """Fair-play review 7, NOTE 4: after a missed result, DEAD elsewhere in that corner must not end the
+    trial as a death."""
+    ocr = MarkerOcr({MARK_RESULT: lines, MARK_CONTINUE: ["CONTINUE"]})
+    sc = ScreenClassifier(spotter=TextSpotter(ocr))
+    sc.read(tally_frame(4, result=True), 0)
+    assert sc.last_result_status == status
+
+
 def test_timeline_items_follow_the_frozen_schema(registry):
     from deadbymapper.perception.timeline import run_frames
 

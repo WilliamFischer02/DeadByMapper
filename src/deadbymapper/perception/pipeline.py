@@ -52,6 +52,8 @@ from .state_classifier import ScreenClassifier, ScreenReading
 from .state_machine import MENU_ENDS_TRIAL_NS
 
 TRIAL_LABELS = ("intro", "in_match")
+# a trial whose intro was missed still began on screen if the HUD follows a loading screen this closely
+REAL_START_AFTER_LOADING_NS = 60_000_000_000
 END_LABELS = ("tally", "lobby")  # end a trial on two agreeing reads; "menu" only after MENU_ENDS_TRIAL_NS
 TITLE_WINDOW_S = 15.0  # read the title during the intro and the first seconds of the trial
 # own states in which the player cannot be working on anything (a running action ends at once)
@@ -125,6 +127,7 @@ class PerceptionPipeline:
         self._last_collapse_ns = -(10**18)
         self._title_votes: dict[str, int] = defaultdict(int)
         self._result_published = False
+        self._last_loading_ns = -(10**18)
 
     # ------------------------------------------------------------------ helpers
     def _timed(self, stage: str, fn, *args):
@@ -134,7 +137,9 @@ class PerceptionPipeline:
         finally:
             self.stats.add(stage, (time.perf_counter() - t0) * 1000.0)
 
-    def _start_trial(self, ts_ns: int) -> None:
+    def _start_trial(self, ts_ns: int, *, real_start: bool = False) -> None:
+        """``real_start``: the trial began on screen (intro, or the HUD right after a loading screen) -
+        only then may the portrait column learn each slot's own portrait (hud_reader.PortraitTracker)."""
         self.in_trial = True
         self.trial_start_ns = ts_ns
         self.trial_end_ns = None
@@ -142,7 +147,7 @@ class PerceptionPipeline:
         self.trial_index += 1
         self._end_votes = 0
         self.gens.reset()
-        self.portraits.reset()
+        self.portraits.reset(learn_refs=real_start)
         self.progress.reset()
         self.title.reset()
         if self.collapse is not None:
@@ -169,6 +174,7 @@ class PerceptionPipeline:
         self.in_trial = False
         self.trial_end_ns = ts_ns
         self.menu_since_ns = None
+        self.portraits.reset()  # the trial's portraits (references) do not sit in memory through menus
 
     def _gate_opening(self, image_bgr: np.ndarray, ts_ns: int) -> list[InteractionObserved]:
         powered = self.gens.value == 0
@@ -185,8 +191,11 @@ class PerceptionPipeline:
         gray = self._timed("gray", analysis_gray, image_bgr)
         reading: ScreenReading = self._timed("classify", lambda: self.classifier.read(image_bgr, ts_ns, gray=gray))
         label = reading.label
+        if label == "loading":
+            self._last_loading_ns = ts_ns
         if label in TRIAL_LABELS and not self.in_trial:
-            self._start_trial(ts_ns)
+            real = label == "intro" or ts_ns - self._last_loading_ns <= REAL_START_AFTER_LOADING_NS
+            self._start_trial(ts_ns, real_start=real)
         elif self.in_trial and label in END_LABELS:
             self._end_votes += 1
             if self._end_votes >= 2:

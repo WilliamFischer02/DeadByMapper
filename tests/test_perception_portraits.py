@@ -198,6 +198,64 @@ def test_a_tracker_started_mid_trial_never_learns_a_glyph_as_the_portrait():
         assert "healthy" not in own and "injured" not in own
 
 
+def _warm_scene(seed: int) -> np.ndarray:
+    """A warm, torch-lit, still wall behind the HUD (fair-play review 7, FIX 1)."""
+    rng = np.random.default_rng(seed)
+    small = np.clip(np.array([90, 140, 200], np.int32) + rng.integers(0, 30, (H // 8, W // 8, 3)), 0, 255)
+    return cv2.resize(small.astype(np.uint8), (W, H), interpolation=cv2.INTER_NEAREST)
+
+
+def _hooked_over_warm_then_rehooked(pt: PortraitTracker) -> list:
+    out, t = [], 0
+    for _ in range(20):  # the tracker starts while teammate 1 hangs on a hook in front of a warm wall
+        img = _warm_scene(7)
+        for s in (0, 2, 3):
+            _face(img, s)
+        _glyph(img, 1, "hooked")
+        out += pt.update(img, t)
+        t += HALF
+    for st, n in (("face", 20), ("downed", 8), ("carried", 8), ("hooked", 20)):
+        for k in range(n):
+            img = _noise(900 + k)
+            for s in (0, 2, 3):
+                _face(img, s)
+            if st == "face":
+                _face(img, 1, injured=True)
+            else:
+                _glyph(img, 1, st)
+            out += pt.update(img, t)
+            t += HALF
+    return out
+
+
+def test_an_icon_over_a_warm_scene_passes_the_colour_test_as_a_face():
+    """The reviewer's reproduction: why a reference must never be learned mid-trial."""
+    img = _warm_scene(7)
+    _glyph(img, 1, "hooked")
+    assert classify_slot(slot_crop(img, 1)).state == "healthy"
+    pt = PortraitTracker(learn_refs=True)  # what a mid-trial start USED to do
+    out = _hooked_over_warm_then_rehooked(pt)
+    assert pt.refs[1] is not None and _hooks(out) == []  # the icon became "the portrait": hook lost
+
+
+def test_a_tracker_reset_mid_trial_learns_no_reference_and_keeps_the_hook():
+    pt = PortraitTracker()
+    pt.reset()  # the pipeline's reset for a trial that did not begin on screen (learn_refs=False)
+    out = _hooked_over_warm_then_rehooked(pt)
+    assert pt.refs == [None] * 4
+    assert len(_hooks(out)) == 1
+
+
+def test_a_teammate_first_seen_carried_then_hooked_is_a_hook(monkeypatch):
+    """The down / carry mark is set BEFORE the first-sighting check (fair-play review 7, NOTE 1)."""
+    out = _scripted_run(monkeypatch, ["carried", "hooked"], step_s=11.0)
+    assert len(_hooks(out)) == 1
+    out = _scripted_run(monkeypatch, ["downed", "hooked"], step_s=11.0)
+    assert len(_hooks(out)) == 1
+    out = _scripted_run(monkeypatch, ["hooked", "injured", "hooked"], step_s=11.0)
+    assert _hooks(out) == []  # first seen hooked: no down / carry seen, the re-hook is not believed
+
+
 def test_a_skull_needs_a_much_closer_match_before_the_portrait_overrules_it(monkeypatch):
     """The skull is the most detailed glyph: 0.38 against one recorded face (2026-11-10_165507)."""
     pt = PortraitTracker()
