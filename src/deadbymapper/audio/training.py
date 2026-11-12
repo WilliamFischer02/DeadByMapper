@@ -129,12 +129,22 @@ def terror_intervals(timeline: list[dict[str, Any]], spans: list[tuple[int, int]
     return out
 
 
+MAX_GAP_S = 0.05  # recorded audio blocks further apart than this are not one continuous piece of sound
+MIN_COVERAGE = 0.97
+
+
 def audio16k(session: Any, start_ns: int, end_ns: int) -> tuple[np.ndarray, int] | None:
     """16 kHz mono (float32) of a session span through the live resampler, and the session time of its
-    first sample. None when the session has no audio there."""
+    first sample. None when the session has no audio there, or when blocks are MISSING inside the span:
+    a recording made while the app was starved (2026-11-10 18:39 / 22:46 / 23:18: 30-70 % of the blocks
+    lost) glues the surviving blocks together, so the "snippet" is short and its times are wrong - 44 of
+    the examples learned until v2 were such pieces (their held-out score was an exact 0.0)."""
     x, sr = session.audio(start_ns, end_ns)
     first = session.audio_start_ns(start_ns)
     if x.size == 0 or first is None:
+        return None
+    want_s = (end_ns - max(start_ns, first)) / 1e9
+    if want_s > 0 and x.size / sr < MIN_COVERAGE * want_s - MAX_GAP_S:
         return None
     y = MonoResampler16k(sr).process(x)
     # ``audio`` starts at the first sample of the first overlapping block: trim to the request
@@ -150,3 +160,27 @@ def to_pcm16(y: np.ndarray) -> np.ndarray:
 
 def from_pcm16(a: np.ndarray) -> np.ndarray:
     return np.asarray(a, dtype=np.float32) / 32767.0
+
+
+def continuous_runs(session: Any, start_ns: int, end_ns: int, min_s: float = 5.0) -> list[tuple[int, int]]:
+    """(start_ns, end_ns) pieces of a span in which the recorded audio has no gap (``MAX_GAP_S``). A
+    session without an index (tests) is one piece."""
+    idx = getattr(session, "audio_index", None)
+    if not idx:
+        return [(start_ns, end_ns)] if (end_ns - start_ns) / 1e9 >= min_s else []
+    sr = 48_000
+    try:
+        import wave
+
+        with wave.open(str(session.dir / f"audio_{idx[0][0]:03d}.wav"), "rb") as w:
+            sr = w.getframerate()
+    except (OSError, AttributeError, EOFError):
+        pass
+    sel = [(int(ts) - int(n * 1e9 / sr), int(ts)) for _seg, _off, n, ts in idx if start_ns <= ts <= end_ns]
+    runs: list[tuple[int, int]] = []
+    for a, b in sel:
+        if runs and a - runs[-1][1] <= MAX_GAP_S * 1e9:
+            runs[-1] = (runs[-1][0], b)
+        else:
+            runs.append((a, b))
+    return [(max(a, start_ns), b) for a, b in runs if (b - max(a, start_ns)) / 1e9 >= min_s]

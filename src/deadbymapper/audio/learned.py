@@ -73,7 +73,10 @@ class AudioKnowledge:
 
     # ------------------------------------------------------------------ bus / tap (hot paths)
     def _on_state(self, e: MatchStateChanged) -> None:  # bus thread: O(1)
-        self.detector.active = e.state == MatchState.IN_MATCH
+        active = e.state == MatchState.IN_MATCH
+        if active and not self.detector.active:
+            self.detector.trial_started(e.ts_ns)  # the game-rule guard counts from here
+        self.detector.active = active
 
     def _on_block(self, y: np.ndarray, ts_ns: int) -> None:  # audio analysis thread
         if self._next_poll is None or ts_ns >= self._next_poll:
@@ -129,7 +132,8 @@ class AudioKnowledge:
     @staticmethod
     def _describe(models: list[CueModel], pres: TrPresenceModel | None) -> tuple[str, str]:
         live = [m for m in models if m.publish]
-        learning = [m for m in models if not m.publish]
+        withheld = [m for m in models if not m.publish and m.withheld]
+        learning = [m for m in models if not m.publish and not m.withheld]
         parts = []
         if live:
             parts.append("listening for " + ", ".join(f"{CUE_NAMES[m.cue.value]} ({m.examples})" for m in live))
@@ -139,6 +143,11 @@ class AudioKnowledge:
                 + ", ".join(
                     f"{CUE_NAMES[m.cue.value]} ({m.examples}/{CUE_SPECS[m.cue].min_examples})" for m in learning
                 )
+            )
+        if withheld:
+            parts.append(
+                "not trusted yet (too many false alarms when tested on other trials): "
+                + ", ".join(f"{CUE_NAMES[m.cue.value]} ({m.examples})" for m in withheld)
             )
         missing = [CUE_NAMES[c.value] for c in CUE_SPECS if c not in {m.cue for m in models}]
         if missing:

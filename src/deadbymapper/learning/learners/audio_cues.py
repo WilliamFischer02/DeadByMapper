@@ -43,6 +43,13 @@ CUE_TITLES = {
     TrialCue.SURVIVOR_SACRIFICED: "Sacrifice sound",
 }
 TARGET_EXAMPLES = 10  # examples per cue at which a topic counts as well established
+# Publishing bar (data honesty): a cue sends events only when, tested on sessions it did not learn from,
+# it found at least half of the labelled moments and at least 80 % of what it would have published was
+# real. Precision is estimated from the held-out detection rate, the labelled moments per trial-hour and
+# the held-out false alarms per hour of background (``evaluate_cue``).
+PUBLISH_MIN_PRECISION = 0.8
+PUBLISH_MIN_DETECTION = 0.5
+PUBLISH_MIN_TESTED = 3
 
 
 @dataclass
@@ -52,11 +59,16 @@ class _Data:
     negatives_by_session: dict[str, list[np.ndarray]]
     background_s: float
     trials: int
+    trial_s: float = 0.0
 
 
 class AudioCuesLearner:
     name = "audio_cues"
-    version = 2  # 2: labels delivered twice (timeline + manual file) are counted once
+    # 2: labels delivered twice (timeline + manual file) are counted once
+    # 3: snippets with missing audio blocks are not extracted (starved recordings); examples must be
+    #    confirmed by their sound; silence / dropout backgrounds are not scored; publish needs held-out
+    #    precision (PUBLISH_MIN_*)
+    version = 3
     game_audio_only = True  # the digest purges this learner's evidence for sessions that are not game-only
     requires: tuple[str, ...] = ("trial_timeline",)  # its HUD-derived moments label the sounds
     needs_media = True
@@ -64,6 +76,7 @@ class AudioCuesLearner:
 
     def __init__(self) -> None:
         self._cache: tuple[tuple, _Data] | None = None
+        self._quality: dict[TrialCue, dict[str, float] | None] = {}
 
     # ------------------------------------------------------------------ extract
     def extract(self, session: SessionData, ctx: LearnerContext) -> list[dict[str, Any]]:
@@ -139,10 +152,12 @@ class AudioCuesLearner:
         by_sess: dict[str, list[np.ndarray]] = {}
         bg_s = 0.0
         trials = 0
+        trial_s = 0.0
         for e in evidence:
             sess = str(e.get("_session", ""))
             if e.get("kind") == "summary":
                 trials += int(e.get("trials", 0))
+                trial_s += float(e.get("trial_s", 0.0))
                 continue
             if e.get("kind") not in ("positive", "negative"):
                 continue
@@ -164,7 +179,7 @@ class AudioCuesLearner:
                 negs.append(steps)
                 by_sess.setdefault(sess, []).append(steps)
                 bg_s += y.size / 16000
-        data = _Data(pos, negs, by_sess, bg_s, trials)
+        data = _Data(pos, negs, by_sess, bg_s, trials, trial_s)
         self._cache = (key, data)
         return data
 
@@ -183,9 +198,18 @@ class AudioCuesLearner:
             except ValueError as exc:
                 log.info("audio_cues: %s not learned: %s", cue.value, exc)
                 continue
+            confirmed = [examples[i] for i in rep.accepted]  # unconfirmed labels are neither taught nor tested
+            quality = evaluate_cue(spec, confirmed, data.negatives_by_session, data.trial_s)
+            self._quality[cue] = quality
+            withheld = _withhold_reason(quality, len(rep.accepted), data.trial_s)
+            if model.publish and withheld:
+                model.publish = False
+                model.withheld = withheld
             models.append(model)
             cues[cue.value] = {
                 **cuelib.model_meta(model),
+                "rejected": {str(i): r for i, r in sorted(rep.rejected.items())},
+                "held_out_precision": (quality or {}).get("precision_est"),
                 "held_out_scores": [round(s, 3) for s in rep.pos_scores],
                 "held_out": rep.held_out,
                 "background_q999": round(rep.neg_q999, 3),
@@ -217,7 +241,10 @@ class AudioCuesLearner:
             spec = cuelib.CUE_SPECS.get(cue)
             if spec is None:
                 continue
-            r = evaluate_cue(spec, examples, data.negatives_by_session)
+            if cue in self._quality:
+                r = self._quality[cue]
+            else:
+                r = evaluate_cue(spec, examples, data.negatives_by_session, data.trial_s)
             if r is None:
                 continue
             metrics.update({f"{cue.value}.{k}": v for k, v in r.items()})
@@ -235,7 +262,9 @@ class AudioCuesLearner:
             meta = cues.get(cue.value, {})
             sessions = int(meta.get("sessions", 1))
             line = f"{title}: {n} example{'s' if n != 1 else ''} from {sessions} session{'s' if sessions != 1 else ''}"
-            if not meta.get("publish"):
+            if not meta.get("publish") and meta.get("withheld"):
+                line += f" (not used yet: {meta['withheld']})"
+            elif not meta.get("publish"):
                 line += f" (listening from {cuelib.CUE_SPECS[cue].min_examples})"
             out.append(line)
         return out
@@ -294,6 +323,7 @@ def evaluate_cue(
     spec: cuelib.CueSpec,
     examples: list[cuelib.PositiveExample],
     negatives_by_session: dict[str, list[np.ndarray]],
+    trial_s: float = 0.0,
 ) -> dict[str, float] | None:
     """Held-out detection of each example + false alarms per hour on background audio."""
     sessions = sorted({pe.session for pe in examples} | set(negatives_by_session))
@@ -352,7 +382,28 @@ def evaluate_cue(
     }
     if lat:
         out["latency_vs_hud_s_median"] = float(np.median(lat))
+    if tested and hours and by_session and trial_s > 0:
+        # what share of the published cues would be real: expected true detections per trial-hour
+        # against held-out false alarms per hour (background is in-trial audio)
+        per_h = len(examples) / (trial_s / 3600.0)
+        tp = out["detection_rate"] * per_h
+        out["precision_est"] = round(tp / (tp + out["fa_per_hour"]), 3) if tp + out["fa_per_hour"] > 0 else 0.0
     return out
+
+
+def _withhold_reason(quality: dict[str, float] | None, confirmed: int, trial_s: float) -> str:
+    """Why a cue with enough examples must still not publish ("" = it may). Never publishes a number
+    that was not measured: no held-out test means no publishing."""
+    if not quality or quality.get("held_out_tested", 0) < PUBLISH_MIN_TESTED:
+        return "not tested on enough held-out examples"
+    det = float(quality.get("detection_rate", 0.0))
+    if not det >= PUBLISH_MIN_DETECTION:
+        return f"held-out detection {det:.0%} < {PUBLISH_MIN_DETECTION:.0%}"
+    prec = quality.get("precision_est")
+    if prec is None or not prec >= PUBLISH_MIN_PRECISION:
+        shown = "unmeasured" if prec is None else f"{prec:.0%}"
+        return f"held-out precision {shown} < {PUBLISH_MIN_PRECISION:.0%}"
+    return ""
 
 
 def _crossings(scores: np.ndarray, thr: float, refractory_steps: int) -> int:

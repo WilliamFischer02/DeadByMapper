@@ -172,6 +172,27 @@ detects >= 30 percentage points more cues than one learned from 1 example, witho
 CPU (i5-13600K, one core): cue detector with 5 models ~5.7 ms per second of audio (0.6 %); analyser
 with the presence model 5.2 ms/s vs. 3.9 ms/s without; resampler 1.8 ms/s.
 
+### Trial cues on clean recordings (2026-11-11, branch m9/audio-cues-truth, `audio_cues` v3)
+- **Every trial starts out of digital silence.** Process loopback is silent through the loading screen
+  (-120 dB steps until IN_MATCH), and ~17 s later the intro's camera cut fades the sound to -80..-90 dB
+  for ~2 s. A patch measured against a silent background saturates (+45 dB in every band), so generator,
+  gate-opened and sacrifice fired 1-2 s after IN_MATCH in all five clean trials (and gen + gate again at
+  +19 s on Midwich). Now: a patch whose background holds silence (`SILENCE_DB`) or a dropout (a step
+  `DROPOUT_DB` below the median of the last 15 s) is not scored, and each cue has a game-rule
+  `earliest_s` after the trial start (generator 30 s, hook 20 s, sacrifice 60 s, gates 120 s) before
+  which the detector never publishes (`CueDetector.trial_started`, set from IN_MATCH).
+- **Starved recordings lost 60-80 % of their audio blocks** (183932: 518 s of sound in 1613 s;
+  224642: 155 s in 805 s); `session.audio` glued the surviving blocks together, so the 44 examples from
+  those sessions (34 hooks, 10 generators - the exact-0.0 held-out scores) were 0.6-4 s pieces at wrong
+  times. `audio16k` now refuses a span with missing blocks; those sessions no longer train.
+- **Examples must be confirmed by their sound**: the patch at the aligned onset must correlate
+  (>= `CONFIRM_CORR`) with the element-wise median of the other confirmed examples - a run of false HUD
+  hook labels cannot drag a median. Rejected examples (and why) are listed in the section (`rejected`).
+- **Publishing needs held-out quality**: detection >= 50 % and estimated precision >= 80 % on sessions
+  the model did not learn from (`PUBLISH_MIN_*` in the learner); otherwise `publish: false`, a
+  `withheld` reason, and the health line says "not trusted yet".
+- Whole-trial leave-one-session-out bench: `tools/audio_cue_bench.py`.
+
 ### Recordings that would improve what
 | Recording | Improves |
 |---|---|
