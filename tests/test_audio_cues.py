@@ -299,6 +299,7 @@ def test_no_cue_in_the_first_seconds_of_a_trial(tmp_path, trained):
     know = install_audio_knowledge(bus, clock, pipe, store)
     rng = np.random.default_rng(3)
     silence = np.zeros(int(10 * SR), np.float32)
+    bus.emit(MatchStateChanged(ts_ns=clock.now_ns(), state=MatchState.LOADING))
     _drive(pipe, clock, silence, 0.0)  # loading screen: digital silence
     bus.emit(MatchStateChanged(ts_ns=clock.now_ns(), state=MatchState.IN_MATCH))
     x, _ = example(rng, 0.03, at=0.3, dur=6.0, hard=False, amp=LOUD)  # a cue-like sound right as it starts
@@ -380,3 +381,86 @@ def test_held_out_evaluation_is_bounded_by_sessions_not_examples(monkeypatch):
     assert len(calls) <= 3
     assert r is not None and r["held_out_tested"] == 12 and r["fa_in_sample"] == 0.0
     assert "precision_est" in r
+
+
+# --------------------------------------------------------------------------- review 7: the trial-start guard
+def _guard_rig(tmp_path, trained):
+    store = KnowledgeStore(tmp_path / "k")
+    _write_knowledge(store, [trained])
+    clock = ManualClock(0)
+    bus = _Bus()
+    pipe = HeartbeatPipeline(clock, HeartbeatAnalyzer(), lambda e: None)
+    know = install_audio_knowledge(bus, clock, pipe, store)
+    return know, bus, clock, pipe
+
+
+def _states(bus, clock, *states, manual=False):
+    for st in states:
+        bus.emit(MatchStateChanged(ts_ns=clock.now_ns(), state=st, manual=manual))
+
+
+@pytest.mark.parametrize(
+    ("before", "guarded"),
+    [
+        ((), False),  # late join: the first state the app sees is in_match
+        ((MatchState.LOADING, MatchState.IN_MATCH, MatchState.POST_MATCH), False),  # re-entry after a misread end
+        ((MatchState.MENU, MatchState.LOBBY, MatchState.LOADING), True),  # a real opening
+    ],
+)
+def test_trial_start_guard_only_after_a_loading_screen(tmp_path, trained, before, guarded):
+    know, bus, clock, _pipe = _guard_rig(tmp_path, trained)
+    _states(bus, clock, *before, MatchState.IN_MATCH)
+    assert (know.detector._trial_start_ns is not None) is guarded
+    know.close()
+
+
+def test_a_manual_start_is_not_an_opening(tmp_path, trained):
+    know, bus, clock, _pipe = _guard_rig(tmp_path, trained)
+    _states(bus, clock, MatchState.LOADING)
+    _states(bus, clock, MatchState.IN_MATCH, manual=True)
+    assert know.detector._trial_start_ns is None
+    know.close()
+
+
+def test_a_guarded_crossing_does_not_start_the_refractory_period(trained):
+    """A crossing silenced by the game rule must not block a real cue right after the guard ends."""
+    rng = np.random.default_rng(17)
+    x1, _ = example(rng, 0.03, at=3.0, dur=6.0, hard=False, amp=LOUD)
+    x2, _ = example(rng, 0.03, at=1.0, dur=4.0, hard=False, amp=LOUD)
+    from dataclasses import replace
+
+    model = replace(trained, refractory_s=20.0)  # a guarded crossing must not start this
+    got = []
+    det = cuelib.CueDetector([model], publish=got.append)
+    guard_ns = int(SPEC.earliest_s * 1e9)
+    det.trial_started(-guard_ns + int(5.5e9))  # the guard ends 5.5 s into the feed
+    x = np.concatenate([x1, x2])  # a cue at 3 s (guarded), another at 7 s (after the guard: real)
+    for i in range(0, x.size, 160):
+        det.feed(x[i : i + 160], int((i + 160) / SR * 1e9))
+    assert [h.ts_ns < 5.5e9 for h in det.hits][:1] == [True]  # the first crossing was heard (guarded)
+    assert [e.cue for e in got] == [SPEC.cue]
+
+
+def test_the_bench_refuses_a_scratch_folder_inside_the_repository():
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    r = subprocess.run(
+        [
+            sys.executable,
+            str(root / "tools" / "audio_cue_bench.py"),
+            "x",
+            "--knowledge",
+            str(root / "nope"),
+            "--scratch",
+            str(root / "qa" / "bench"),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert r.returncode != 0 and "outside the repository" in r.stderr
+    assert not (root / "qa" / "bench").exists()

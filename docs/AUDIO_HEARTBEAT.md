@@ -191,7 +191,15 @@ with the presence model 5.2 ms/s vs. 3.9 ms/s without; resampler 1.8 ms/s.
 - **Publishing needs held-out quality**: detection >= 50 % and estimated precision >= 80 % on sessions
   the model did not learn from (`PUBLISH_MIN_*` in the learner); otherwise `publish: false`, a
   `withheld` reason, and the health line says "not trusted yet".
-- Whole-trial leave-one-session-out bench: `tools/audio_cue_bench.py`.
+- Whole-trial leave-one-session-out bench: `tools/audio_cue_bench.py` (scratch folder outside the repo).
+- The opening guard is armed only when IN_MATCH follows a loading screen (not on a late join, a
+  re-entry or a manual start), and a guarded crossing does not start the cue's refractory period.
+- Known limit: the dropout gate may leave a real cue unscored in the seconds after loud chase music
+  stops (the background is then more than 20 dB below the 15 s median).
+- Known limit: the held-out false-alarm count divides by all background time, including steps the gate
+  did not score, so the false-alarm rate is slightly optimistic.
+- On the owner's evidence of 2026-11-11 every cue is withheld (held-out background of 5-13 min per cue
+  cannot show 80 % precision; the rule-of-three bound needs about 2 h of alarm-free background).
 
 ### Recordings that would improve what
 | Recording | Improves |

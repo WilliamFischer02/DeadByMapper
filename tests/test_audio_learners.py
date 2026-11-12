@@ -201,9 +201,43 @@ def test_audio_cues_learner_end_to_end(tmp_path, cue_session):
     assert metrics["generator_completed.detection_rate"] >= 0.8
     assert metrics["generator_completed.fa_in_sample"] == 1.0  # honest: single session
     lines = ln.describe(knowledge)
-    assert any(ln_.startswith("Generator done sound: 5 examples from 1 session") for ln_ in lines)
-    assert any("Exit gates powered sound: 1 example" in s and "listening from 3" in s for s in lines)
+    assert (
+        "Generator done sound: trained on 5 examples from 1 session"
+        " - not used yet: held-out precision not measured (needs examples from 2 sessions)"
+    ) in lines
+    assert (
+        "Exit gates powered sound: trained on 1 example from 1 session - not used yet: needs 3 confirmed examples"
+    ) in lines
+    assert not [s for s in lines if "listening" in s]  # never "listening" for something that does not publish
     assert 0.0 < ln.level(knowledge) < 1.0
+
+
+def test_describe_and_level_count_what_trained_not_what_was_labelled():
+    ln = AudioCuesLearner()
+    knowledge = {
+        "examples": {"generator_completed": 34, "survivor_hooked": 65, "exit_gate_opened": 2, "survivor_sacrificed": 2},
+        "cues": {
+            "generator_completed": {"examples": 34, "sessions": 9, "publish": True, "withheld": ""},
+            "survivor_hooked": {
+                "examples": 34,
+                "sessions": 10,
+                "publish": False,
+                "withheld": "held-out detection 47% < 50%",
+            },
+            "exit_gate_opened": {"examples": 2, "sessions": 2, "publish": False, "withheld": ""},
+        },
+        "not_learned": {"survivor_sacrificed": "no example is confirmed by its sound"},
+    }
+    lines = ln.describe(knowledge)
+    assert lines == [
+        "Generator done sound: trained on 34 examples from 9 sessions - in use",
+        "Exit gate opening sound: trained on 2 examples from 2 sessions - not used yet: needs 3 confirmed examples",
+        "Hook scream: trained on 34 examples from 10 sessions (31 of 65 labelled moments not confirmed by their"
+        " sound) - not used yet: held-out detection 47% < 50%",
+        "Sacrifice sound: 2 labelled moments, nothing learned (no example is confirmed by its sound)",
+    ]
+    # level: generator 34 -> 1.0, hook 34 -> 1.0, gate opened 2 -> 0.2, sacrifice and gates powered 0
+    assert ln.level(knowledge) == pytest.approx((1.0 + 1.0 + 0.2) / 5)
 
 
 @pytest.fixture(scope="module")

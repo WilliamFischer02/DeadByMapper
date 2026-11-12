@@ -66,6 +66,7 @@ class AudioKnowledge:
         self._health: tuple[str, str] | None = None
         self._failed = False
         self._unsubs: list[Callable[[], None]] = []
+        self._state: MatchState | None = None
         if bus is not None and require_trial:
             self._unsubs.append(bus.subscribe(MatchStateChanged, self._on_state))
         self.reload(force=True)
@@ -74,8 +75,13 @@ class AudioKnowledge:
     # ------------------------------------------------------------------ bus / tap (hot paths)
     def _on_state(self, e: MatchStateChanged) -> None:  # bus thread: O(1)
         active = e.state == MatchState.IN_MATCH
-        if active and not self.detector.active:
-            self.detector.trial_started(e.ts_ns)  # the game-rule guard counts from here
+        if active and self._state != MatchState.IN_MATCH:
+            # Only a trial that follows a loading screen is in its opening (as MatchModel._on_state): the
+            # app starting mid-trial, an Esc menu held past MENU_ENDS_TRIAL_NS, a misread end screen or a
+            # manual start must not silence the end-game cues for two minutes (review 7).
+            opening = self._state == MatchState.LOADING and not e.manual
+            self.detector.trial_started(e.ts_ns if opening else None)
+        self._state = e.state
         self.detector.active = active
 
     def _on_block(self, y: np.ndarray, ts_ns: int) -> None:  # audio analysis thread

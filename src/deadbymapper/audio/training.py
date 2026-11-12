@@ -160,27 +160,3 @@ def to_pcm16(y: np.ndarray) -> np.ndarray:
 
 def from_pcm16(a: np.ndarray) -> np.ndarray:
     return np.asarray(a, dtype=np.float32) / 32767.0
-
-
-def continuous_runs(session: Any, start_ns: int, end_ns: int, min_s: float = 5.0) -> list[tuple[int, int]]:
-    """(start_ns, end_ns) pieces of a span in which the recorded audio has no gap (``MAX_GAP_S``). A
-    session without an index (tests) is one piece."""
-    idx = getattr(session, "audio_index", None)
-    if not idx:
-        return [(start_ns, end_ns)] if (end_ns - start_ns) / 1e9 >= min_s else []
-    sr = 48_000
-    try:
-        import wave
-
-        with wave.open(str(session.dir / f"audio_{idx[0][0]:03d}.wav"), "rb") as w:
-            sr = w.getframerate()
-    except (OSError, AttributeError, EOFError):
-        pass
-    sel = [(int(ts) - int(n * 1e9 / sr), int(ts)) for _seg, _off, n, ts in idx if start_ns <= ts <= end_ns]
-    runs: list[tuple[int, int]] = []
-    for a, b in sel:
-        if runs and a - runs[-1][1] <= MAX_GAP_S * 1e9:
-            runs[-1] = (runs[-1][0], b)
-        else:
-            runs.append((a, b))
-    return [(max(a, start_ns), b) for a, b in runs if (b - max(a, start_ns)) / 1e9 >= min_s]
