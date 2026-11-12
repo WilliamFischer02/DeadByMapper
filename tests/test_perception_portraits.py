@@ -118,8 +118,16 @@ def test_pale_white_haired_portrait_is_a_glyph_to_the_colour_test():
     assert r.state in hr.GLYPH_STATES
 
 
+def _white_haired_start() -> list:
+    """10 s healthy at the start of the trial; the colour test calls about a third of it a glyph (on the
+    recording: ~40 % of all reads of that portrait)."""
+    return ([lambda im: _pale_face(im, 1, warm=True)] * 4 + [lambda im: _pale_face(im, 1)] * 2) * 3 + [
+        lambda im: _pale_face(im, 1, warm=True)
+    ] * 2
+
+
 def _white_haired_script() -> list:
-    script = [lambda im: _pale_face(im, 1)] * 20  # 10 s healthy: the reference is learned
+    script = _white_haired_start()  # the reference is learned
     for _ in range(14):  # 84 s injured; the colour test flips between "injured" and "hooked"
         script += [lambda im: _pale_face(im, 1, injured=True, warm=True)] * 4
         script += [lambda im: _pale_face(im, 1, injured=True)] * 8
@@ -145,7 +153,7 @@ def test_white_haired_teammate_is_never_hooked_by_its_hair():
 
 def test_a_real_hook_of_the_white_haired_teammate_is_still_seen():
     pt = PortraitTracker()
-    script = [lambda im: _pale_face(im, 1)] * 20
+    script = _white_haired_start()
     script += [lambda im: _glyph(im, 1, "downed")] * 8
     script += [lambda im: _glyph(im, 1, "carried")] * 8
     script += [lambda im: _glyph(im, 1, "hooked")] * 20
@@ -169,6 +177,25 @@ def test_own_carried_glyph_is_not_taken_for_the_own_portrait():
         out += pt.update(img, (20 + i) * HALF)
     own = [e.status.value for e in out if isinstance(e, PlayerStatusObserved)]
     assert own == ["healthy", "downed", "carried", "hooked"]
+
+
+def test_a_tracker_started_mid_trial_never_learns_a_glyph_as_the_portrait():
+    """2026-11-11_180136 replayed from 730 s (the player downed): the downed glyph became the "portrait"
+    and every downed read was reported healthy, against the progress label's downed every 1.5 s."""
+    for forced in (True, False):
+        pt = PortraitTracker()
+        if forced:
+            pt.force_own("downed")  # the progress label said so (pipeline.py)
+        out = []
+        for i in range(60):  # 30 s of a steady downed glyph, the scene behind it changing a little
+            img = _noise(500 + i % 3)
+            _glyph(img, 0, "downed")
+            for s in (1, 2, 3):
+                _face(img, s)
+            out += pt.update(img, i * HALF)
+        assert pt.refs[0] is None
+        own = [e.status.value for e in out if isinstance(e, PlayerStatusObserved)]
+        assert "healthy" not in own and "injured" not in own
 
 
 def test_a_skull_needs_a_much_closer_match_before_the_portrait_overrules_it(monkeypatch):

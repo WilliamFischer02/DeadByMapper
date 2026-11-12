@@ -235,6 +235,7 @@ DEAD_FACE_NCC = 0.6
 REF_WINDOW_S = 45.0  # the reference is taken in the first seconds of the trial only
 REF_READS = 6  # consecutive reads that must agree with their median (3 s at the pipeline's 2 Hz)
 REF_STABLE = 0.8
+REF_MAX_GLYPH_READS = 2  # of the REF_READS: more and the "portrait" is probably a glyph
 REF_MIN_GRAD = 1.5  # mean |band-pass|: a flat crop (HUD not drawn yet, a fade) is no reference
 _DISC = 48  # descriptor resolution (px): the portrait crop's own size at 1280x720
 
@@ -366,23 +367,30 @@ class PortraitTracker:
         self._ref_buf: list[list[np.ndarray]] = [[] for _ in range(n)]
         self._first_ns: int | None = None
 
-    def _face_score(self, slot: int, crop: np.ndarray, ts_ns: int) -> float | None:
+    def _face_score(self, slot: int, crop: np.ndarray, ts_ns: int, raw: str) -> float | None:
         """Correlation of this read with the slot's start-of-trial portrait (None: no reference yet).
         The reference is the median of REF_READS consecutive reads in the first REF_WINDOW_S that
-        all agree with it - a fade, a flash or a glyph that changes never makes one."""
+        all agree with it - a fade, a flash or a glyph that changes never makes one. A STEADY glyph
+        would, so a reference is never taken while the slot is known to show one (a tracker started
+        mid-trial: 2026-11-11_180136 from 730 s learned the player's downed glyph as "the portrait"
+        and then reported healthy against every downed read), nor from reads the colour test mostly
+        calls glyphs (the white-haired portrait: at most ~40 % of its reads)."""
         g = disc_structure(crop)
         if g is None:
             return None
         ref = self.refs[slot]
         if ref is not None:
             return ncc(g, ref)
+        if self.states[slot] in GLYPH_STATES:
+            self._ref_buf[slot] = []
+            return None
         if self._first_ns is not None and ts_ns - self._first_ns <= REF_WINDOW_S * 1e9:
             buf = self._ref_buf[slot]
-            buf.append(g)
+            buf.append((g, raw in GLYPH_STATES))
             del buf[:-REF_READS]
-            if len(buf) == REF_READS:
-                med = np.median(np.stack(buf), axis=0)
-                if float(np.abs(med).mean()) >= REF_MIN_GRAD and all(ncc(b, med) >= REF_STABLE for b in buf):
+            if len(buf) == REF_READS and sum(gl for _g, gl in buf) <= REF_MAX_GLYPH_READS:
+                med = np.median(np.stack([b for b, _gl in buf]), axis=0)
+                if float(np.abs(med).mean()) >= REF_MIN_GRAD and all(ncc(b, med) >= REF_STABLE for b, _gl in buf):
                     self.refs[slot] = med
                     self._ref_buf[slot] = []
         return None
@@ -390,7 +398,7 @@ class PortraitTracker:
     def read_slot(self, image_bgr: np.ndarray, slot: int, ts_ns: int) -> SlotReading:
         crop = slot_crop(image_bgr, slot, self.hud_scale)
         r = classify_slot(crop)
-        face = self._face_score(slot, crop, ts_ns)
+        face = self._face_score(slot, crop, ts_ns, r.state)
         need = DEAD_FACE_NCC if r.state == "dead" else FACE_NCC
         if face is not None and face >= need and r.state not in ("healthy", "injured"):
             # the slot's own portrait is on screen: light hair / a pale face is not a status glyph
