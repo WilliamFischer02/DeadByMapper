@@ -50,6 +50,14 @@ STEP_S = STEP_FRAMES * HOP / SR  # 0.1 s
 PATCH_CLIP = (-15.0, 45.0)  # dB relative to the background
 MODELS_FILE = "models.npz"
 SECTION = "audio_cues"
+# A cue is sound APPEARING over the ongoing game sound. Sound that resumes after digital silence (the
+# loading screen is silent in process loopback: every trial begins with the game's sound switching on)
+# or after a dropout (the intro's camera cut fades the sound out for ~2 s) is not a cue - measured on the
+# five clean trials of 2026-11-11, where it made generator / gate / sacrifice fire 1-2 s after IN_MATCH.
+# A patch whose background window holds such a step is not scored at all (NaN).
+SILENCE_DB = -100.0  # mean step level (dB over the bands) at or below which a step counts as silence
+DROPOUT_DB = 20.0  # a background step this far below the recent ambient level is a dropout
+AMBIENT_STEPS = 150  # "recent ambient" = median step level of the last 15 s that were not silent
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,6 +72,10 @@ class CueSpec:
     refractory_s: float
     min_examples: int = 3  # a model with fewer examples is kept but does not publish
     measured: bool = False  # the search window comes from a measurement (else a wide prior)
+    # GAME RULE, not a learned number: the cue cannot happen this soon after the trial starts (IN_MATCH,
+    # i.e. the intro fly-by begins). No generator is done, no gate powered or opened, nobody hooked or
+    # sacrificed while the intro plays and the survivors spread out; the detector never fires before it.
+    earliest_s: float = 30.0
 
     @property
     def pattern_steps(self) -> int:
@@ -79,11 +91,15 @@ class CueSpec:
 
 
 CUE_SPECS: dict[TrialCue, CueSpec] = {
-    TrialCue.GENERATOR_COMPLETED: CueSpec(TrialCue.GENERATOR_COMPLETED, 1.0, 2.0, (-4.0, 3.0), 3.0),
-    TrialCue.EXIT_GATES_POWERED: CueSpec(TrialCue.EXIT_GATES_POWERED, 1.5, 2.0, (-4.0, 3.0), 20.0),
-    TrialCue.EXIT_GATE_OPENED: CueSpec(TrialCue.EXIT_GATE_OPENED, 1.0, 2.0, (-4.0, 3.0), 10.0),
-    TrialCue.SURVIVOR_HOOKED: CueSpec(TrialCue.SURVIVOR_HOOKED, 2.0, 2.0, (-0.8, 0.2), 8.0, measured=True),
-    TrialCue.SURVIVOR_SACRIFICED: CueSpec(TrialCue.SURVIVOR_SACRIFICED, 2.0, 3.0, (-14.0, -7.0), 20.0, measured=True),
+    TrialCue.GENERATOR_COMPLETED: CueSpec(TrialCue.GENERATOR_COMPLETED, 1.0, 2.0, (-4.0, 3.0), 3.0, earliest_s=30.0),
+    TrialCue.EXIT_GATES_POWERED: CueSpec(TrialCue.EXIT_GATES_POWERED, 1.5, 2.0, (-4.0, 3.0), 20.0, earliest_s=120.0),
+    TrialCue.EXIT_GATE_OPENED: CueSpec(TrialCue.EXIT_GATE_OPENED, 1.0, 2.0, (-4.0, 3.0), 10.0, earliest_s=120.0),
+    TrialCue.SURVIVOR_HOOKED: CueSpec(
+        TrialCue.SURVIVOR_HOOKED, 2.0, 2.0, (-0.8, 0.2), 8.0, measured=True, earliest_s=20.0
+    ),
+    TrialCue.SURVIVOR_SACRIFICED: CueSpec(
+        TrialCue.SURVIVOR_SACRIFICED, 2.0, 3.0, (-14.0, -7.0), 20.0, measured=True, earliest_s=60.0
+    ),
 }
 
 
@@ -93,9 +109,33 @@ def steps_of(y16k: np.ndarray) -> np.ndarray:
     return pool_db(log_bands(y16k), STEP_FRAMES)
 
 
-def patch(steps: np.ndarray, s: int, p: int, b: int) -> np.ndarray | None:
-    """Flattened patch whose pattern starts at step ``s`` (None when the window does not fit)."""
+def step_levels(steps: np.ndarray) -> np.ndarray:
+    """Mean level (dB over the bands) of every step."""
+    return steps.mean(axis=1) if steps.size else np.zeros(steps.shape[0])
+
+
+def background_ok(levels: np.ndarray, s: int, b: int) -> bool:
+    """May a pattern starting at step ``s`` be judged against the ``b`` steps before it? Not when that
+    background holds silence or a dropout (see ``SILENCE_DB``): the sound resuming is not a cue."""
+    bg = levels[s - b : s]
+    if bg.size < b or bool((bg <= SILENCE_DB).any()):
+        return False
+    hist = levels[max(0, s - AMBIENT_STEPS) : s]
+    lo = float(bg.min())
+    if lo >= float(hist.max()) - DROPOUT_DB:  # fast path: the median cannot be higher than the max
+        return True
+    hist = hist[hist > SILENCE_DB]
+    return not lo < float(np.median(hist)) - DROPOUT_DB
+
+
+def patch(steps: np.ndarray, s: int, p: int, b: int, levels: np.ndarray | None = None) -> np.ndarray | None:
+    """Flattened patch whose pattern starts at step ``s`` (None when the window does not fit or its
+    background is silence / a dropout)."""
     if s - b < 0 or s + p > steps.shape[0]:
+        return None
+    if levels is None:
+        levels = step_levels(steps)
+    if not background_ok(levels, s, b):
         return None
     bg = np.median(steps[s - b : s], axis=0)
     return np.clip(steps[s : s + p] - bg, *PATCH_CLIP).reshape(-1)
@@ -103,8 +143,9 @@ def patch(steps: np.ndarray, s: int, p: int, b: int) -> np.ndarray | None:
 
 def patches(steps: np.ndarray, p: int, b: int, starts: Iterable[int]) -> tuple[np.ndarray, np.ndarray]:
     out, idx = [], []
+    levels = step_levels(steps)
     for s in starts:
-        x = patch(steps, s, p, b)
+        x = patch(steps, s, p, b, levels)
         if x is not None:
             out.append(x)
             idx.append(s)
@@ -129,6 +170,7 @@ class CueModel:
     onset_offset_s: float = 0.0  # median (sound onset - label time); e.g. sacrifice ~ -11 s
     publish: bool = False  # enough examples to send events (else it only scores, for diagnostics)
     calibrated: bool = False  # >= 8 examples from >= 2 sessions with a held-out score
+    withheld: str = ""  # why a model with enough examples does not publish (held-out quality below the bar)
 
     def score_patch(self, x: np.ndarray) -> float:
         return float((x @ self.w - self.offset) / self.scale)
@@ -153,6 +195,8 @@ class FitReport:
     held_out: bool
     shrink: float = 0.5
     neg_held_out: bool = False
+    rejected: dict[int, str] = field(default_factory=dict)  # example index -> why the sound did not confirm it
+    accepted: list[int] = field(default_factory=list)
 
 
 RISE_STEPS = 3
@@ -229,6 +273,75 @@ class PositiveExample:
     steps: np.ndarray  # (n_steps, N_BANDS) of the snippet
     label_step: float  # where the label time falls, in steps from the snippet start
     session: str = ""
+    # A label from a reliable reader (the HUD generator counter, a manual mark) is never rejected by the
+    # sound check: on the real data the check rejected 13 of 34 generator-counter labels (the cue's
+    # sound varies more than the 0.3 bar allows), while the counter itself is right.
+    trusted: bool = False
+
+
+CONFIRM_CORR = 0.3  # an example must look like the robust centre of the others (correlation of patches)
+CONFIRM_MIN = 4  # below this many examples there is no centre to confirm against: all are kept
+
+
+def confirm_examples(
+    positives: list[PositiveExample], onsets: list[int], p: int, b: int, passes: int = 2
+) -> tuple[list[int], dict[int, str]]:
+    """Which examples does the SOUND confirm? A label (a HUD change, a manual mark) only says when to
+    look; an example trains a pattern only if the patch at its aligned onset correlates with the
+    element-wise MEDIAN of the other confirmed examples' patches (a robust centre: a run of false labels
+    cannot drag it the way it drags a mean). Returns (accepted indices, {rejected index: reason})."""
+    pats = [patch(pe.steps, o, p, b) for pe, o in zip(positives, onsets, strict=True)]
+    rejected: dict[int, str] = {
+        i: "no sound to align (snippet too short or silent)" for i, x in enumerate(pats) if x is None
+    }
+    ok = [i for i in range(len(pats)) if i not in rejected]
+    if len(ok) < CONFIRM_MIN:
+        return ok, rejected
+    accepted = list(ok)
+    for _ in range(passes):
+        nxt = []
+        for i in ok:
+            others = [pats[j] for j in accepted if j != i]
+            if len(others) < CONFIRM_MIN - 1:
+                nxt.append(i)
+                continue
+            centre = np.median(np.asarray(others), axis=0)
+            x = pats[i] - pats[i].mean()
+            c = centre - centre.mean()
+            corr = float(x @ c) / (float(np.linalg.norm(x) * np.linalg.norm(c)) + 1e-9)
+            if corr >= CONFIRM_CORR or positives[i].trusted:
+                nxt.append(i)
+            else:
+                rejected[i] = f"does not sound like the others (correlation {corr:.2f} < {CONFIRM_CORR})"
+        for i in nxt:
+            rejected.pop(i, None)
+        if len(nxt) < CONFIRM_MIN - 1 or nxt == accepted:
+            accepted = nxt if len(nxt) >= CONFIRM_MIN - 1 else accepted
+            break
+        accepted = nxt
+    return accepted, {i: r for i, r in rejected.items() if i not in accepted}
+
+
+_ROWS: dict[tuple[int, int, int, int], tuple[np.ndarray, np.ndarray]] = {}
+_ROWS_MAX = 20000
+
+
+def _background_rows(st: np.ndarray, p: int, b: int, stride: int) -> np.ndarray:
+    """Patches of one background snippet, memoised: held-out evaluation refits a model per example and
+    per session on the SAME background snippets, and building their patches dominated the cost."""
+    key = (id(st), p, b, stride)
+    hit = _ROWS.get(key)
+    if hit is not None and hit[0] is st:
+        return hit[1]
+    x, _ = patches(st, p, b, range(0, st.shape[0], stride))
+    if len(_ROWS) >= _ROWS_MAX:
+        _ROWS.clear()
+    _ROWS[key] = (st, x)  # keeps ``st`` alive, so its id cannot be reused while cached
+    return x
+
+
+def clear_row_cache() -> None:
+    _ROWS.clear()
 
 
 SHRINK_GRID = (0.3, 0.5, 0.8)
@@ -274,6 +387,7 @@ def fit_cue_model(
     shrink: float | None = None,
     neg_stride: int = 1,
     loo: bool = True,
+    confirm: bool = True,
 ) -> tuple[CueModel, FitReport]:
     """Learn one cue model from labelled snippets (positives) and background snippets (negatives).
 
@@ -294,12 +408,18 @@ def fit_cue_model(
         lo, hi = max(lo, b), min(hi, pe.steps.shape[0] - p)
         ex.append((pe.steps, lo, max(hi, lo)))
     onsets = align(ex, p, b)
+    accepted, rejected = confirm_examples(positives, onsets, p, b) if confirm else (list(range(len(positives))), {})
+    if not accepted:
+        raise ValueError("no example is confirmed by its sound")
+
+    positives = [positives[i] for i in accepted]
+    onsets = [onsets[i] for i in accepted]
 
     pos = [patches(pe.steps, p, b, (o - 1, o, o + 1))[0] for pe, o in zip(positives, onsets, strict=True)]
     # background rows in NEG_FOLDS folds (by snippet), including the far parts of the positive snippets
     folds: list[list[np.ndarray]] = [[] for _ in range(NEG_FOLDS)]
     for k, st in enumerate(negatives):
-        x, _ = patches(st, p, b, range(0, st.shape[0], neg_stride))
+        x = _background_rows(st, p, b, neg_stride)
         if len(x):
             folds[k % NEG_FOLDS].append(x)
     for i, pe in enumerate(positives):
@@ -367,7 +487,10 @@ def fit_cue_model(
         publish=len(positives) >= spec.min_examples,
         calibrated=len(positives) >= 8 and sessions >= 2 and held_out,
     )
-    rep = FitReport(spec.cue, len(positives), offsets, pos_scores, neg_q, float(thr), held_out, sh, cross)
+    rep = FitReport(
+        spec.cue, len(positives), offsets, pos_scores, neg_q, float(thr), held_out, sh, cross, rejected, accepted
+    )
+
     return model, rep
 
 
@@ -401,6 +524,7 @@ def model_meta(m: CueModel) -> dict[str, Any]:
         "onset_offset_s": round(m.onset_offset_s, 2),
         "publish": m.publish,
         "calibrated": m.calibrated,
+        "withheld": m.withheld,
     }
 
 
@@ -440,6 +564,7 @@ def models_from_knowledge(section: dict[str, Any], directory: Path) -> list[CueM
                 onset_offset_s=float(meta.get("onset_offset_s", 0.0)),
                 publish=bool(meta.get("publish", False)),
                 calibrated=bool(meta.get("calibrated", False)),
+                withheld=str(meta.get("withheld", "")),
             )
         except (KeyError, ValueError, TypeError):
             continue
@@ -478,9 +603,15 @@ class CueDetector:
         self.peak_scores: dict[TrialCue, float] = {}
         self.steps_seen = 0
         self.hits: list[CueHit] = []  # every threshold crossing (published or not), newest last
+        self._trial_start_ns: int | None = None
 
     def _max_steps(self) -> int:
-        return max([m.pattern_steps + m.bg_steps for m in self.models], default=1) + 1
+        # the background check looks back AMBIENT_STEPS steps for the ambient level
+        return max([m.pattern_steps + AMBIENT_STEPS for m in self.models], default=1) + 1
+
+    def trial_started(self, ts_ns: int | None) -> None:
+        """The trial began at ``ts_ns`` (IN_MATCH): no cue fires before its ``earliest_s`` game rule."""
+        self._trial_start_ns = ts_ns
 
     def set_models(self, models: list[CueModel]) -> None:
         self.models = list(models)
@@ -527,13 +658,19 @@ class CueDetector:
             self.peak_scores[m.cue] = max(s, self.peak_scores.get(m.cue, -np.inf))
             if s < m.threshold:
                 continue
+            spec = CUE_SPECS.get(m.cue)
+            too_soon = (  # too soon after the trial began for this cue to be real (game rule)
+                spec is not None
+                and self._trial_start_ns is not None
+                and ts_ns - self._trial_start_ns < spec.earliest_s * 1e9
+            )
             last = self._last_fire.get(m.cue)
             if last is not None and ts_ns - last < m.refractory_s * 1e9:
                 continue
             self._last_fire[m.cue] = ts_ns
             self.hits.append(CueHit(m.cue, ts_ns, s))
             del self.hits[:-200]
-            if not (self.active and m.publish):
+            if too_soon or not (self.active and m.publish):
                 continue
             margin = (s - m.threshold) / max(1.0 - m.threshold, 0.1)
             conf = min(0.95, 0.55 + 0.4 * max(0.0, min(margin, 1.0)))

@@ -279,8 +279,104 @@ def test_runtime_publishes_in_trial_only_and_reloads_new_knowledge(tmp_path, tra
     _drive(pipe, clock, x, 0.0)  # not in a trial: heard, not published
     assert know.health()[0] == "ok" and "generator" in know.health()[1]
     assert know.detector.hits and not [e for e in bus.events if isinstance(e, TrialCueObserved)]
-    bus.emit(MatchStateChanged(ts_ns=clock.now_ns(), state=MatchState.IN_MATCH))
+    # the trial began a minute ago (the game-rule guard: no generator is done in a trial's first 30 s)
+    bus.emit(MatchStateChanged(ts_ns=clock.now_ns() - int(60e9), state=MatchState.IN_MATCH))
     _drive(pipe, clock, x, 8.0)
     cues = [e for e in bus.events if isinstance(e, TrialCueObserved)]
     assert [e.cue for e in cues] == [TrialCue.GENERATOR_COMPLETED]
     know.close()
+
+
+def test_no_cue_in_the_first_seconds_of_a_trial(tmp_path, trained):
+    """Every recorded trial begins with the game's sound switching on after the silent loading screen,
+    and the intro's camera cut fades it out and in again: neither is a cue, and no cue can be real
+    before its game-rule earliest time (all five clean trials of 2026-11-11 fired three cues there)."""
+    store = KnowledgeStore(tmp_path / "k")
+    _write_knowledge(store, [trained])
+    clock = ManualClock(0)
+    bus = _Bus()
+    pipe = HeartbeatPipeline(clock, HeartbeatAnalyzer(), lambda e: None)
+    know = install_audio_knowledge(bus, clock, pipe, store)
+    rng = np.random.default_rng(3)
+    silence = np.zeros(int(10 * SR), np.float32)
+    _drive(pipe, clock, silence, 0.0)  # loading screen: digital silence
+    bus.emit(MatchStateChanged(ts_ns=clock.now_ns(), state=MatchState.IN_MATCH))
+    x, _ = example(rng, 0.03, at=0.3, dur=6.0, hard=False, amp=LOUD)  # a cue-like sound right as it starts
+    _drive(pipe, clock, x, 10.0)
+    assert not [e for e in bus.events if isinstance(e, TrialCueObserved)]
+    know.close()
+
+
+def test_sound_resuming_after_silence_or_a_dropout_is_not_scored():
+    rng = np.random.default_rng(4)
+    amb = background(rng, 20.0, 0.03, hard=False)
+    x = np.concatenate([np.zeros(int(3 * SR), np.float32), amb])
+    st = cuelib.steps_of(x)
+    p, b = SPEC.pattern_steps, SPEC.bg_steps
+    assert cuelib.patch(st, 30, p, b) is None  # background = silence
+    assert cuelib.patch(st, 30 + b + 1, p, b) is not None  # two seconds of game sound later: scored
+    y = amb.copy()
+    y[int(12 * SR) : int(14 * SR)] *= 0.001  # a 2-s fade (-60 dB) inside the trial
+    st2 = cuelib.steps_of(y)
+    assert cuelib.patch(st2, 140, p, b) is None
+    assert cuelib.patch(st2, 100, p, b) is not None
+
+
+def test_detector_waits_for_the_game_rule_earliest_time(trained):
+    rng = np.random.default_rng(8)
+    x, _ = example(rng, 0.03, at=4.0, dur=8.0, hard=False, amp=LOUD)
+    got = []
+    det = cuelib.CueDetector([trained], publish=got.append)
+    det.trial_started(0)
+    for i in range(0, x.size, 160):
+        det.feed(x[i : i + 160], int((i + 160) / SR * 1e9))
+    assert got == [] and det.hits  # heard (crossing kept for diagnostics), never published
+    det2 = cuelib.CueDetector([trained], publish=got.append)
+    det2.trial_started(-int(SPEC.earliest_s * 1e9))
+    for i in range(0, x.size, 160):
+        det2.feed(x[i : i + 160], int((i + 160) / SR * 1e9))
+    assert [e.cue for e in got] == [SPEC.cue]
+
+
+def test_false_labels_are_not_confirmed_by_the_sound():
+    """A HUD reader that reports hooks that never happened must not teach the pattern: an example
+    trains only if its sound agrees with the robust centre of the others."""
+    rng = np.random.default_rng(11)
+    good = [positive(rng, 0.03, False) for _ in range(8)]
+    bad = []
+    for _ in range(6):  # labels with no cue: other sounds at the label time
+        x = background(rng, 6.0, 0.03, hard=False)
+        c = tone(float(rng.uniform(250, 400)), 1.0, 0.08, harm=1)
+        x[int(3 * SR) : int(3 * SR) + c.size] += c
+        bad.append(cuelib.PositiveExample(cuelib.steps_of(x), 3.0 / cuelib.STEP_S, "s"))
+    model, rep = cuelib.fit_cue_model(SPEC, good + bad, negatives(rng, 15, 0.03, False))
+    assert sum(1 for i in rep.rejected if i >= 8) >= 5 and sum(1 for i in rep.rejected if i < 8) <= 1
+    assert model.examples == len(rep.accepted)
+    # a label from a reliable reader (generator counter, manual mark) is never rejected by the sound
+    trusted = [cuelib.PositiveExample(pe.steps, pe.label_step, pe.session, True) for pe in bad]
+    _m, rep2 = cuelib.fit_cue_model(SPEC, good + trusted, negatives(rng, 15, 0.03, False))
+    assert not [i for i in rep2.rejected if i >= 8]
+
+
+def test_held_out_evaluation_is_bounded_by_sessions_not_examples(monkeypatch):
+    """The digest aggregates after every session, next to the game: the held-out test may fit at most
+    one model per session and cue, however many examples there are."""
+    from dataclasses import replace
+
+    from deadbymapper.learning.learners import audio_cues as lc
+
+    rng = np.random.default_rng(13)
+    examples = [replace(positive(rng, 0.03, False), session=f"s{k % 3}") for k in range(12)]
+    negs = {f"s{k}": negatives(rng, 3, 0.03, False) for k in range(3)}
+    calls = []
+    real = cuelib.fit_cue_model
+
+    def counting(*a, **kw):
+        calls.append(1)
+        return real(*a, **kw)
+
+    monkeypatch.setattr(lc.cuelib, "fit_cue_model", counting)
+    r = lc.evaluate_cue(SPEC, examples, negs, trial_s=3600.0)
+    assert len(calls) <= 3
+    assert r is not None and r["held_out_tested"] == 12 and r["fa_in_sample"] == 0.0
+    assert "precision_est" in r

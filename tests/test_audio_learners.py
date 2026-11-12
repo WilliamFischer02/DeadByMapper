@@ -190,7 +190,9 @@ def test_audio_cues_learner_end_to_end(tmp_path, cue_session):
     store.write_evidence(ln.name, session.id, ln.version, items)
     knowledge = ln.aggregate(store.evidence(ln.name), LearnerContext(store))
     gen = knowledge["cues"]["generator_completed"]
-    assert gen["examples"] == 5 and gen["publish"] is True and gen["calibrated"] is False  # one session
+    assert gen["examples"] == 5 and gen["calibrated"] is False  # one session
+    # data honesty: one session cannot give a HELD-OUT precision, so the cue is not published yet
+    assert gen["publish"] is False and "precision" in gen["withheld"]
     assert gen["onset_offset_s"] == pytest.approx(-0.2, abs=0.15)  # learned: the sound leads the HUD
     store.write_section(ln.name, knowledge)
     models = cuelib.models_from_knowledge(store.section(ln.name), store.section_dir(cuelib.SECTION))
@@ -199,7 +201,7 @@ def test_audio_cues_learner_end_to_end(tmp_path, cue_session):
     assert metrics["generator_completed.detection_rate"] >= 0.8
     assert metrics["generator_completed.fa_in_sample"] == 1.0  # honest: single session
     lines = ln.describe(knowledge)
-    assert "Generator done sound: 5 examples from 1 session" in lines
+    assert any(ln_.startswith("Generator done sound: 5 examples from 1 session") for ln_ in lines)
     assert any("Exit gates powered sound: 1 example" in s and "listening from 3" in s for s in lines)
     assert 0.0 < ln.level(knowledge) < 1.0
 
@@ -273,3 +275,20 @@ def test_presence_model_drives_tiers_with_low_latency(tmp_path, tr_session):
     off = next(e for e in out if e.tier == 0 and e.ts_ns / 1e9 > 20.0)
     assert off.ts_ns / 1e9 < 21.0  # leaving is slower (~0.9 s): the 0.5 s window must drain; erring late is safe
     assert all(e.confidence <= 0.5 for e in out if e.tier > 0)
+
+
+def test_snippets_with_missing_audio_blocks_are_not_extracted():
+    """A starved recording lost most of its audio blocks; ``session.audio`` glues the survivors
+    together, so a 'snippet' is short and its times are wrong (44 of the v2 examples): never learn it."""
+    from deadbymapper.audio.training import audio16k
+
+    rng = np.random.default_rng(2)
+    full = FakeSession(_noise(rng, 20.0))
+    assert audio16k(full, ns(5.0), ns(11.0)) is not None
+
+    class Gappy(FakeSession):
+        def audio(self, start_ns, end_ns):  # only a third of the blocks survived
+            x, sr = super().audio(start_ns, end_ns)
+            return x[: x.size // 3], sr
+
+    assert audio16k(Gappy(full.x), ns(5.0), ns(11.0)) is None
