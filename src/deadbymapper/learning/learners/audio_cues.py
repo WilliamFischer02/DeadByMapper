@@ -6,9 +6,9 @@
               threshold from held-out example scores vs background scores; write models.npz
     evaluate  held-out detection rate, detection time relative to the HUD, false alarms per hour
 
-Labels come from the vision ``trial_timeline`` evidence when it exists and from manual labels
-(knowledge/labels/<session>.json). The dependency is soft for now: ``requires`` stays empty so this
-learner runs before the timeline learner lands; flip it to ``("trial_timeline",)`` at merge.
+Labels come from the vision ``trial_timeline`` evidence (``requires``) and from manual labels
+(knowledge/labels/<session>.json). A label teaches only if its sound confirms it (unless its reader is
+trusted), and a cue publishes only if it passes the held-out bar (``PUBLISH_MIN_*``).
 
 Evidence sidecars are short snippets of the game's own audio (what the player heard), stored only in
 the local knowledge directory - never in the repository.
@@ -192,8 +192,10 @@ class AudioCuesLearner:
     # ------------------------------------------------------------------ aggregate
     def aggregate(self, evidence: list[dict[str, Any]], ctx: LearnerContext) -> dict[str, Any]:
         data = self._load(evidence, ctx)
+        self._quality = {}  # never report a cue's quality from an earlier aggregate
         models: list[cuelib.CueModel] = []
         cues: dict[str, Any] = {}
+        not_learned: dict[str, str] = {}
         for cue, examples in data.positives.items():
             spec = cuelib.CUE_SPECS.get(cue)
             if spec is None:
@@ -203,6 +205,8 @@ class AudioCuesLearner:
                 model, rep = cuelib.fit_cue_model(spec, examples, data.negatives, neg_stride=stride)
             except ValueError as exc:
                 log.info("audio_cues: %s not learned: %s", cue.value, exc)
+                not_learned[cue.value] = str(exc)
+                cuelib.clear_row_cache()
                 continue
             confirmed = [examples[i] for i in rep.accepted]  # unconfirmed labels are neither taught nor tested
             quality = (
@@ -225,14 +229,15 @@ class AudioCuesLearner:
                 "background_q999": round(rep.neg_q999, 3),
                 "onsets_s": [round(o, 2) for o in rep.onsets_s],
             }
-        cuelib.clear_row_cache()
+            cuelib.clear_row_cache()  # per cue: the memo holds one cue's background patches at a time
         directory = ctx.store.section_dir(cuelib.SECTION)
         models_id = cuelib.save_models(models, directory) if models else ""
         return {
             "cues": cues,
             "models_file": cuelib.MODELS_FILE,
             "models_id": models_id,
-            "examples": {c.value: len(data.positives.get(c, [])) for c in cuelib.CUE_SPECS},
+            "examples": {c.value: len(data.positives.get(c, [])) for c in cuelib.CUE_SPECS},  # labelled
+            "not_learned": not_learned,
             "trials": data.trials,
             "background_s": round(data.background_s, 1),
             "feature": {"bands": 24, "step_s": cuelib.STEP_S, "kind": "log bands 60-7000 Hz, 16 kHz stream"},
@@ -266,23 +271,33 @@ class AudioCuesLearner:
         out = []
         examples = knowledge.get("examples", {})
         cues = knowledge.get("cues", {})
+        not_learned = knowledge.get("not_learned", {})
         for cue, title in CUE_TITLES.items():
             n = int(examples.get(cue.value, 0))
             if n == 0:
                 continue
-            meta = cues.get(cue.value, {})
+            meta = cues.get(cue.value)
+            if meta is None:  # the fit failed: nothing trained, nothing is listened for
+                why = not_learned.get(cue.value, "not learned yet")
+                out.append(f"{title}: {_n(n, 'labelled moment')}, nothing learned ({why})")
+                continue
+            used = int(meta.get("examples", 0))  # the CONFIRMED examples the model was trained on
             sessions = int(meta.get("sessions", 1))
-            line = f"{title}: {n} example{'s' if n != 1 else ''} from {sessions} session{'s' if sessions != 1 else ''}"
-            if not meta.get("publish") and meta.get("withheld"):
-                line += f" (not used yet: {meta['withheld']})"
-            elif not meta.get("publish"):
-                line += f" (listening from {cuelib.CUE_SPECS[cue].min_examples})"
+            line = f"{title}: trained on {_n(used, 'example')} from {_n(sessions, 'session')}"
+            if used != n:
+                line += f" ({n - used} of {n} labelled moments not confirmed by their sound)"
+            if meta.get("publish"):
+                line += " - in use"
+            elif meta.get("withheld"):
+                line += f" - not used yet: {meta['withheld']}"
+            else:
+                line += f" - not used yet: needs {cuelib.CUE_SPECS[cue].min_examples} confirmed examples"
             out.append(line)
         return out
 
     def level(self, knowledge: dict[str, Any]) -> float:
-        examples = knowledge.get("examples", {})
-        vals = [min(1.0, int(examples.get(c.value, 0)) / TARGET_EXAMPLES) for c in cuelib.CUE_SPECS]
+        cues = knowledge.get("cues", {})  # what TRAINED counts, not what was labelled
+        vals = [min(1.0, int(cues.get(c.value, {}).get("examples", 0)) / TARGET_EXAMPLES) for c in cuelib.CUE_SPECS]
         return float(np.mean(vals)) if vals else 0.0
 
 
@@ -434,6 +449,10 @@ def evaluate_cue(
     return out
 
 
+def _n(k: int, word: str) -> str:
+    return f"{k} {word}{'' if k == 1 else 's'}"
+
+
 def _withhold_reason(quality: dict[str, float] | None, confirmed: int, trial_s: float) -> str:
     """Why a cue with enough examples must still not publish ("" = it may). Never publishes a number
     that was not measured: no held-out test means no publishing."""
@@ -443,9 +462,10 @@ def _withhold_reason(quality: dict[str, float] | None, confirmed: int, trial_s: 
     if not det >= PUBLISH_MIN_DETECTION:
         return f"held-out detection {det:.0%} < {PUBLISH_MIN_DETECTION:.0%}"
     prec = quality.get("precision_est")
-    if prec is None or not prec >= PUBLISH_MIN_PRECISION:
-        shown = "unmeasured" if prec is None else f"{prec:.0%}"
-        return f"held-out precision {shown} < {PUBLISH_MIN_PRECISION:.0%}"
+    if prec is None:
+        return "held-out precision not measured (needs examples from 2 sessions)"
+    if not prec >= PUBLISH_MIN_PRECISION:
+        return f"held-out precision {prec:.0%} < {PUBLISH_MIN_PRECISION:.0%}"
     return ""
 
 

@@ -599,6 +599,7 @@ class CueDetector:
         self._frames: list[np.ndarray] = []  # pending feature frames of the current step
         self._steps: deque[np.ndarray] = deque(maxlen=self._max_steps())
         self._last_fire: dict[TrialCue, int] = {}
+        self._last_guarded: dict[TrialCue, int] = {}
         self.last_scores: dict[TrialCue, float] = {}
         self.peak_scores: dict[TrialCue, float] = {}
         self.steps_seen = 0
@@ -610,7 +611,8 @@ class CueDetector:
         return max([m.pattern_steps + AMBIENT_STEPS for m in self.models], default=1) + 1
 
     def trial_started(self, ts_ns: int | None) -> None:
-        """The trial began at ``ts_ns`` (IN_MATCH): no cue fires before its ``earliest_s`` game rule."""
+        """The trial's OPENING began at ``ts_ns`` (IN_MATCH right after a loading screen): no cue fires
+        before its ``earliest_s`` game rule. None: a trial joined late / re-entered - no guard."""
         self._trial_start_ns = ts_ns
 
     def set_models(self, models: list[CueModel]) -> None:
@@ -624,6 +626,7 @@ class CueDetector:
         self._frames.clear()
         self._steps.clear()
         self._last_fire.clear()
+        self._last_guarded.clear()
 
     def feed(self, y: np.ndarray, ts_ns: int) -> list[TrialCueObserved]:
         out: list[TrialCueObserved] = []
@@ -664,10 +667,13 @@ class CueDetector:
                 and self._trial_start_ns is not None
                 and ts_ns - self._trial_start_ns < spec.earliest_s * 1e9
             )
-            last = self._last_fire.get(m.cue)
+            # A crossing silenced by the game rule is kept for diagnostics under its OWN refractory clock:
+            # it must not hold back a real cue just after the guard ends (review 7).
+            clock = self._last_guarded if too_soon else self._last_fire
+            last = clock.get(m.cue)
             if last is not None and ts_ns - last < m.refractory_s * 1e9:
                 continue
-            self._last_fire[m.cue] = ts_ns
+            clock[m.cue] = ts_ns
             self.hits.append(CueHit(m.cue, ts_ns, s))
             del self.hits[:-200]
             if too_soon or not (self.active and m.publish):

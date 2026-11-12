@@ -227,7 +227,10 @@ def main() -> int:
         k = ctypes.windll.kernel32
         k.SetPriorityClass(k.GetCurrentProcess(), 0x4000)
     know = KnowledgeStore(Path(args.knowledge))
-    scratch = Path(args.scratch)
+    scratch = Path(args.scratch).resolve()
+    if scratch == ROOT or ROOT in scratch.parents:
+        # extracted evidence is the game's own audio: one `git add -A` away from the repository
+        ap.error(f"--scratch must be outside the repository ({ROOT})")
     if args.extract:
         ev_root = extract_all(sorted(set(args.sessions) | set(args.sessions_from)), know, scratch)
     else:
