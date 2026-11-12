@@ -273,6 +273,10 @@ class PositiveExample:
     steps: np.ndarray  # (n_steps, N_BANDS) of the snippet
     label_step: float  # where the label time falls, in steps from the snippet start
     session: str = ""
+    # A label from a reliable reader (the HUD generator counter, a manual mark) is never rejected by the
+    # sound check: on the real data the check rejected 13 of 34 generator-counter labels (the cue's
+    # sound varies more than the 0.3 bar allows), while the counter itself is right.
+    trusted: bool = False
 
 
 CONFIRM_CORR = 0.3  # an example must look like the robust centre of the others (correlation of patches)
@@ -305,7 +309,7 @@ def confirm_examples(
             x = pats[i] - pats[i].mean()
             c = centre - centre.mean()
             corr = float(x @ c) / (float(np.linalg.norm(x) * np.linalg.norm(c)) + 1e-9)
-            if corr >= CONFIRM_CORR:
+            if corr >= CONFIRM_CORR or positives[i].trusted:
                 nxt.append(i)
             else:
                 rejected[i] = f"does not sound like the others (correlation {corr:.2f} < {CONFIRM_CORR})"
@@ -316,6 +320,28 @@ def confirm_examples(
             break
         accepted = nxt
     return accepted, {i: r for i, r in rejected.items() if i not in accepted}
+
+
+_ROWS: dict[tuple[int, int, int, int], tuple[np.ndarray, np.ndarray]] = {}
+_ROWS_MAX = 20000
+
+
+def _background_rows(st: np.ndarray, p: int, b: int, stride: int) -> np.ndarray:
+    """Patches of one background snippet, memoised: held-out evaluation refits a model per example and
+    per session on the SAME background snippets, and building their patches dominated the cost."""
+    key = (id(st), p, b, stride)
+    hit = _ROWS.get(key)
+    if hit is not None and hit[0] is st:
+        return hit[1]
+    x, _ = patches(st, p, b, range(0, st.shape[0], stride))
+    if len(_ROWS) >= _ROWS_MAX:
+        _ROWS.clear()
+    _ROWS[key] = (st, x)  # keeps ``st`` alive, so its id cannot be reused while cached
+    return x
+
+
+def clear_row_cache() -> None:
+    _ROWS.clear()
 
 
 SHRINK_GRID = (0.3, 0.5, 0.8)
@@ -393,7 +419,7 @@ def fit_cue_model(
     # background rows in NEG_FOLDS folds (by snippet), including the far parts of the positive snippets
     folds: list[list[np.ndarray]] = [[] for _ in range(NEG_FOLDS)]
     for k, st in enumerate(negatives):
-        x, _ = patches(st, p, b, range(0, st.shape[0], neg_stride))
+        x = _background_rows(st, p, b, neg_stride)
         if len(x):
             folds[k % NEG_FOLDS].append(x)
     for i, pe in enumerate(positives):

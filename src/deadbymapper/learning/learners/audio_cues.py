@@ -46,8 +46,12 @@ TARGET_EXAMPLES = 10  # examples per cue at which a topic counts as well establi
 # Publishing bar (data honesty): a cue sends events only when, tested on sessions it did not learn from,
 # it found at least half of the labelled moments and at least 80 % of what it would have published was
 # real. Precision is estimated from the held-out detection rate, the labelled moments per trial-hour and
-# the held-out false alarms per hour of background (``evaluate_cue``).
+# the UPPER bound of the held-out false alarms per hour of background (``evaluate_cue``, rule of three).
 PUBLISH_MIN_PRECISION = 0.8
+# Labels at or above this reader confidence are trusted (the HUD generator counter reports 0.9; the hook /
+# sacrifice portrait reader 0.6 - it reported 20 hooks in one trial): only untrusted labels must be
+# confirmed by their sound.
+TRUSTED_LABEL_CONF = 0.8
 PUBLISH_MIN_DETECTION = 0.5
 PUBLISH_MIN_TESTED = 3
 
@@ -77,6 +81,7 @@ class AudioCuesLearner:
     def __init__(self) -> None:
         self._cache: tuple[tuple, _Data] | None = None
         self._quality: dict[TrialCue, dict[str, float] | None] = {}
+        self.held_out_quality = True  # False (benches only): skip the held-out test; nothing publishes
 
     # ------------------------------------------------------------------ extract
     def extract(self, session: SessionData, ctx: LearnerContext) -> list[dict[str, Any]]:
@@ -173,7 +178,8 @@ class AudioCuesLearner:
                     cue = TrialCue(e["cue"])
                 except (KeyError, ValueError):
                     continue
-                pe = cuelib.PositiveExample(steps, float(e["label_s"]) / cuelib.STEP_S, sess)
+                trusted = e.get("label_source") == "manual" or float(e.get("conf", 0.0)) >= TRUSTED_LABEL_CONF
+                pe = cuelib.PositiveExample(steps, float(e["label_s"]) / cuelib.STEP_S, sess, trusted)
                 pos.setdefault(cue, []).append(pe)
             else:
                 negs.append(steps)
@@ -199,7 +205,11 @@ class AudioCuesLearner:
                 log.info("audio_cues: %s not learned: %s", cue.value, exc)
                 continue
             confirmed = [examples[i] for i in rep.accepted]  # unconfirmed labels are neither taught nor tested
-            quality = evaluate_cue(spec, confirmed, data.negatives_by_session, data.trial_s)
+            quality = (
+                evaluate_cue(spec, confirmed, data.negatives_by_session, data.trial_s, neg_stride=stride)
+                if self.held_out_quality
+                else None
+            )
             self._quality[cue] = quality
             withheld = _withhold_reason(quality, len(rep.accepted), data.trial_s)
             if model.publish and withheld:
@@ -215,6 +225,7 @@ class AudioCuesLearner:
                 "background_q999": round(rep.neg_q999, 3),
                 "onsets_s": [round(o, 2) for o in rep.onsets_s],
             }
+        cuelib.clear_row_cache()
         directory = ctx.store.section_dir(cuelib.SECTION)
         models_id = cuelib.save_models(models, directory) if models else ""
         return {
@@ -324,23 +335,25 @@ def evaluate_cue(
     examples: list[cuelib.PositiveExample],
     negatives_by_session: dict[str, list[np.ndarray]],
     trial_s: float = 0.0,
+    neg_stride: int = 1,
 ) -> dict[str, float] | None:
-    """Held-out detection of each example + false alarms per hour on background audio."""
+    """Held-out detection of each example + false alarms per hour on background audio.
+
+    With examples from two or more sessions the test is leave-one-SESSION-out: ONE model per session,
+    fitted without anything from it, scores that session's examples and its background. That is at most
+    one fit per session and cue (the digest aggregates after every session, next to the game: v3's first
+    per-example version fitted ~80 hook models and ran for half an hour). A single session falls back to
+    leave-one-example-out for the detection and an in-sample false-alarm count (``fa_in_sample``)."""
     sessions = sorted({pe.session for pe in examples} | set(negatives_by_session))
     by_session = len({pe.session for pe in examples}) >= 2
     all_neg = [st for v in negatives_by_session.values() for st in v]
+    refr = int(round(spec.refractory_s / cuelib.STEP_S))
     hits, lat = 0, []
     tested = 0
-    for i, pe in enumerate(examples):
-        breathe()  # one model fit per example, a minute of work in all: never straight through a trial
-        train = [x for j, x in enumerate(examples) if j != i and (not by_session or x.session != pe.session)]
-        negs = [st for s, v in negatives_by_session.items() if not by_session or s != pe.session for st in v]
-        if not train or not negs:
-            continue
-        try:
-            model, _ = cuelib.fit_cue_model(spec, train, negs, loo=False)
-        except ValueError:
-            continue
+    fa, hours = 0, 0.0
+
+    def detect(model: cuelib.CueModel, pe: cuelib.PositiveExample) -> None:
+        nonlocal hits, tested
         tested += 1
         sc = model.score_steps(pe.steps)
         lo = int(np.floor(pe.label_step + spec.search[0] / cuelib.STEP_S)) - 3
@@ -352,23 +365,48 @@ def evaluate_cue(
             s0 = max(lo, 0) + int(above[0])
             # decision time = end of the pattern (+ one step to complete), relative to the label
             lat.append((s0 + spec.pattern_steps - pe.label_step) * cuelib.STEP_S)
-    fa, hours = 0, 0.0
-    if all_neg:
+
+    def count_fa(model: cuelib.CueModel, negs_s: list[np.ndarray]) -> None:
+        nonlocal fa, hours
+        for st in negs_s:
+            fa += _crossings(model.score_steps(st), model.threshold, refr)
+            valid = st.shape[0] - spec.pattern_steps - spec.bg_steps + 1
+            hours += max(valid, 0) * cuelib.STEP_S / 3600.0
+
+    if by_session:
         for s in sessions:
             breathe()
-            negs_s = negatives_by_session.get(s, [])
-            if not negs_s:
+            train = [x for x in examples if x.session != s]
+            other = [st for t, v in negatives_by_session.items() if t != s for st in v]
+            if not train or not other:
                 continue
-            train = [x for x in examples if not by_session or x.session != s] or examples
-            other = [st for t, v in negatives_by_session.items() if t != s for st in v] if by_session else all_neg
             try:
-                model, _ = cuelib.fit_cue_model(spec, train, other or all_neg, loo=False)
+                model, _ = cuelib.fit_cue_model(spec, train, other, loo=False, neg_stride=neg_stride, confirm=False)
             except ValueError:
                 continue
-            for st in negs_s:
-                fa += _crossings(model.score_steps(st), model.threshold, int(round(spec.refractory_s / cuelib.STEP_S)))
-                valid = st.shape[0] - spec.pattern_steps - spec.bg_steps + 1
-                hours += max(valid, 0) * cuelib.STEP_S / 3600.0
+            for pe in examples:
+                if pe.session == s:
+                    detect(model, pe)
+            count_fa(model, negatives_by_session.get(s, []))
+    else:
+        for i, pe in enumerate(examples):
+            breathe()
+            train = [x for j, x in enumerate(examples) if j != i]
+            if not train or not all_neg:
+                continue
+            try:
+                model, _ = cuelib.fit_cue_model(spec, train, all_neg, loo=False, neg_stride=neg_stride, confirm=False)
+            except ValueError:
+                continue
+            detect(model, pe)
+        if all_neg:
+            try:
+                model, _ = cuelib.fit_cue_model(
+                    spec, examples, all_neg, loo=False, neg_stride=neg_stride, confirm=False
+                )
+                count_fa(model, all_neg)
+            except ValueError:
+                pass
     if tested == 0 and hours == 0:
         return None
     out = {
@@ -385,9 +423,14 @@ def evaluate_cue(
     if tested and hours and by_session and trial_s > 0:
         # what share of the published cues would be real: expected true detections per trial-hour
         # against held-out false alarms per hour (background is in-trial audio)
+        # The false-alarm rate is the UPPER end of what the background allows (rule of three: no alarm
+        # in h hours still allows ~3/h): 0 alarms in the 5-13 minutes of background a cue has today is
+        # not evidence of precision (it made sacrifice "100 %" on 4.5 minutes).
         per_h = len(examples) / (trial_s / 3600.0)
         tp = out["detection_rate"] * per_h
-        out["precision_est"] = round(tp / (tp + out["fa_per_hour"]), 3) if tp + out["fa_per_hour"] > 0 else 0.0
+        fa_hi = (fa + 3.0) / hours
+        out["fa_per_hour_upper"] = round(fa_hi, 2)
+        out["precision_est"] = round(tp / (tp + fa_hi), 3) if tp + fa_hi > 0 else 0.0
     return out
 
 

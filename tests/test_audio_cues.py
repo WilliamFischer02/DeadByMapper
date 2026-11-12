@@ -352,3 +352,31 @@ def test_false_labels_are_not_confirmed_by_the_sound():
     model, rep = cuelib.fit_cue_model(SPEC, good + bad, negatives(rng, 15, 0.03, False))
     assert sum(1 for i in rep.rejected if i >= 8) >= 5 and sum(1 for i in rep.rejected if i < 8) <= 1
     assert model.examples == len(rep.accepted)
+    # a label from a reliable reader (generator counter, manual mark) is never rejected by the sound
+    trusted = [cuelib.PositiveExample(pe.steps, pe.label_step, pe.session, True) for pe in bad]
+    _m, rep2 = cuelib.fit_cue_model(SPEC, good + trusted, negatives(rng, 15, 0.03, False))
+    assert not [i for i in rep2.rejected if i >= 8]
+
+
+def test_held_out_evaluation_is_bounded_by_sessions_not_examples(monkeypatch):
+    """The digest aggregates after every session, next to the game: the held-out test may fit at most
+    one model per session and cue, however many examples there are."""
+    from dataclasses import replace
+
+    from deadbymapper.learning.learners import audio_cues as lc
+
+    rng = np.random.default_rng(13)
+    examples = [replace(positive(rng, 0.03, False), session=f"s{k % 3}") for k in range(12)]
+    negs = {f"s{k}": negatives(rng, 3, 0.03, False) for k in range(3)}
+    calls = []
+    real = cuelib.fit_cue_model
+
+    def counting(*a, **kw):
+        calls.append(1)
+        return real(*a, **kw)
+
+    monkeypatch.setattr(lc.cuelib, "fit_cue_model", counting)
+    r = lc.evaluate_cue(SPEC, examples, negs, trial_s=3600.0)
+    assert len(calls) <= 3
+    assert r is not None and r["held_out_tested"] == 12 and r["fa_in_sample"] == 0.0
+    assert "precision_est" in r

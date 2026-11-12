@@ -22,14 +22,19 @@ Clock: every time printed is seconds since the trial's IN_MATCH (the session clo
 
 from __future__ import annotations
 
-import argparse
-import json
-import sys
-import time
-from pathlib import Path
-from typing import Any
+import os
 
-import numpy as np
+for _v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
+    os.environ.setdefault(_v, "2")  # before numpy: a bench must not take every core from the game
+
+import argparse  # noqa: E402
+import json  # noqa: E402
+import sys  # noqa: E402
+import time  # noqa: E402
+from pathlib import Path  # noqa: E402
+from typing import Any  # noqa: E402
+
+import numpy as np  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
@@ -116,11 +121,19 @@ def bench_session(sid: str, args: argparse.Namespace, know: KnowledgeStore, ev_r
     scratch.mkdir(parents=True, exist_ok=True)
     store = _SplitStore(scratch, ev_root)
     learner = AudioCuesLearner()
+    if hasattr(learner, "held_out_quality"):
+        learner.held_out_quality = args.quality
     ctx = LearnerContext(store=store)
     t0 = time.monotonic()
     section = learner.aggregate(_evidence(ev_root, sid), ctx)
     fit_s = time.monotonic() - t0
     models = cuelib.models_from_knowledge(section, store.section_dir(cuelib.SECTION))
+    verdict = {
+        m.cue.value: ("publish" if m.publish else f"withheld: {m.withheld or 'too few examples'}") for m in models
+    }
+    if args.all_models:  # measure every learned model as if it published (the verdict is reported apart)
+        for m in models:
+            m.publish = True
     pub = replay(session, models, spans)
     starts = _in_match_starts(session)
     trial_h = sum((b - a) / 1e9 for a, b in spans) / 3600.0
@@ -154,7 +167,7 @@ def bench_session(sid: str, args: argparse.Namespace, know: KnowledgeStore, ev_r
             "false_at_s": [round((e.ts_ns - trial_start(e.ts_ns)) / 1e9, 1) for e in fas],
             "false_at_session_s": [round((e.ts_ns - t_first) / 1e9, 1) for e in fas],
             "labels_at_s": [round((m.t_ns - trial_start(m.t_ns)) / 1e9, 1) for m in ms],
-            "published_model": bool(model and model.publish),
+            "verdict": verdict.get(cue.value, "no model"),
             "examples": model.examples if model else 0,
         }
     return {
@@ -200,6 +213,13 @@ def main() -> int:
     ap.add_argument("--extract", action="store_true")
     ap.add_argument("--sessions-from", nargs="*", default=[])
     ap.add_argument("--out", default="bench.json")
+    ap.add_argument(
+        "--no-quality",
+        dest="quality",
+        action="store_false",
+        help="aggregate without the held-out test (fast; nothing would publish)",
+    )
+    ap.add_argument("--all-models", action="store_true", help="count every learned model's cues, published or not")
     args = ap.parse_args()
     if sys.platform == "win32":  # a bench must never compete with a running game
         import ctypes
