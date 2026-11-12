@@ -174,7 +174,7 @@ def test_a_flickering_teammate_hook_is_counted_once():
     tr = PortraitTracker(agree=1)
     from deadbymapper.perception import hud_reader as hr
 
-    seq = ["healthy", "hooked", "carried", "hooked", "healthy"]
+    seq = ["healthy", "carried", "hooked", "carried", "hooked", "healthy"]
     out = []
     orig = hr.classify_slot
     try:
@@ -183,8 +183,9 @@ def test_a_flickering_teammate_hook_is_counted_once():
             out += [e for e in tr.update(np.zeros((H, W, 3), np.uint8), k * 3 * S) if hasattr(e, "cue")]
         hooks = [e for e in out if e.cue == TrialCue.SURVIVOR_HOOKED and e.detail == "slot 1"]
         assert len(hooks) == 1
+        hr.classify_slot = lambda _c: hr.SlotReading("carried", 0, 0, 0, 0)
+        tr.update(np.zeros((H, W, 3), np.uint8), 55 * S)
         hr.classify_slot = lambda _c: hr.SlotReading("hooked", 0, 0, 0, 0)
-        tr.states[1] = "healthy"
         out2 = [e for e in tr.update(np.zeros((H, W, 3), np.uint8), 60 * S) if hasattr(e, "cue")]
         assert any(e.detail == "slot 1" for e in out2)  # a genuine second hook, much later
     finally:

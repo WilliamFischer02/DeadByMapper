@@ -217,6 +217,54 @@ SLOT_R_H = 0.034  # half size of the portrait crop, fraction of client height (s
 
 GLYPH_STATES = ("downed", "carried", "hooked", "dead")
 REHOOK_S = 20.0  # 2026-11-09_225642: one teammate hook at 3992.1 s was reported again at 3998.3 s
+MAX_HOOKS = 3  # a survivor is sacrificed on the third hook at the latest
+
+# The slot's own portrait, learned at the start of the trial (everyone starts healthy). A read whose
+# fine DETAIL (band-passed disc centre) correlates with it is the portrait - healthy or injured -
+# whatever its colours say. Measured on 2026-11-11_174648 and _180136 (1280x720 recordings, eye-labelled
+# reads): a teammate with white hair and pale skin (skin fraction 0.00-0.03) had its HAIR taken for the
+# hooked / carried glyph on ~40 % of reads - 13 false hooks live. Portrait reads, healthy and injured:
+# correlation min 0.48 (2nd percentile 0.53); status-glyph reads (downed, carried, hooked, skull; drawn
+# over the game scene without a backdrop): max 0.25. Rejected descriptors: plain grey levels (the own
+# carried glyph reached 0.48 against faces down to 0.43) and gradient magnitude (a carried glyph
+# reached 0.46 against a dark-haired face - its outline is the face's outline). The skull is the most
+# detailed glyph: 0.38 against one face (2026-11-10_165507 slot 2, 1029 s - at 0.37 the sacrifice was
+# reported 134 s late), so a "dead" read needs a much closer match before the portrait overrules it.
+FACE_NCC = 0.43
+DEAD_FACE_NCC = 0.6
+REF_WINDOW_S = 45.0  # the reference is taken in the first seconds of the trial only
+REF_READS = 6  # consecutive reads that must agree with their median (3 s at the pipeline's 2 Hz)
+REF_STABLE = 0.8
+REF_MAX_GLYPH_READS = 2  # of the REF_READS: more and the "portrait" is probably a glyph
+REF_MIN_GRAD = 1.5  # mean |band-pass|: a flat crop (HUD not drawn yet, a fade) is no reference
+_DISC = 48  # descriptor resolution (px): the portrait crop's own size at 1280x720
+
+
+def _disc_mask() -> np.ndarray:
+    yy, xx = np.mgrid[:_DISC, :_DISC]
+    return np.hypot(yy - (_DISC - 1) / 2, xx - (_DISC - 1) / 2) < 0.62 * _DISC / 2
+
+
+_MASK = _disc_mask()
+
+
+def disc_structure(crop_bgr: np.ndarray) -> np.ndarray | None:
+    """Band-passed (difference of Gaussians) centre of the portrait disc as a flat float vector of fixed
+    size: the fine detail of a face, not the outline it shares with a centred glyph."""
+    import cv2
+
+    if crop_bgr.size == 0 or crop_bgr.shape[0] < 8 or crop_bgr.shape[1] < 8:
+        return None
+    g = cv2.cvtColor(crop_bgr, cv2.COLOR_BGR2GRAY) if crop_bgr.ndim == 3 else crop_bgr
+    g = cv2.resize(g, (_DISC, _DISC), interpolation=cv2.INTER_AREA).astype(np.float32)
+    dog = cv2.GaussianBlur(g, (0, 0), 1.0) - cv2.GaussianBlur(g, (0, 0), 3.0)
+    return dog[_MASK]
+
+
+def ncc(a: np.ndarray, b: np.ndarray) -> float:
+    u, v = a - a.mean(), b - b.mean()
+    den = float(np.sqrt((u * u).sum() * (v * v).sum()))
+    return float((u * v).sum() / den) if den > 1e-6 else 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -305,16 +353,57 @@ class PortraitTracker:
     def __init__(self, *, agree: int = 3, hud_scale: float = 1.0) -> None:
         self.agree = agree
         self.hud_scale = hud_scale
-        self.states: list[str | None] = [None] * len(SLOT_YS)
-        self._cand: list[tuple[str | None, int]] = [(None, 0)] * len(SLOT_YS)
-        self.hooks = 0  # times the player was hooked this trial (hook stages)
-        self._hook_ns = [-(10**18)] * len(SLOT_YS)  # last SURVIVOR_HOOKED per teammate slot
+        self.reset()
 
     def reset(self) -> None:
-        self.states = [None] * len(SLOT_YS)
-        self._cand = [(None, 0)] * len(SLOT_YS)
-        self.hooks = 0
-        self._hook_ns = [-(10**18)] * len(SLOT_YS)
+        n = len(SLOT_YS)
+        self.states: list[str | None] = [None] * n
+        self._cand: list[tuple[str | None, int]] = [(None, 0)] * n
+        self.hooks = 0  # times the player was hooked this trial (hook stages)
+        self._hook_ns = [-(10**18)] * n  # last SURVIVOR_HOOKED per teammate slot
+        self.teammate_hooks = [0] * n  # SURVIVOR_HOOKED published per slot this trial
+        self._went_down = [False] * n  # downed / carried since the slot's last hook
+        self.refs: list[np.ndarray | None] = [None] * n  # each slot's own portrait (start of trial)
+        self._ref_buf: list[list[np.ndarray]] = [[] for _ in range(n)]
+        self._first_ns: int | None = None
+
+    def _face_score(self, slot: int, crop: np.ndarray, ts_ns: int, raw: str) -> float | None:
+        """Correlation of this read with the slot's start-of-trial portrait (None: no reference yet).
+        The reference is the median of REF_READS consecutive reads in the first REF_WINDOW_S that
+        all agree with it - a fade, a flash or a glyph that changes never makes one. A STEADY glyph
+        would, so a reference is never taken while the slot is known to show one (a tracker started
+        mid-trial: 2026-11-11_180136 from 730 s learned the player's downed glyph as "the portrait"
+        and then reported healthy against every downed read), nor from reads the colour test mostly
+        calls glyphs (the white-haired portrait: at most ~40 % of its reads)."""
+        g = disc_structure(crop)
+        if g is None:
+            return None
+        ref = self.refs[slot]
+        if ref is not None:
+            return ncc(g, ref)
+        if self.states[slot] in GLYPH_STATES:
+            self._ref_buf[slot] = []
+            return None
+        if self._first_ns is not None and ts_ns - self._first_ns <= REF_WINDOW_S * 1e9:
+            buf = self._ref_buf[slot]
+            buf.append((g, raw in GLYPH_STATES))
+            del buf[:-REF_READS]
+            if len(buf) == REF_READS and sum(gl for _g, gl in buf) <= REF_MAX_GLYPH_READS:
+                med = np.median(np.stack([b for b, _gl in buf]), axis=0)
+                if float(np.abs(med).mean()) >= REF_MIN_GRAD and all(ncc(b, med) >= REF_STABLE for b, _gl in buf):
+                    self.refs[slot] = med
+                    self._ref_buf[slot] = []
+        return None
+
+    def read_slot(self, image_bgr: np.ndarray, slot: int, ts_ns: int) -> SlotReading:
+        crop = slot_crop(image_bgr, slot, self.hud_scale)
+        r = classify_slot(crop)
+        face = self._face_score(slot, crop, ts_ns, r.state)
+        need = DEAD_FACE_NCC if r.state == "dead" else FACE_NCC
+        if face is not None and face >= need and r.state not in ("healthy", "injured"):
+            # the slot's own portrait is on screen: light hair / a pale face is not a status glyph
+            r = SlotReading("injured" if r.red >= 0.02 else "healthy", r.skin, r.red, r.light, r.aspect)
+        return r
 
     def force_own(self, state: str) -> None:
         """A stronger source (progress label, result screen) fixed the player's own state."""
@@ -323,8 +412,10 @@ class PortraitTracker:
 
     def update(self, image_bgr: np.ndarray, ts_ns: int) -> list[PlayerStatusObserved | TrialCueObserved]:
         out: list[PlayerStatusObserved | TrialCueObserved] = []
+        if self._first_ns is None:
+            self._first_ns = ts_ns
         for slot in range(len(SLOT_YS)):
-            r = classify_slot(slot_crop(image_bgr, slot, self.hud_scale))
+            r = self.read_slot(image_bgr, slot, ts_ns)
             if r.state == "empty":
                 continue
             cand, n = self._cand[slot]
@@ -344,6 +435,8 @@ class PortraitTracker:
                 if prev == "dead":
                     continue  # a dead teammate stays dead
                 self.states[slot] = r.state
+                if r.state in ("downed", "carried"):
+                    self._went_down[slot] = True
                 if prev is None:
                     continue  # first sighting, not a change
                 if r.state == "hooked":
@@ -351,6 +444,13 @@ class PortraitTracker:
                     # unhook -> down -> carry -> hook again takes far longer than REHOOK_S
                     if ts_ns - self._hook_ns[slot] < REHOOK_S * 1e9:
                         continue
+                    # Only the killer hooks, and only a survivor it carries: a hook that does not follow
+                    # a downed / carried portrait since the slot's last hook is the hooked icon coming
+                    # back after a misread (or a misread itself); a fourth hook cannot exist.
+                    if not self._went_down[slot] or self.teammate_hooks[slot] >= MAX_HOOKS:
+                        continue
+                    self._went_down[slot] = False
+                    self.teammate_hooks[slot] += 1
                     self._hook_ns[slot] = ts_ns
                     out.append(
                         TrialCueObserved(

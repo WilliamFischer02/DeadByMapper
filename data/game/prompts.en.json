@@ -27,6 +27,7 @@
     {"text": "MATCH RESULT",       "region": "match_result",  "screen": "tally", "verified": true, "verified_on": "747.6"},
     {"text": "SACRIFICED",         "region": "match_result",  "screen": "tally", "status": "dead", "verified": true, "verified_on": "747.6 748.7"},
     {"text": "ESCAPED",            "region": "match_result",  "screen": "tally", "status": "escaped", "verified": true, "verified_on": "2026-11-09_225642: 4023.2"},
+    {"text": "DEAD",               "region": "match_result",  "screen": "tally", "status": "dead", "verified": true, "verified_on": "2026-11-11_174648: 878.0-880.0 (killed by the killer, not sacrificed)"},
     {"text": "MATCH DETAILS",      "region": "match_details_hint", "screen": "intro", "verified": true, "verified_on": "267.1 271.9 277.8"}
   ]
 }
