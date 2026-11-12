@@ -67,7 +67,10 @@ def _list_windows() -> int:
             rows.append(info)
     rows.sort(key=lambda i: -i.area)
     for i in rows:
-        print(f"{i.hwnd:#010x}  {_fmt_rect(i.client_rect):>22}  {i.display_mode:<19} {i.exe or '?':<36} {i.title!r}")
+        # ascii(): a window title may hold characters the console's code page cannot print (a browser
+        # tab with a symbol in it ended the list with a UnicodeEncodeError, 2026-11-11)
+        title = ascii(i.title)
+        print(f"{i.hwnd:#010x}  {_fmt_rect(i.client_rect):>22}  {i.display_mode:<19} {i.exe or '?':<36} {title}")
     return 0
 
 
