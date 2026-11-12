@@ -807,9 +807,13 @@ class App:
         d = self.digest.view()
         media = self.media
         stats = media.stats() if media is not None else None
+        low = media is not None and media.disk_low
         return LearnView(
             enabled=self.learn,
-            recording=stats is not None and stats.frames > 0,
+            recording=stats is not None and stats.frames > 0 and not low,
+            paused="disk" if low else "",
+            free_gb=round(media.free_gb, 1) if low and media is not None else 0.0,
+            need_gb=media.min_free_gb if low and media is not None else 0.0,
             session=self.digest.active_session or "",
             recorded_min=round(stats.frames / max(self.settings.learn.video_fps, 1e-6) / 60.0, 1) if stats else 0.0,
             media_gb=d.media_gb,

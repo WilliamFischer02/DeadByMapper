@@ -16,7 +16,12 @@ Card {
         if (!(gb > 0)) return "None"
         return gb < 1 ? Math.max(1, Math.round(gb * 1024)) + " MB" : gb.toFixed(1) + " GB"
     }
+    readonly property bool paused: lc.on && (lv.paused || "") !== ""
+    function fmtFree(gb) { return (gb || 0).toFixed(1).replace(/\.0$/, "") + " GB" }
     function recordLine() {
+        // on, and nothing is kept: say so instead of "ready" (the drive is too full for learn mode)
+        if (lc.paused) return "Paused: this drive has " + fmtFree(lv.freeGb) + " free, learn mode needs "
+                              + fmtFree(lv.needGb) + ". It resumes by itself when space is freed."
         if (lc.rec) return "Recording picture and sound · " + (lv.recordedMin || 0).toFixed(1) + " min this session"
         if (lc.on) return bridge.isDemo ? "Demo mode has nothing real to learn from: live trials only."
                                         : "Ready: recording starts with the game. Nothing to do in game."
@@ -32,9 +37,9 @@ Card {
     }
 
     eyebrow: "Learning"
-    title: lc.rec ? "Recording" : lc.on ? "Learn mode" : "Normal mode"
-    pipColor: lc.rec ? theme.rec : lc.on ? theme.ok : "transparent"
-    pipPulse: lc.rec
+    title: lc.paused ? "Learn mode paused" : lc.rec ? "Recording" : lc.on ? "Learn mode" : "Normal mode"
+    pipColor: lc.paused ? theme.warn : lc.rec ? theme.rec : lc.on ? theme.ok : "transparent"
+    pipPulse: lc.rec && !lc.paused
     actions: [
         SegmentedSwitch {
             objectName: "learnSwitch"
@@ -56,7 +61,7 @@ Card {
             elide: Text.ElideRight
             lineHeight: 1.2
             text: lc.recordLine()
-            color: theme.textDim
+            color: lc.paused ? theme.warn : theme.textDim
             font.family: theme.font
             font.pixelSize: 13
         }

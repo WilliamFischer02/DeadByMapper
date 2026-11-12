@@ -20,6 +20,9 @@ class LearnTopic:
 class LearnView:
     enabled: bool = False  # learn mode is on (sessions are recorded with picture + sound)
     recording: bool = False  # media is being written right now
+    paused: str = ""  # why nothing is recorded although learn mode is on: "" | "disk" (too little free space)
+    free_gb: float = 0.0  # with paused == "disk": what the drive has left ...
+    need_gb: float = 0.0  # ... and the floor below which learn mode does not write
     session: str = ""  # current session folder name
     recorded_min: float = 0.0  # minutes of video in the current session
     media_gb: float = 0.0  # raw media currently on disk (pruned automatically after digestion)

@@ -352,6 +352,14 @@ def test_learn_card_reflects_the_view_and_the_switch_calls_set_learn(qt, live):
     assert lv["recording"] is True and lv["recordedMin"] in (3.2, 3.3)
     assert lv["topics"][0]["title"] == "Generator sounds" and lv["topics"][0]["level"] == 1.0  # clamped
     assert lv["lastGain"] == ["+4 generator sound examples"] and lv["pending"] == 1
+    assert lv["paused"] == ""
+    # on, but the drive is too full: the card says so (it used to read "Ready: recording starts ...")
+    import dataclasses
+
+    view = dataclasses.replace(view, recording=False, paused="disk", free_gb=4.5, need_gb=5.0)
+    _pump(qt, bridge, 5)
+    lv = bridge.learn
+    assert (lv["paused"], lv["freeGb"], lv["needGb"], lv["recording"]) == ("disk", 4.5, 5.0, False)
     assert warnings == []
     del engine
     del bridge

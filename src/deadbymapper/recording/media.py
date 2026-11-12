@@ -86,6 +86,7 @@ class MediaRecorder(Service):
         self.mask = tuple(mask)
         self.min_free_gb = float(min_free_gb)
         self.disk_low = False
+        self.free_gb = 0.0  # what the drive had left at the last check (the dashboard quotes it when paused)
         # Privacy gate for sound (docs/FAIR_PLAY.md): called per block; False = do not store it.
         self.audio_allowed = audio_allowed
         self.audio_refused = 0
@@ -142,6 +143,7 @@ class MediaRecorder(Service):
         for t in self._threads:
             t.start()
         self.set_health("ok", "Learn mode: waiting for the game picture and sound")
+        self._disk_low()  # known from the start: "ready" must not be said of a drive that is too full
 
     def stop(self) -> None:
         self._stop.set()
@@ -262,9 +264,14 @@ class MediaRecorder(Service):
         except OSError:
             free = None
         low = free is not None and free < self.min_free_gb * 1e9
+        if free is not None:
+            self.free_gb = free / 1e9
         if low and not self.disk_low:
             log.warning("learn recording paused: only %.1f GB free", (free or 0) / 1e9)
             self.set_health("degraded", f"Learn mode paused: less than {self.min_free_gb:g} GB free on the drive")
+        elif self.disk_low and not low:
+            log.info("learn recording resumes: %.1f GB free", (free or 0) / 1e9)
+            self.set_health("ok", "Learn mode: space is back, recording again")
         self.disk_low = low
         return low
 

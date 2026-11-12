@@ -488,6 +488,9 @@ def learn_view_dict(lv: LearnView) -> dict[str, Any]:
     return {
         "enabled": lv.enabled,
         "recording": lv.recording,
+        "paused": lv.paused,  # "" | "disk": learn mode is on and nothing is being kept
+        "freeGb": round(lv.free_gb, 1),
+        "needGb": round(lv.need_gb, 1),
         "session": lv.session,
         "recordedMin": round(lv.recorded_min, 1),
         "mediaGb": round(lv.media_gb, 2),

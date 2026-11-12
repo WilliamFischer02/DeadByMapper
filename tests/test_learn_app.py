@@ -87,6 +87,35 @@ def test_learn_flag_toggles_persist_and_do_not_record_outside_live_mode():
         app.stop()
 
 
+def test_learn_mode_on_a_full_drive_says_it_is_paused_instead_of_ready(monkeypatch):
+    """2026-11-11: the owner's drive had 4.5 GB free, the recorder's floor is 5. Learn mode switched on
+    would have read "Ready: recording starts with the game" all night and kept nothing."""
+    import shutil
+    from collections import namedtuple
+
+    usage = namedtuple("usage", "total used free")
+    free = [4_500_000_000]
+    monkeypatch.setattr(shutil, "disk_usage", lambda _p: usage(10**12, 10**12 - free[0], free[0]))
+    monkeypatch.setattr(app_mod.App, "_build_live", _fake_live)
+    app = App("live", Settings(), learn=True)
+    app.digest.poll_s = 0.05
+    app.start()
+    try:
+        view = app.snapshot().learn  # before the first frame: known from the moment learn mode starts
+        assert view.enabled is True and view.recording is False
+        assert view.paused == "disk" and view.free_gb == 4.5 and view.need_gb == 5.0
+        _feed(app, 3)
+        assert app.snapshot().learn.recording is False and not list(app.recorder.dir.glob("*.mp4"))
+        free[0] = 60_000_000_000  # space is back: recording starts by itself and the notice goes
+        _feed(app, 3)
+        assert _wait_for(lambda: app.snapshot().learn.recording)
+        assert app.snapshot().learn.paused == ""
+    finally:
+        app.stop()
+    off = App("demo", Settings())
+    assert off.learn_view().paused == ""  # learn mode off: nothing is paused
+
+
 def test_live_learn_mode_records_one_session_per_trial_and_digests_it(monkeypatch):
     monkeypatch.setattr(app_mod.App, "_build_live", _fake_live)
     app = App("live", Settings(), learn=True)
