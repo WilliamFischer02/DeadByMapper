@@ -20,6 +20,19 @@ def _isolated_user_dir(tmp_path, monkeypatch):
     yield
 
 
+@pytest.fixture(autouse=True)
+def _roomy_drive(monkeypatch):
+    """The learn recorder pauses under 5 GB free (recording/media.py). A test must not fail because the
+    developer's drive is nearly full - it did, on 2026-11-11 at 4.5 GB free. Tests about the pause set
+    their own ``shutil.disk_usage``."""
+    import shutil
+    from collections import namedtuple
+
+    usage = namedtuple("usage", "total used free")
+    monkeypatch.setattr(shutil, "disk_usage", lambda _p: usage(10**12, 5 * 10**11, 5 * 10**11))
+    yield
+
+
 @pytest.fixture(scope="session")
 def registry():
     from deadbymapper.world.map_registry import MapRegistry

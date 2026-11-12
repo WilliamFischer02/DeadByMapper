@@ -187,7 +187,8 @@ def test_trial_timeline_drives_mode_hud_and_pane(qt, live):
     hud = bridge.hud
     assert bridge.mode == "match" and hud["gensRemaining"] == 5 and hud["gensConfirmed"] is False
     seq0 = hud["cueSeq"]
-    _publish(app, TrialCueObserved(ts_ns=_now(app), cue=TrialCue.GENERATOR_COMPLETED, source="audio"))
+    late = 20_000_000_000  # sounds in the first seconds of a trial announce nothing (TRIAL_OPENING_S)
+    _publish(app, TrialCueObserved(ts_ns=_now(app) + late, cue=TrialCue.GENERATOR_COMPLETED, source="audio"))
     _pump(qt, bridge)
     assert bridge.hud["gensRemaining"] == 4 and bridge.hud["gensConfirmed"] is False
     assert bridge.hud["lastCue"] == "generator_completed" and bridge.hud["cueSeq"] == seq0 + 1
@@ -200,7 +201,7 @@ def test_trial_timeline_drives_mode_hud_and_pane(qt, live):
         app.bus.publish(
             PoseEstimate(ts_ns=t + i * 400_000_000, status=PoseStatus.LOCKED, x=20.0 + i, y=30.0, sigma_m=1.0)
         )
-    _publish(app, TrialCueObserved(ts_ns=_now(app), cue=TrialCue.SURVIVOR_SACRIFICED))
+    _publish(app, TrialCueObserved(ts_ns=_now(app) + late, cue=TrialCue.SURVIVOR_SACRIFICED))
     _publish(app, TrialCueObserved(ts_ns=_now(app), cue=TrialCue.EXIT_GATES_POWERED, source="hud"))
     _pump(qt, bridge)
     hud = bridge.hud

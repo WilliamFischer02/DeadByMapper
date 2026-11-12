@@ -294,7 +294,7 @@ def test_generators_count_down_from_five_on_audio_cues_and_power_the_gates():
     snap = model.snapshot()
     assert snap.gens_remaining == 5 and snap.gens_counter_seen is False and snap.gates_powered is False
     for i in range(5):
-        bus.publish(TrialCueObserved(ts_ns=(10 + 30 * i) * S, cue=TrialCue.GENERATOR_COMPLETED))
+        bus.publish(TrialCueObserved(ts_ns=(20 + 30 * i) * S, cue=TrialCue.GENERATOR_COMPLETED))
     snap = model.snapshot()
     assert snap.gens_remaining == 0 and snap.gates_powered is True
     assert [c.cue for c in snap.cues] == ["generator_completed"] * 5
@@ -304,8 +304,8 @@ def test_generators_count_down_from_five_on_audio_cues_and_power_the_gates():
 
 def test_the_same_generator_heard_and_seen_is_counted_once_in_either_order():
     model, bus = _model()
-    bus.publish(TrialCueObserved(ts_ns=10 * S, cue=TrialCue.GENERATOR_COMPLETED, source="audio"))
-    bus.publish(GenCounterObserved(ts_ns=11 * S, remaining=4))  # the HUD confirms the same generator
+    bus.publish(TrialCueObserved(ts_ns=20 * S, cue=TrialCue.GENERATOR_COMPLETED, source="audio"))
+    bus.publish(GenCounterObserved(ts_ns=21 * S, remaining=4))  # the HUD confirms the same generator
     assert model.snapshot().gens_remaining == 4 and model.snapshot().gens_counter_seen is True
     bus.publish(GenCounterObserved(ts_ns=50 * S, remaining=3))  # HUD first this time ...
     bus.publish(TrialCueObserved(ts_ns=51 * S, cue=TrialCue.GENERATOR_COMPLETED, source="audio"))  # ... then heard
@@ -345,7 +345,7 @@ def test_hud_counter_corrects_a_missed_cue_and_gates_power_at_zero():
 
 def test_sacrifices_outcome_and_reset_on_the_next_trial():
     model, bus = _model()
-    bus.publish(TrialCueObserved(ts_ns=10 * S, cue=TrialCue.SURVIVOR_SACRIFICED))
+    bus.publish(TrialCueObserved(ts_ns=20 * S, cue=TrialCue.SURVIVOR_SACRIFICED))
     bus.publish(TrialCueObserved(ts_ns=40 * S, cue=TrialCue.SURVIVOR_SACRIFICED))
     bus.publish(PlayerStatusObserved(ts_ns=60 * S, status=PlayerStatus.DEAD))
     snap = model.snapshot()
@@ -373,6 +373,65 @@ def test_a_sacrifice_heard_long_before_the_hud_skull_is_one_death():
     bus.publish(TrialCueObserved(ts_ns=200 * S, cue=TrialCue.GENERATOR_COMPLETED, source="audio"))
     bus.publish(TrialCueObserved(ts_ns=210 * S, cue=TrialCue.GENERATOR_COMPLETED, source="hud"))
     assert model.snapshot().gens_remaining == 3
+
+
+def test_sounds_in_the_opening_seconds_of_a_trial_announce_nothing():
+    """Five recorded trials of 2026-11-11, every one: 1-2 s after the trial began the learned detector
+    reported a finished generator, an opened gate and a sacrifice (the sound the trial opens with). The
+    HUD cannot be read yet during the fly-by, so nothing would overrule them - and nothing a trial sound
+    announces can have happened this early."""
+    model, bus = _model()  # the trial begins at 0
+    bus.publish(TrialCueObserved(ts_ns=1 * S, cue=TrialCue.GENERATOR_COMPLETED, confidence=0.95, source="audio"))
+    bus.publish(TrialCueObserved(ts_ns=1 * S, cue=TrialCue.EXIT_GATE_OPENED, confidence=0.6, source="audio"))
+    bus.publish(TrialCueObserved(ts_ns=1 * S, cue=TrialCue.EXIT_GATES_POWERED, confidence=0.6, source="audio"))
+    bus.publish(TrialCueObserved(ts_ns=2 * S, cue=TrialCue.SURVIVOR_SACRIFICED, confidence=0.6, source="audio"))
+    snap = model.snapshot()
+    assert (snap.gens_remaining, snap.gates_powered, snap.survivors_lost, snap.cues) == (5, False, 0, ())
+    # the same sensor is heard again once the opening is over (no HUD in this test: it is all there is)
+    bus.publish(TrialCueObserved(ts_ns=16 * S, cue=TrialCue.GENERATOR_COMPLETED, source="audio"))
+    assert model.snapshot().gens_remaining == 4
+    # the HUD and the simulator are not the fallible sensor: what they report counts at any time
+    model, bus = _model()
+    bus.publish(TrialCueObserved(ts_ns=2 * S, cue=TrialCue.SURVIVOR_SACRIFICED, source="hud"))
+    bus.publish(TrialCueObserved(ts_ns=3 * S, cue=TrialCue.GENERATOR_COMPLETED, source="sim"))
+    assert (model.snapshot().survivors_lost, model.snapshot().gens_remaining) == (1, 4)
+
+
+def test_a_trial_started_by_hand_has_no_opening():
+    """The Start button may be pressed in the middle of a trial: its first seconds are not an intro."""
+    bus = EventBus(synchronous=True)
+    model = MatchModel(MapRegistry.load(), ManualClock())
+    model.attach(bus)
+    bus.publish(MatchStateChanged(ts_ns=0, state=MatchState.IN_MATCH, role=Role.SURVIVOR, manual=True))
+    bus.publish(TrialCueObserved(ts_ns=2 * S, cue=TrialCue.GENERATOR_COMPLETED, source="audio"))
+    assert model.snapshot().gens_remaining == 4
+
+
+def test_a_sacrifice_sound_cannot_lose_a_survivor_the_hud_still_shows():
+    """Recorded 2026-11-11 (Treatment Theatre): two sacrifice sounds that no skull followed, three skulls
+    of which the sound announced one - the pane showed four survivors lost when three were. While the
+    status column of the HUD is read it is the only authority on who is gone, as the counter is on
+    generators."""
+    model, bus = _model()
+    bus.publish(PlayerStatusObserved(ts_ns=8 * S, status=PlayerStatus.HEALTHY))  # the column is read
+    bus.publish(TrialCueObserved(ts_ns=166 * S, cue=TrialCue.SURVIVOR_SACRIFICED, source="audio"))  # nobody died
+    assert model.snapshot().survivors_lost == 0 and model.snapshot().cues == ()
+    bus.publish(TrialCueObserved(ts_ns=376 * S, cue=TrialCue.SURVIVOR_SACRIFICED, source="audio"))  # true, 12 s early
+    bus.publish(TrialCueObserved(ts_ns=388 * S, cue=TrialCue.SURVIVOR_SACRIFICED, source="hud"))
+    assert model.snapshot().survivors_lost == 1
+    bus.publish(TrialCueObserved(ts_ns=552 * S, cue=TrialCue.SURVIVOR_SACRIFICED, source="hud"))  # never heard
+    bus.publish(TrialCueObserved(ts_ns=754 * S, cue=TrialCue.SURVIVOR_SACRIFICED, source="hud"))
+    assert model.snapshot().survivors_lost == 3
+    # a teammate's hook seen on the HUD proves the column is read just as well as the player's own status
+    model, bus = _model()
+    bus.publish(TrialCueObserved(ts_ns=30 * S, cue=TrialCue.SURVIVOR_HOOKED, source="hud"))
+    bus.publish(TrialCueObserved(ts_ns=60 * S, cue=TrialCue.SURVIVOR_SACRIFICED, source="audio"))
+    assert model.snapshot().survivors_lost == 0
+    # ... and the next trial starts with a HUD that has yet to be seen
+    bus.publish(MatchStateChanged(ts_ns=100 * S, state=MatchState.POST_MATCH))
+    bus.publish(MatchStateChanged(ts_ns=200 * S, state=MatchState.IN_MATCH, role=Role.SURVIVOR))
+    bus.publish(TrialCueObserved(ts_ns=260 * S, cue=TrialCue.SURVIVOR_SACRIFICED, source="audio"))
+    assert model.snapshot().survivors_lost == 1
 
 
 def test_terror_sources_are_fused_and_uncalibrated_ones_never_claim_a_distance():
