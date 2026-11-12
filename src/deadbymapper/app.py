@@ -807,6 +807,8 @@ class App:
         d = self.digest.view()
         media = self.media
         stats = media.stats() if media is not None else None
+        if media is not None:
+            media.poll_disk()  # the pause must end on the card when space is freed, frames or not
         low = media is not None and media.disk_low
         return LearnView(
             enabled=self.learn,

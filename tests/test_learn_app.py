@@ -106,8 +106,11 @@ def test_learn_mode_on_a_full_drive_says_it_is_paused_instead_of_ready(monkeypat
         assert view.paused == "disk" and view.free_gb == 4.5 and view.need_gb == 5.0
         _feed(app, 3)
         assert app.snapshot().learn.recording is False and not list(app.recorder.dir.glob("*.mp4"))
-        free[0] = 60_000_000_000  # space is back: recording starts by itself and the notice goes
-        _feed(app, 3)
+        # space is back while no frame arrives (the game is closed): the card must not stay on "paused"
+        free[0] = 60_000_000_000
+        app.media._disk_checked_t = 0.0  # as if five seconds had passed
+        assert app.learn_view().paused == "" and app.media.disk_low is False
+        _feed(app, 3)  # ... and recording starts by itself with the next picture
         assert _wait_for(lambda: app.snapshot().learn.recording)
         assert app.snapshot().learn.paused == ""
     finally:
@@ -310,6 +313,16 @@ def _model() -> tuple[MatchModel, EventBus]:
     return model, bus
 
 
+def _loaded_model() -> tuple[MatchModel, EventBus]:
+    """A trial that began on screen: the loading screen, then IN_MATCH at 0."""
+    bus = EventBus(synchronous=True)
+    model = MatchModel(MapRegistry.load(), ManualClock())
+    model.attach(bus)
+    bus.publish(MatchStateChanged(ts_ns=-40 * 1_000_000_000, state=MatchState.LOADING))
+    bus.publish(MatchStateChanged(ts_ns=0, state=MatchState.IN_MATCH, role=Role.SURVIVOR))
+    return model, bus
+
+
 S = 1_000_000_000
 
 
@@ -409,7 +422,7 @@ def test_sounds_in_the_opening_seconds_of_a_trial_announce_nothing():
     reported a finished generator, an opened gate and a sacrifice (the sound the trial opens with). The
     HUD cannot be read yet during the fly-by, so nothing would overrule them - and nothing a trial sound
     announces can have happened this early."""
-    model, bus = _model()  # the trial begins at 0
+    model, bus = _loaded_model()  # loading screen, then the trial begins at 0
     bus.publish(TrialCueObserved(ts_ns=1 * S, cue=TrialCue.GENERATOR_COMPLETED, confidence=0.95, source="audio"))
     bus.publish(TrialCueObserved(ts_ns=1 * S, cue=TrialCue.EXIT_GATE_OPENED, confidence=0.6, source="audio"))
     bus.publish(TrialCueObserved(ts_ns=1 * S, cue=TrialCue.EXIT_GATES_POWERED, confidence=0.6, source="audio"))
@@ -420,20 +433,49 @@ def test_sounds_in_the_opening_seconds_of_a_trial_announce_nothing():
     bus.publish(TrialCueObserved(ts_ns=16 * S, cue=TrialCue.GENERATOR_COMPLETED, source="audio"))
     assert model.snapshot().gens_remaining == 4
     # the HUD and the simulator are not the fallible sensor: what they report counts at any time
-    model, bus = _model()
+    model, bus = _loaded_model()
     bus.publish(TrialCueObserved(ts_ns=2 * S, cue=TrialCue.SURVIVOR_SACRIFICED, source="hud"))
     bus.publish(TrialCueObserved(ts_ns=3 * S, cue=TrialCue.GENERATOR_COMPLETED, source="sim"))
     assert (model.snapshot().survivors_lost, model.snapshot().gens_remaining) == (1, 4)
 
 
-def test_a_trial_started_by_hand_has_no_opening():
-    """The Start button may be pressed in the middle of a trial: its first seconds are not an intro."""
+def test_only_a_trial_that_follows_a_loading_screen_has_an_opening():
+    """The Start button may be pressed in the middle of a trial, and a trial the app finds already
+    running (started late, `--replay-from`, re-entered after a misread end screen) is not at its
+    beginning either: no loading screen before it, no opening - its sounds count from the first second
+    (review 7: armed on every entry, the guard dropped 15 s of real cues there)."""
     bus = EventBus(synchronous=True)
     model = MatchModel(MapRegistry.load(), ManualClock())
     model.attach(bus)
-    bus.publish(MatchStateChanged(ts_ns=0, state=MatchState.IN_MATCH, role=Role.SURVIVOR, manual=True))
+    bus.publish(MatchStateChanged(ts_ns=0, state=MatchState.LOADING))
+    bus.publish(MatchStateChanged(ts_ns=1 * S, state=MatchState.IN_MATCH, role=Role.SURVIVOR, manual=True))
+    bus.publish(TrialCueObserved(ts_ns=3 * S, cue=TrialCue.GENERATOR_COMPLETED, source="audio"))
+    assert model.snapshot().gens_remaining == 4  # by hand: no opening, loading screen or not
+    model, bus = _model()  # found in a trial: the state before it was not a loading screen
     bus.publish(TrialCueObserved(ts_ns=2 * S, cue=TrialCue.GENERATOR_COMPLETED, source="audio"))
     assert model.snapshot().gens_remaining == 4
+    # a misread end screen in the middle of a trial, and back: still no opening
+    bus.publish(MatchStateChanged(ts_ns=300 * S, state=MatchState.POST_MATCH))
+    bus.publish(MatchStateChanged(ts_ns=302 * S, state=MatchState.IN_MATCH, role=Role.SURVIVOR))
+    bus.publish(TrialCueObserved(ts_ns=304 * S, cue=TrialCue.SURVIVOR_SACRIFICED, source="audio"))
+    assert model.snapshot().survivors_lost == 1
+
+
+def test_only_the_status_column_itself_proves_the_hud_is_read():
+    """Review 7: `downed` / `carried` also come from the progress label and `dead` / `escaped` from the
+    result screen - other regions, read by OCR. One of those must not switch the sacrifice sound off:
+    with a status column that cannot be read (a HUD scale or language never seen) no skull would ever
+    arrive, and nobody would be counted as lost again."""
+    for status in (PlayerStatus.DOWNED, PlayerStatus.CARRIED, PlayerStatus.DEAD, PlayerStatus.ESCAPED):
+        model, bus = _model()
+        bus.publish(PlayerStatusObserved(ts_ns=30 * S, status=status, confidence=0.85))  # not the column
+        bus.publish(TrialCueObserved(ts_ns=100 * S, cue=TrialCue.SURVIVOR_SACRIFICED, source="audio"))
+        assert model.snapshot().survivors_lost == 1, status
+    for status in (PlayerStatus.HEALTHY, PlayerStatus.INJURED, PlayerStatus.HOOKED):
+        model, bus = _model()
+        bus.publish(PlayerStatusObserved(ts_ns=30 * S, status=status))  # only the column reports these
+        bus.publish(TrialCueObserved(ts_ns=100 * S, cue=TrialCue.SURVIVOR_SACRIFICED, source="audio"))
+        assert model.snapshot().survivors_lost == 0, status
 
 
 def test_a_sacrifice_sound_cannot_lose_a_survivor_the_hud_still_shows():

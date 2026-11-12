@@ -54,6 +54,10 @@ CUE_CROSS_SOURCE_S = {TrialCue.SURVIVOR_SACRIFICED: 15.0}
 # there. The learned detector took the sound a trial opens with for three cues at once, in five recorded
 # trials out of five (2026-11-11).
 TRIAL_OPENING_S = 15.0
+# Own statuses that only the HUD's status column reports (the portrait in slot 0). `downed` and `carried`
+# also come from the progress label, `dead` and `escaped` from the result screen - other regions, read
+# by OCR: they do not prove that the column, where a teammate's skull would appear, can be read.
+STATUS_COLUMN_ONLY = frozenset({PlayerStatus.HEALTHY, PlayerStatus.INJURED, PlayerStatus.HOOKED})
 TERROR_FRESH_S = 3.0  # a terror-radius source that has been silent this long no longer counts
 # Interactions that reveal where an object is (the player is standing at it).
 DISCOVERABLE = {
@@ -312,8 +316,11 @@ class MatchModel:
             self._active_gen = None
             self._gen_change_ns = None
             self._cue_ns = {}
-            # a trial started by hand may be minutes old: its first seconds are not an opening
-            self._opening_until_ns = None if e.manual else e.ts_ns + int(TRIAL_OPENING_S * 1e9)
+            # An opening follows a loading screen. A trial started by hand may be minutes old, and so is
+            # one the app finds running (started late, --replay-from, re-entered after a misread end
+            # screen): their first seconds are not an opening, and their sounds are real.
+            opening = self._snap.match_state == MatchState.LOADING and not e.manual
+            self._opening_until_ns = e.ts_ns + int(TRIAL_OPENING_S * 1e9) if opening else None
             self._hud_status_seen = False
             self._terror_obs = {}
             self._terror_ns = None
@@ -378,7 +385,7 @@ class MatchModel:
 
     def _on_status(self, e: PlayerStatusObserved) -> None:
         outcome = {PlayerStatus.DEAD: "dead", PlayerStatus.ESCAPED: "escaped"}.get(e.status, self._snap.outcome)
-        if e.status != PlayerStatus.UNKNOWN:
+        if e.status in STATUS_COLUMN_ONLY:
             self._hud_status_seen = True  # slot 0 of the status column; the teammates are the slots below
         self._publish(player_status=e.status, outcome=outcome)
 

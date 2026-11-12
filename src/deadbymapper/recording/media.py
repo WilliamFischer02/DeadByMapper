@@ -28,6 +28,7 @@ import contextlib
 import logging
 import shutil
 import threading
+import time
 import wave
 from collections import deque
 from collections.abc import Callable
@@ -87,6 +88,7 @@ class MediaRecorder(Service):
         self.min_free_gb = float(min_free_gb)
         self.disk_low = False
         self.free_gb = 0.0  # what the drive had left at the last check (the dashboard quotes it when paused)
+        self._disk_checked_t = 0.0  # time.monotonic() of the last check
         # Privacy gate for sound (docs/FAIR_PLAY.md): called per block; False = do not store it.
         self.audio_allowed = audio_allowed
         self.audio_refused = 0
@@ -264,6 +266,7 @@ class MediaRecorder(Service):
         except OSError:
             free = None
         low = free is not None and free < self.min_free_gb * 1e9
+        self._disk_checked_t = time.monotonic()
         if free is not None:
             self.free_gb = free / 1e9
         if low and not self.disk_low:
@@ -274,6 +277,13 @@ class MediaRecorder(Service):
             self.set_health("ok", "Learn mode: space is back, recording again")
         self.disk_low = low
         return low
+
+    def poll_disk(self, min_interval_s: float = 5.0) -> None:
+        """Look at the drive again if the last look is old. The recorder only checks when a frame
+        arrives; with the game closed none does, and the dashboard would go on showing a pause (and a
+        number) that stopped being true when the player freed some space."""
+        if time.monotonic() - self._disk_checked_t >= min_interval_s:
+            self._disk_low()
 
     def _close_video(self) -> None:
         w, self._writer = self._writer, None

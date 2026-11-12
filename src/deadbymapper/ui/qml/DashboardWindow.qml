@@ -302,7 +302,7 @@ Window {
                                 : plan.live ? (dash.hud.gatesPowered ? "All generators are done. The gates are ringed on the pane: get to one."
                                                : dash.hud.next ? "Ringed on the pane: the gen that " + dash.hud.nextReason.replace(/3-gen/g, "3‑gen") + ". Clear the tight cluster early so the last gens are far apart."
                                                : "Waiting for a position lock to rank generators.")
-                                : plan.hasLast ? ((bridge.learn.paused || "") !== "" && bridge.learn.enabled ? "The pane showed the route you took. Learn mode is paused (the drive is too full): this trial was not kept."
+                                : plan.hasLast ? ((bridge.learn.paused || "") !== "" && bridge.learn.enabled ? "The pane showed the route you took. Learn mode is paused (the drive is too full): this trial may not have been kept."
                                                   : bridge.learn.enabled ? "The pane showed the route you took. Learn mode keeps this trial and learns from it in the background."
                                                                        : "The pane showed the route you took. Switch to Learn mode to keep each trial and learn from it.")
                                 : "After each trial you see your route, the generators you touched and where the heartbeat started."
