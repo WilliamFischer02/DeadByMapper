@@ -18,12 +18,13 @@ from __future__ import annotations
 import itertools
 import logging
 import math
+import re
 from collections.abc import Callable
 from typing import Any
 
 import numpy as np
 
-from ...core.events import MatchState, MatchStateChanged, MotionObserved, Role
+from ...core.events import MatchState, MatchStateChanged, MotionObserved, PlayerStatusObserved, Role, ServiceHealth
 from ...localization import yaw_calibration as yc
 from ...localization.input_trace import InputTrace
 from ..learner import LearnerContext
@@ -55,6 +56,29 @@ DPC_PLAUSIBLE = (0.002, 1.0)  # deg per mouse count a real mouse / sensitivity c
 MIN_REL_SIGMA_ONE = 0.03  # no single trial pins the rate better than this: formal fit errors are optimistic
 OUTLIER_FACTOR = 2.0  # with three or more measurements, one this far from their median is a failure
 MAX_WEIGHT_SHARE = 0.45  # ... and none may carry more of the total weight than this (no lone decider)
+# Whose camera is it? (2026-11-11, round m9). The killer carrying the survivor turns the camera with
+# zero mouse counts (heading audit: +139 / +165 deg on Azarov); picking up, dropping, hooking, unhooking
+# and lockers move it too. A 360-degree closure or a flow slope is only measured where the camera is the
+# player's: HUD status healthy / injured (unknown = no read, kept), at least STATUS_MARGIN_S away from
+# any change into or out of another status, and not in the intro fly-by (the game's camera).
+CAMERA_OWN_STATUSES = frozenset({"healthy", "injured", "unknown"})
+STATUS_MARGIN_S = 5.0  # pickup / drop / hook animations take ~2-3 s, the HUD read lags by up to ~2 s
+INTRO_GUARD_S = 10.0  # the intro fly-by "loses" 30-40 deg in its first 8-9 s (heading audit)
+# Starved recordings (capture far below 30 fps: the old in-process digest held the interpreter lock):
+# mouse counts arrive in bursts up to ~0.9 s late, frames are 1-7 fps apart. Not fit for a turn rate.
+STARVED_FPS = 20.0  # a capture.wgc report below this marks the time until the next report as starved
+STARVED_SKIP_FRAC = 0.5  # a trial starved for more than half its length is not analysed at all
+ROUTE_MAX_STARVED_FRAC = 0.1  # a route-vs-map turn scale needs a clean trial: whole-route fits
+# Combination of trials (``combine_trials``): hierarchical model in log(deg/count). Each trial is a
+# Student-t measurement with scale hypot(own sigma, tau); tau (the real scatter BETWEEN trials, which
+# the formal fit errors do not see: three closures claiming < 1 % disagreed by 11 % on 2026-11-11) is
+# marginalised with a half-normal prior. The value is the POSTERIOR MEAN: continuous in every input
+# (a weighted median flipped between two modes on one measurement), and the sigma is the posterior sd.
+TAU_PRIOR_REL = 0.05  # half-normal scale: the spread seen between the owner's closures (log sd ~0.07)
+MIN_ABSOLUTE_FOR_SETTLED = 2  # "settled" needs two absolute measurements (closures / clean route fits)
+T_NU = 4.0  # Student-t degrees of freedom: a far-off trial loses its pull (redescending influence)
+MU_STEP = 0.0025  # grid step in log(deg/count): 0.25 %, far below any trial's uncertainty
+TAU_MAX = 0.4  # largest between-trial scatter considered (40 %)
 
 
 def plausible_dpc(value: Any) -> bool:
@@ -95,6 +119,93 @@ def robust_measurements(vals: list[float], sigs: list[float]) -> tuple[list[floa
     return vals, sigs, dropped
 
 
+def foreign_camera_intervals(
+    statuses: list[tuple[int, str]], start_ns: int, end_ns: int, *, margin_s: float = STATUS_MARGIN_S
+) -> list[tuple[int, int]]:
+    """Time intervals (ns) of one trial in which the camera may NOT be the player's: the intro, every
+    stretch with a status outside CAMERA_OWN_STATUSES, and STATUS_MARGIN_S around every change into or
+    out of such a status. ``statuses`` are (ts_ns, status) reads in any order. An ``unknown`` read (HUD
+    not readable) keeps the last known status. A false read of a few frames only excludes ~2 x margin
+    more - the safe side."""
+    margin = int(margin_s * 1e9)
+    out: list[tuple[int, int]] = [(start_ns, start_ns + int(INTRO_GUARD_S * 1e9))]
+    cur, cur_t = "unknown", start_ns
+    for t, s in sorted((int(t), str(s)) for t, s in statuses if s and s != "unknown"):
+        if s == cur:
+            continue
+        own_cur, own_new = cur in CAMERA_OWN_STATUSES, s in CAMERA_OWN_STATUSES
+        if not own_cur:
+            out.append((cur_t - margin, t + margin))  # the whole foreign stretch
+        if not (own_cur and own_new):
+            out.append((t - margin, t + margin))  # pickup, drop, hook, unhook, locker, ...
+        cur, cur_t = s, t
+    if cur not in CAMERA_OWN_STATUSES:
+        out.append((cur_t - margin, end_ns))
+    return merge_intervals(out)
+
+
+def merge_intervals(iv: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    out: list[tuple[int, int]] = []
+    for a, b in sorted(iv):
+        if out and a <= out[-1][1]:
+            out[-1] = (out[-1][0], max(out[-1][1], b))
+        else:
+            out.append((a, b))
+    return out
+
+
+def inside_any(ts: np.ndarray, intervals: list[tuple[int, int]]) -> np.ndarray:
+    """Boolean mask: ts (ns) inside any of the (sorted, merged) intervals."""
+    ts = np.asarray(ts, dtype=np.int64)
+    if not intervals:
+        return np.zeros(ts.shape, dtype=bool)
+    a = np.array([x for x, _ in intervals], dtype=np.int64)
+    b = np.array([y for _, y in intervals], dtype=np.int64)
+    k = np.searchsorted(a, ts, side="right") - 1
+    return (k >= 0) & (ts <= b[np.clip(k, 0, None)])
+
+
+def trial_statuses(
+    session: SessionData, ctx: LearnerContext | None, start_ns: int, end_ns: int
+) -> list[tuple[int, str]]:
+    """The player's HUD statuses in a trial: the vision lane's timeline when it has any, else the
+    recorded ``PlayerStatusObserved`` events."""
+    timeline = ctx.evidence_of("trial_timeline") if ctx is not None else []
+    got = [
+        (int(it["t_ns"]), str(it["status"]))
+        for it in timeline
+        if it.get("kind") == "status" and it.get("status") and start_ns <= int(it.get("t_ns", -1)) <= end_ns
+    ]
+    if got:
+        return got
+    return [(e.ts_ns, str(e.status)) for e in session.events_of(PlayerStatusObserved, start_ns, end_ns)]
+
+
+_FPS_RE = re.compile(r"([0-9]+(?:\.[0-9]+)?) fps")
+
+
+def starved_intervals(session: SessionData, start_ns: int, end_ns: int) -> tuple[list[tuple[int, int]], float]:
+    """Stretches of a trial whose capture ran below STARVED_FPS (from the session's own recorded
+    ``ServiceHealth capture.wgc`` reports; each report covers the time until the next one), and the
+    starved fraction of the trial. A session without reports is not judged (empty, 0.0)."""
+    reps: list[tuple[int, float]] = []
+    for e in session.events_of(ServiceHealth):
+        if e.service != "capture.wgc":
+            continue
+        m = _FPS_RE.search(e.detail)
+        if m:
+            reps.append((e.ts_ns, float(m.group(1))))
+    if not reps or end_ns <= start_ns:
+        return [], 0.0
+    out: list[tuple[int, int]] = []
+    for (t, fps), nxt in zip(reps, [*reps[1:], (None, None)], strict=True):
+        t_end = nxt[0] if nxt[0] is not None else t + int(5e9)
+        if fps < STARVED_FPS:
+            out.append((max(t, start_ns), min(t_end, end_ns)))
+    out = merge_intervals([(a, b) for a, b in out if b > a])
+    return out, sum(b - a for a, b in out) / (end_ns - start_ns)
+
+
 def settings_key(game_settings: dict[str, str]) -> str:
     return "|".join(f"{k}={game_settings.get(k, '?')}" for k in SETTINGS_KEYS)
 
@@ -130,9 +241,13 @@ def analyze_trial_yaw(
     fov_setting: float | None = None,
     progress: Callable[[str], None] | None = None,
     checkpoint: Callable[[], None] | None = None,
+    exclude: list[tuple[int, int]] | None = None,
 ) -> tuple[yc.YawCalibration, dict[str, np.ndarray]]:
     """Measure deg/count over one trial. Returns the estimate and per-frame series (for plots).
-    ``checkpoint`` is called every CHECKPOINT_FRAMES decoded frames (it may raise DigestInterrupted)."""
+    ``checkpoint`` is called every CHECKPOINT_FRAMES decoded frames (it may raise DigestInterrupted).
+    ``exclude``: sorted, merged ns intervals in which the camera may not be the player's or the
+    recording was starved (``foreign_camera_intervals``, ``starved_intervals``); no frame inside them
+    is used for the slope, and no closure window spans one."""
     import cv2
 
     cv2.setNumThreads(1)
@@ -148,6 +263,9 @@ def analyze_trial_yaw(
     consecutive = np.diff(ks, prepend=ks[0] - 1) == 1
     prev_ts = np.concatenate([[fts[0]], fts[:-1]])
     control = trace.control[np.clip(trace.index_at(fts), 0, None)] & consecutive
+    if exclude:
+        # a frame pair counts only when BOTH frames are outside every excluded interval
+        control &= ~inside_any(fts, exclude) & ~inside_any(prev_ts, exclude)
     stationary = ~trace.moving_between(prev_ts - STATIONARY_GUARD_NS, fts) & control
     # running straight ahead: forward translation is a radial expansion that cancels in the strip median
     fwd_only = ~stationary & ~trace.any_between(trace.strafing, prev_ts - STATIONARY_GUARD_NS, fts) & control
@@ -311,54 +429,14 @@ def analyze_trial_yaw(
                 f"gain depends on turn speed ({lo_b:.4f}..{hi_b:.4f} deg/count): smoothing or rate cap, unresolved"
             )
 
-    runs: list[tuple[int, int]] = []
-    i = 0
-    while i < n:
-        if stationary[i]:
-            j = i
-            while j + 1 < n and stationary[j + 1]:
-                j += 1
-            runs.append((i, j + 1))
-            i = j + 1
-        else:
-            i += 1
+    runs = true_runs(stationary)
 
-    # ---- 360-degree closure inside stationary windows
+    # ---- 360-degree closure inside stationary windows (own camera only: see ``exclude``)
     c360_flow = 360.0 / flow_dpc if flow_dpc and flow_dpc > 0 else None
-    closures: list[float] = []
-    if c360_flow is not None:
-        for a, b in runs:
-            tick()
-            idx = [t for t in range(a, b) if thumbs[t] is not None]
-            if len(idx) < 20:
-                continue
-            cw = cnt[idx]
-            if cw.max() - cw.min() < 0.6 * c360_flow:
-                continue
-            desc = np.stack([thumbs[t] for t in idx])  # type: ignore[misc]
-            sims = desc @ desc.T
-            dcm = cw[None, :] - cw[:, None]
-            band_ok = (np.abs(dcm) >= 0.6 * c360_flow) & (np.abs(dcm) <= 1.3 * c360_flow)
-            est_w: list[float] = []
-            for p in range(len(idx)):
-                cand_j = np.flatnonzero(band_ok[p] & (np.arange(len(idx)) > p))
-                if cand_j.size == 0:
-                    continue
-                q = int(cand_j[np.argmax(sims[p, cand_j])])
-                if sims[p, q] < MIN_SIM:
-                    continue
-                # the view must have LEFT the start (no trivially static scene)
-                between = sims[p, p + 1 : q]
-                if between.size == 0 or float(np.min(between)) > 0.5:
-                    continue
-                cs = yc.cyl_shift(bands[idx[p]].astype(np.float32), bands[idx[q]].astype(np.float32), maps.phi)  # type: ignore[union-attr]
-                if not np.isfinite(cs.shift) or cs.response < MIN_CLOSURE_RESPONSE:
-                    continue
-                resid_deg = -math.degrees(cs.shift / f)
-                c360 = abs(dcm[p, q]) - math.copysign(1.0, dcm[p, q]) * resid_deg / flow_dpc
-                est_w.append(c360)
-            if est_w:
-                closures.append(float(np.median(est_w)))
+    found: list[dict[str, Any]] = []
+    if c360_flow is not None and maps is not None:
+        found = find_closures(runs, thumbs, bands, cnt, fts, c360_flow, float(f), maps.phi, tick)
+    closures = [float(c["c360"]) for c in found if c.get("accepted")]
     closure_dpc = closure_sig = None
     if closures:
         vals = [360.0 / c for c in closures]
@@ -393,6 +471,7 @@ def analyze_trial_yaw(
         window_estimates=win_est,
         rate_bins=bins,
         notes=[*notes, f"global slope {slope:.5f} deg/count, residual scale {scale:.3f} deg/frame"],
+        closures=found,
     )
     series = {
         "ts": fts, "d_deg": d_deg, "dc": dc, "use": use, "resp": resp, "stationary": stationary,
@@ -401,9 +480,116 @@ def analyze_trial_yaw(
     return cal, series
 
 
+def true_runs(mask: np.ndarray) -> list[tuple[int, int]]:
+    """[a, b) index ranges in which ``mask`` is True."""
+    m = np.concatenate([[False], np.asarray(mask, dtype=bool), [False]]).astype(np.int8)
+    d = np.flatnonzero(np.diff(m))
+    return [(int(a), int(b)) for a, b in zip(d[::2], d[1::2], strict=True)]
+
+
+def find_closures(
+    runs: list[tuple[int, int]],
+    thumbs: list[np.ndarray | None],
+    bands: dict[int, np.ndarray],
+    cnt: np.ndarray,
+    fts: np.ndarray,
+    c360_guess: float,
+    f: float,
+    phi: np.ndarray,
+    tick: Callable[[], None] | None = None,
+) -> list[dict[str, Any]]:
+    """360-degree closures inside stationary own-camera windows (``runs``: [a, b) frame index ranges).
+
+    In every window that turned at least 0.6 of ``c360_guess`` counts, each frame p is paired with the
+    most similar later frame q whose count difference is 0.6-1.3 x ``c360_guess``; a pair counts when
+    the views match (NCC >= MIN_SIM), the view LEFT the start in between, and the cylinder shift between
+    the two bands (the residual turn) is measurable. counts per 360 = |dc| x 360 / (360 + residual):
+    no flow gain and no parallax factor in it (the residual is converted with the closure itself).
+
+    Returns one record per window that turned enough - accepted or not, so the evidence says what was
+    tried: frame times (``a_ns``/``b_ns`` of the window, ``p_ns``/``q_ns`` of the median pair), the
+    counts turned, the pair count, the median value and its spread, residual and similarity."""
+    tick = tick or (lambda: None)
+    out: list[dict[str, Any]] = []
+    for a, b in runs:
+        tick()
+        idx = [t for t in range(a, b) if thumbs[t] is not None]
+        if len(idx) < 20:
+            continue
+        cw = cnt[idx]
+        span = float(cw.max() - cw.min())
+        if span < 0.6 * c360_guess:
+            continue
+        desc = np.stack([thumbs[t] for t in idx])  # type: ignore[misc]
+        sims = desc @ desc.T
+        dcm = cw[None, :] - cw[:, None]
+        band_ok = (np.abs(dcm) >= 0.6 * c360_guess) & (np.abs(dcm) <= 1.3 * c360_guess)
+        rows: list[tuple[float, int, int, float, float]] = []  # (c360, p, q, residual deg, sim)
+        best_sim = -1.0
+        why = {"sim": 0, "static": 0, "shift": 0}
+        for p in range(len(idx)):
+            cand_j = np.flatnonzero(band_ok[p] & (np.arange(len(idx)) > p))
+            if cand_j.size == 0:
+                continue
+            q = int(cand_j[np.argmax(sims[p, cand_j])])
+            best_sim = max(best_sim, float(sims[p, q]))
+            if sims[p, q] < MIN_SIM:
+                why["sim"] += 1
+                continue
+            # the view must have LEFT the start (no trivially static scene)
+            between = sims[p, p + 1 : q]
+            if between.size == 0 or float(np.min(between)) > 0.5:
+                why["static"] += 1
+                continue
+            cs = yc.cyl_shift(bands[idx[p]].astype(np.float32), bands[idx[q]].astype(np.float32), phi)
+            if not np.isfinite(cs.shift) or cs.response < MIN_CLOSURE_RESPONSE:
+                why["shift"] += 1
+                continue
+            resid_deg = -math.degrees(cs.shift / f)
+            sgn = math.copysign(1.0, dcm[p, q])
+            if 360.0 + sgn * resid_deg <= 0:
+                why["shift"] += 1
+                continue
+            rows.append((abs(float(dcm[p, q])) * 360.0 / (360.0 + sgn * resid_deg), p, q, resid_deg, float(sims[p, q])))
+        rec: dict[str, Any] = {
+            "a_ns": int(fts[idx[0]]),
+            "b_ns": int(fts[idx[-1]]),
+            "turned_counts": round(span, 1),
+            "best_sim": round(best_sim, 4),
+            "accepted": bool(rows),
+            "rejected_pairs": why,
+        }
+        if rows:
+            vals = np.array([r[0] for r in rows])
+            med = float(np.median(vals))
+            k = int(np.argmin(np.abs(vals - med)))
+            _c, p, q, _res, _sim = rows[k]
+            q25, q75 = np.percentile(vals, [25, 75])
+            rec.update(
+                {
+                    "c360": round(med, 2),
+                    "dpc": round(360.0 / med, 6),
+                    "pairs": len(rows),
+                    "rel_iqr": round(float(q75 - q25) / med, 5),
+                    "p_ns": int(fts[idx[p]]),
+                    "q_ns": int(fts[idx[q]]),
+                    "first_p_ns": int(fts[idx[min(r[1] for r in rows)]]),
+                    "last_q_ns": int(fts[idx[max(r[2] for r in rows)]]),
+                    "residual_deg": round(float(np.median([r[3] for r in rows])), 2),
+                    "sim": round(float(np.median([r[4] for r in rows])), 4),
+                }
+            )
+        out.append(rec)
+    return out
+
+
 class MouseYawLearner:
     name = NAME
-    version = 3  # 3: no estimate from fragments under MIN_TRIAL_S; implausible values are dropped
+    # 3: no estimate from fragments under MIN_TRIAL_S; implausible values are dropped
+    # 4: own camera only (no frame while carried / hooked / downed / in a locker, near a change of those,
+    #    or in the intro; no starved stretch), closures stored with times + status context, closure
+    #    residual converted without the flow gain, starved trials recorded with ``starved_frac``
+    version = 4
     requires: tuple[str, ...] = ("trial_timeline",)
     needs_media = True
     title = "Mouse turn rate"
@@ -418,10 +604,27 @@ class MouseYawLearner:
         except ValueError:
             fov = float("nan")
         items: list[dict[str, Any]] = []
+        t0 = session.events[0].ts_ns if session.events else session.start_ns
         for index, start, end in trial_windows(session, ctx):
             ctx.checkpoint()
             if end - start < int(MIN_TRIAL_S * 1e9):
                 continue  # a fragment: too little turning to measure anything
+            statuses = trial_statuses(session, ctx, start, end)
+            foreign = foreign_camera_intervals(statuses, start, end)
+            starved, starved_frac = starved_intervals(session, start, end)
+            base = {
+                "kind": "yaw_estimate",
+                "trial": index,
+                "settings": settings_key(gs),
+                "fov_setting": fov if math.isfinite(fov) else None,
+                "trial_s": [round((start - t0) / 1e9, 1), round((end - t0) / 1e9, 1)],
+                "starved_frac": round(starved_frac, 3),
+                "foreign_s": [[round((a - t0) / 1e9, 1), round((b - t0) / 1e9, 1)] for a, b in foreign],
+            }
+            if starved_frac > STARVED_SKIP_FRAC:
+                # kept as a record (route_turn_estimates must know the trial was starved), no value
+                items.append({**base, "deg_per_count": None, "method": "none", "notes": ["starved recording"]})
+                continue
             cal, _series = analyze_trial_yaw(
                 session,
                 start,
@@ -429,13 +632,16 @@ class MouseYawLearner:
                 trace,
                 fov_setting=fov if math.isfinite(fov) else None,
                 checkpoint=ctx.checkpoint,
+                exclude=merge_intervals([*foreign, *starved]),
             )
             if cal.deg_per_count is None or not plausible_dpc(cal.deg_per_count):
+                if cal.closures:
+                    cl = [_closure_context(c, statuses, t0) for c in cal.closures]
+                    items.append({**base, "deg_per_count": None, "method": "none", "closures": cl})
                 continue
             item = cal.to_item()
-            item.update(
-                {"trial": index, "settings": settings_key(gs), "fov_setting": fov if math.isfinite(fov) else None}
-            )
+            item.update(base)
+            item["closures"] = [_closure_context(c, statuses, t0) for c in cal.closures]
             item.update(motion_flow_slope(session, trace, start, end))
             items.append(item)
         return items
@@ -470,6 +676,25 @@ class MouseYawLearner:
             rel = (k.get("sigma") or 1.0) / max(k.get("deg_per_count") or 1e-9, 1e-9)
             best = max(best, float(min(1.0, max(0.0, 1.0 - rel / 0.3))))  # 30 % rel. sigma = empty meter
         return best
+
+
+CONTEXT_S = 30.0  # status reads stored with a closure: this far either side of its window
+
+
+def _closure_context(c: dict[str, Any], statuses: list[tuple[int, str]], t0_ns: int) -> dict[str, Any]:
+    """A closure record with session-clock times (seconds since the session's first event) and the
+    player's status around it: the last read before the window and every read within CONTEXT_S."""
+    out = dict(c)
+    for k in ("a_ns", "b_ns", "p_ns", "q_ns", "first_p_ns", "last_q_ns"):
+        if k in c:
+            out[k[:-3] + "_s"] = round((int(c[k]) - t0_ns) / 1e9, 2)
+    a, b = int(c["a_ns"]), int(c["b_ns"])
+    reads = sorted(statuses)
+    before = [s for t, s in reads if t <= a and s != "unknown"]
+    out["status"] = before[-1] if before else "unknown"
+    pad = int(CONTEXT_S * 1e9)
+    out["status_reads"] = [[round((t - t0_ns) / 1e9, 1), s] for t, s in reads if a - pad <= t <= b + pad]
+    return out
 
 
 def motion_flow_slope(session: SessionData, trace: InputTrace, start_ns: int, end_ns: int) -> dict[str, Any]:
@@ -509,7 +734,8 @@ def learned_flow_gain(store: KnowledgeStore, game_settings: dict[str, str]) -> f
 def route_turn_estimates(store: KnowledgeStore) -> list[dict[str, Any]]:
     """Turn rates the MAP taught: trials whose whole route was confidently batch-aligned to a map
     outline with a sharp turn-scale posterior (map_layout evidence) - an independent measurement of
-    deg/count (shape of the route vs. the map), FOV- and parallax-free."""
+    deg/count (shape of the route vs. the map), FOV- and parallax-free. ``session`` / ``trial`` say
+    which trial it came from (``aggregate_yaw`` drops those of starved recordings)."""
     settings = {
         f"{t.get('_session')}#{t.get('trial')}": t.get("settings", "")
         for t in store.evidence("trial_tracks")
@@ -525,34 +751,105 @@ def route_turn_estimates(store: KnowledgeStore) -> list[dict[str, Any]]:
         key = settings.get(f"{b.get('_session')}#{b.get('trial')}")
         if key:
             dpc = float(b["dpc"])
-            out.append({"settings": key, "dpc": dpc, "sigma": max(ROUTE_SIGMA_INFLATE * ks, ROUTE_MIN_REL) * dpc})
+            out.append(
+                {
+                    "settings": key,
+                    "dpc": dpc,
+                    "sigma": max(ROUTE_SIGMA_INFLATE * ks, ROUTE_MIN_REL) * dpc,
+                    "session": b.get("_session"),
+                    "trial": b.get("trial"),
+                }
+            )
     return out
+
+
+def combine_trials(vals: list[float], sigs: list[float]) -> dict[str, float] | None:
+    """Combine absolute per-trial measurements of deg/count (closures, route fits) so that no single
+    one can flip the result and the uncertainty includes the disagreement BETWEEN trials.
+
+    Model, in x = log(deg/count): x_i ~ StudentT(nu=T_NU, mu, hypot(s_i, tau)), s_i = relative sigma
+    floored at MIN_REL_SIGMA_ONE, tau ~ HalfNormal(TAU_PRIOR_REL), mu flat over DPC_PLAUSIBLE. On a
+    FIXED grid (no data-dependent centring): the posterior mean of mu is a smooth function of every
+    input, a far-off trial's pull redescends (Student-t), and two tight trials 11 % apart give a
+    posterior sd of about half their gap, not their formal 1 %.
+    ``rel_sigma`` / ``sigma`` are PREDICTIVE (sd of the mean and the between-trial scatter tau
+    together): what the live app needs for a new trial. ``mean_rel_sigma`` is the mean's alone.
+    Returns {value, sigma (absolute), rel_sigma, mean_rel_sigma, tau (posterior mean), n} or None."""
+    x, s = [], []
+    for v, sg in zip(vals, sigs, strict=True):
+        if not plausible_dpc(v):
+            continue
+        rel = sg / v if math.isfinite(sg) and sg > 0 else 0.1
+        x.append(math.log(v))
+        s.append(max(rel, MIN_REL_SIGMA_ONE))
+    if not x:
+        return None
+    xa, sa = np.array(x), np.array(s)
+    mu = np.arange(math.log(DPC_PLAUSIBLE[0]), math.log(DPC_PLAUSIBLE[1]), MU_STEP)
+    tau = np.linspace(0.0, TAU_MAX, 81)
+    sig = np.sqrt(sa[None, :] ** 2 + tau[:, None] ** 2)  # (T, N)
+    r = (xa[None, None, :] - mu[None, :, None]) / sig[:, None, :]  # (T, M, N)
+    logl = np.sum(-np.log(sig)[:, None, :] - 0.5 * (T_NU + 1.0) * np.log1p(r * r / T_NU), axis=2)
+    logl += (-0.5 * (tau / TAU_PRIOR_REL) ** 2)[:, None]
+    post = np.exp(logl - logl.max())
+    p_mu = post.sum(axis=0)
+    p_mu /= p_mu.sum()
+    m = float(np.sum(p_mu * mu))
+    sd = float(math.sqrt(max(float(np.sum(p_mu * (mu - m) ** 2)), 0.0)))
+    p_tau = post.sum(axis=1)
+    p_tau /= p_tau.sum()
+    tau2 = float(np.sum(p_tau * tau * tau))
+    # The number steers the NEXT trial, whose own rate deviates from the mean by tau (the owner's
+    # closures scatter between trials, each self-consistent): predictive sd, not the mean's sd.
+    # (tau is a Student-t SCALE: the variance of a new trial's deviation is tau^2 nu / (nu - 2))
+    pred = math.sqrt(sd * sd + tau2 * T_NU / (T_NU - 2.0))
+    value = math.exp(m)
+    return {
+        "value": value,
+        "sigma": value * pred,
+        "rel_sigma": pred,
+        "mean_rel_sigma": sd,
+        "tau": float(np.sum(p_tau * tau)),
+        "n": float(len(x)),
+    }
 
 
 def aggregate_yaw(
     evidence: list[dict[str, Any]], route_estimates: list[dict[str, Any]] | None = None
 ) -> dict[str, Any]:
-    """Per settings key: closure estimates win; flow estimates are corrected by the learned
-    parallax factor (median flow/closure ratio over trials that had both); confident route-vs-map
-    turn scales (``route_turn_estimates``) count as independent measurements."""
+    """Per settings key.
+
+    ABSOLUTE measurements decide the value: 360-degree closures (camera geometry) and confident
+    route-vs-map turn scales (``route_turn_estimates``; not from starved recordings), combined by
+    ``combine_trials``. Flow estimates are RELATIVE (the orbit camera's parallax depends on the scenery,
+    and the only scale for it is the closures themselves - dividing flow by a parallax factor learned
+    from the closures would count the closures again), so they decide only while no absolute
+    measurement exists, corrected by the parallax factor if one is known and with an inflated sigma."""
     ratios = [
         float(e["flow_deg_per_count"]) / float(e["closure_deg_per_count"])
         for e in evidence
-        if e.get("flow_deg_per_count") and e.get("closure_deg_per_count")
+        if e.get("flow_deg_per_count") and plausible_dpc(e.get("closure_deg_per_count"))
     ]
     parallax = float(np.median(ratios)) if ratios else None
+    starved = {
+        f"{e.get('_session')}#{e.get('trial')}"
+        for e in evidence
+        if float(e.get("starved_frac") or 0.0) > ROUTE_MAX_STARVED_FRAC
+    }
     by: dict[str, dict[str, Any]] = {}
     keys = sorted({str(e.get("settings", "")) for e in evidence if e.get("kind") == "yaw_estimate"})
     for key in keys:
         items = [e for e in evidence if e.get("kind") == "yaw_estimate" and e.get("settings") == key]
-        vals: list[float] = []
-        sigs: list[float] = []
+        abs_v: list[float] = []
+        abs_s: list[float] = []
+        flow_v: list[float] = []
+        flow_s: list[float] = []
         n_closure = 0
         rejected = 0
         for e in items:
             if plausible_dpc(e.get("closure_deg_per_count")):
-                vals.append(float(e["closure_deg_per_count"]))
-                sigs.append(float(e.get("closure_sigma") or 0.01 * float(e["closure_deg_per_count"])))
+                abs_v.append(float(e["closure_deg_per_count"]))
+                abs_s.append(float(e.get("closure_sigma") or 0.01 * float(e["closure_deg_per_count"])))
                 n_closure += 1
             elif e.get("closure_deg_per_count") or (
                 e.get("flow_deg_per_count") and not plausible_dpc(e.get("flow_deg_per_count"))
@@ -560,21 +857,37 @@ def aggregate_yaw(
                 rejected += 1  # negative, absurdly small or large: a failed measurement, not a turn rate
             elif e.get("flow_deg_per_count"):
                 v = float(e["flow_deg_per_count"])
-                s = float(e.get("flow_sigma") or 0.1 * v)
+                sg = float(e.get("flow_sigma") or 0.1 * v)
                 if parallax:
                     v /= parallax
-                    s = math.hypot(s / parallax, 0.02 * v)  # parallax factor varies with the scenery
+                    sg = math.hypot(sg / parallax, 0.02 * v)  # parallax factor varies with the scenery
                 else:
-                    s = math.hypot(s, 0.08 * v)  # unknown parallax bias: be honest about it
-                vals.append(v)
-                sigs.append(s)
-        routes = [r for r in route_estimates or [] if r.get("settings") == key and plausible_dpc(r.get("dpc"))]
+                    sg = math.hypot(sg, 0.08 * v)  # unknown parallax bias: be honest about it
+                flow_v.append(v)
+                flow_s.append(sg)
+        routes = [
+            r
+            for r in route_estimates or []
+            if r.get("settings") == key
+            and plausible_dpc(r.get("dpc"))
+            and f"{r.get('session')}#{r.get('trial')}" not in starved
+        ]
         for r in routes:
-            vals.append(float(r["dpc"]))
-            sigs.append(float(r["sigma"]))
-        vals, sigs, outliers = robust_measurements(vals, sigs)
-        rejected += outliers
-        comb = yc.combine_estimates(vals, sigs) if vals else None
+            abs_v.append(float(r["dpc"]))
+            abs_s.append(float(r["sigma"]))
+        tau = mean_rel = None
+        _fv, _fs, flow_outliers = robust_measurements(flow_v, flow_s)
+        rejected += flow_outliers
+        if abs_v:
+            got = combine_trials(abs_v, abs_s)
+            comb = (got["value"], got["sigma"]) if got else None
+            tau = got["tau"] if got else None
+            mean_rel = got["mean_rel_sigma"] if got else None
+            n_used = len(abs_v)
+        else:
+            vals, sigs = _fv, _fs
+            comb = yc.combine_estimates(vals, sigs) if vals else None
+            n_used = len(vals)
         if comb is not None and not plausible_dpc(comb[0]):
             comb = None
         hf = [float(e["hfov_deg"]) for e in items if e.get("hfov_deg")]
@@ -583,9 +896,13 @@ def aggregate_yaw(
         entry: dict[str, Any] = {
             "deg_per_count": comb[0] if comb else None,
             "sigma": comb[1] if comb else None,
-            "trials": len(items),
+            "trials": sum(1 for e in items if e.get("deg_per_count")),
             "closure_trials": n_closure,
             "route_trials": len(routes),
+            "flow_only_trials": len(flow_v),
+            "basis": "absolute" if abs_v else ("flow" if flow_v else "none"),
+            "tau_rel": tau,
+            "mean_rel_sigma": mean_rel,
             "rejected": rejected,
             "hfov_deg": float(np.median(hf)) if hf else None,
             "fov_axis": max(set(axes), key=axes.count) if axes else "",
@@ -593,9 +910,10 @@ def aggregate_yaw(
         }
         rel = abs(comb[1] / comb[0]) if comb else float("inf")
         entry["rel_sigma"] = rel if math.isfinite(rel) else None
-        entry["settled"] = bool(
-            rel <= MAX_REL_SIGMA_FOR_USE and (n_closure > 0 or parallax is not None or len(vals) >= 3)
-        )
+        # settled = no single trial decides: two absolute measurements at least (one closure alone is
+        # usable, with its sigma), or - flow only - the old rule
+        enough = len(abs_v) >= MIN_ABSOLUTE_FOR_SETTLED if abs_v else (parallax is not None or n_used >= 3)
+        entry["settled"] = bool(rel <= MAX_REL_SIGMA_FOR_USE and enough)
         entry["usable"] = bool(rel <= MAX_REL_SIGMA_USABLE)
         flows = [float(e["motion_flow_dpc"]) for e in items if plausible_dpc(e.get("motion_flow_dpc"))]
         entry["motion_flow_gain"] = (
