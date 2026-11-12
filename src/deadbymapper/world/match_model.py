@@ -48,6 +48,12 @@ CUE_DEDUPE_S = 4.0  # a generator heard (audio) and seen (HUD counter) within th
 # starts ~9-11 s before the HUD skull appears (measured 2026-11-09), so across sources a sacrifice
 # within 15 s is the same death. The same sensor repeating itself always uses CUE_DEDUPE_S.
 CUE_CROSS_SOURCE_S = {TrialCue.SURVIVOR_SACRIFICED: 15.0}
+# Nothing a trial SOUND announces (a generator done, the gates, a hook, a sacrifice) can have happened in
+# the first seconds of a trial, and the HUD is not readable during the fly-by (counter first read at
+# +7 s, the status column at +8 s in every recorded trial), so nothing would overrule a wrong sound
+# there. The learned detector took the sound a trial opens with for three cues at once, in five recorded
+# trials out of five (2026-11-11).
+TRIAL_OPENING_S = 15.0
 TERROR_FRESH_S = 3.0  # a terror-radius source that has been silent this long no longer counts
 # Interactions that reveal where an object is (the player is standing at it).
 DISCOVERABLE = {
@@ -225,6 +231,8 @@ class MatchModel:
         self._terror_ns: int | None = None
         self._gen_change_ns: int | None = None  # when gens_remaining last dropped (cue de-duplication)
         self._cue_ns: dict[tuple[TrialCue, str], int] = {}  # last time each (cue, source) was reported
+        self._opening_until_ns: int | None = None  # sounds before this moment of the trial announce nothing
+        self._hud_status_seen = False  # the HUD's status column was read this trial (who is hooked / gone)
         self._terror_obs: dict[TrSource, TerrorRadiusObserved] = {}  # latest observation per sensor
         self._discovered: list[DiscoveredView] = []
         self._active_discovery: int | None = None  # index of the generator being repaired right now
@@ -304,6 +312,9 @@ class MatchModel:
             self._active_gen = None
             self._gen_change_ns = None
             self._cue_ns = {}
+            # a trial started by hand may be minutes old: its first seconds are not an opening
+            self._opening_until_ns = None if e.manual else e.ts_ns + int(TRIAL_OPENING_S * 1e9)
+            self._hud_status_seen = False
             self._terror_obs = {}
             self._terror_ns = None
             self._discovered = []
@@ -367,6 +378,8 @@ class MatchModel:
 
     def _on_status(self, e: PlayerStatusObserved) -> None:
         outcome = {PlayerStatus.DEAD: "dead", PlayerStatus.ESCAPED: "escaped"}.get(e.status, self._snap.outcome)
+        if e.status != PlayerStatus.UNKNOWN:
+            self._hud_status_seen = True  # slot 0 of the status column; the teammates are the slots below
         self._publish(player_status=e.status, outcome=outcome)
 
     def _on_interaction(self, e: InteractionObserved) -> None:
@@ -492,16 +505,23 @@ class MatchModel:
             self._power_gates()
 
     def _on_cue(self, e: TrialCueObserved) -> None:
-        if (
-            e.source == "audio"  # the learned, fallible sensor (the HUD, the simulator and tests are not)
-            and self._snap.gens_counter_seen
-            and e.cue in (TrialCue.GENERATOR_COMPLETED, TrialCue.EXIT_GATES_POWERED)
-        ):
-            # Once the HUD counter is being read it is the ONLY authority on generators: a learned
-            # sound can be wrong (it fired in a real trial in which no generator was ever finished),
-            # and the counter reports the real thing within a second anyway. Sounds count generators
-            # only while the counter cannot be read at all.
-            return
+        if e.source == "audio":  # the learned, fallible sensor (the HUD, the simulator and tests are not)
+            if self._opening_until_ns is not None and e.ts_ns < self._opening_until_ns:
+                return  # TRIAL_OPENING_S: too early to be true, and no HUD yet to overrule it
+            if self._snap.gens_counter_seen and e.cue in (TrialCue.GENERATOR_COMPLETED, TrialCue.EXIT_GATES_POWERED):
+                # Once the HUD counter is being read it is the ONLY authority on generators: a learned
+                # sound can be wrong (it fired in a real trial in which no generator was ever finished),
+                # and the counter reports the real thing within a second anyway. Sounds count generators
+                # only while the counter cannot be read at all.
+                return
+            if self._hud_status_seen and e.cue == TrialCue.SURVIVOR_SACRIFICED:
+                # The same for survivors: a skull in the status column is the death, about ten seconds
+                # after its sound. A sound alone would add a lost survivor nothing ever takes back
+                # (recorded: 6 of 10 sacrifice sounds in five trials had no skull) - and "how many are
+                # left" decides what the player does next.
+                return
+        elif e.source == "hud" and e.cue in (TrialCue.SURVIVOR_HOOKED, TrialCue.SURVIVOR_SACRIFICED):
+            self._hud_status_seen = True  # a teammate's slot was read: the column is readable
         cross_ns = CUE_CROSS_SOURCE_S.get(e.cue, CUE_DEDUPE_S) * 1e9
         duplicate = False
         for (cue, source), last in self._cue_ns.items():
