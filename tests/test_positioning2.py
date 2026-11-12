@@ -499,8 +499,27 @@ def test_the_live_flow_gain_is_learned_from_recorded_motion_events(tmp_path):
     got = motion_flow_slope(SessionData(d), InputTrace.from_events(evs), 0, int(30e9))
     assert got["motion_flow_dpc"] == pytest.approx(0.8 * DPC, rel=0.02)
     ev = [
-        {"kind": "yaw_estimate", "settings": "a", "closure_deg_per_count": DPC, "closure_sigma": 0.0005, **got},
-        {"kind": "yaw_estimate", "settings": "a", "closure_deg_per_count": DPC, "closure_sigma": 0.0005, **got},
+        # two distinct trials whose camera owner (HUD status) was known: "settled" needs both (mouse_yaw v4)
+        {
+            "kind": "yaw_estimate",
+            "settings": "a",
+            "closure_deg_per_count": DPC,
+            "closure_sigma": 0.0005,
+            "camera_owner_known": True,
+            "_session": "s1",
+            "trial": 0,
+            **got,
+        },
+        {
+            "kind": "yaw_estimate",
+            "settings": "a",
+            "closure_deg_per_count": DPC,
+            "closure_sigma": 0.0005,
+            "camera_owner_known": True,
+            "_session": "s2",
+            "trial": 0,
+            **got,
+        },
     ]
     entry = aggregate_yaw(ev)["by_settings"]["a"]
     assert entry["settled"] and entry["motion_flow_gain"] == pytest.approx(0.8, rel=0.03)

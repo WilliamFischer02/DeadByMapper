@@ -79,6 +79,13 @@ MIN_ABSOLUTE_FOR_SETTLED = 2  # "settled" needs two absolute measurements (closu
 T_NU = 4.0  # Student-t degrees of freedom: a far-off trial loses its pull (redescending influence)
 MU_STEP = 0.0025  # grid step in log(deg/count): 0.25 %, far below any trial's uncertainty
 TAU_MAX = 0.4  # largest between-trial scatter considered (40 %)
+TAU_STEPS = 81
+# A trial with NO status read (HUD not readable) cannot exclude carries / hooks: it is still measured
+# (or the learner would starve on such a HUD), its items say ``camera_owner_known: false``, and its
+# closures enter the combination with at least this relative sigma and never count toward "settled".
+# 10 %: an unnoticed carry / hook biased a closure by -11 % (Ormond 3216-3250 s) and a 40-deg killer
+# turn by +12.5 % (bench) - about one sigma, with the Student-t tails for the rest.
+UNKNOWN_OWNER_MIN_REL_SIGMA = 0.10
 
 
 def plausible_dpc(value: Any) -> bool:
@@ -187,14 +194,17 @@ _FPS_RE = re.compile(r"([0-9]+(?:\.[0-9]+)?) fps")
 def starved_intervals(session: SessionData, start_ns: int, end_ns: int) -> tuple[list[tuple[int, int]], float]:
     """Stretches of a trial whose capture ran below STARVED_FPS (from the session's own recorded
     ``ServiceHealth capture.wgc`` reports; each report covers the time until the next one), and the
-    starved fraction of the trial. A session without reports is not judged (empty, 0.0)."""
+    starved fraction of the trial. A session without reports is not judged (empty, 0.0). A report that
+    carries no fps number (attached / waiting for frames, black frames, a callback error) counts as
+    starved until the next report: otherwise the previous rate would silently extend over a stall
+    (costs ~2 s - one report interval - at a clean attach)."""
     reps: list[tuple[int, float]] = []
     for e in session.events_of(ServiceHealth):
         if e.service != "capture.wgc":
             continue
         m = _FPS_RE.search(e.detail)
-        if m:
-            reps.append((e.ts_ns, float(m.group(1))))
+        reps.append((e.ts_ns, float(m.group(1)) if m else 0.0))
+    reps.sort()
     if not reps or end_ns <= start_ns:
         return [], 0.0
     out: list[tuple[int, int]] = []
@@ -620,6 +630,8 @@ class MouseYawLearner:
                 "trial_s": [round((start - t0) / 1e9, 1), round((end - t0) / 1e9, 1)],
                 "starved_frac": round(starved_frac, 3),
                 "foreign_s": [[round((a - t0) / 1e9, 1), round((b - t0) / 1e9, 1)] for a, b in foreign],
+                # no status read at all: carries / hooks cannot be excluded (only the intro is)
+                "camera_owner_known": any(s != "unknown" for _t, s in statuses),
             }
             if starved_frac > STARVED_SKIP_FRAC:
                 # kept as a record (route_turn_estimates must know the trial was starved), no value
@@ -784,12 +796,15 @@ def combine_trials(vals: list[float], sigs: list[float]) -> dict[str, float] | N
         s.append(max(rel, MIN_REL_SIGMA_ONE))
     if not x:
         return None
-    xa, sa = np.array(x), np.array(s)
     mu = np.arange(math.log(DPC_PLAUSIBLE[0]), math.log(DPC_PLAUSIBLE[1]), MU_STEP)
-    tau = np.linspace(0.0, TAU_MAX, 81)
-    sig = np.sqrt(sa[None, :] ** 2 + tau[:, None] ** 2)  # (T, N)
-    r = (xa[None, None, :] - mu[None, :, None]) / sig[:, None, :]  # (T, M, N)
-    logl = np.sum(-np.log(sig)[:, None, :] - 0.5 * (T_NU + 1.0) * np.log1p(r * r / T_NU), axis=2)
+    tau = np.linspace(0.0, TAU_MAX, TAU_STEPS)
+    # one measurement at a time into a (T, M) array (~1.6 MB): memory does not grow with the number
+    # of trials ever recorded (the worker aggregates after every session)
+    logl = np.zeros((tau.size, mu.size))
+    for xi, si in zip(x, s, strict=True):
+        sg = np.sqrt(si * si + tau * tau)  # (T,)
+        r = (xi - mu[None, :]) / sg[:, None]
+        logl += -np.log(sg)[:, None] - 0.5 * (T_NU + 1.0) * np.log1p(r * r / T_NU)
     logl += (-0.5 * (tau / TAU_PRIOR_REL) ** 2)[:, None]
     post = np.exp(logl - logl.max())
     p_mu = post.sum(axis=0)
@@ -842,14 +857,23 @@ def aggregate_yaw(
         items = [e for e in evidence if e.get("kind") == "yaw_estimate" and e.get("settings") == key]
         abs_v: list[float] = []
         abs_s: list[float] = []
+        settle_trials: set[str] = set()  # distinct session#trial with a camera-owner-known absolute value
         flow_v: list[float] = []
         flow_s: list[float] = []
-        n_closure = 0
+        n_closure = n_unknown_owner = 0
         rejected = 0
         for e in items:
             if plausible_dpc(e.get("closure_deg_per_count")):
-                abs_v.append(float(e["closure_deg_per_count"]))
-                abs_s.append(float(e.get("closure_sigma") or 0.01 * float(e["closure_deg_per_count"])))
+                v = float(e["closure_deg_per_count"])
+                sg = float(e.get("closure_sigma") or 0.01 * v)
+                # v3 evidence has no field: it was measured without any status gating
+                if e.get("camera_owner_known") is True:
+                    settle_trials.add(f"{e.get('_session')}#{e.get('trial')}")
+                else:
+                    sg = max(sg, UNKNOWN_OWNER_MIN_REL_SIGMA * v)
+                    n_unknown_owner += 1
+                abs_v.append(v)
+                abs_s.append(sg)
                 n_closure += 1
             elif e.get("closure_deg_per_count") or (
                 e.get("flow_deg_per_count") and not plausible_dpc(e.get("flow_deg_per_count"))
@@ -875,6 +899,7 @@ def aggregate_yaw(
         for r in routes:
             abs_v.append(float(r["dpc"]))
             abs_s.append(float(r["sigma"]))
+            settle_trials.add(f"{r.get('session')}#{r.get('trial')}")
         tau = mean_rel = None
         _fv, _fs, flow_outliers = robust_measurements(flow_v, flow_s)
         rejected += flow_outliers
@@ -909,11 +934,22 @@ def aggregate_yaw(
             "latency_ms": float(np.median(lat)) if lat else None,
         }
         rel = abs(comb[1] / comb[0]) if comb else float("inf")
-        entry["rel_sigma"] = rel if math.isfinite(rel) else None
-        # settled = no single trial decides: two absolute measurements at least (one closure alone is
-        # usable, with its sigma), or - flow only - the old rule
-        enough = len(abs_v) >= MIN_ABSOLUTE_FOR_SETTLED if abs_v else (parallax is not None or n_used >= 3)
+        entry["rel_sigma_raw"] = rel if math.isfinite(rel) else None
+        entry["unknown_owner_closures"] = n_unknown_owner
+        entry["settle_trials"] = len(settle_trials)
+        # settled = no single TRIAL decides: absolute values from two distinct session#trial whose camera
+        # owner was known (a closure and a route fit of one trial are one trial), or - flow only - the
+        # old rule
+        enough = len(settle_trials) >= MIN_ABSOLUTE_FOR_SETTLED if abs_v else (parallax is not None or n_used >= 3)
         entry["settled"] = bool(rel <= MAX_REL_SIGMA_FOR_USE and enough)
+        if comb is not None and abs_v and rel > MAX_REL_SIGMA_USABLE:
+            # Absolute measurements that disagree widely: a value with a wide sigma beats none - without
+            # it the app falls back to the uncalibrated placeholder (~2.6x off, out of the localizer's k
+            # span). Hand it out at the widest sigma the app accepts; the raw one stays in rel_sigma_raw.
+            rel = MAX_REL_SIGMA_USABLE
+            entry["sigma"] = comb[0] * rel
+            entry["sigma_capped"] = True
+        entry["rel_sigma"] = rel if math.isfinite(rel) else None
         entry["usable"] = bool(rel <= MAX_REL_SIGMA_USABLE)
         flows = [float(e["motion_flow_dpc"]) for e in items if plausible_dpc(e.get("motion_flow_dpc"))]
         entry["motion_flow_gain"] = (

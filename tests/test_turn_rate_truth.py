@@ -72,10 +72,14 @@ def test_starved_stretches_come_from_the_sessions_own_capture_reports():
         )
 
     evs = [rep(0, 29.8), rep(2, 29.7), rep(4, 4.1), rep(6, 6.0), rep(8, 29.9), rep(10, 30.0)]
-    evs.append(ServiceHealth(ts_ns=int(1 * S), service="capture.wgc", status="ok", detail="WGC attached"))
     iv, frac = my.starved_intervals(_FakeSession(evs), 0, 10 * S)  # type: ignore[arg-type]
     assert iv == [(4 * S, 8 * S)] and frac == pytest.approx(0.4)
     assert my.starved_intervals(_FakeSession([]), 0, 10 * S) == ([], 0.0)  # type: ignore[arg-type]
+    # a report WITHOUT an fps number (black frames, callback error, re-attach) is a stall until the next
+    # report - the previous rate must not silently extend over it
+    evs.append(ServiceHealth(ts_ns=int(1 * S), service="capture.wgc", status="degraded", detail="black frames"))
+    iv, frac = my.starved_intervals(_FakeSession(evs), 0, 10 * S)  # type: ignore[arg-type]
+    assert iv == [(1 * S, 2 * S), (4 * S, 8 * S)] and frac == pytest.approx(0.5)
 
 
 # --------------------------------------------------------------------------- closures on drawn views
@@ -152,6 +156,7 @@ def _closure(v: float, sigma: float, session: str, **kw) -> dict:
         "flow_sigma": 0.1 * v,
         "_session": session,
         "trial": 0,
+        "camera_owner_known": True,
         **kw,
     }
 
@@ -241,3 +246,153 @@ def test_closure_records_carry_session_clock_times_and_status_context():
     assert out["status"] == "injured"
     assert out["status_reads"] == [[90.0, "injured"], [155.0, "downed"]]
     assert math.isfinite(out["p_s"])
+
+
+# --------------------------------------------------------------------------- review 7 fixes
+def _combine_reference(vals: list[float], sigs: list[float]) -> dict[str, float]:
+    """The first (fully vectorised, (T, M, N)) implementation of combine_trials, kept to pin the result."""
+    x = [math.log(v) for v in vals]
+    s = [max(sg / v, my.MIN_REL_SIGMA_ONE) for v, sg in zip(vals, sigs, strict=True)]
+    xa, sa = np.array(x), np.array(s)
+    mu = np.arange(math.log(my.DPC_PLAUSIBLE[0]), math.log(my.DPC_PLAUSIBLE[1]), my.MU_STEP)
+    tau = np.linspace(0.0, my.TAU_MAX, my.TAU_STEPS)
+    sig = np.sqrt(sa[None, :] ** 2 + tau[:, None] ** 2)
+    r = (xa[None, None, :] - mu[None, :, None]) / sig[:, None, :]
+    logl = np.sum(-np.log(sig)[:, None, :] - 0.5 * (my.T_NU + 1.0) * np.log1p(r * r / my.T_NU), axis=2)
+    logl += (-0.5 * (tau / my.TAU_PRIOR_REL) ** 2)[:, None]
+    post = np.exp(logl - logl.max())
+    p_mu = post.sum(axis=0) / post.sum()
+    m = float(np.sum(p_mu * mu))
+    sd = math.sqrt(float(np.sum(p_mu * (mu - m) ** 2)))
+    p_tau = post.sum(axis=1) / post.sum()
+    pred = math.sqrt(sd * sd + float(np.sum(p_tau * tau * tau)) * my.T_NU / (my.T_NU - 2.0))
+    return {"value": math.exp(m), "rel_sigma": pred, "mean_rel_sigma": sd, "tau": float(np.sum(p_tau * tau))}
+
+
+@pytest.mark.parametrize(
+    "vals",
+    [[0.104335], [0.104335, 0.116116], [0.10172, 0.104335, 0.116116, 0.1133], [0.05, 0.1, 0.2], [0.0021, 0.9]],
+)
+def test_combine_trials_one_measurement_at_a_time_gives_the_same_numbers(vals):
+    sigs = [0.006 * v for v in vals]
+    got, want = my.combine_trials(vals, sigs), _combine_reference(vals, sigs)
+    assert got is not None
+    for k in ("value", "rel_sigma", "mean_rel_sigma", "tau"):
+        assert got[k] == pytest.approx(want[k], rel=1e-9, abs=1e-12), k
+
+
+def test_combine_trials_memory_does_not_grow_with_the_number_of_trials():
+    import tracemalloc
+
+    rng = np.random.default_rng(1)
+    peaks = {}
+    for n in (10, 200):
+        v = list(0.105 * np.exp(rng.normal(0.0, 0.05, n)))
+        tracemalloc.start()
+        my.combine_trials(v, [0.001 * x for x in v])
+        peaks[n] = tracemalloc.get_traced_memory()[1]
+        tracemalloc.stop()
+    assert peaks[200] < 20e6  # the (T, M, N) version needed 967 MB at N = 200
+    assert peaks[200] < 1.5 * peaks[10]
+
+
+def test_two_disagreeing_closures_stay_usable_at_the_widest_sigma_the_app_accepts(tmp_path):
+    from deadbymapper.learning.store import KnowledgeStore
+
+    e = _agg([_closure(0.104, 0.0006, "a"), _closure(0.2, 0.0006, "b")])
+    assert e["rel_sigma_raw"] > my.MAX_REL_SIGMA_USABLE  # ~0.30: honest, but the app would refuse it
+    assert e["usable"] and not e["settled"] and e["sigma_capped"]
+    assert e["rel_sigma"] == pytest.approx(my.MAX_REL_SIGMA_USABLE)
+    assert e["sigma"] == pytest.approx(e["deg_per_count"] * my.MAX_REL_SIGMA_USABLE)
+    store = KnowledgeStore(tmp_path / "kb")
+    gs = {"SurvivorMouseSensitivity": "50", "FieldOfView": "95"}
+    store.write_section("mouse_yaw", {"by_settings": {my.settings_key(gs): e}})
+    got = my.learned_yaw(store, gs)
+    assert got is not None and got[0] == pytest.approx(e["deg_per_count"]) and got[2] is False
+    # a flow-only value is NOT widened into use (it never had an absolute basis)
+    flow = {
+        "kind": "yaw_estimate",
+        "settings": KEY,
+        "deg_per_count": 0.08,
+        "flow_deg_per_count": 0.08,
+        "flow_sigma": 0.03,
+        "_session": "f",
+        "trial": 0,
+    }
+    assert not _agg([flow])["usable"]
+
+
+def test_settled_counts_trials_not_measurements():
+    one = _closure(0.1, 0.0003, "s")
+    route_same = {"settings": KEY, "dpc": 0.1005, "sigma": 0.003, "session": "s", "trial": 0}
+    e = _agg([one], [route_same])
+    assert e["settle_trials"] == 1 and not e["settled"]
+    e = _agg([one], [{**route_same, "session": "t"}])
+    assert e["settle_trials"] == 2 and e["settled"]
+
+
+def test_closures_of_a_trial_without_status_reads_are_wide_and_never_settle():
+    known = [_closure(0.104, 0.0006, "a"), _closure(0.106, 0.0006, "b")]
+    unknown = [_closure(0.104, 0.0006, "a", camera_owner_known=False), _closure(0.106, 0.0006, "b")]
+    assert _agg(known)["settled"]
+    e = _agg(unknown)
+    assert e["unknown_owner_closures"] == 1 and e["settle_trials"] == 1 and not e["settled"] and e["usable"]
+    # an unknown-owner closure 12 % off (an unnoticed carry) moves the value far less than a known one
+    base = _agg(known)["deg_per_count"]
+    off_u = _agg([*known, _closure(0.118, 0.0006, "c", camera_owner_known=False)])["deg_per_count"]
+    off_k = _agg([*known, _closure(0.118, 0.0006, "c")])["deg_per_count"]
+    assert abs(off_u / base - 1) < 0.5 * abs(off_k / base - 1)
+    # v3 evidence (no field) was measured without any status gating: the same as unknown
+    legacy = {k: v for k, v in known[0].items() if k != "camera_owner_known"}
+    assert _agg([legacy, known[1]])["unknown_owner_closures"] == 1
+
+
+class _ExtractSession:
+    """Just enough of SessionData for MouseYawLearner.extract (the analysis itself is patched)."""
+
+    id = "s"
+    has_video = True
+    start_ns = 0
+    game_settings = {"SurvivorMouseSensitivity": "50", "FieldOfView": "95"}  # noqa: RUF012
+
+    def __init__(self):
+        from deadbymapper.core.events import MouseDelta
+
+        self.events = [MouseDelta(ts_ns=1, dx=1, dy=0)]
+
+    def events_of(self, kind, start_ns=None, end_ns=None):
+        return []
+
+
+@pytest.mark.parametrize("with_status", [True, False])
+def test_extract_hands_the_carry_to_the_analysis_and_says_whether_the_owner_was_known(
+    tmp_path, monkeypatch, with_status
+):
+    from deadbymapper.learning.learner import LearnerContext
+    from deadbymapper.learning.store import KnowledgeStore
+
+    seen: dict = {}
+
+    def fake_analyze(session, start, end, trace, **kw):
+        seen.update(kw)
+        cal = yc.YawCalibration(0.1, 0.003, "closure", closure_deg_per_count=0.1, closure_sigma=0.003, closure_n=1)
+        return cal, {}
+
+    monkeypatch.setattr(my, "analyze_trial_yaw", fake_analyze)
+    timeline: list[dict] = [{"kind": "trial", "index": 0, "start_ns": 0, "end_ns": 300 * S}]
+    if with_status:
+        timeline += [
+            {"kind": "status", "status": "healthy", "t_ns": 5 * S},
+            {"kind": "status", "status": "downed", "t_ns": 100 * S},
+            {"kind": "status", "status": "carried", "t_ns": 104 * S},
+            {"kind": "status", "status": "hooked", "t_ns": 112 * S},
+            {"kind": "status", "status": "injured", "t_ns": 140 * S},
+        ]
+    ctx = LearnerContext(KnowledgeStore(tmp_path / "kb"), {"trial_timeline": timeline})
+    items = my.MouseYawLearner().extract(_ExtractSession(), ctx)  # type: ignore[arg-type]
+    excl = seen["exclude"]
+    assert my.inside_any(np.array([2 * S]), excl)[0]  # the intro, always
+    assert bool(my.inside_any(np.array([108 * S]), excl)[0]) is with_status  # the carry, when it is known
+    assert not my.inside_any(np.array([200 * S]), excl)[0]
+    assert items[0]["camera_owner_known"] is with_status
+    assert items[0]["closure_deg_per_count"] == 0.1
