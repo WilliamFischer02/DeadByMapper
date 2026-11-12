@@ -763,7 +763,14 @@ stretches excluded, each window marked with its overlap of the new foreign-camer
 | `STARVED_FPS` / skip / route | 20 fps / 50 % / 10 % | lead's capture-rate survey: clean 30, starved 3-9 |
 | `TAU_PRIOR_REL` | 5 % | between-trial spread of the owner's own closures (log sd ~0.055) |
 | `T_NU` | 4 | a far-off trial's pull redescends |
-| `MIN_ABSOLUTE_FOR_SETTLED` | 2 | no single trial decides |
+| `MIN_ABSOLUTE_FOR_SETTLED` | 2 distinct session#trial | no single trial decides (a closure and a route fit of ONE trial are one) |
+| `UNKNOWN_OWNER_MIN_REL_SIGMA` | 10 % | a trial with no status read at all (HUD not readable) cannot exclude carries: still measured (`camera_owner_known: false`), its closures get >= 10 % (an unnoticed hook biased one by -11 %, a 40-deg killer turn +12.5 %) and never count toward "settled"; v3 evidence (no field) is treated the same |
+| `MAX_REL_SIGMA_USABLE` cap | 25 % | absolute measurements that disagree widely are handed out at 25 % (`sigma_capped`, raw value in `rel_sigma_raw`, never settled): without a value the app falls back to the 0.04 placeholder, ~2.6x off |
+
+Review 7 (2026-11-11): `combine_trials` accumulates one measurement at a time into a (T, M) grid
+(~1.6 MB; the (T, M, N) version needed 967 MB at 200 trials), identical numbers. A `capture.wgc`
+report without an fps number (black frames, callback error, re-attach) counts as starved until the
+next report.
 
 Bench (`tools/bench_turn_rate.py`) on the owner's evidence:
 
