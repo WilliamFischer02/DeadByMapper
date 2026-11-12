@@ -42,6 +42,9 @@ MIN_SIM = 0.88  # NCC of thumbnails for a 360-degree closure candidate
 MIN_CLOSURE_RESPONSE = 0.25
 MAX_REL_SIGMA_FOR_USE = 0.08  # "settled": the particle filter's default yaw-scale prior covers the rest
 MAX_REL_SIGMA_USABLE = 0.25  # "usable": still far better than the uncalibrated placeholder
+# Absolute measurements that disagree are handed out at MAX_REL_SIGMA_USABLE - up to here. Beyond it they
+# agree on nothing (the two ends of the plausible range "combine" to 0.044 at 300 %): no value.
+MAX_REL_SIGMA_CAPPABLE = 1.0
 CHECKPOINT_FRAMES = 30  # ~0.2-0.5 s of decoding + flow between ctx.checkpoint() calls
 ROUTE_MIN_CONF = 0.75  # map_layout batch alignment confidence before its turn scale counts
 ROUTE_MAX_K_SIGMA = 0.03
@@ -942,7 +945,7 @@ def aggregate_yaw(
         # old rule
         enough = len(settle_trials) >= MIN_ABSOLUTE_FOR_SETTLED if abs_v else (parallax is not None or n_used >= 3)
         entry["settled"] = bool(rel <= MAX_REL_SIGMA_FOR_USE and enough)
-        if comb is not None and abs_v and rel > MAX_REL_SIGMA_USABLE:
+        if comb is not None and abs_v and MAX_REL_SIGMA_USABLE < rel <= MAX_REL_SIGMA_CAPPABLE:
             # Absolute measurements that disagree widely: a value with a wide sigma beats none - without
             # it the app falls back to the uncalibrated placeholder (~2.6x off, out of the localizer's k
             # span). Hand it out at the widest sigma the app accepts; the raw one stays in rel_sigma_raw.

@@ -320,6 +320,13 @@ def test_two_disagreeing_closures_stay_usable_at_the_widest_sigma_the_app_accept
         "trial": 0,
     }
     assert not _agg([flow])["usable"]
+    # ... and measurements that agree on nothing are no value at all: the two ends of the plausible
+    # range "combine" to 0.044 with a raw sigma of 300 % - handing that out at 25 % would be a lie
+    wild = _agg([_closure(0.002, 0.00002, "a"), _closure(1.0, 0.006, "b")])
+    assert wild["rel_sigma_raw"] > my.MAX_REL_SIGMA_CAPPABLE
+    assert not wild["usable"] and not wild.get("sigma_capped")
+    store.write_section("mouse_yaw", {"by_settings": {my.settings_key(gs): wild}})
+    assert my.learned_yaw(store, gs) is None
 
 
 def test_settled_counts_trials_not_measurements():
