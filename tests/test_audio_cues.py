@@ -441,19 +441,20 @@ def test_a_guarded_crossing_does_not_start_the_refractory_period(trained):
     assert [e.cue for e in got] == [SPEC.cue]
 
 
-def test_the_bench_refuses_a_scratch_folder_inside_the_repository():
+def test_the_bench_refuses_a_scratch_folder_inside_the_repository(tmp_path):
     import subprocess
     import sys
     from pathlib import Path
 
     root = Path(__file__).resolve().parent.parent
+    before = {q.name for q in root.iterdir()}
     r = subprocess.run(
         [
             sys.executable,
             str(root / "tools" / "audio_cue_bench.py"),
             "x",
             "--knowledge",
-            str(root / "nope"),
+            str(tmp_path / "knowledge"),
             "--scratch",
             str(root / "qa" / "bench"),
         ],
@@ -464,3 +465,6 @@ def test_the_bench_refuses_a_scratch_folder_inside_the_repository():
     )
     assert r.returncode != 0 and "outside the repository" in r.stderr
     assert not (root / "qa" / "bench").exists()
+    # a refused run leaves nothing behind: not in the repository (the first version of this test left
+    # an empty folder there on every run) and not where the knowledge was said to be
+    assert {q.name for q in root.iterdir()} == before and not (tmp_path / "knowledge").exists()
