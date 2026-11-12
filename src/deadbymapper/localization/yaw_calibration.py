@@ -427,6 +427,9 @@ class YawCalibration:
     window_estimates: list[float] = field(default_factory=list)
     rate_bins: list[tuple[float, float, int]] = field(default_factory=list)  # (counts/s, deg/count, n)
     notes: list[str] = field(default_factory=list)
+    # one record per stationary own-camera window that turned enough (mouse_yaw.find_closures): times,
+    # counts, pairs, value - so a closure that steers the live app can be audited from its evidence
+    closures: list[dict[str, object]] = field(default_factory=list)
 
     def to_item(self) -> dict[str, object]:
         def r(v: float | None, nd: int = 6) -> float | None:
@@ -452,4 +455,5 @@ class YawCalibration:
             "window_estimates": [round(v, 6) for v in self.window_estimates],
             "rate_bins": [[round(a, 1), round(b, 6), int(n)] for a, b, n in self.rate_bins],
             "notes": self.notes,
+            "closures": self.closures,
         }

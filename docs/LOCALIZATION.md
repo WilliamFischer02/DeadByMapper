@@ -702,6 +702,84 @@ Not checked: other HUD scales / FOV settings, killer trials, whether a hook drop
 camera (no return straddles a hook without a carry), the exact size of any single carry's loss.
 
 
+## Turn rate truth (2026-11-11, lane `m9/turn-rate-truth`, mouse_yaw v4)
+
+Trigger: one Treatment Theatre digest moved the live turn rate 0.10433 -> 0.11330 deg/count (+8.6 %)
+with a claimed rel. sigma of 2.9 %. Times below: seconds since the session's first event.
+
+**Every closure candidate of the nine clean trials** (scratch audit: v4 analysis with only starved
+stretches excluded, each window marked with its overlap of the new foreign-camera intervals):
+
+| trial | window | turned (counts) | status | own camera? | result |
+|---|---|---|---|---|---|
+| Ormond 225642#0 | 2749.7-2777.7 (p 2760.6, q 2770.8) | 3577 | healthy, gen repair | yes | **0.10776**, 2 pairs |
+| Ormond 225642#0 | 3207.3-3368.2 (p 3216.6, q 3249.7) | 7073 | downed 3207.9, carried 3211.3, HOOKED 3216.9 | **no** | 0.09562, 2 pairs - half of the stored 0.10172 |
+| Mother's 165507#0 | 650.0-688.8 (p 662.1, q 673.2) | 7135 | healthy, gen repair | yes | **0.10432**, 3 pairs (the 720-deg return 650.2 -> 667.5 gives 0.1032) |
+| Mother's 165507#0 | 366.2-405.0 / 1182.9-1261.0 | 4990 / 2931 | carried / hooked | no | rejected (best NCC 0.866 / static) |
+| Mother's 165507#0 | 208.6-284.3, 415.0-439.4, 586.2-598.8 | 2518-3287 | healthy / injured | yes | rejected (NCC <= 0.72) |
+| Treatment Theatre 174648#0 | 598.0-635.2 (p 602.1, q 610.4) | 3861 | healthy, gen repair | yes | **0.11614**, ONE pair (NCC 0.918) |
+| Treatment Theatre 174648#0 | 309.9-386.1 | 3146 | healthy | yes | rejected (NCC 0.58) |
+| Azarov, Ormond#1, Chapel, Gas Heaven | one window each | 2802-5337 | downed / carried | no | rejected |
+| Thompson 004523 | 196.4-230.2 | 6283 | healthy | yes | rejected (NCC 0.68) |
+| Midwich 172957, Disturbed Ward 180136 | - | - | - | - | no stationary full turn |
+
+- Checked BY LOOKING (stills of p / q): the three accepted own-camera closures are real view returns,
+  all at a generator, all made of fast flicks (~4000 counts/s). The Treatment Theatre one is NOT in the
+  downed / carried phase (that starts at 703 s) - the lead's split run said the same.
+- The residual turn is 0.2-0.3 deg on all of them: the focal length (hfov measured 80.9 deg indoors vs
+  setting 95) changes the closure by < 0.01 %. It does change the flow slope (~1/f).
+- **Left vs right, fast vs slow (gain-free, scratch `returns_audit`):** view returns with no full turn in
+  between (36 of 38 returns: Mother's 16, Treatment Theatre 6, Ormond 7, Thompson 9; Azarov none): the
+  views coincide when the net counts are ~0 (median |net| 30 counts of ~1690 turned): left and right
+  gains agree within ~2 % (pooled ratio 1.00). Fast vs slow is weakly identified (0.79-0.95 per trial,
+  few slow counts): not settled. Within a trial the rate is consistent (Mother's 360 and 720 agree to 1 %).
+- **So the three trials disagree by 11 % with each one self-consistent.** Cause not identified (not the
+  carry, not direction, not the focal length, not the game settings - identical in every meta.json;
+  candidates: the game's frame rate on that map, or counts lost by the recorder under load). The honest
+  model is a per-trial rate scattering by tau ~ 5 % around a mean: that is what v4 learns.
+
+**What changed (v4):**
+1. Own camera only (`foreign_camera_intervals`): no frame pair, flow sample or closure window inside
+   a status other than healthy / injured (an `unknown` read keeps the last status), within
+   `STATUS_MARGIN_S` = 5 s of a change into or out of one (pickup / drop / hook animations ~2-3 s + HUD
+   read lag), or in the first `INTRO_GUARD_S` = 10 s (intro fly-by). A false 0.2-s `carried` costs 10 s.
+2. Starved stretches out (`starved_intervals`: the session's own `ServiceHealth capture.wgc` fps < 20
+   marks the time to the next report); a trial starved > 50 % is not analysed; a route-vs-map turn scale
+   from a trial starved > 10 % is not used (`ROUTE_MAX_STARVED_FRAC`). Chapel 155752 is 18 % starved.
+3. Closures stored with times and status context (`closures`: a_s/b_s window, p_s/q_s median pair,
+   counts turned, pairs, spread, residual, NCC, the last status before and every read within 30 s),
+   accepted or not. Residual converted with the closure itself (no flow gain in it).
+4. Aggregate (`combine_trials`): ABSOLUTE measurements only (closures, clean route fits); flow is
+   relative (its parallax factor comes from the closures - counting it again was double counting) and
+   decides only when no absolute measurement exists. Hierarchical model in log(deg/count): Student-t
+   (nu = 4) per trial with scale hypot(sigma_i floored at 3 %, tau), tau ~ HalfNormal(5 %), posterior
+   mean on a fixed grid: continuous in every input. `rel_sigma` is PREDICTIVE (mean sd + tau): it
+   steers the next trial. "Settled" needs two absolute measurements.
+
+| constant | value | why |
+|---|---|---|
+| `STATUS_MARGIN_S` | 5 s | pickup / drop / hook animation + HUD read lag; flicker costs 2 x margin only |
+| `INTRO_GUARD_S` | 10 s | intro fly-by "loses" 30-40 deg in 8-9 s (heading audit) |
+| `STARVED_FPS` / skip / route | 20 fps / 50 % / 10 % | lead's capture-rate survey: clean 30, starved 3-9 |
+| `TAU_PRIOR_REL` | 5 % | between-trial spread of the owner's own closures (log sd ~0.055) |
+| `T_NU` | 4 | a far-off trial's pull redescends |
+| `MIN_ABSOLUTE_FOR_SETTLED` | 2 | no single trial decides |
+
+Bench (`tools/bench_turn_rate.py`) on the owner's evidence:
+
+| evidence | combination | deg/count | rel sigma | largest leave-one-out | largest add-one |
+|---|---|---|---|---|---|
+| v3 (3 closures + 10 flow + Toba route) | v3 weighted median | 0.11330 | 2.9% | 7.9% | 10.2% |
+| v3 (same) | v4 posterior mean | 0.11043 | 7.5% | 1.9% | 2.2% |
+| v4 (3 own-camera closures) | v4 posterior mean | 0.10892 | 7.4% (predictive; mean alone 3.7%) | 2.7% | 3.8% |
+
+A full turn with the killer turning the camera 40 deg mid-turn (drawn views): v3 accepts the closure,
++12.5 % deg/count; v4 accepts none. The live consequence of rel_sigma 7.4 %: still "settled" (< 8 %,
+two+ closures), the turn-scale bank runs (sigma > 2.5 %) over +-2 sigma = +-15 %, which spans all three
+closures (0.1043 .. 0.1161).
+**Needed to decide the cause of the scatter** (one deliberate recording, see the m9 report): slow and
+fast full turns in both directions on two maps and at two frame-rate caps.
+
 ## Known limitations / roadmap
 - Outline alone is weak on real maps (no structures yet): NO_FIX / SEARCHING, never LOCKED. Main
   building / shack footprints as solids are used immediately (occupancy) when the map lane adds them.
