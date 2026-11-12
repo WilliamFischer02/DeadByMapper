@@ -602,7 +602,10 @@ class MouseYawLearner:
     # 4: own camera only (no frame while carried / hooked / downed / in a locker, near a change of those,
     #    or in the intro; no starved stretch), closures stored with times + status context, closure
     #    residual converted without the flow gain, starved trials recorded with ``starved_frac``
-    version = 4
+    # 5: items say whether the camera's owner was known (``camera_owner_known``); a capture report
+    #    without an fps number counts as starved. (Review 7c: both changed what extract stores after 4
+    #    had been merged - a digest in between would have kept owner-unknown closures as "current".)
+    version = 5
     requires: tuple[str, ...] = ("trial_timeline",)
     needs_media = True
     title = "Mouse turn rate"

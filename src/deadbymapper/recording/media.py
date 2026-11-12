@@ -282,6 +282,8 @@ class MediaRecorder(Service):
         """Look at the drive again if the last look is old. The recorder only checks when a frame
         arrives; with the game closed none does, and the dashboard would go on showing a pause (and a
         number) that stopped being true when the player freed some space."""
+        if self._stop.is_set():
+            return  # being stopped: its last word on health is "stopped", not "space is back"
         if time.monotonic() - self._disk_checked_t >= min_interval_s:
             self._disk_low()
 

@@ -138,6 +138,46 @@ def test_name_plates_are_blacked_out_in_stored_video_without_touching_the_live_f
     assert img[20:60, 20:300].mean() > 180 and img[150:175, 20:300].mean() > 180  # outside: untouched
 
 
+def test_the_drive_is_looked_at_again_only_now_and_then_and_never_by_a_stopped_recorder(tmp_path, monkeypatch):
+    """The dashboard asks 30 times a second (`App.learn_view` -> `poll_disk`): one look per five seconds,
+    also when the look fails, and none once the recorder is stopping."""
+    import shutil
+    from collections import namedtuple
+
+    usage = namedtuple("usage", "total used free")
+    looks = [0]
+    fail = [False]
+
+    def disk_usage(_p):
+        looks[0] += 1
+        if fail[0]:
+            raise OSError("drive gone")
+        return usage(10**12, 5 * 10**11, 5 * 10**11)
+
+    monkeypatch.setattr(shutil, "disk_usage", disk_usage)
+    rec = MediaRecorder(EventBus(synchronous=True), MonotonicClock(), tmp_path, None)
+    rec.start()  # one look when it starts
+    try:
+        assert looks[0] == 1
+        for _ in range(50):
+            rec.poll_disk()
+        assert looks[0] == 1  # the last look is fresh
+        rec._disk_checked_t -= 6.0  # six seconds later
+        for _ in range(50):
+            rec.poll_disk()
+        assert looks[0] == 2
+        fail[0] = True
+        rec._disk_checked_t -= 6.0
+        for _ in range(50):
+            rec.poll_disk()
+        assert looks[0] == 3 and rec.disk_low is False  # a failed look is a look: no retry storm
+    finally:
+        rec.stop()
+    rec._disk_checked_t -= 60.0
+    rec.poll_disk()
+    assert looks[0] == 3  # stopped: it does not look, and cannot report "space is back" after "stopped"
+
+
 def test_recording_pauses_instead_of_filling_the_disk(tmp_path, monkeypatch):
     import shutil
     from collections import namedtuple
