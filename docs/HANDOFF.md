@@ -15,6 +15,135 @@ what's next, what we need from the user. Details go in DECISIONS.md, ROADMAP.md 
 
 ---
 
+## 2026-11-11 (evening) - M2 / M3 / M6 - What five clean trials showed: false cues, false hooks, a turn rate that flips; three lanes, review 7
+**State:** main = `a33376f` + this note; full suite green (706 passed, 2 skipped), ruff clean.
+**The exe is NOT rebuilt: the owner's app (`ec01b38`, started 17:15) ran all evening.** Nothing of this round is in
+the installed app yet.
+
+**The data (the owner: "I have done several learn runs - see if you can use that data").** 21 sessions digested,
+14 trials on 13 maps. Five trials of today were recorded with Learn on (Thompson House `004523`, Gas Heaven
+`010429`, Midwich `172957`, Treatment Theatre `174648`, Disturbed Ward `180136`): capture at 30 fps in every
+minute of all five (the worker process holds), every map read live incl. the night maps (Midwich 0.98,
+Treatment Theatre 0.91; Gas Heaven was the missed title fixed in `ec01b38`). Read from what the LIVE app
+published in them:
+1. **Three false sound cues 1-2 s into every trial** (generator 0.95, gate opened, sacrifice). The pane showed 4
+   generators until the counter was first read (+7 to +11 s) and one survivor lost for the whole trial; at the end 2, 1, 2, 4, 4 lost where the
+   HUD showed 1, 0, 1, 3, 3 skulls. Cause (audio lane): no sound at all - process loopback is digital silence
+   through the loading screen, the game's sound switches on at `in_match`, and against a silent background every
+   band rose by the clip limit.
+2. **Up to 20 teammate "hooks" in one trial.** Cause (vision lane): a teammate with white hair and pale skin has
+   no skin-coloured pixel; the colour test took the hair for the hooked glyph on about 40 % of reads. Every
+   false hook was also a training "example" for the hook scream.
+3. **Four of five trials had no outcome**: the tally says DEAD when the killer kills by hand; the reader knew
+   SACRIFICED and ESCAPED.
+4. **The learned turn rate jumped 8.6 % on one digest** (0.10433 -> 0.11330 at 19:16, applied at every trial
+   start since): the weighted median flipped between two modes and landed exactly on the route fit of the
+   STARVED Toba recording.
+5. 34 hook and 10 generator "examples" that never matched anything came from the three starved sessions, which
+   lost most of their SOUND as well (518 s in 1613 s).
+
+**Changed** (docs/DECISIONS.md has one row per decision):
+- **lead** - `world/match_model.py`: audio cues in the first 15 s after a loading screen are dropped; while the
+  HUD's status column is read (own healthy / injured / hooked, or a HUD hook / skull) only a skull is a lost
+  survivor. Replaying the five trials' recorded events through the model: lost = skulls in all five.
+  `recording/media.py`, `learning/view.py`, `app.py`, Learning card: learn mode that cannot write (under 5 GB
+  free) says "paused" with the numbers and leaves that state by itself. `tests/conftest.py`: tests get a roomy
+  drive (recorder tests failed at 4.5 GB free). `tools/capture_probe.py --list` survives odd window titles.
+- **vision** (`m9/hud-status-truth`; the three branches are named m9 by mistake - M9 is release hardening) - `perception/hud_reader.py`: each slot is judged against its OWN portrait
+  from the start of the trial (band-passed 48 px disc, in memory, that trial only, learned only at a real trial
+  start); a teammate hook needs a downed / carried state since the slot's last hook, at most three. On nine
+  recorded sessions: at most 3 hooks per slot, none after a skull, every sacrifice time unchanged. `DEAD` is a
+  match-result word and outcome words count only under MATCH RESULT (`state_classifier.RESULT_HEADING`).
+  `trial_timeline` v5. `gate_appearance`: the status line no longer promises a model (the harvested views of
+  two maps share 3-15 consistent points, 20 needed).
+- **audio** (`m9/audio-cues-truth`) - `audio/cues.py`, `learned.py`, `training.py`, `learners/audio_cues.py` v3:
+  a patch is not scored when its background holds silence or a dropout; a game-rule earliest time per cue after
+  loading -> in_match; snippets with missing audio blocks are not extracted; an example trains only if its
+  sound resembles the others (trusted labels - counter, manual marks - skip that); a cue publishes only above
+  a held-out bar. **On the owner's evidence every cue is withheld** (leave one session out, nine clean sessions:
+  generator 34 examples, 53 % detected, est. precision 24 %; hook 34 of 65, 47 %, 11 %; sacrifice 9 of 12, 67 %,
+  6 %; gates powered 4, 50 %, 5 %; gate opened 3 of 4, 33 %, 3 %). Whole-trial bench on today's five trials, held
+  out (`tools/audio_cue_bench.py`): generator 9 of 14 with 7 false per trial-hour (live before: 2 of 14, 7
+  false), sacrifice 4 of 8 with 2 false, nothing in the first 10 s (before: 15). Aggregate on the real evidence:
+  43 s (was 75 s).
+- **localization** (`m9/turn-rate-truth`) - `learners/mouse_yaw.py` v5: closures and flow only while the camera
+  is the player's (not downed / carried / hooked, 5 s around such a change, not in the first 10 s), starved
+  stretches out, every closure window stored with times and status, `combine_trials` (posterior mean on a fixed
+  grid, predictive sigma) instead of the weighted median. **What the recordings say: 0.109 deg/count +- 7.4 %,
+  and they cannot say more** - three own-camera closures, each self-consistent (Mother's Dwelling 0.1043 with
+  360 and 720 degree returns agreeing to 1 %; Ormond 0.1078; Treatment Theatre 0.1161, one pair), up to 11 %
+  apart; left / right and the focal length are ruled out, the cause is open. One stored Ormond closure had been
+  measured across downed -> carried -> hooked. Bench (`tools/bench_turn_rate.py`): one more outlier trial moved
+  the old value by up to 10.2 %, now 3.8 %. `bench_localization.py` not rerun (no localizer code changed).
+  NOTE: stored v3 evidence has no camera-owner flag and counts as "owner unknown" (sigma floor 10 %, never
+  settled): until the sessions are re-extracted the rate reads about 0.107 +- 9 %, usable, not settled.
+
+**Fair-play review 7** in three passes, no fair-play or privacy finding in any:
+- 7a (`9f16d96..9210e9d`, lead + vision): PASS WITH FIXES. Fixed: a reference learned from a status icon when the
+  tracker starts mid-trial; `_hud_status_seen` set by sources that are not the column; the opening guard armed
+  on every entry; DEAD read from the menu logo; a stale pause on the card.
+- 7b (`9210e9d..991f816`, audio + localization): PASS WITH FIXES. Fixed: a disagreeing pair switched the learned
+  rate OFF (the app would fall back to a placeholder 2.6x off); `combine_trials` memory (967 MB at 200 trials ->
+  7 MB); the cue guard restarted on every `in_match` entry and started the refractory; trials without status
+  reads; "settled" counted measurements, not trials; the Learning page counted labels, not what trained.
+- 7c (the fixes, `991f816..d676cae`): PASS WITH FIXES. Fixed: `mouse_yaw` version 4 -> 5 (what extract stores had changed after the merge); a stopping recorder no longer polls the drive, and the poll's throttle is tested. Its notes are under risks below.
+
+**Next (in order):**
+1. owner: close DeadByMapper, then `powershell -ExecutionPolicy Bypass -File packaging\build.ps1` (or say so and
+   the lead does it). The first start re-extracts all twelve trial sessions (`trial_timeline` v5 -> everything
+   built on it; `audio_cues` v3; `mouse_yaw` v5) in the pauses between trials - that needs their raw media:
+   **do not prune recordings before that digest is through** (`tools/learn.py status` shows "0 pending").
+2. vision: own-status flicker - red measured on the inner disc only (a red ring around the own portrait put
+   healthy <-> injured 20 times on Gas Heaven); the progress-label `carried` / `downed` path (004523 783-802 s,
+   172957 586-589 s; a false `carried` matters for 4); 010429 slot 3 hook at 367.5 s by eye; a tighter crop
+   around the gate lever before the next gate model.
+3. audio: store whole-trial step features (about 0.4 MB a trial) so the learner measures precision on whole
+   held-out trials - about two hours without an alarm are needed to pass the bar; then re-judge hook after the
+   v5 relabel (the confirmation dropped the seven real Azarov screams where false labels were the majority);
+   terror radius on clean sessions only (not done this round).
+4. localization: the calibration recording (below) decides WHY the turn rate differs per trial; heading lost
+   during a carry (`mouse_yaw.foreign_camera_intervals` are the intervals; needs the bench row from the last
+   handoff); `trial_tracks` should store rate-free input, and the learner contract needs a "reads the KNOWLEDGE
+   of" dependency that is not part of the extract graph (mouse_yaw -> map_layout -> trial_tracks -> mouse_yaw).
+5. lead: the Calibrate page should show the rate as "+- 7 %, varies per trial"; `relearn_map` against the worker
+   (N3); aggregation is still "everything, every time"; atomic install.
+
+**Needs from the user:**
+- **Disk.** C: had 4.3 GB free tonight (63 GB the day before). Not this project (recordings 7.9 GB): about 54 GB
+  of speech models and PyTorch environments under `AppData\Local\OmniVoice`, `AppData\Roaming\OmniVoice`,
+  `AppData\Roaming\VoiceStudio`; six `.part` files in `AppData\Local\OmniVoice\hf_cache` (8.1 GB) are the same
+  size as the finished models beside them and are not hard links. Learn mode was switched off at 18:14 and
+  cannot record under 5 GB free either: tonight's later trials were not kept.
+- **The new build** (step 1 above) - hands-on: close the app, one command, start it again.
+- **Optional, 3 minutes, decides the turn rate** - hands-on, a Custom Game with bots, Learn on, do not get
+  downed: stand still in an open spot of an outdoor map; three slow full turns to the right (about 5 s each),
+  three to the left, then three full turns each way in fast flicks; F9 before each set. The same on Lery's.
+  Then set the in-game FPS limit from 60 to 30 and repeat the outdoor set. Tell the folder name.
+- If a live trial again shows a teammate hooked more often than is possible: say so, with Learn on.
+
+**Open questions / risks:**
+- The live 13-hook storm on ONE slot (`174648`, slot 1) does not reproduce on the recording, at the live read
+  rate either: its cause on uncompressed frames is inferred (an injured face whose slash highlights pass as a
+  glyph). The new portrait comparison and the down / carry rule would block it on the recorded frames; a live
+  trial is the check.
+- Review 7c's notes that stay open: (a) both opening guards (model, cue detector) need a `loading` state before
+  `in_match` - true for all ten detected trial starts in the recordings, but when the loading screen is missed
+  they are silently off and the detector's silence gate is the only protection: check again before any cue
+  publishes; (b) on a HUD scale never seen, a slot-0 crop that lands on warm scenery still reads `healthy`, sets
+  "the column is read" and silences the sacrifice sound - a learned own reference would be the stronger proof;
+  (c) an outcome word now needs MATCH RESULT in the SAME read: only two tallies were checked - after the v5
+  re-extract, count trials with an outcome against v4; (d) a trial whose loading screen AND intro were missed
+  runs on the colour test alone (hooks bounded by the down / carry rule and the cap, false skulls not bounded),
+  and a pipeline restart after two misread end screens loses the references for the rest of that trial.
+- With every cue withheld the sound detector does nothing but learn. That is the honest state, and a HUD that
+  cannot be read (another scale or language) now has no sound fallback either.
+- The first digest after the new build is long (twelve sessions, OCR at 15 fps): it runs in the worker at idle
+  priority and is held during trials; watch `logs/digest.log`.
+- A lane's ad-hoc aggregate ran on about ten cores for half an hour while the owner played (no BLAS thread cap;
+  the shipped worker has one). Briefs now say so; CLAUDE.md has the rule.
+- Lane worktrees of this round are still on disk (harness-locked; a few MB each - their `.venv` is hardlinked to
+  the uv cache, the "500 MB each" of the last handoff was `du` counting the cache again).
+
 ## 2026-11-11 (after midnight) - fix round - Map not detected / old map kept; the digest starved the live app; heading audit; review 6
 **State:** main = `ec01b38` + this note; full suite green (642 passed, 2 skipped), ruff clean.
 **exe rebuilt and INSTALLED on 2026-11-11 at 01:35 (`ec01b38`; the owner had closed the app).** Verified on the built exe (throw-away user folder, a copy of

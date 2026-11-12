@@ -14,20 +14,20 @@ the player could not perceive (killer position/identity, hidden auras). Breaking
 user's account under BHVR's "third-party software ... unfair advantage" rule. If a task seems to
 require it, stop and ask. The fair-play-reviewer agent audits every milestone.
 
-## 1. Current state (after the 2026-11-11 fix round - details in docs/HANDOFF.md)
+## 1. Current state (after the 2026-11-11 evening round - details in docs/HANDOFF.md)
 | Area | State |
 |---|---|
 | Core (events, bus, clock, geometry, lifecycle) | Implemented + tested. `core/events.py` is THE contract. |
 | Game link | Process/window tracking verified on hardware. **The game's log is ENCRYPTED and is never decrypted** - the log tail reports `disabled`; map and trial state come from the screen. |
 | Capture, raw input, audio loopback | Verified on the user's PC (M1). Capture/analysis width is 1280 px in every mode. |
-| Perception (`perception/`) | Runs on real frames: screen state, map name from the intro title (OCR; matched as a whole line, never stored as read; a map belongs to ONE trial), HUD generator counter incl. the gates-powered icon, action labels (repair/heal/mend/cleanse/unhook), own status incl. hook stages, death and escape, teammates' hooks/sacrifices, exit-gate-opened (collapse timer), Visual Terror Radius heart, optical flow (`MotionObserved`). Verified on 3 recorded survivor trials, two of them held out (1920x1080, HUD 100, en). Exit-gate SIGHTING needs two sessions in which the player opens a gate (appearance is learned, silent until then). Killer HUD, TAB overlay, other HUD scales/languages: never seen. |
-| Audio (`audio/`) | Learned cue detector (generator done: 8 examples, listening; hook scream: 16; sacrifice from 3 examples; gates powered / gate opened need more examples) and a learned "terror radius audible" model labelled by the visual heart (80 % across sessions). Sound is stored and learned ONLY from process loopback. Distance tiers are NOT calibrated - the UI says "near", never metres. |
-| Learn mode (`learning/`, `recording/media*.py`) | Sessions (picture + game audio + gated input) -> evidence -> knowledge, auto-digested by a worker PROCESS (`learning/worker.py`: idle priority, paused while a trial loads or runs), raw media pruned. Menus leave a five-minute rolling tail; a session without a trial is deleted after its digest. Learners are auto-discovered from `learning/learners/`. docs/LEARNING.md. |
+| Perception (`perception/`) | Runs on real frames: screen state, map name from the intro title (OCR; matched as a whole line, never stored as read; a map belongs to ONE trial), HUD generator counter incl. the gates-powered icon, action labels (repair/heal/mend/cleanse/unhook), own status incl. hook stages, death and escape, teammates' hooks/sacrifices, exit-gate-opened (collapse timer), Visual Terror Radius heart, optical flow (`MotionObserved`). Verified on 3 recorded survivor trials, two of them held out (1920x1080, HUD 100, en). Exit-gate SIGHTING needs two sessions in which the player opens a gate (appearance is learned, silent until then). HUD portraits are judged against each slot's own start-of-trial portrait (a white-haired teammate was read as "hooked": 20 hooks in one trial); a teammate hook needs a down / carry before it, at most three per survivor; the tally words (SACRIFICED, ESCAPED, DEAD) count only under MATCH RESULT. Open: own-status flicker (a red ring around the own portrait; `carried` / `downed` from the progress label), and the live 13-hook storm on ONE slot that the recording does not reproduce. Killer HUD, TAB overlay, other HUD scales/languages: never seen. |
+| Audio (`audio/`) | Learned cue detector, v3: **no cue is published today** - each is `withheld` until it passes a held-out bar (detection >= 50 %, precision >= 80 % from the upper false-alarm bound). Measured on nine clean sessions, leave one session out: generator 53 % detected / 24 % estimated precision, hook 47 % / 11 %, sacrifice 67 % / 6 %, gates 33-50 % / 3-5 %; whole-trial bench (`tools/audio_cue_bench.py`): generator 9 of 14 with 7 false per trial-hour. The HUD is the authority for generators and lost survivors. No cue out of silence, none before a game-rule earliest time; starved recordings do not train; and a learned "terror radius audible" model labelled by the visual heart (80 % across sessions). Sound is stored and learned ONLY from process loopback. Distance tiers are NOT calibrated - the UI says "near", never metres. |
+| Learn mode (`learning/`, `recording/media*.py`) | Sessions (picture + game audio + gated input) -> evidence -> knowledge, auto-digested by a worker PROCESS (`learning/worker.py`: idle priority, paused while a trial loads or runs), raw media pruned. Menus leave a five-minute rolling tail; a session without a trial is deleted after its digest. Learners are auto-discovered from `learning/learners/`. The recorder writes nothing under 5 GB free and the Learning card says "paused" with the numbers. docs/LEARNING.md. |
 | Map data | 38 of 47 real maps are `partial`: real metric outline from the wiki's tile-layout diagrams + a registered community callout schematic (user's private overlays folder, never in git). No generator/gate candidates - they are learned from play. 9 maps also carry the layout diagrams' main building / shack / maze tiles / gate hints (unverified, `fixed: false`, not on the live pane, not used by the localizer). 9 multi-floor/unsourced maps stay `stub`. |
-| Localization | Authored maps: particle filter + path matcher (bench unchanged, 0 % false-LOCKED). Real maps (outline only): global search with a turn-scale bank, whole-trial batch alignment, learned spots from placed routes; an ESTIMATE from the first generator on, never a pose off the map, no confidence when the route cannot fit (round three). On the six recorded trials: NO FIX, then an estimate at 1-2 % mass, never LOCKED - maps do not yet improve by themselves (no automatic placement). Mouse turn rate is learned from play (settled after 3 trials). Benches: `tools/bench_localization.py`, `bench_global.py`, `bench_learning.py`. |
+| Localization | Authored maps: particle filter + path matcher (bench unchanged, 0 % false-LOCKED). Real maps (outline only): global search with a turn-scale bank, whole-trial batch alignment, learned spots from placed routes; an ESTIMATE from the first generator on, never a pose off the map, no confidence when the route cannot fit (round three). On the six recorded trials: NO FIX, then an estimate at 1-2 % mass, never LOCKED - maps do not yet improve by themselves (no automatic placement). Mouse turn rate is learned from play, only while the camera is the player's (`mouse_yaw` v5): 0.109 deg/count +- 7.4 % on the recorded trials - three clean measurements differ by up to 11 % and nobody knows why yet (`tools/bench_turn_rate.py`; the owner's calibration recording is the next step). Benches: `tools/bench_localization.py`, `bench_global.py`, `bench_learning.py`. |
 | UI | One live copy per user folder (a second launch brings the running dashboard to the front). See-through pane (opacity setting), trial states (loading / in trial / gates powered / escaped / died), heartbeat meter without a fix, reference underlay, found objects (generators worked on, remembered exit gates), icon rail (Live / Routes / Learning / Calibrate / Maps), minimap Auto/On/Off (F7 in the game shows / hides it for now, never saved), overlay or normal-window mode (`ui/pane_window.py`), calibration page, routes page (place a trial's route on its map). Rendered offscreen only so far - needs the user's eyes on the real display. |
 | Simulator, `--demo`, `--replay` | Demo exercises loading, cues, gates, escape. `--replay <learn session>` runs the WHOLE live pipeline on the recorded picture and sound. |
-| Packaging | exe build + installer (`packaging/build.ps1`): rebuilt and reinstalled 2026-11-11 01:35 at `ec01b38` (digest worker process, map per trial, dark-map intro, whole-line titles, reviews 6 and 6b). Checked on the built exe with a throw-away folder: the worker digests a copied session, is held while a real trial runs, stops when the app closes and leaves by itself when the app is gone. The build of 00:28 (`03ec32e`) was used by the owner for three trials: maps identified and cleared per trial, capture at 30 fps. |
+| Packaging | exe build + installer (`packaging/build.ps1`): **the installed exe is still `ec01b38`** - the evening round of 2026-11-11 (model, portraits, audio v3, mouse_yaw v4) is NOT built or installed, because the owner's app was running. Last build: rebuilt and reinstalled 2026-11-11 01:35 at `ec01b38` (digest worker process, map per trial, dark-map intro, whole-line titles, reviews 6 and 6b). Checked on the built exe with a throw-away folder: the worker digests a copied session, is held while a real trial runs, stops when the app closes and leaves by itself when the app is gone. The build of 00:28 (`03ec32e`) was used by the owner for three trials: maps identified and cleared per trial, capture at 30 fps. |
 
 ## 2. Commands (Windows, from repo root; Claude Code's shell is Git Bash - these work there too)
 ```
@@ -53,6 +53,9 @@ uv run python tools/fetch_overlays.py --list               # the ONLY network co
 uv run python tools/overlay_preview.py <map_id>            # check a map's outline + overlay registration (PNG under qa/)
 uv run python -m deadbymapper --demo --screenshot qa/screens/1 --screenshot-delay 45   # visual QA
 uv run python tools/bench_localization.py    # localization benchmark (paste before/after in reports)
+uv run python tools/bench_turn_rate.py       # learned turn rate: value, sigma, what one more trial can move
+uv run python tools/audio_cue_bench.py --knowledge <dir> --scratch <dir outside the repo> <session ...>
+                                             #   sound cues on whole held-out trials (hits, false alarms, lag)
 uv run python tools/validate_maps.py --verbose
 uv run python tools/gen_map_stubs.py         # never overwrites authored maps
 uv run python tools/gen_schemas.py           # after any change to world/map_model.py or settings.py
@@ -279,3 +282,45 @@ quit, tell me the folder name." Recordings land in `%LOCALAPPDATA%\DeadByMapper\
   line containing a map name scores the same. And OCR text is never stored: a `MapCandidate` and a
   `TitleRead` carry the map's own name as the registry spells it (the title corner is the chat on
   lobby and tally screens).
+- Sound that RETURNS is not a cue. Process loopback is digital silence through the loading screen; the
+  game's sound switches on at `in_match`, and against a silent background every band "rises" by the clip
+  limit - generator, gate and sacrifice fired 1-2 s into six recorded trials out of six. A detector that
+  measures against a background must refuse a background that holds silence or a dropout
+  (`cues.background_ok`).
+- A starved recording has lost most of its SOUND too (518 s in 1613 s on Toba), and `SessionData.audio()`
+  glues what is left together: a "snippet" from it is a patchwork at the wrong times. Check coverage
+  before learning from sound (`training.audio16k`), and keep starved stretches out of anything measured
+  (`mouse_yaw.starved_intervals`).
+- A label is only where to look. The HUD said "hooked" 20 times in one trial and all of it became hook-
+  scream "examples". A learner must confirm an example by its own evidence, count what trained (not what
+  was labelled), and the app must never say "listening" for a cue that is withheld.
+- "The HUD is readable" may only be concluded from the region in question: `downed` / `carried` also come
+  from the progress label and `dead` / `escaped` from the result screen (`match_model.STATUS_COLUMN_ONLY`).
+  A flag that silences a fallback sensor on weaker evidence loses the fallback exactly where it is needed.
+- "The trial just began" is true only after a loading screen. A guard armed on every entry into
+  `in_match` (app started late, `--replay-from`, a re-entry after a misread end screen, a start by hand)
+  silences the end-game cues in the middle of a trial. The model and the cue detector both arm theirs
+  on loading -> in_match only.
+- A result word counts only under its heading: the main menu's logo reads DEAD BY DAYLIGHT in the same
+  corner as the tally's DEAD (`state_classifier.RESULT_HEADING`).
+- Colours do not identify a portrait: a pale, white-haired survivor has no skin-coloured pixel. Each HUD
+  slot is compared with its OWN portrait from the start of the trial (in memory, that trial only, learned
+  only at a real trial start) - and a status icon over a warm scene passes the colour test as a face.
+- A replay proves what the RECORDING does. The live 13-hook storm on one slot (2026-11-11_174648) does
+  not reproduce on the stored video, at the live read rate either. Say "not reproduced", not "fixed", and
+  check a lane's replay cadence against the pipeline's own gates (portraits are read every 0.5 s, not at
+  `perception_fps`).
+- The learned turn rate is not one number yet: three clean, self-consistent closures differ by up to
+  11 %. Never let a selection rule (a median, a cap) pick one of them - it flips with the next trial
+  (0.1043 -> 0.1133 on one digest, 2026-11-11). Combine continuously and hand the localizer the PREDICTIVE
+  sigma; a wide sigma is still better than no value (the placeholder is 2.6x off).
+- The camera is the player's only while healthy or injured: no turn-rate measurement while downed,
+  carried or hooked, near such a change, or in the intro fly-by (`mouse_yaw.foreign_camera_intervals`).
+- Scripts, benches and test runs next to the game cap their thread pools (OMP_NUM_THREADS /
+  OPENBLAS_NUM_THREADS / MKL_NUM_THREADS = 2 before numpy is imported, `cv2.setNumThreads`): "below-normal
+  priority" alone let one lane aggregate run on ten cores for half an hour. The shipped worker caps itself.
+- Tests must not depend on the developer's drive: the recorder's 5 GB floor failed recorder tests at
+  4.5 GB free (`conftest._roomy_drive`). The same goes for anything else a test reads from the machine.
+- Disk: a lane worktree's `.venv` is hardlinked to the uv cache - `du` says 500 MB, the drive loses
+  almost nothing. When space vanishes, list what was WRITTEN (robocopy /L /MAXAGE) before blaming the
+  recordings: on 2026-11-11 it was another program's 54 GB of speech models.
