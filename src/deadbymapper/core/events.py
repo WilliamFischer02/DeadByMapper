@@ -163,6 +163,19 @@ class LogEvent(Event):
     verified: bool = False  # rules start unverified until confirmed against a real log
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class GameSettingsObserved(Event):
+    """The game's own settings as its config files on disk say (shared read, never written).
+
+    Published at start and whenever a watched key changes. ``values`` holds whitelisted keys only
+    (sensitivity, field of view, frame cap, resolution, window mode, HUD scale, smoothing flags) -
+    never an account id or a token. ``changed`` names the keys that differ from the last event."""
+
+    values: dict[str, str] = field(default_factory=dict)
+    source: str = ""  # file name(s) the values came from, e.g. "GameUserSettings.ini"
+    changed: tuple[str, ...] = ()
+
+
 # --------------------------------------------------------------------------- raw input (observed, never sent)
 @dataclass(frozen=True, slots=True, kw_only=True)
 class KeyEvent(Event):
@@ -174,6 +187,7 @@ class KeyEvent(Event):
 class MouseDelta(Event):
     dx: int  # raw counts (same units the game receives); may sum several raw reports (batched, <= ~4 ms)
     dy: int
+    reports: int = 1  # how many raw reports this event sums (poll rate / stall diagnosis; old records: 1)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -409,6 +423,14 @@ class PoseEstimate(Event):
     # Lets the UI draw a smooth trail that snaps as a whole when the hypothesis changes.
     psi_deg: float | None = None
     rel_xy: tuple[float, float] | None = None
+    # What the pane may DRAW for this pose (localization/display.py). "" = not governed (old records and
+    # paths without a governor: the UI falls back to ``status``). "none": nothing; "area": soft regions,
+    # no crisp dot, no heading; "dot": a dot. It can only be MORE careful than ``status`` - never an upgrade.
+    display: str = ""
+    # "area" display: the soft regions to draw, heaviest first - (x, y, radius_m, mass). Empty otherwise.
+    regions: tuple[tuple[float, float, float, float], ...] = ()
+    switch_seq: int = 0  # counts granted switches of the shown placement (the UI cross-fades on a change)
+    reason: str = ""  # one short line for the pane when little or nothing is shown
 
 
 # --------------------------------------------------------------------------- serialisation
