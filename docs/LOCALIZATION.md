@@ -77,6 +77,10 @@ Since round 3 three more rules hold for every published pose (details in "Round 
 - **the dot never leaves the map**: a map position off the walkable area moves to the nearest walkable
   cell within 3 m; further off it is not published (NO_FIX for that tick);
 - CONVERGING / LOCKED / the hand-over need the route to fit well (misfit <= 3 nats per 160 m).
+Since round 4 every published pose also says how it may be DRAWN (`display`: none / area / dot,
+`localization/display.py`): SEARCHING / LOST is an AREA (soft regions) unless one placement has earned a dot
+(mass >= 0.4, twice the next, for 3 s, a limited jump budget); LOCKED / CONVERGING are dots. Details in
+"Round 4" below.
 
 ## Calibration (deg per count) - learned from normal play, no ritual
 `learning/learners/mouse_yaw.py` + `localization/yaw_calibration.py`, measured on learn-mode recordings:
@@ -497,6 +501,159 @@ others; under a profiler old 2.17 vs new 1.88 ms) - **not resolved**; the simula
 same load) show +0.03 ms; a last unprofiled run of the OLD code on Azarov under the same load gave 1.79 /
 32.4 ms, i.e. the machine load, not the new code, explains most of it. The `--wall-first` replay gives the
 same numbers as without it (whether a wall push was detected was not logged - unknown).
+
+## Round 4 (2026-12-14, lane `m10/display-governor`): what the pane may draw, honest heading after carries
+Trigger: the owner's "the dot jumps around and is often wrong" (7-14 jumps per real trial, Toba 29 in
+14 min) and the design report of the same morning (plan items 1-3). Everything below is measured in the
+simulator only - this PC has no recordings (see "Not verified" at the end).
+
+**1. Simulator realism (`sim/simulator.py` `Realism`, `--realism [switch ...]` in both benches).** The
+clean simulator was optimistic exactly where real trials fail. Six switches, each OFF by default and on its
+own random stream (the clean simulator is bit-for-bit unchanged, pinned by a test):
+| switch | what it does | size (ASSUMPTION unless cited) |
+|---|---|---|
+| `heading-jumps` | the camera heading jumps without counts | Poisson, one per 40 s, N(0, 15 deg) (heading audit: 10-25 deg within a minute) |
+| `carry-turn` | the killer's walk turns the camera while the counts are zero | direction change U(-60, 60) deg every 1.5 s + wall bumps; the camera follows (Azarov: +139 / +165 deg) |
+| `turn-offset` | per-trial true deg/count = configured x exp(N(0, 5 %)) | closures 0.1043 / 0.1078 / 0.1161 |
+| `count-bursts` | in 5 % of seconds the counts arrive as one burst 0.2-0.9 s late | starved recordings: p99 silences 560-860 ms |
+| `obstacles` | something not in the map stops the player for 0.6-1.5 s while the keys push | one per 60 s of walking |
+| `speed-bursts` | haste 1.5 x for 3 s | one per 60 s |
+
+**Display metrics** (bench_global's second table, bench_localization's `display:` line): display jumps per
+trial = the drawn dot moved > 15 m MORE than the breadcrumb did between two consecutive dot-level poses
+<= 10 s apart (the real-replay definition, extended across short "area" interludes so a governor cannot hide a
+jump behind one); "dot shown while > 20 m wrong" = share of dot-level samples; "AREA covers truth" = share of
+area-level samples with the truth inside a drawn region, with the mean radius of the heaviest region (a
+40 m circle covers a lot - read both); first AREA / DOT / LOCKED / estimate of any kind (and its lead over the
+first generator); switches granted / withheld. A pose without `display` (round-3 code) counts as a dot
+whenever it is not relative.
+
+**2. `localization/display.py` `DisplayGovernor`** - see its docstring. Every published pose now carries
+`display` ("none" / "area" / "dot"), `regions`, `switch_seq`, `reason` (contract frozen by the lead in
+54220fd). The governor can only be MORE careful than the status: relative -> none; LOCKED / CONVERGING -> dot
+(the localizer's own pose); SEARCHING / LOST -> a dot only when one tracked placement has earned it, else an
+area. `Localizer.current_pose()` stays ungoverned and side-effect free (benches, landmark path);
+`Localizer.published_pose()` is what goes on the bus. `Localizer.route_points(since_s, max_points)`: the recent
+route in map metres through the shown placement, integrated at the turn scale the estimate uses (the grid's
+best slice / the filter's mean k), not the k = 1 breadcrumb.
+Governor constants (`localization/display.py`; all re-settable in the benches with `--gov NAME=VALUE`):
+| constant | value | why |
+|---|---|---|
+| `DOT_MIN_MASS` | 0.4 | sweep below: at 0.15 / 0.25 the SEARCHING dots it granted were 14 % / 34 % (Azarov-like + structures) > 20 m wrong; at 0.4 none were, in any row |
+| `DOT_RATIO` | 2 | a mirror placement on a symmetric outline holds as much as the true one; one placement must clearly lead |
+| `DWELL_S` | 3 s | six grid read-outs (0.5 s) in a row: one lucky read-out never earns a dot |
+| `DOT_KEEP_FRAC`, `KEEP_RATIO` | 0.8, 1.25 | hysteresis: a shown dot is dropped later than it is earned (no flicker at the threshold) |
+| `MASS_TAU_S` | 2 s | log-space EMA per tracked placement; a new placement enters from `UNSEEN_MASS` 1e-3, so one read-out cannot flip the order |
+| `SAME_M`, `SAME_DEG` | 10 m, 20 deg | a read-out mode is the same placement as a tracked one (the grid's cells are 4 m, psi bins 4 deg) |
+| `JUMP_MIN_M`, `JUMP_TOKENS`, `JUMP_REFILL_S` | 10 m, 2, 30 s | the dot may move to another place at most twice in a row, then once per 30 s (the owner counted 7-14 jumps per real trial) |
+| `LOCKED_GRADE_MASS` | 0.75 | with the budget spent only LOCKED-grade mass earns a dot (the LOCKED rule's own mass) |
+| `CARRY_WITHHOLD_S` | 2 s | nothing is switched right after a carry (the route is re-anchored, the grid still settles) |
+| `REGION_MIN_M` / `REGION_MAX_M`, `MAX_REGIONS`, `REGION_MIN_SHARE` | 6 / 40 m, 3, 0.1 | region radius = sigma / sqrt(mass), clamped: a light placement is a wide circle, never a point |
+Routes: `ROUTE_SINCE_S` 40 s and `ROUTE_MAX_POINTS` 160 in `localizer.py` (the trail the pane drew before).
+
+DOT_MIN_MASS sweep (bench_global `--scenario trial --carry-at 120 --gate --duration 300`, 20 seeds; columns:
+SEARCHING dot samples > 20 m wrong / trials that ever showed a dot, median first time):
+| map | 0.15 | 0.25 | **0.4** |
+|---|---|---|---|
+| test_arena_nolm | 13.6 % (516 / 3787), 8/20 at 229 s | 0.0 % (0 / 876), 4/20 at 203 s | 0.0 % (0 / 60), 1/20 at 272 s |
+| azarov_like | - (no dot) | - | - |
+| azarov_like_structures | 52.0 % (526 / 1012), 4/20 at 256 s | 33.8 % (23 / 68), 2/20 at 224 s | - (no dot) |
+The cost of 0.4: on outline-only maps a SEARCHING estimate is almost never a dot - it is an area. That is the
+honest answer: in the same rows the round-3 dot was > 20 m off 70-90 % of the time. The owner's rule "an
+estimate from the first generator on" holds: the first AREA appears at the first generator (+0 s; 5-7 s
+in the trial rows, 58-92 s in the wander rows whose first generator comes later).
+
+**3. Heading lost across carries, heavy-tailed heading process - built, switched OFF.**
+`global_match.py`: `StartPoseGrid.lose_heading(keep, sigma)` (psi becomes keep x blurred + (1 - keep) x
+uniform, per position, one FFT pass) and `reanchor(..., jump_p)` (a heading-jump mixture N(0, 15 deg) per
+re-anchor); `grid_feed.py`: a `lose_heading` op at a carry's end (replayed by every bank slice like the
+other ops) and `jump_p` per re-anchor, behind `HEADING_JUMPS` / `CARRY_LOSES_HEADING` (both False);
+`particle_filter.py`: `lose_heading()` at a carry's end (same switch) and per-particle Poisson heading jumps
+behind `HEADING_JUMP_PER_M` (None). New constants: `HEADING_JUMP_P` 0.15 per 40 m, `HEADING_JUMP_SIGMA_DEG`
+15, `CARRY_PSI_KEEP` 0.3, `CARRY_PSI_SIGMA_DEG` 30 (all ASSUMPTIONS from the heading audit, never fitted).
+Why OFF (20 seeds, Test Arena outline / Azarov-like + structures; within 5 m at the end, first within 5 m):
+| row | round-3 heading model | heavy tail only | carry loss only |
+|---|---|---|---|
+| default trial | 7/20, 15/20 at 104 s / 0/20, 13/20 at 146 s | 4/20, 15/20 at 121 s / 0/20, 9/20 at 68 s | 3/20, 17/20 at 108 s / 0/20, 9/20 at 100 s |
+| `--realism carry-turn` | 3/20, 15/20 at 104 s / 0/20, 9/20 at 100 s | - | 1/20, 14/20 at 96 s / 0/20, 11/20 at 106 s |
+| `--realism heading-jumps` | 2/20, 14/20 at 143 s / 0/20, 13/20 at 138 s | 3/20, 14/20 at 126 s / 0/20, 12/20 at 97 s | - |
+Both cost accuracy on the clean rows and bought nothing clear on the realism rows they model; the particle
+version on the authored Test Arena let a wrong cluster reach CONVERGING 54 m off (test_localization seed 106).
+What protects the pane after a carry today is the governor: in a 120-degree carry scan (Azarov-like +
+structures, 6 learned spots, seeds 3000-3009) the governor at DOT_MIN_MASS 0.25 still drew 468 / 531 and
+60 / 60 post-carry dot samples > 20 m wrong on two seeds; at 0.4 none, with either heading model
+(`tests/test_localization_round4.py::test_a_120_degree_carry_turn_does_not_end_in_a_confident_wrong_placement`
+pins it for both models and checks that the ungoverned pane WAS wrong there).
+
+UI hand-over (bridge only, no QML changed): `bridge.player.display / .switchSeq / .reason`, `bridge.regions`
+= [{x, y, r, w}] (metres, heaviest first, only for "area"); for "area" / "none" the bridge sets
+`player.relative = True`, so today's MapCanvas shows the map with no dot, trail, finds or ghosts (the UI lane
+replaces that with the regions and the reason line); `bridge.trail` uses `route_points` and is empty for
+"area" / "none".
+
+### Round 4 benches (before = bca3476: round-3 localizer, round-4 simulator and bench columns; same seeds)
+Paired runs, three bench processes in parallel on the dev PC (the ms columns move with the load; the paired
+`--gov OFF` measurement below is the one to read). Accuracy is unchanged in EVERY row (the heading switches
+are off and the governor never moves a LOCKED / CONVERGING pose), FALSE-LOCKED is 0.00 % in every outline row
+before and after. Display columns before -> after:
+| bench row (20 seeds; authored: 50) | map | display jumps / trial (max) | dot shown while > 20 m wrong | AREA covers truth, radius | first AREA / first DOT (after) |
+|---|---|---|---|---|---|
+| bench_localization (authored Test Arena) | test_arena | 36.8 (82) -> 0.0 (0) | 53.9 % -> 2.6 % (LOCKED / CONVERGING dots) | - -> 60 % | from the first fix / 8 s -> 45 s |
+| trial (carry 120 s, gate) | test_arena_nolm | 7.8 (12) -> 0.0 | 69.4 % -> 0.0 % (0 / 60) | 63 %, r 29 m | 5 s / 1 of 20 at 272 s |
+| | azarov_like | 13.3 (23) -> 0.0 | 90.1 % -> no dot | 52 %, r 34 m | 7 s / never |
+| | azarov_like_structures | 11.2 (19) -> 0.0 | 83.8 % -> no dot | 47 %, r 32 m | 7 s / never |
+| wander (no carry) | test_arena_nolm | 1.5 (5) -> 0.0 | 56.0 % -> no dot | 64 %, r 28 m | 58 s (1st gen) / never |
+| | azarov_like | 0.8 (5) -> 0.0 | 59.0 % -> no dot | 84 %, r 29 m | 92 s / never |
+| | azarov_like_structures | 2.2 (5) -> 0.0 | 53.6 % -> no dot | 75 %, r 26 m | 64 s / never |
+| trial, 6 learned spots | azarov_like | 6.5 (12) -> 0.0 | 76.7 % -> 0.0 % (0 / 1430) | 48 %, r 26 m | 7 s / 2 of 20 at 199 s |
+| trial, turn sigma 7 % | test_arena_nolm | 7.0 (12) -> 0.0 | 71.0 % -> 0.0 % (0 / 60) | 66 %, r 31 m | 5 s / 1 of 20 |
+| | azarov_like (+ structures) | 14.0 / 12.9 -> 0.0 | 92.7 / 81.1 % -> no dot | 54 / 52 %, r 36 / 35 m | 7 s / never |
+| trial `--realism carry-turn` | test_arena_nolm | 7.8 (13) -> 0.0 | 71.3 % -> no dot | 61 %, r 30 m | 5 s / never |
+| | azarov_like (+ structures) | 13.7 / 11.8 -> 0.0 | 90.4 / 85.5 % -> no dot | 50 / 46 % | 7 s / never |
+| trial `--realism heading-jumps` | test_arena_nolm | 7.4 (15) -> 0.0 | 74.2 % -> **50 % (15 / 30)** | 60 %, r 29 m | 5 s / 2 of 20 at 277 s |
+| | azarov_like (+ structures) | 12.8 / 11.8 -> 0.0 | 88.7 / 82.4 % -> no dot | 51 / 50 % | 7 s / never |
+| trial `--realism` (all six) | test_arena_nolm | 8.6 (15) -> 0.0 | 72.7 % -> 1.7 % (3 / 181) | 59 %, r 28 m | 5 s / 2 of 20 at 288 s |
+| | azarov_like | 15.9 (29) -> 0.0 | 87.9 % -> no dot | 55 %, r 34 m | 7 s / never |
+| | azarov_like_structures | 11.6 (17) -> 0.0 | 87.9 % -> **100 % (30 / 30)** | 42 %, r 32 m | 7 s / 1 of 20 at 278 s |
+| bench_localization `--realism` | test_arena (authored) | 33.9 (78) -> 0.24 (2) | 65.2 % -> 37.6 % | 47 % | first DOT 7 s -> 38 s |
+Read the bold cells honestly: with the heading jumped, a SEARCHING placement can hold 0.4 of the mass, lead
+2 : 1 for 3 s and still be wrong - one trial each, about one second of dot. The "AREA covers truth" column says
+how much the area is worth: the truth is inside a drawn region about half of the time, and the regions are
+wide (26-36 m). **New finding, not fixed:** with ALL realism switches on, the authored-map filter itself
+claims LOCKED wrongly - FALSE-LOCKED 1.02 % before AND after (no single switch does it: carry-turn,
+heading-jumps and turn-offset alone each give 0.00 %), and its CONVERGING / LOCKED dots are 37.6 % > 20 m
+wrong. The governor deliberately does not touch LOCKED / CONVERGING; this belongs to the localizer's own
+vetoes (next round: which combination, then a heading-consistency check before LOCKED).
+
+Cost (`bench_localization --seeds 10`, three runs side by side under the same load): round-3 code 2.34 ms,
+round 4 with `--gov OFF` 2.39 ms, round 4 2.48 ms per 60 Hz tick (+0.09-0.14 ms; on the quieter 3-lane run
+1.30 -> 2.31 ms was load, see the paired figure). The governor alone: 0.17-0.19 ms mean / 0.35-0.39 ms p99
+per publish on the authored map (particle clusters), 0.05-0.06 / 0.33-0.40 ms on the outline grid. The
+outline rows' ms/tick moved between -0.17 and +0.42 ms with the load (both directions) - not attributable.
+
+**Replayed on the owner's recordings** (restored late in the round; `tools/replay_localizer.py` now prints a
+`display:` line, `--gov OFF` = what the round-3 pane drew; learned rate 0.10172 +- 6.9 %; no ground truth
+for position exists in a recording, so "dot wrong" cannot be measured - only jumps and what was drawn):
+| recording | display jumps OFF -> ON | drawn ON (s): dot / area / none | first AREA (vs. 1st generator) |
+|---|---|---|---|
+| Mother's Dwelling `2026-11-10_165507`, 1158 s | 14 -> 0 | 0 / 1121 / 36 | 24 s (+0 s) |
+| Azarov `2026-11-09_222643`, 472 s (two carries) | 7 -> 0 | 0 / 457 / 14 | 14 s (+0 s) |
+| Toba Landing `2026-11-10_183932`, 891 s (starved - jumps only) | 11 -> 0 | 0 / 821 / 70 | 50 s (+0 s) |
+| Ormond `2026-11-09_225642` | not run: no trial window (no recorded match states; its `trial_timeline` evidence awaits the lead's re-digest) | | |
+Status times, the inside-outline share and ms/tick are identical ON and OFF (the governor changes only what
+is drawn); 0.06-0.09 ms per publish. No real trial earned a SEARCHING dot: on today's maps the governed
+pane is an AREA for the whole trial - with today's QML that is NOTHING on the map (relative path) until
+the UI lane draws `bridge.regions`.
+
+**Not verified:**
+- Whether the area holds the truth on a real trial, and whether 26-36 m regions help on the pane: needs
+  the owner's eyes (or placed routes from the Routes page as truth: `learning/placement.py`).
+- Carries: Azarov (`2026-11-09_222643`, +139 / +165 deg across two carries) shows no jump either way;
+  whether `CARRY_LOSES_HEADING` should go on needs a placed route of that trial to score the post-carry
+  area.
+- The heading-jump rate and size (`HEADING_JUMP_P`, `HEADING_JUMP_SIGMA_DEG`) are the heading audit's
+  ranges, not fits; `tools/heading_audit.py` on Ormond and Mother's would give the per-trial jump list.
+- `route_points`, the bridge keys and today's QML were checked by unit tests only, never on the real pane.
 
 ## Simulator benchmarks (2026-11-10, round 2; before = round-1 code 4f5c871 with the same simulator and bench)
 Outline columns: runs (of 20) whose dot was ever within 5 m of the truth, median [p25-p75] time when

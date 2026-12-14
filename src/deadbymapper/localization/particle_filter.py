@@ -20,12 +20,19 @@ import numpy as np
 from numpy.typing import NDArray
 
 from ..core.geometry import circular_mean_deg
+from .global_match import CARRY_PSI_KEEP, CARRY_PSI_SIGMA_DEG, HEADING_JUMP_SIGMA_DEG
 from .motion_model import Gait, MotionCommand
 from .occupancy import Occupancy
 
 F64 = NDArray[np.float64]
 
 MOVING_GATE = 0.35  # translating_prob below this = treat as stuck (no translation)
+# Round 4 (global_match constants): heavy-tailed heading process - each particle's psi jumps by
+# N(0, HEADING_JUMP_SIGMA_DEG) with probability HEADING_JUMP_P per REANCHOR_M walked (its own draw: a mixture
+# proposal, not a shared gate). OFF (None): on the authored Test Arena it let a wrong cluster reach
+# CONVERGING 54 m off (tests/test_localization.py seed 106) - the filter re-locks on the next landmark anyway.
+# HEADING_JUMP_P / REANCHOR_M switches it on.
+HEADING_JUMP_PER_M: float | None = None
 
 
 @dataclass
@@ -216,6 +223,13 @@ class ParticleFilter:
         self.carry_dir = self.rng.uniform(0.0, 360.0, self.n)
         self.carry_speed = self.rng.uniform(0.0, 1.0, self.n)
 
+    def lose_heading(self, keep: float = CARRY_PSI_KEEP, sigma_deg: float = CARRY_PSI_SIGMA_DEG) -> None:
+        """The camera was turned by an unknown amount (end of a carry): each particle keeps its psi blurred
+        by ``sigma_deg`` with probability ``keep``, else draws a new one uniformly."""
+        n, rng = self.n, self.rng
+        fresh = rng.random(n) >= keep
+        self.psi = np.where(fresh, rng.uniform(0.0, 360.0, n), self.psi + rng.normal(0.0, sigma_deg, n)) % 360.0
+
     def world_heading(self, yaw_counts: int) -> F64:
         return (self.psi + self.k * (yaw_counts * self.dpc)) % 360.0
 
@@ -239,8 +253,12 @@ class ParticleFilter:
             self._apply_motion(np.sin(h) * d, -np.cos(h) * d, np.ones(n, dtype=bool), 0.0)
             return
         assert cmd.intent_deg is not None
-        heading = self.world_heading(cmd.yaw_counts) + cmd.intent_deg
         dist = self.s * cmd.speed_mps * dt
+        if HEADING_JUMP_PER_M is not None and cmd.translating_prob >= MOVING_GATE:
+            jump = rng.random(n) < HEADING_JUMP_PER_M * dist
+            if jump.any():
+                self.psi[jump] = (self.psi[jump] + rng.normal(0.0, HEADING_JUMP_SIGMA_DEG, int(jump.sum()))) % 360.0
+        heading = self.world_heading(cmd.yaw_counts) + cmd.intent_deg
         # "Stuck" (holding W into a wall, animation lock) is temporally correlated and shared by
         # every hypothesis, so it is a hard gate decided by the localizer (with hysteresis), NOT
         # an independent per-particle coin flip - that would bias every particle's speed by p.

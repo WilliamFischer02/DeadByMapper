@@ -14,6 +14,11 @@ Per trial it prints: time to the first map-frame pose, time per status, the frac
 that lie inside the map outline, jumps > 15 m between consecutive map-frame poses (< 1 s apart),
 LOCKED time, the dead-reckoned route's extent vs. the map's bounding box, and the cost per tick.
 ``--live`` also prints the same numbers for the PoseEstimates the live app recorded in the session.
+Round 4 ``display:`` line: display jumps (the DRAWN dot moved > 15 m more than the breadcrumb did between
+two dot-level poses <= 10 s apart - bench_global's definition), seconds drawn as dot / area / none, first
+AREA / DOT / estimate of any kind (trial-relative, and vs. the first generator), switches granted / withheld,
+ms per publish. A pose without ``display`` (``--gov OFF``, older code) counts as a dot whenever it is not
+relative - that is what the round-3 pane drew. ``--gov`` takes bench_global's overrides.
 
 There is no ground truth for position in a recorded trial: these are self-consistency numbers only.
 """
@@ -78,6 +83,8 @@ FACTS = (
     HeadingAnchorObserved,
 )
 JUMP_M = 15.0
+DISPLAY_JUMP_M = 15.0  # bench_global.display_metrics
+DISPLAY_GAP_S = 10.0
 # the absolute-fit test (round 3); getattr so the tool also runs against older code (before tables)
 FIT_WINDOW_M = float(getattr(localizer_mod, "FIT_WINDOW_M", 160.0))
 FIT_MIN_M = float(getattr(localizer_mod, "FIT_MIN_M", 60.0))
@@ -228,6 +235,63 @@ def fmt_stats(name: str, st: Stats, dur: float) -> str:
     )
 
 
+def pose_level(p: PoseEstimate) -> str:
+    if p.relative:
+        return "none"
+    return getattr(p, "display", "") or "dot"
+
+
+def display_line(poses: list[PoseEstimate], t0_ns: int, t1_ns: int, first_gen_s: float | None, loc: Localizer) -> str:
+    ps = [p for p in poses if t0_ns <= p.ts_ns <= t1_ns]
+    secs: dict[str, float] = defaultdict(float)
+    first: dict[str, float] = {}
+    jumps = 0
+    last_dot: PoseEstimate | None = None
+    for i, p in enumerate(ps):
+        lvl = pose_level(p)
+        nxt = ps[i + 1].ts_ns if i + 1 < len(ps) else t1_ns
+        secs[lvl] += max(0.0, (nxt - p.ts_ns) / 1e9)
+        t = (p.ts_ns - t0_ns) / 1e9
+        first.setdefault(lvl, t)
+        if lvl != "none":
+            first.setdefault("est", t)
+        if lvl == "dot":
+            if last_dot is not None and (p.ts_ns - last_dot.ts_ns) / 1e9 <= DISPLAY_GAP_S:
+                moved = math.hypot(p.x - last_dot.x, p.y - last_dot.y)
+                walked = math.hypot(p.rel_xy[0] - last_dot.rel_xy[0], p.rel_xy[1] - last_dot.rel_xy[1])
+                if moved > walked + DISPLAY_JUMP_M:
+                    jumps += 1
+            last_dot = p
+        elif lvl == "none":
+            last_dot = None
+
+    def ft(k: str) -> str:
+        return f"{first[k]:.0f} s" if k in first else "never"
+
+    est = ft("est")
+    if "est" in first and first_gen_s is not None:
+        est += f" ({first['est'] - first_gen_s:+.0f} s vs. 1st gen)"
+    diag = getattr(getattr(loc, "display", None), "diag", {}) or {}
+    pm = list(getattr(loc, "publish_ms", []) or [])
+    pub = f"{np.mean(pm):.3f} / {np.percentile(pm, 99):.2f} ms" if pm else "-"
+    return (
+        f"         display: jumps {jumps} | dot {secs['dot']:.0f} s, area {secs['area']:.0f} s,"
+        f" none {secs['none']:.0f} s"
+        f" | first AREA {ft('area')}, DOT {ft('dot')}, estimate {est}"
+        f" | switches granted {diag.get('granted', 0)} / withheld {diag.get('withheld', 0)} | ms/publish {pub}"
+    )
+
+
+def first_generator_s(events: list[Event], tw: TrialWindow, use_recorded: bool) -> float | None:
+    src = events if use_recorded else tw.facts
+    ts = [
+        e.ts_ns
+        for e in src
+        if isinstance(e, InteractionObserved) and e.kind == InteractionKind.GENERATOR and tw.start_ns <= e.ts_ns
+    ]
+    return (min(ts) - tw.start_ns) / 1e9 if ts else None
+
+
 def run_trial(
     events: list[Event], tw: TrialWindow, reg: MapRegistry, *, dpc: float, rel_sigma: float | None,
     use_recorded_facts: bool, map_override: str | None, wall_first: bool, seed: int,
@@ -290,10 +354,16 @@ def main() -> int:
     ap.add_argument("--timeline", choices=("auto", "events", "knowledge"), default="auto")
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--dump", type=Path, default=None, help="write the replayed poses as JSON lines here")
+    ap.add_argument("--gov", nargs="*", default=[], metavar="NAME=VALUE", help="see tools/bench_global.py --gov")
     ap.add_argument(
         "--no-fit-gate", action="store_true", help="diagnostic: never act on the absolute fit (raw misfit numbers)"
     )
     args = ap.parse_args()
+    if args.gov:
+        sys.path.insert(0, str(ROOT / "tools"))
+        from bench_global import apply_gov_overrides
+
+        apply_gov_overrides(args.gov)
     if args.no_fit_gate:
         localizer_mod.FIT_BAD_NATS = float("inf")  # type: ignore[attr-defined]
         localizer_mod.FIT_OK_NATS = float("inf")  # type: ignore[attr-defined]
@@ -337,6 +407,7 @@ def main() -> int:
         wall = time.perf_counter() - t
         st = pose_stats(poses, tw.start_ns, tw.end_ns, inside, ext, size, tick_ms)
         print(fmt_stats("replay", st, dur) + f" | replay took {wall:.0f} s")
+        print(display_line(poses, tw.start_ns, tw.end_ns, first_generator_s(events, tw, bool(use_recorded)), loc))
         if st.first_locked_s is not None:
             spans = _locked_spans(poses, tw.start_ns, s0)
             print("         LOCKED spans (session-relative s): " + ", ".join(f"{a:.1f}-{b:.1f}" for a, b in spans[:8]))

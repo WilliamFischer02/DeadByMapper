@@ -19,7 +19,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .global_match import REANCHOR_M, Mode, StartPoseGrid
+from .global_match import CARRY_PSI_KEEP, CARRY_PSI_SIGMA_DEG, HEADING_JUMP_P, REANCHOR_M, Mode, StartPoseGrid
 from .occupancy import Occupancy
 from .path_matcher import LandmarkSet
 
@@ -30,6 +30,14 @@ KBANK_DROP_W = 1e-3  # slices below this weight are dropped (after KBANK_DROP_AF
 KBANK_DROP_AFTER_M = 60.0
 KBANK_SLICES_PER_TICK = 2  # grid updates are spread over ticks: <= 2 slices do work per tick
 KBANK_BACKLOG_PENDING = 3  # more queued operations than this on a slice = a refit's replay is being worked off
+# Round 4: heavy-tailed heading process (re-anchors) and heading loss at a carry's end (global_match constants;
+# CARRY_LOSES_HEADING also re-draws the particles' psi). Both OFF: on the clean simulator each cost end-of-trial
+# accuracy (Test Arena outline: within 5 m at the end 7/20 -> 4/20 and 3/20) and neither bought a measurable gain
+# on the realism rows; with DOT_MIN_MASS 0.4 the governor alone kept every post-carry dot right in the 120-degree
+# carry scans (docs/LOCALIZATION.md Round 4). Switch on (bench: --gov grid_feed.HEADING_JUMPS=1) once a real
+# recording shows the jump rate / carry turn this models.
+HEADING_JUMPS = False
+CARRY_LOSES_HEADING = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -161,7 +169,7 @@ class GridFeeder:
         if kind == "point":
             g.add_point(args[0], args[1], tol_m=args[2])
         elif kind == "reanchor":
-            g.reanchor(args[0], args[1], psi_sigma_deg=args[2], pos_sigma_m=args[3])
+            g.reanchor(args[0], args[1], psi_sigma_deg=args[2], pos_sigma_m=args[3], jump_p=args[4])
         elif kind == "landmark":
             rel, length, ev, extra = args
             g.add_landmark(
@@ -175,6 +183,8 @@ class GridFeeder:
             )
         elif kind == "diffuse":
             g.diffuse(args[0])
+        elif kind == "lose_heading":
+            g.lose_heading(args[0], args[1])
         elif kind == "field":
             rel, ev, head = args
             g.apply_loglik(ev.weight * ev.fn(g, rel, head))  # type: ignore[operator]
@@ -193,6 +203,8 @@ class GridFeeder:
 
     def _reanchor(self, extra_pos_sigma: float = 0.0) -> None:
         turned = abs(self.k * (self.yaw_now - (self.yaw_anchor if self.yaw_anchor is not None else self.yaw_now)))
+        walked = max(self.length - self._pending_anchor_len, 0.0)
+        jump_p = HEADING_JUMP_P * min(walked / REANCHOR_M, 2.0) if HEADING_JUMPS else 0.0
         self._op(
             "reanchor",
             (
@@ -200,6 +212,7 @@ class GridFeeder:
                 self.length,
                 self.sigma_k * turned,
                 math.hypot(self.sigma_k * math.hypot(self.jx, self.jy), extra_pos_sigma),
+                jump_p,
             ),
         )
         self.jx = self.jy = 0.0
@@ -211,6 +224,8 @@ class GridFeeder:
         elif isinstance(ev, _Carry):
             self._reanchor()
             self._op("diffuse", (ev.radius_m,))
+            if CARRY_LOSES_HEADING:
+                self._op("lose_heading", (CARRY_PSI_KEEP, CARRY_PSI_SIGMA_DEG))
         elif isinstance(ev, _Field):
             self._op("field", ((self.x, self.y), ev, self.heading_offset_deg(ev.yaw_deg)))
 
