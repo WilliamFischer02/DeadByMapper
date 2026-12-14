@@ -157,6 +157,67 @@ class TruthState:
     t: float = 0.0
 
 
+@dataclass(frozen=True)
+class Realism:
+    """What real trials do that the clean simulator does not (round 4, docs/LOCALIZATION.md). Every switch
+    is OFF by default, so existing benches and tests keep their numbers; each draws from its own random
+    stream. Measured / assumed sizes:
+
+    * ``heading_jump_every_s``: the camera heading jumps away from the counted one without mouse counts
+      (heading audit: 10-25 deg within a minute, alternating at generator stops) - Poisson, one per this
+      many seconds, N(0, ``heading_jump_sigma_deg``). ASSUMPTION for rate and size (fitted to the audit's
+      order of magnitude, not to its curves).
+    * ``carry_turn``: the killer's walk while carrying turns the camera while the counts are zero (+139 /
+      +165 deg on Azarov). The killer changes direction every ~1.5 s by U(-60, 60) deg and the camera
+      follows; ``carry_turn_deg`` instead turns it by exactly that much over the carry (tests).
+    * ``turn_offset_sigma``: the trial's true deg/count = the configured one x exp(N(0, sigma)) - the
+      per-trial offset of the learned turn rate (closures 0.1043 / 0.1078 / 0.1161: ~5 %).
+    * ``burst_frac``: in this share of seconds the mouse counts arrive late, as ONE burst up to
+      ``burst_max_s`` later (starved recordings: p99 silences 560-860 ms).
+    * ``obstacle_every_s``: while walking, something the map does not have (a tree, a teammate) stops the
+      player for 0.6-1.5 s; the keys still push, optical flow says "still".
+    * ``speed_burst_every_s``: haste for ``speed_burst_s`` at ``speed_burst_factor`` x speed (perks after an
+      unhook, Sprint Burst). The localizer is not told."""
+
+    heading_jump_every_s: float = 0.0
+    heading_jump_sigma_deg: float = 15.0
+    carry_turn: bool = False
+    carry_turn_deg: float | None = None
+    turn_offset_sigma: float = 0.0
+    burst_frac: float = 0.0
+    burst_max_s: float = 0.9
+    obstacle_every_s: float = 0.0
+    speed_burst_every_s: float = 0.0
+    speed_burst_factor: float = 1.5
+    speed_burst_s: float = 3.0
+
+    @property
+    def any(self) -> bool:
+        return self != Realism()
+
+    @classmethod
+    def from_names(cls, names: list[str] | tuple[str, ...]) -> Realism:
+        """The bench's ``--realism`` switches: no names = all of them."""
+        chosen = set(names) if names else set(REALISM_SWITCHES)
+        unknown = chosen - set(REALISM_SWITCHES)
+        if unknown:
+            raise ValueError(f"unknown realism switch(es): {sorted(unknown)}")
+        kw: dict[str, object] = {}
+        for n in chosen:
+            kw.update(REALISM_SWITCHES[n])
+        return cls(**kw)  # type: ignore[arg-type]
+
+
+REALISM_SWITCHES: dict[str, dict[str, object]] = {
+    "heading-jumps": {"heading_jump_every_s": 40.0},
+    "carry-turn": {"carry_turn": True},
+    "turn-offset": {"turn_offset_sigma": 0.05},
+    "count-bursts": {"burst_frac": 0.05},
+    "obstacles": {"obstacle_every_s": 60.0},
+    "speed-bursts": {"speed_burst_every_s": 60.0},
+}
+
+
 @dataclass
 class SimConfig:
     tick_hz: float = 60.0
@@ -173,6 +234,7 @@ class SimConfig:
     anchor_hz: float = 2.0
     anchor_noise_deg: float = 1.5
     hfov_deg: float = 95.0
+    realism: Realism = field(default_factory=Realism)
 
 
 @dataclass
@@ -182,6 +244,10 @@ class SimResult:
     spawned_gens: list[str]
     visited_gens: list[str]
     interaction_times: list[float] = field(default_factory=list)
+    dpc_true: float | None = None  # the deg/count the counts were made with (realism: per-trial offset)
+    # what realism did, for benches and tests: "heading_jump" (t, deg), "carry" (t0, t1, camera turn deg),
+    # "obstacle" (t0, t1), "speed_burst" (t0, t1), "count_burst" (t_made, t_sent, counts)
+    realism_log: list[tuple] = field(default_factory=list)
 
 
 class SurvivorSim:
@@ -203,6 +269,21 @@ class SurvivorSim:
         self._next_anchor_t = 0.0
         self._anchor_rng = np.random.default_rng(self.cfg.seed + 991)  # own stream: same route with or without
         self._moved_frac = 1.0
+        # realism (all off by default; own random stream so the clean simulator is bit-for-bit unchanged)
+        rz = self.cfg.realism
+        self.rz = rz
+        self._rz_on = rz.any
+        self._rz_rng = np.random.default_rng(self.cfg.seed + 7331)
+        self.dpc_true = self.cfg.deg_per_count_true
+        if rz.turn_offset_sigma > 0.0:
+            self.dpc_true *= math.exp(float(self._rz_rng.normal(0.0, rz.turn_offset_sigma)))
+        self.realism_log: list[tuple] = []
+        self._burst_sec = -1  # the whole second whose burst decision was drawn last
+        self._burst_release_t: float | None = None  # counts made before this time are held back
+        self._held_counts = 0
+        self._held_t0 = 0.0
+        self._blocked_until = -1.0
+        self._haste_until = -1.0
 
     # ------------------------------------------------------------------ primitives
     def _ts(self) -> int:
@@ -219,17 +300,63 @@ class SurvivorSim:
         self._keys_down = set(wanted)
 
     def _turn(self, st: TruthState, delta_deg: float) -> None:
-        counts_f = delta_deg / self.cfg.deg_per_count_true + self._count_residual
+        counts_f = delta_deg / self.dpc_true + self._count_residual
         counts = int(round(counts_f))
         self._count_residual = counts_f - counts
         if counts:
-            self.emit(MouseDelta(ts_ns=self._ts(), dx=counts, dy=0))
-            st.cam_heading = wrap_deg(st.cam_heading + counts * self.cfg.deg_per_count_true)
+            self._send_counts(counts)
+            st.cam_heading = wrap_deg(st.cam_heading + counts * self.dpc_true)
+
+    def _send_counts(self, counts: int) -> None:
+        """Mouse counts to the localizer - or held back for a late burst (realism ``burst_frac``)."""
+        rz = self.rz
+        if rz.burst_frac > 0.0:
+            sec = int(self.t)
+            if sec != self._burst_sec:
+                self._burst_sec = sec
+                if self._burst_release_t is None and float(self._rz_rng.random()) < rz.burst_frac:
+                    self._burst_release_t = self.t + float(self._rz_rng.uniform(0.2, rz.burst_max_s))
+                    self._held_t0 = self.t
+            if self._burst_release_t is not None and self.t < self._burst_release_t:
+                self._held_counts += counts
+                return
+        self.emit(MouseDelta(ts_ns=self._ts(), dx=counts, dy=0))
+
+    def _release_burst(self) -> None:
+        if self._burst_release_t is None or self.t < self._burst_release_t:
+            return
+        if self._held_counts:
+            self.emit(MouseDelta(ts_ns=self._ts(), dx=self._held_counts, dy=0))
+            self.realism_log.append(("count_burst", self._held_t0, self.t, self._held_counts))
+        self._held_counts = 0
+        self._burst_release_t = None
+
+    def _realism_tick(self, st: TruthState, moving: bool, speed: float, blocked: bool) -> tuple[float, bool]:
+        """Heading jumps, unmapped obstacles and speed bursts for one tick -> (speed, blocked)."""
+        rz, rng, dt = self.rz, self._rz_rng, 1.0 / self.cfg.tick_hz
+        if rz.heading_jump_every_s > 0.0 and float(rng.random()) < dt / rz.heading_jump_every_s:
+            jump = float(rng.normal(0.0, rz.heading_jump_sigma_deg))
+            st.cam_heading = wrap_deg(st.cam_heading + jump)  # the camera turned, the counts did not
+            self.realism_log.append(("heading_jump", self.t, jump))
+        if moving and rz.obstacle_every_s > 0.0:
+            if self.t >= self._blocked_until and float(rng.random()) < dt / rz.obstacle_every_s:
+                self._blocked_until = self.t + float(rng.uniform(0.6, 1.5))
+                self.realism_log.append(("obstacle", self.t, self._blocked_until))
+            blocked = blocked or self.t < self._blocked_until
+        if moving and rz.speed_burst_every_s > 0.0:
+            if self.t >= self._haste_until and float(rng.random()) < dt / rz.speed_burst_every_s:
+                self._haste_until = self.t + rz.speed_burst_s
+                self.realism_log.append(("speed_burst", self.t, self._haste_until))
+            if self.t < self._haste_until:
+                speed *= rz.speed_burst_factor
+        return speed, blocked
 
     def _step(self, st: TruthState, moving: bool, speed: float, *, blocked: bool = False) -> None:
         """One tick. ``blocked``: the keys push but something not in the map (a tree, a rock) stops the
         player - the truth stands still and the optical flow says so."""
         dt = 1.0 / self.cfg.tick_hz
+        if self._rz_on:
+            speed, blocked = self._realism_tick(st, moving, speed, blocked)
         if moving and blocked:
             self._moved_frac = 0.0
         elif moving:
@@ -249,6 +376,8 @@ class SurvivorSim:
                 self._moved_frac = 0.0
         self.t += dt
         st.t = self.t
+        if self._burst_release_t is not None:
+            self._release_burst()
         self.emit(Tick(ts_ns=self._ts(), hz=self.cfg.tick_hz))
         self.truth.append((self.t, st.x, st.y, st.cam_heading))
         if self.t >= self._next_flow_t:
@@ -338,12 +467,15 @@ def run_gen_scenario(
     gens_needed: int = 5,
     run_speed: float = 4.0,
     gen_ids: list[str] | None = None,
+    realism: Realism | None = None,
 ) -> SimResult:
     """Spawn -> wander briefly -> visit ``n_visits`` spawned generators (repairing each).
 
     ``run_speed`` is the TRUE speed (the localizer assumes 4.0 m/s): != 4.0 emulates haste/hindered or
     speed-model error. ``gen_ids`` overrides which generators spawned (else a random draw)."""
     cfg = SimConfig(seed=seed, deg_per_count_true=deg_per_count_true, run_speed=run_speed)
+    if realism is not None:
+        cfg.realism = realism
     sim = SurvivorSim(m, cfg)
     rng = sim.rng
     n_spawn = 7 if len(m.generators) >= 7 else len(m.generators)
@@ -375,7 +507,13 @@ def run_gen_scenario(
         remaining = max(0, remaining - 1)
         sim.emit(GenCounterObserved(ts_ns=sim._ts(), remaining=remaining))
         visited.append(gid)
-    return SimResult(sim.events, sim.truth, spawned, visited, times)
+    return _result(sim, spawned, visited, times)
+
+
+def _result(sim: SurvivorSim, spawned: list[str], visited: list[str], times: list[float]) -> SimResult:
+    sim._burst_release_t = sim.t if sim._burst_release_t is not None else None
+    sim._release_burst()  # counts still held at the end are delivered
+    return SimResult(sim.events, sim.truth, spawned, visited, times, sim.dpc_true, sim.realism_log)
 
 
 def _spawn(sim: SurvivorSim, m: MapData, spawn_index: int | None) -> TruthState:
@@ -410,12 +548,15 @@ def run_wander_scenario(
     spawn_index: int | None = None,
     pause_prob: float = 0.25,
     anchor_azimuth_deg: float | None = None,
+    realism: Realism | None = None,
 ) -> SimResult:
     """Spawn, then roam between random walkable goals (sometimes pausing to look around) - the
     'searching for generators' part of a trial, with no landmark interactions at all."""
     cfg = SimConfig(
         seed=seed, deg_per_count_true=deg_per_count_true, run_speed=run_speed, anchor_azimuth_deg=anchor_azimuth_deg
     )
+    if realism is not None:
+        cfg.realism = realism
     sim = SurvivorSim(m, cfg)
     rng = sim.rng
     st = _spawn(sim, m, spawn_index)
@@ -430,7 +571,7 @@ def run_wander_scenario(
         sim.walk_to(st, goal, timeout_s=max(5.0, duration_s - sim.t))
         if sim.t < duration_s and rng.random() < pause_prob:
             sim.idle(st, float(rng.uniform(1.0, 4.0)), look_around=True)
-    return SimResult(sim.events, sim.truth, [], [], [])
+    return _result(sim, [], [], [])
 
 
 @dataclass
@@ -512,6 +653,7 @@ def run_trial_scenario(
     spawn_index: int | None = None,
     emit_preamble: bool = True,
     anchor_azimuth_deg: float | None = None,
+    realism: Realism | None = None,
 ) -> SimResult:
     """A whole survivor trial: generators (7 of the map's spots spawn) repaired one after another,
     some repairs interrupted by a chase and resumed later (same generator = a loop closure), an
@@ -525,6 +667,8 @@ def run_trial_scenario(
     cfg = SimConfig(
         seed=seed, deg_per_count_true=deg_per_count_true, run_speed=run_speed, anchor_azimuth_deg=anchor_azimuth_deg
     )
+    if realism is not None:
+        cfg.realism = realism
     sim = SurvivorSim(m, cfg)
     rng = sim.rng
     ids = [g.id for g in m.generators]
@@ -575,15 +719,35 @@ def run_trial_scenario(
         secs = float(rng.uniform(*plan.carry_s))
         ang = math.radians(float(rng.uniform(0, 360)))
         n = int(secs * cfg.tick_hz)
+        rz, rzr = sim.rz, sim._rz_rng
+        t0, cam0 = sim.t, st.cam_heading
+        turn_left = 0.0  # realism carry_turn: camera turn still to apply (follows the killer's path)
         for i in range(n):  # the killer walks; the player wiggles A/D (route frame must NOT follow)
             sim._set_keys({VK["A"]} if (i // 18) % 2 == 0 else {VK["D"]})
+            if rz.carry_turn and rz.carry_turn_deg is None and i % 90 == 89:
+                d = float(rzr.uniform(-60.0, 60.0))  # the killer changes direction, the camera follows
+                ang += math.radians(d)
+                turn_left += d
             dx, dy = math.sin(ang) * 3.68 / cfg.tick_hz, -math.cos(ang) * 3.68 / cfg.tick_hz
             if sim.occ.is_walkable_pt(st.x + dx, st.y + dy):
                 st.x, st.y = st.x + dx, st.y + dy
             else:
-                ang += math.radians(float(rng.uniform(60, 180)))
+                d = float(rng.uniform(60, 180))
+                ang += math.radians(d)
+                if rz.carry_turn and rz.carry_turn_deg is None:
+                    turn_left += d
+            if rz.carry_turn:
+                if rz.carry_turn_deg is not None:
+                    st.cam_heading = wrap_deg(st.cam_heading + rz.carry_turn_deg / n)
+                    ang += math.radians(rz.carry_turn_deg / n)
+                elif turn_left:
+                    step = max(-6.0, min(6.0, turn_left))  # the camera swings round over a few ticks
+                    st.cam_heading = wrap_deg(st.cam_heading + step)
+                    turn_left -= step
             sim._step(st, False, 0.0)
         sim._set_keys(set())
+        if rz.carry_turn:
+            sim.realism_log.append(("carry", t0, sim.t, angle_diff_deg(st.cam_heading, cam0)))
         status(PlayerStatus.HOOKED)
         sim.idle(st, plan.hooked_s, look_around=True)
         status(PlayerStatus.INJURED)
@@ -647,7 +811,7 @@ def run_trial_scenario(
         sim.idle(st, 4.0)
         sim.emit(InteractionObserved(ts_ns=sim._ts(), kind=InteractionKind.EXIT_GATE, active=False))
     sim._step = orig_step  # type: ignore[method-assign]
-    return SimResult(sim.events, sim.truth, ids[:7], visited, times)
+    return _result(sim, ids[:7], visited, times)
 
 
 def killer_tr_events(

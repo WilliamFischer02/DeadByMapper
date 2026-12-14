@@ -15,6 +15,15 @@ Per map: how long (time and metres walked) until the dot is within 5 m of the tr
 the FALSE-LOCKED rate (LOCKED samples with error > 5 m - must stay ~0; a symmetric outline must
 NEVER lock), and cost per 60 Hz tick (mean and p99: the outline grid adds a few ms every 2 m walked).
 Realistic dead-reckoning error: deg/count off by up to +-3 %, true speed off by up to +-3 % per seed.
+
+Round 4 (what the PANE shows, a second table): display jumps per trial (the dot moved > 15 m more than the
+breadcrumb did, between two consecutive dot-level poses <= 10 s apart), "dot shown while > 20 m wrong" (% of
+dot-level samples), "AREA covers truth" (% of area-level samples with the truth inside one of the drawn
+regions), time to the first AREA / DOT / LOCKED and to the first estimate of any kind (owner's rule: from the
+first generator on), switches of the shown placement granted / withheld. A pose without ``display`` (the
+code before the governor) counts as a dot whenever it is not relative.
+``--realism [switch ...]`` (sim/simulator.py Realism; no switch named = all): heading jumps, a carry that
+turns the camera, a per-trial turn-rate offset, late mouse-count bursts, unmapped obstacles, speed bursts.
 """
 
 from __future__ import annotations
@@ -37,7 +46,14 @@ from deadbymapper.core.events import PoseEstimate, PoseStatus, Tick  # noqa: E40
 from deadbymapper.localization.localizer import Localizer  # noqa: E402
 from deadbymapper.localization.occupancy import Occupancy  # noqa: E402
 from deadbymapper.sim.maps import azarov_like, strip_landmarks  # noqa: E402
-from deadbymapper.sim.simulator import SimResult, TrialPlan, run_trial_scenario, run_wander_scenario  # noqa: E402
+from deadbymapper.sim.simulator import (  # noqa: E402
+    REALISM_SWITCHES,
+    Realism,
+    SimResult,
+    TrialPlan,
+    run_trial_scenario,
+    run_wander_scenario,
+)
 from deadbymapper.world.map_model import MapData, SpawnCandidate  # noqa: E402
 from deadbymapper.world.map_registry import MapRegistry  # noqa: E402
 
@@ -57,6 +73,78 @@ class RunMetrics:
     t_settled: float | None = None
     k_err: float | None = None  # |turn scale estimate - truth| at the end
     offmap: int = 0  # map-frame poses off the walkable area (must be 0)
+    disp: DisplayMetrics | None = None
+
+
+@dataclass
+class DisplayMetrics:
+    """What the pane showed (round 4). Levels: none (relative / nothing), area (regions), dot."""
+
+    jumps: int = 0
+    dot_n: int = 0
+    dot_wrong20: int = 0
+    area_n: int = 0
+    area_cover: int = 0
+    t_area: float | None = None
+    t_dot: float | None = None
+    t_locked: float | None = None
+    t_estimate: float | None = None  # first area OR dot
+    t_first_gen: float | None = None
+    granted: int | None = None
+    withheld: int | None = None
+    heading_jumps: int = 0  # realism: heading jumps in the truth this trial
+    pub_ms: list[float] | None = None
+
+
+def pose_level(p: PoseEstimate) -> str:
+    if p.relative:
+        return "none"
+    return p.display or "dot"
+
+
+def display_metrics(
+    poses: list[PoseEstimate],
+    truth: dict[int, tuple[float, float]],
+    *,
+    first_gen_t: float | None = None,
+    loc: object = None,
+    realism_log: list[tuple] | None = None,
+) -> DisplayMetrics:
+    dm = DisplayMetrics(t_first_gen=first_gen_t)
+    prev: tuple[float, float, float, float, float] | None = None  # (t, x, y, rel x, rel y) of the last dot
+    for p in poses:
+        key = round(p.ts_ns / 1e9 * 60)
+        if key not in truth:
+            continue
+        t = p.ts_ns / 1e9
+        lvl = pose_level(p)
+        tx, ty = truth[key]
+        if p.status == PoseStatus.LOCKED and dm.t_locked is None:
+            dm.t_locked = t
+        if lvl == "none":
+            continue
+        if dm.t_estimate is None:
+            dm.t_estimate = t
+        if lvl == "area":
+            dm.area_n += 1
+            dm.t_area = t if dm.t_area is None else dm.t_area
+            regs = p.regions or ((p.x, p.y, max(p.sigma_m, 6.0) if math.isfinite(p.sigma_m) else 6.0, 1.0),)
+            dm.area_cover += any(math.hypot(rx - tx, ry - ty) <= rr for rx, ry, rr, _w in regs)
+            continue
+        dm.dot_n += 1
+        dm.t_dot = t if dm.t_dot is None else dm.t_dot
+        dm.dot_wrong20 += math.hypot(p.x - tx, p.y - ty) > 20.0
+        rx, ry = p.rel_xy if p.rel_xy is not None else (0.0, 0.0)
+        if prev is not None and t - prev[0] <= 10.0:
+            moved = math.hypot(p.x - prev[1], p.y - prev[2]) - math.hypot(rx - prev[3], ry - prev[4])
+            dm.jumps += moved > 15.0
+        prev = (t, p.x, p.y, rx, ry)
+    gov = getattr(loc, "display", None)
+    diag = getattr(gov, "diag", None)
+    if isinstance(diag, dict):
+        dm.granted, dm.withheld = int(diag.get("granted", 0)), int(diag.get("withheld", 0))
+    dm.heading_jumps = sum(1 for r in realism_log or () if r[0] == "heading_jump")
+    return dm
 
 
 def sim_maps() -> dict[str, MapData]:
@@ -106,6 +194,7 @@ def replay(
     n_particles: int = 5000,
     rel_sigma: float | None = None,
     wall_first: bool = False,
+    dpc_true: float = DPC,
 ) -> RunMetrics:
     reg = MapRegistry({m.id: m})
     clock = ManualClock()
@@ -156,8 +245,11 @@ def replay(
             false += err > 5.0
             if tl is None:
                 tl, dl = t, walked_at[key]
-    k_err = abs(loc.turn_scale().k - DPC / dpc_believed) if dpc_believed > 0 else None
-    return RunMetrics(t5, d5, tl, dl, locked, false, err, tick_ms, _settled(ok_t), k_err, offmap)
+    k_err = abs(loc.turn_scale().k - dpc_true / dpc_believed) if dpc_believed > 0 else None
+    first_gen = res.interaction_times[0] if res.interaction_times else None
+    dm = display_metrics(poses, truth, first_gen_t=first_gen, loc=loc, realism_log=res.realism_log)
+    dm.pub_ms = list(getattr(loc, "publish_ms", []) or [])
+    return RunMetrics(t5, d5, tl, dl, locked, false, err, tick_ms, _settled(ok_t), k_err, offmap, dm)
 
 
 def _settled(ok_t: list[tuple[float, bool]], frac: float = 0.8, min_span_s: float = 10.0) -> float | None:
@@ -198,6 +290,47 @@ def summarize(name: str, runs: list[RunMetrics], seeds: int) -> list[str]:
         f"| {len(tl)}/{seeds}: {med(tl)} s / {med(dl)} m | {false / max(locked, 1):.2%} ({false}/{locked}) "
         f"| {fin}/{seeds} | {kcol} | {offmap} | {cost} |"
     ]
+
+
+def _med(v: list[float]) -> str:
+    return f"{np.median(v):.0f}" if v else "-"
+
+
+def summarize_display(name: str, runs: list[RunMetrics], seeds: int) -> str:
+    ds = [r.disp for r in runs if r.disp is not None]
+    jumps = [d.jumps for d in ds]
+    dot_n = sum(d.dot_n for d in ds)
+    wrong = sum(d.dot_wrong20 for d in ds)
+    area_n = sum(d.area_n for d in ds)
+    cover = sum(d.area_cover for d in ds)
+
+    def when(attr: str) -> str:
+        v = [getattr(d, attr) for d in ds if getattr(d, attr) is not None]
+        return f"{len(v)}/{seeds}: {_med(v)} s"
+
+    lead = [d.t_estimate - d.t_first_gen for d in ds if d.t_estimate is not None and d.t_first_gen is not None]
+    gr = [d.granted for d in ds if d.granted is not None]
+    wh = [d.withheld for d in ds if d.withheld is not None]
+    sw = f"{sum(gr)} / {sum(wh)}" if gr else "-"
+    hj = np.mean([d.heading_jumps for d in ds]) if ds else 0.0
+    pub = np.concatenate([d.pub_ms for d in ds if d.pub_ms]) if any(d.pub_ms for d in ds) else None
+    pubs = f"{pub.mean():.3f} / {np.percentile(pub, 99):.2f} ms" if pub is not None and pub.size else "-"
+    return (
+        f"| {name} | {np.mean(jumps) if jumps else 0:.1f} ({max(jumps) if jumps else 0}) "
+        f"| {100 * wrong / max(dot_n, 1):.1f} % ({wrong}/{dot_n}) "
+        f"| {f'{100 * cover / area_n:.0f} %' if area_n else '-'} ({area_n}) "
+        f"| {when('t_area')} | {when('t_dot')} | {when('t_locked')} "
+        f"| {when('t_estimate')} ({'+' if lead and np.median(lead) >= 0 else ''}{_med(lead)} s vs. 1st gen) "
+        f"| {sw} | {hj:.1f} | {pubs} |"
+    )
+
+
+DISPLAY_HEADER = [
+    "| map | display jumps / trial (max) | dot shown while > 20 m wrong | AREA covers truth (samples) "
+    "| first AREA | first DOT | first LOCKED | first estimate (vs. first generator) | switches granted / withheld "
+    "| truth heading jumps / trial | ms / publish mean / p99 |",
+    "|---|---|---|---|---|---|---|---|---|---|---|",
+]
 
 
 def _preamble_for(m: MapData) -> list:
@@ -246,7 +379,15 @@ def main() -> int:
     ap.add_argument("--start", choices=("", "wall", "tree"), default="", help="trial scenario: how the trial starts")
     ap.add_argument("--wall-first", action="store_true", help="the app assumes the 'outer wall first' habit")
     ap.add_argument("--anchor", action="store_true", help="a virtual heading anchor (moon) in the sky")
+    ap.add_argument(
+        "--realism",
+        nargs="*",
+        default=None,
+        choices=sorted(REALISM_SWITCHES),
+        help="simulator realism switches (none named = all of them)",
+    )
     args = ap.parse_args()
+    realism = Realism.from_names(args.realism) if args.realism is not None else None
     maps = sim_maps()
     truths = truth_maps()
     names = args.maps or list(maps)
@@ -259,8 +400,9 @@ def main() -> int:
         print(f"scenario=trial spots={args.spots} carry_at={args.carry_at} gate={args.gate} start={args.start!r}")
     if args.dpc_scale is not None:
         print(f"believed deg/count = {args.dpc_scale} x true (told rel sigma {args.turn_sigma or 0.069})")
-    print(f"wall_first={args.wall_first} anchor={args.anchor}")
+    print(f"wall_first={args.wall_first} anchor={args.anchor} realism={realism}")
     lines = list(HEADER)
+    dlines = list(DISPLAY_HEADER)
     for name in names:
         m = maps[name]
         if args.scenario == "trial":
@@ -274,9 +416,11 @@ def main() -> int:
                 s = args.turn_sigma
                 e_yaw = float(np.clip(np.random.default_rng(seed + 77).normal(0.0, s), -2.5 * s, 2.5 * s))
             # new simulator knobs only when used, so this bench also runs against older code (before tables)
-            sim_kw = (
+            sim_kw: dict[str, object] = (
                 {"anchor_azimuth_deg": float(np.random.default_rng(seed + 5).uniform(0, 360))} if args.anchor else {}
             )
+            if realism is not None:
+                sim_kw["realism"] = realism
             if args.scenario == "trial":
                 plan_kw = {"start": args.start} if args.start else {}
                 plan = TrialPlan(duration_s=args.duration, carry_at_s=args.carry_at, end_at_gate=args.gate, **plan_kw)
@@ -303,11 +447,16 @@ def main() -> int:
                     n_particles=args.particles,
                     rel_sigma=rel,
                     wall_first=args.wall_first,
+                    dpc_true=res.dpc_true or DPC,
                 )
             )
         lines += summarize(name, runs, args.seeds)
+        dlines.append(summarize_display(name, runs, args.seeds))
         print(lines[-1], flush=True)
+        print(dlines[-1], flush=True)
     print("\n".join(lines))
+    print()
+    print("\n".join(dlines))
     return 0
 
 
