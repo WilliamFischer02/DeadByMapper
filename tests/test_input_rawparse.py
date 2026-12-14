@@ -171,9 +171,9 @@ def test_batch_coalesces_moves_and_keeps_order():
     data = rp.pack_buffer(msgs)
     proc.process_buffer(_buf(data), len(data), len(msgs), 99)
     assert out == [
-        MouseDelta(ts_ns=99, dx=10, dy=-5),
+        MouseDelta(ts_ns=99, dx=10, dy=-5, reports=5),
         MouseButton(ts_ns=99, button="left", down=True),
-        MouseDelta(ts_ns=99, dx=-12, dy=0),
+        MouseDelta(ts_ns=99, dx=-12, dy=0, reports=4),
         KeyEvent(ts_ns=99, vk=VK["W"], down=True),
         MouseDelta(ts_ns=99, dx=1, dy=1),
     ]

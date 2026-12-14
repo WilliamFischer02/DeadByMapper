@@ -22,6 +22,7 @@ from .core.clock import MonotonicClock
 from .core.events import (
     Event,
     GameProcessChanged,
+    GameSettingsObserved,
     GameWindowChanged,
     GenCounterObserved,
     HeadingAnchorObserved,
@@ -53,7 +54,8 @@ from .core.events import (
 )
 from .core.lifecycle import Service, ServiceGroup, ThreadedService
 from .input.keymap import Action, KeyMap
-from .learning.apply import LearnedRegistry, learned_turn_rate
+from .input.turn_prior import PLACEHOLDER, TurnRatePrior, load_seed, select_prior
+from .learning.apply import LearnedRegistry
 from .learning.service import LearnService
 from .learning.store import KnowledgeStore
 from .learning.view import LearnView
@@ -77,6 +79,10 @@ IDLE_AFTER_NS = 20_000_000_000  # menus are recorded at full rate this long befo
 # rate is what produced false LOCKED before. Switch on only with a false-LOCKED bench row that has the
 # flow gain armed and the turn rate biased (docs/LOCALIZATION.md); the benches run without it today.
 FLOW_TURN_SCALE_ENABLED = False
+# Game settings whose change can move the mouse turn rate (input/turn_prior.py settings key).
+TURN_RATE_SETTINGS = frozenset(
+    {"SurvivorMouseSensitivity", "FieldOfView", "bEnableMouseSmoothing", "ini.Input", "FrameRateLimit", "FPSLimitMode"}
+)
 MOVE_HOLD_NS = 1_000_000_000  # a movement key held this long is walking, not typing in a menu
 MOVE_STALE_NS = 120_000_000_000  # a hold with no report for this long: its release was not seen
 MOVING_RECENT_NS = 30_000_000_000  # walked this recently = a trial is being played, whatever the screen says
@@ -110,14 +116,23 @@ REDERIVED_IN_MEDIA_REPLAY: tuple[type, ...] = (
 class CalibrationView:
     """Mouse turn rate as the localizer uses it, and where the number comes from."""
 
-    source: str = "placeholder"  # "settings" (typed in by the player) | "learned" | "placeholder" | "simulator"
+    # "settings" (typed in by the player) | "learned" (for these game settings) | "carried" (learned for
+    # other settings, transferred with extra uncertainty) | "seed" (shipped, measured on the developer's
+    # recordings) | "placeholder" (nothing known) | "simulator"  - input/turn_prior.py
+    source: str = "placeholder"
     deg_per_count: float = 0.0
     counts_per_turn: float = 0.0  # mouse counts for a full 360 degrees
-    rel_sigma: float | None = None  # relative 1-sigma of a learned value (0.15 = +-15 %)
+    rel_sigma: float | None = None  # relative 1-sigma given to the localizer (0.15 = +-15 %); None: placeholder/typed
     settled: bool = False  # learned AND tight enough to stop worrying about
-    trials: int = 0  # trials the learned value is based on
+    trials: int = 0  # the player's own trials the value is based on (0 for seed / placeholder)
     game_sensitivity: str = ""  # the game's mouse sensitivity / FOV this value belongs to
     game_fov: str = ""
+    detail: str = ""  # one line: where the number comes from and what was assumed (transfers)
+    from_key: str = ""  # the knowledge / seed settings key it came from
+    capped: bool = False  # the honest sigma is wider than the localizer accepts: handed out at the cap
+    rel_sigma_raw: float | None = None  # the honest sigma before the cap
+    game_smoothing: str = ""  # MouseSmoothing field of the settings key: on | off | default | ?
+    game_frame_cap: str = ""  # FrameRateCap field: fps | none | ?
 
 
 @dataclass(frozen=True, slots=True)
@@ -224,6 +239,9 @@ class App:
         )
         self.localizer.attach(self.bus)
         self.turn_rate_source = "simulator" if mode == "demo" else "placeholder"
+        self._gs_evt: GameSettingsObserved | None = None  # the settings watcher's latest (live) / recorded (replay)
+        self._turn_seed = None if mode == "demo" else load_seed()
+        self.turn_prior: TurnRatePrior = PLACEHOLDER
         # The turn rate is set from three threads (bus dispatcher at trial start, digest worker, the
         # calibration page's worker): one lock keeps value, source and view consistent.
         self._turn_rate_lock = threading.RLock()
@@ -251,6 +269,7 @@ class App:
         self.bus.subscribe(MapAmbiguous, self._on_ambiguous)
         self.bus.subscribe(MapIdentified, self._on_map_for_context)
         self.bus.subscribe(MapCleared, self._on_map_cleared_for_context)
+        self.bus.subscribe(GameSettingsObserved, self._on_game_settings)
 
         if record or settings.record_sessions:
             # Recorded on purpose: learn mode may add picture and sound to it, but never thins or deletes it.
@@ -305,45 +324,64 @@ class App:
         with self._turn_rate_lock:
             self._apply_turn_rate_locked()
 
+    def _settings_for_turn_rate(self) -> dict[str, str]:
+        """The game settings the next trial runs with: a replay's RECORDED ones, else the settings
+        watcher's latest, else a direct read of the config files (before the watcher's first poll)."""
+        if self._game_settings is not None:
+            return self._game_settings
+        evt = self._gs_evt
+        if evt is not None and evt.values:
+            return dict(evt.values)
+        try:
+            from .gamelink.game_config import read_perception_settings
+
+            return read_perception_settings()
+        except Exception:
+            log.warning("could not read the game's settings for the turn rate", exc_info=True)
+            return {}
+
     def _apply_turn_rate_locked(self) -> None:
-        """Mouse turn rate for the next trial: the player's explicit setting wins, then what learn mode
-        measured for the current sensitivity / field of view, then the (rough) placeholder."""
+        """Mouse turn rate for the next trial: the player's explicit setting wins, then the prior of
+        ``input/turn_prior.py`` - learned for these settings, carried from other settings, the shipped
+        seed - and only when nothing is known, the (rough) placeholder. The localizer gets the prior's
+        PREDICTIVE sigma for its turn-scale bank."""
         if self.mode == "demo":
             self._calibration = CalibrationView(
                 "simulator", self.localizer.dpc, 360.0 / self.localizer.dpc, settled=True
             )
             return
-        gs = self._game_settings
-        if gs is None:
-            try:
-                from .gamelink.game_config import read_perception_settings
-
-                gs = read_perception_settings()
-            except Exception:
-                gs = {}
-        learned = learned_turn_rate(self.knowledge, gs)
-        if learned is not None and not (0.002 <= learned[0] <= 1.0 and 0.0 < learned[1] <= 0.25):
-            # never steer by an impossible turn rate, whatever is in the knowledge folder
-            log.error("learned turn rate %r is not plausible - ignored", learned)
-            learned = None
-        entry: dict[str, object] = {}
+        gs = self._settings_for_turn_rate()
+        prior = PLACEHOLDER
         try:
-            from .learning.learners.mouse_yaw import settings_key
-
-            found = self.knowledge.section("mouse_yaw").get("by_settings", {}).get(settings_key(gs), {})
-            entry = found if isinstance(found, dict) else {}
+            by = self.knowledge.section("mouse_yaw").get("by_settings", {})
+            prior = select_prior(by if isinstance(by, dict) else {}, gs, self._turn_seed)
         except Exception:
-            log.debug("no learned turn-rate details", exc_info=True)
+            log.exception("could not choose a turn-rate prior - using the placeholder")
+        if prior.deg_per_count is not None and not (
+            0.002 <= prior.deg_per_count <= 1.0 and 0.0 < (prior.rel_sigma or 0.0) <= 0.25
+        ):
+            # never steer by an impossible turn rate, whatever is in the knowledge folder
+            log.error("turn-rate prior %r is not plausible - ignored", prior)
+            prior = PLACEHOLDER
+        self.turn_prior = prior
         explicit = self.settings.input.survivor_deg_per_count
         if explicit is not None:
             self.localizer.set_turn_rate(explicit)
             self.turn_rate_source = "settings"
-        elif learned is not None:
-            self.localizer.set_turn_rate(learned[0], learned[1])
-            self.turn_rate_source = "learned"
+        elif prior.deg_per_count is not None:
+            self.localizer.set_turn_rate(prior.deg_per_count, prior.rel_sigma)
+            self.turn_rate_source = prior.source
         else:
             self.localizer.set_turn_rate(None)
             self.turn_rate_source = "placeholder"
+        if self.turn_rate_source != "settings":
+            log.info(
+                "turn rate: %s %.5f deg/count +- %s (%s)",
+                self.turn_rate_source,
+                self.localizer.dpc,
+                f"{prior.rel_sigma:.1%}" if prior.rel_sigma is not None else "?",
+                prior.detail,
+            )
         # The optical flow's yaw could refine the turn scale during a trial - see FLOW_TURN_SCALE_ENABLED
         # for why it is ignored for now (None = flow yaw is not used for the turn scale).
         gain = None
@@ -356,15 +394,25 @@ class App:
                 log.debug("no learned flow gain", exc_info=True)
         self.localizer.set_flow_gain(gain)
         dpc = self.localizer.dpc
+        from_prior = self.turn_rate_source == prior.source and prior.deg_per_count is not None
+        from .input.turn_prior import regime
+
+        reg = regime(gs)
         self._calibration = CalibrationView(
             source=self.turn_rate_source,
             deg_per_count=dpc,
             counts_per_turn=360.0 / dpc if dpc > 0 else 0.0,
-            rel_sigma=learned[1] if learned is not None and self.turn_rate_source == "learned" else None,
-            settled=self.turn_rate_source == "settings" or bool(entry.get("settled")),
-            trials=int(entry.get("trials", 0) or 0),  # type: ignore[call-overload]
+            rel_sigma=prior.rel_sigma if from_prior else None,
+            settled=self.turn_rate_source == "settings" or (from_prior and prior.settled),
+            trials=prior.trials if from_prior else 0,
             game_sensitivity=str(gs.get("SurvivorMouseSensitivity", "")),
             game_fov=str(gs.get("FieldOfView", "")),
+            detail=prior.detail if self.turn_rate_source != "settings" else "typed in on the calibration page",
+            from_key=prior.from_key if from_prior else "",
+            capped=prior.capped if from_prior else False,
+            rel_sigma_raw=prior.rel_sigma_raw if from_prior else None,
+            game_smoothing=reg["MouseSmoothing"],
+            game_frame_cap=reg["FrameRateCap"],
         )
 
     def set_turn_rate_override(self, deg_per_count: float | None) -> None:
@@ -487,6 +535,7 @@ class App:
         from .gamelink.log_parser import LogParser
         from .gamelink.log_tail import LogTailService
         from .gamelink.process_watcher import ProcessWatcher
+        from .gamelink.settings_watcher import GameSettingsWatcher
         from .gamelink.window_tracker import WindowTracker
         from .input.hotkeys import HotkeyMapper
         from .input.raw_input import RawInputListener
@@ -509,6 +558,7 @@ class App:
             # Audio first so it subscribes before the process watcher announces the DBD pid.
             audio,
             ProcessWatcher(self.bus, self.clock),
+            GameSettingsWatcher(self.bus, self.clock),  # shared read of the game's ini files
             WindowTracker(self.bus, self.clock),
             LogTailService(self.bus, self.clock),
             RawInputListener(self.bus, self.clock, keymap=self.keymap),
@@ -668,7 +718,8 @@ class App:
         now = self.clock.now_ns()
         with self._lock:
             proc, win = self._proc, self._win
-        context: list[Event] = [dataclasses.replace(e, ts_ns=now) for e in (proc, win) if e is not None]
+        gs_evt = self._gs_evt  # the game's settings (sensitivity, FOV, frame cap, smoothing flags)
+        context: list[Event] = [dataclasses.replace(e, ts_ns=now) for e in (proc, win, gs_evt) if e is not None]
         sm = self.state_machine
         if sm.state != MatchState.OFFLINE:
             context.append(MatchStateChanged(ts_ns=now, state=sm.state, role=sm.role, manual=sm.manual))
@@ -844,6 +895,17 @@ class App:
     def _on_map_for_context(self, e: MapIdentified) -> None:
         self._map_evt = e
 
+    def _on_game_settings(self, e: GameSettingsObserved) -> None:  # bus thread
+        """The game's settings at start or after a change (live: the watcher; replay: the recording).
+        A change that moves the turn rate applies now between trials, else from the next trial."""
+        self._gs_evt = e
+        if self.mode == "replay" and e.values:
+            self._game_settings = dict(e.values)  # the recording's own record of its settings wins
+        if self.mode == "demo" or not set(e.changed) & TURN_RATE_SETTINGS:
+            return
+        if not self._trial_in_progress():
+            self._apply_turn_rate()
+
     def _on_map_cleared_for_context(self, e: MapCleared) -> None:
         self._map_evt = None
         with self._lock:
@@ -874,7 +936,8 @@ class App:
             display_mode=win.display_mode if win else "unknown",
             health=health,
             match=self.model.snapshot(),
-            calibrated=self.localizer.calibrated,
+            # A seed or a carried value steers the localizer but is not a calibration of THIS setup
+            calibrated=self.localizer.calibrated and self.turn_rate_source in ("settings", "learned", "simulator"),
             ambiguous_maps=amb,
             map_counts=self.map_counts(),
             learn=self.learn_view(),

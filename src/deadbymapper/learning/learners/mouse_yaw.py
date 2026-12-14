@@ -25,6 +25,7 @@ from typing import Any
 import numpy as np
 
 from ...core.events import MatchState, MatchStateChanged, MotionObserved, PlayerStatusObserved, Role, ServiceHealth
+from ...input import turn_prior as tp
 from ...localization import yaw_calibration as yc
 from ...localization.input_trace import InputTrace
 from ..learner import LearnerContext
@@ -34,7 +35,11 @@ from ..store import KnowledgeStore
 log = logging.getLogger(__name__)
 
 NAME = "mouse_yaw"
-SETTINGS_KEYS = ("SurvivorMouseSensitivity", "FieldOfView")
+# The settings key (``settings_key``): these two fields since v1, then - round 4 (m10) - the regime
+# fields ``turn_prior.REGIME_KEYS`` (mouse smoothing from Input.ini, frame cap). Evidence and knowledge
+# written with the old two-field key stay valid: they parse with "?" for the new fields and are found
+# by ``turn_prior.find_learned_entry`` / ``select_prior`` as "smoothing / frame cap unknown".
+SETTINGS_KEYS = tp.PRIMARY_KEYS
 STATIONARY_GUARD_NS = 150_000_000  # a movement key within 150 ms of a frame interval taints it
 MIN_WINDOW_COUNTS = 400.0  # |counts| turned inside a stationary window before it gives an estimate
 MAX_FOCAL_PAIRS = 240
@@ -220,7 +225,32 @@ def starved_intervals(session: SessionData, start_ns: int, end_ns: int) -> tuple
 
 
 def settings_key(game_settings: dict[str, str]) -> str:
-    return "|".join(f"{k}={game_settings.get(k, '?')}" for k in SETTINGS_KEYS)
+    """``SurvivorMouseSensitivity=50|FieldOfView=87|MouseSmoothing=default|FrameRateCap=60`` (see
+    ``turn_prior.settings_key``)."""
+    return tp.settings_key(game_settings)
+
+
+_STALL_RE = re.compile(r"input stall ([0-9]+) ms")
+STALL_REPORT_S = 2.0  # an input.raw report covers the health interval before it (1 s) - generously
+
+
+def input_stall_intervals(session: SessionData, start_ns: int, end_ns: int) -> list[tuple[int, int]]:
+    """Stretches in which mouse counts arrived late (the listener's ``input.raw`` health detail says
+    "input stall N ms", input/poll_stats.py): each report excludes the STALL_REPORT_S before it plus the
+    stall itself. Counts that arrive late are not lost, but they are paired with the wrong frames.
+    Sessions recorded before round 4 have no such reports: nothing is excluded (their evidence is
+    unchanged, so the learner version stays)."""
+    out: list[tuple[int, int]] = []
+    for e in session.events_of(ServiceHealth):
+        if e.service != "input.raw":
+            continue
+        m = _STALL_RE.search(e.detail)
+        if not m:
+            continue
+        a = e.ts_ns - int((STALL_REPORT_S + int(m.group(1)) / 1000.0) * 1e9)
+        if e.ts_ns >= start_ns and a <= end_ns:
+            out.append((max(a, start_ns), min(e.ts_ns, end_ns)))
+    return merge_intervals(out)
 
 
 def trial_windows(session: SessionData, ctx: LearnerContext | None) -> list[tuple[int, int, int]]:
@@ -628,6 +658,7 @@ class MouseYawLearner:
             statuses = trial_statuses(session, ctx, start, end)
             foreign = foreign_camera_intervals(statuses, start, end)
             starved, starved_frac = starved_intervals(session, start, end)
+            stalls = input_stall_intervals(session, start, end)
             base = {
                 "kind": "yaw_estimate",
                 "trial": index,
@@ -650,7 +681,7 @@ class MouseYawLearner:
                 trace,
                 fov_setting=fov if math.isfinite(fov) else None,
                 checkpoint=ctx.checkpoint,
-                exclude=merge_intervals([*foreign, *starved]),
+                exclude=merge_intervals([*foreign, *starved, *stalls]),
             )
             if cal.deg_per_count is None or not plausible_dpc(cal.deg_per_count):
                 if cal.closures:
@@ -742,7 +773,8 @@ def motion_flow_slope(session: SessionData, trace: InputTrace, start_ns: int, en
 def learned_flow_gain(store: KnowledgeStore, game_settings: dict[str, str]) -> float | None:
     """The live optical flow's yaw gain (flow yaw / true yaw) for these settings, once both the flow
     slope and a SETTLED deg/count are known; None otherwise (then the localizer ignores flow yaw)."""
-    entry = store.section(NAME).get("by_settings", {}).get(settings_key(game_settings))
+    found = tp.find_learned_entry(store.section(NAME).get("by_settings", {}), game_settings)
+    entry = found[1] if found else None
     if not entry or not entry.get("settled"):
         return None
     g = entry.get("motion_flow_gain")
@@ -968,8 +1000,10 @@ def aggregate_yaw(
 
 def learned_yaw(store: KnowledgeStore, game_settings: dict[str, str]) -> tuple[float, float, bool] | None:
     """(deg/count, relative 1-sigma, settled) for the current game settings, or None when nothing
-    usable has been learned for them."""
-    entry = store.section(NAME).get("by_settings", {}).get(settings_key(game_settings))
+    usable has been learned for them. An entry under an older key that did not record smoothing /
+    frame cap counts as learned for these settings (``turn_prior.find_learned_entry``)."""
+    found = tp.find_learned_entry(store.section(NAME).get("by_settings", {}), game_settings)
+    entry = found[1] if found else None
     if not entry or not entry.get("usable") or not plausible_dpc(entry.get("deg_per_count")):
         return None  # also knowledge written by an older build: never hand out an impossible rate
     rel = entry.get("rel_sigma")

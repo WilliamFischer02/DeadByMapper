@@ -49,6 +49,36 @@ callback therefore only copies; a long-lived converter thread does all OpenCV wo
 | down | `game window closed - waiting for it to reappear` | re-attaches automatically |
 | down | `WGC could not capture '...': <error>` / `windows-capture unavailable (...)` | API/package problem |
 
+## Neighbouring sensors: raw input timing and the game's settings (input lane, round 4)
+**`input.raw` health** now also carries the mouse's timing (input/poll_stats.py; counts and times only,
+never contents). `MouseDelta.reports` says how many raw reports one event sums (old records: 1).
+| detail fragment | meaning |
+|---|---|
+| `mouse ~1000 Hz` | poll rate: the median per-batch report rate inside continuous motion, maximum over the last 30 busy seconds, snapped to 125-8000 Hz |
+| `longest gap 70 ms` | the longest gap inside motion that did not stop (only shown from 50 ms) |
+| `input stall 620 ms` (status `degraded` from 250 ms) | late delivery: a gap >= 100 ms after continuous motion, followed by a batch holding >= 25 % of poll rate x gap reports (the queued reports). A player who stops and restarts makes a gap with only a few reports after it - not a stall. Published every time, even with the same text; the turn-rate learner drops the 2 s before each report |
+
+**`gamelink.settings`** (gamelink/settings_watcher.py) publishes `GameSettingsObserved` at start and when
+a watched key changes: it stats GameUserSettings.ini, Input.ini and Engine.ini every 3 s, and reads a
+changed file once its (mtime, size) held still for one poll. Shared read only; never written.
+Whitelist (`game_config.GUS_KEYS` / `INPUT_KEYS` / `ENGINE_KEYS`, each value checked against its kind -
+number, bool, language tag - so not even a listed key can carry a token):
+- GameUserSettings.ini: the mouse / camera / controller sensitivities (survivor, killer, K44 pillar),
+  invert flags, AimAssist, ControlType, quick-turn flags, FieldOfView, FPSLimitMode, FrameRateLimit,
+  bUseVSync, bUseDynamicResolution, resolution / desired size / fullscreen modes, ScreenRenderSize,
+  sg.ResolutionQuality, HUD / menu / skill-check scale, HUDConstrainedAspectRatio, LargeText, Language,
+  name visibility, subtitles, colour-blind mode, visual terror radius, main volume / headphones / mute.
+- Input.ini `[/Script/Engine.InputSettings]`: bEnableMouseSmoothing, bEnableFOVScaling, FOVScale,
+  bDisableMouseAcceleration, bViewAccelerationEnabled, and MouseX / MouseY axis Sensitivity, Exponent,
+  DeadZone, bInvert.
+- Engine.ini `[SystemSettings]`: t.MaxFPS, r.VSync.
+- `ini.GameUserSettings` / `ini.Input` / `ini.Engine` = present | absent | unreadable. **Absent means the
+  game's shipped default applies to that file's keys - unknown to us, never invented** (this PC has no
+  Input.ini: mouse smoothing and FOV scaling are whatever the game ships).
+Failure handling: a locked or undecodable file never replaces good values (retried every other poll);
+a file that reads with no known key (caught mid-write) is retried 3 times before it is believed (then
+`degraded`); no config folder -> one empty event (a recording still says "unknown") and `degraded`.
+
 ## Display modes
 | DBD setting | What happens | Status |
 |---|---|---|

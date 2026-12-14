@@ -1,0 +1,20 @@
+{
+  "_source": "Measured, not datamined: learn-mode recordings of the developer's own survivor trials, 2026-11-09..11 (docs/LOCALIZATION.md 'Turn rate truth'). Three own-camera 360-degree view closures - Ormond 0.10776, Mother's Dwelling 0.10432, Treatment Theatre 0.11614 deg/count - combined by mouse_yaw v4 combine_trials (posterior mean 0.10892, predictive sigma 7.4 %, mean alone 3.7 %). Degrees of camera yaw per RAW mouse count: independent of the mouse's DPI and of Windows pointer settings.",
+  "_independent_source": "Agrees with one independent outside source, UNVERIFIED by us: the open-source overlay isJeffu/dbd-clock-overlay (GPL-3.0; only a comment read, no code taken), file scripts/Compass.ps1, says: 'measured 3344 mouse counts per full turn at survivor mouse sensitivity 50, and the slider scales linearly, so counts per turn = 3344 * 50 / sensitivity' (read 2026-12-14). That is 0.10766 deg/count, inside the three closures (0.1043-0.1161) and 1.2 % below the seed. It does not mention FOV, smoothing or frame rate; its README says nothing about it. Its linear-slider claim is what input/turn_prior.py uses (with widened sigma) when the slider is not 50.",
+  "_caveats": "verified=false: no deliberate calibration recording has confirmed it. calibrated=false: it is not THIS player's measurement - a seed until the first trials are learned. The three closures disagree by up to 11 % with each trial self-consistent; cause unknown (UE mouse smoothing is the leading hypothesis, docs/LOCALIZATION.md). The mouse smoothing and frame cap of those sessions were not recorded ('?'). The meaning of the FieldOfView key for the SURVIVOR camera is UNVERIFIED: the game's FOV slider (7.5.0, range 87-103) is described as a first-person killer option, so the key may not affect the survivor's turn rate at all.",
+  "schema": 1,
+  "measured": "2026-11-11",
+  "verified": false,
+  "calibrated": false,
+  "deg_per_count": 0.10892,
+  "rel_sigma": 0.074,
+  "transfer_rel_sigma": 0.04,
+  "_transfer_note": "transfer_rel_sigma: added in quadrature whenever the seed is used, for what differs between the recording setup and another PC that no key captures (game patch since 2026-11, the mouse's poll rate under smoothing).",
+  "settings": {
+    "SurvivorMouseSensitivity": "50",
+    "FieldOfView": "95",
+    "MouseSmoothing": "?",
+    "FrameRateCap": "?"
+  },
+  "trials": 3
+}
