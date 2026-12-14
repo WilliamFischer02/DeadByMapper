@@ -150,6 +150,50 @@ players rebind them - DeadByMapper treats every binding as configurable (data/ga
 6. Whether WGC window capture returns frames in exclusive fullscreen on the user's setup.
 7. Camera behaviour during vaults, pallet drops, being carried/hooked (yaw control or not).
 
+## 9. Research round of 2026-12-14 (five reports, kept in `docs/research/2026-12-14/`)
+Read the reports for sources and for what is UNVERIFIED; this is the index and what changed above.
+
+**Corrections to this file** (report 5, pages loaded 2026-12-14 unless marked):
+- Live patch 10.3.2a (10 Dec 2026): 22 realms, 47 maps; Hartshorne Mall ("The Subdivisions") shipped with 10.3.0.
+- Map variations are disabled in public matches since 8.6.0 (2 Apr 2025); custom games can still roll one.
+- The only FOV slider BHVR shipped (7.5.0, 87-103 degrees) is for first-person KILLERS. Whether the ini key
+  `FieldOfView` means anything for the survivor camera is unverified: do not turn pixels into bearings with it
+  before a test at 87 and 103.
+- Aura colours are user-set since 10.0.0 (incl. exit-gate switches): an aura detector must not hard-code a colour.
+- Main buildings are not strictly fixed (9.3.0 changed their spawn logic on Disturbed Ward and Backwater Swamp).
+- forums.bhvr.com no longer resolves: the forum links in "Sources" are dead.
+
+**1 - Map sources** (`1_map_sources.md`): Hens' callouts moved to hashed file names and gained two styles ("dark",
+"no numbers": a flat-palette raster, 100 px per 8 m tile, main building / shack / shaded 16 m squares) for 44 of 47
+maps; `ameljavaid/dbd-clock-overlay` `tools/final.json` (MIT) holds 57 maps as an 8 m tile grid in text with
+clock-label positions and M / S boxes; `LucaFontanot/dbd-map-overlay` bundles six artists' sets (KaiserAleex: zones
+numbered 1-9 and indoor floor plans with gates, stairs, drops). "Numbered zones" = the clock 1-12 around the edge
+(12 = top middle of the ARTIST'S picture; nothing in the game fixes it) or the 3 x 3 keypad. No whole-map render
+and no spawn-coordinate data set exists; per-tile aerial views exist for nine maze tiles on the wiki.
+
+**2 - Similar programs** (`2_similar_repos.md`): nobody localises in a game without a minimap; every tracker found
+matches a minimap or reads coordinates from a log / addon. Transferable: a Manhattan-world compass (vanishing
+points of wall lines -> heading modulo 90 degrees), yaw from the essential matrix instead of screen shift, HUD
+regions from anchor rules per HUD scale and aspect ratio, a ten-language map-name table, XFeat / ALIKED+LightGlue in
+place of ORB, global place descriptors. Will not transfer: minimap matchers, full SLAM, image-to-map networks.
+Licence traps are listed there (several are GPL or unlicensed: re-derive, never copy).
+
+**3 - Localization design** (`3_localization_design.md`): measured in the simulator - the pane's jumps reproduce
+(6-10 per trial), a dot below about 0.4 mass is 30-60 m off, and hysteresis alone only hides it: accuracy has to
+come from new evidence. Plan: honest simulator, display governor (area until earned), heading lost across carries,
+a robust evidence layer, live turn closures, a fixed-lag smoother, soft footprints, spawn prior and hook spots.
+
+**4 - Mouse sensitivity** (`4_mouse_sensitivity.md`): no published slider -> deg/count formula; Unreal's default
+mouse smoothing is the best explanation (about 50 %) of the 11 % turn-rate scatter; an independent overlay states
+3344 counts per turn at sensitivity 50, linear in the slider (0.1077 deg/count, ours 0.109) - unverified by us.
+
+**5 - Game rules as evidence** (`5_game_rules_as_evidence.md`): carried at 3.68 m/s (the hook lies within speed x
+carry time of the down spot); hooks come back 60 s after a sacrifice (permanent landmarks); exit-gate switch auras
+are shown to survivors for 12 s when the gates are powered (two points on the outline at once); survivors spawn
+within 12 m of each other since 9.0.0 (a per-map start prior can be learned); +10 % speed for 10 s after an unhook;
+repair noise carries 20 m. Excluded for fair play: killer-side auras, the hatch before the player is the last
+survivor, unseen totems, anything that infers the killer's spawn, positions kept after an aura ends.
+
 ## Sources
 - [DBD Wiki - Distances](https://deadbydaylight.wiki.gg/wiki/Distances)
 - [DBD Wiki - Maze Tiles](https://deadbydaylight.wiki.gg/wiki/Maze_Tiles)
