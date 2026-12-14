@@ -174,7 +174,8 @@ def test_governor_dot_needs_mass_ratio_and_dwell():
     assert levels[:first_dot] == ["area"] * first_dot
     assert set(levels[first_dot:]) == {"dot"}
     # a new placement is smoothed in from "almost nothing" (MASS_TAU_S), then must hold for DWELL_S
-    assert disp.DWELL_S <= 0.5 * first_dot <= disp.DWELL_S + 2.5 * disp.MASS_TAU_S
+    climb = disp.MASS_TAU_S * math.log(math.log(0.6 / disp.UNSEEN_MASS) / math.log(0.6 / disp.DOT_MIN_MASS))
+    assert disp.DWELL_S <= 0.5 * first_dot <= disp.DWELL_S + climb + 1.0
     # below the floor: never a dot, however long
     gov = DisplayGovernor()
     weak = [Placement(50.0, 50.0, 0.0, 0.1, 2.0)]
@@ -385,3 +386,91 @@ def test_bridge_maps_area_to_the_no_dot_path_and_lists_regions():
     old = PoseEstimate(ts_ns=1, status=PoseStatus.SEARCHING, x=10.0, y=20.0)  # ungoverned: today's behaviour
     pl = AppBridge._player(None, SimpleNamespace(match=SimpleNamespace(pose=old)))  # type: ignore[arg-type]
     assert pl["relative"] is False and pl["display"] == ""
+
+
+# ---------------------------------------------------------------- item 3: heading lost across a carry
+def _learned_spots_map(truth, spots: int, seed: int = 0):
+    """bench_global.app_map: outline (+ structures) plus ``spots`` true generator spots as LEARNED ones."""
+    import numpy as np
+
+    from deadbymapper.world.map_model import SpawnCandidate
+
+    m = strip_landmarks(truth)
+    rng = np.random.default_rng(seed)
+    gens = list(truth.generators)
+    order = rng.permutation(len(gens))[:spots]
+    learned = [
+        SpawnCandidate(
+            id=f"learned_g{i}",
+            pos_m=(gens[j].pos_m[0] + float(rng.normal(0, 0.7)), gens[j].pos_m[1] + float(rng.normal(0, 0.7))),
+            sigma_m=2.0,
+        )
+        for i, j in enumerate(order)
+    ]
+    return m.model_copy(update={"id": f"{m.id}_spots{spots}", "generators": learned})
+
+
+def _post_carry_confident(poses, res, t_end, *, governed: bool):
+    truth_at = {round(t * 60): (x, y) for t, x, y, _h in res.truth}
+    out = []
+    for p in poses:
+        key = round(p.ts_ns / 1e9 * 60)
+        if p.relative or key not in truth_at or p.ts_ns / 1e9 < t_end:
+            continue
+        dot = p.display == "dot" if governed else True  # ungoverned: every map pose is drawn as a dot
+        if dot or p.status in (PoseStatus.LOCKED, PoseStatus.CONVERGING):
+            out.append((p.ts_ns / 1e9, p.status, math.hypot(p.x - truth_at[key][0], p.y - truth_at[key][1])))
+    return out
+
+
+@pytest.mark.parametrize("heading_model", ["default", "heavy_tail_and_carry_loss"])
+def test_a_120_degree_carry_turn_does_not_end_in_a_confident_wrong_placement(monkeypatch, heading_model):
+    """Azarov-like + 2 structures, 6 learned spots, seed 3000: the killer's walk turns the camera by 120 deg
+    while the counts are zero. Ungoverned (round 3) the pane drew the old-heading placement as a dot 20-30 m off
+    for most of the rest of the trial; with the display governor nothing confident may be > 20 m wrong after the
+    carry - with the default heading model and with round 4's heading switches on."""
+    from deadbymapper.localization import grid_feed
+
+    if heading_model != "default":
+        monkeypatch.setattr(grid_feed, "HEADING_JUMPS", True)
+        monkeypatch.setattr(grid_feed, "CARRY_LOSES_HEADING", True)
+    truth = azarov_like(with_structures=True, with_objects=True)
+    app = _learned_spots_map(truth, 6)
+    plan = TrialPlan(duration_s=240.0, carry_at_s=100.0)
+    res = _with_preamble(truth, app, seed=3000, plan=plan, realism=Realism(carry_turn=True, carry_turn_deg=120.0))
+    carry = [r for r in res.realism_log if r[0] == "carry"]
+    assert carry and carry[0][3] == pytest.approx(120.0, abs=1.0)
+    t_end = carry[0][2]
+    _, poses = _replay(app, res, seed=3000, dpc_believed=0.05 * 1.01, n=5000)
+    bad = [c for c in _post_carry_confident(poses, res, t_end, governed=True) if c[2] > 20.0]
+    assert not bad, bad[:3]
+    assert any(p.ts_ns / 1e9 > t_end and not p.relative for p in poses)  # it still shows an estimate (an area)
+    if heading_model == "default":  # the test bites: without the governor this trial draws a wrong dot
+        _, raw = _replay(app, res, seed=3000, dpc_believed=0.05 * 1.01, n=5000, governor=False)
+        assert sum(c[2] > 20.0 for c in _post_carry_confident(raw, res, t_end, governed=False)) > 100
+
+
+def test_heading_loss_and_heavy_tail_keep_the_belief_normalised():
+    import numpy as np
+
+    from deadbymapper.localization.global_match import StartPoseGrid
+    from deadbymapper.localization.occupancy import Occupancy
+    from deadbymapper.localization.particle_filter import ParticleFilter, PFConfig
+
+    occ = Occupancy.from_map(strip_landmarks(MapRegistry.load().get(ARENA)))
+    g = StartPoseGrid(occ)
+    g.logp[:] = -40.0
+    g.logp[10, 0] = 0.0  # one cell, one heading
+    g.lose_heading(keep=0.3, sigma_deg=30.0)
+    p = g.posterior()
+    assert p.sum() == pytest.approx(1.0)
+    assert p[10].sum() == pytest.approx(1.0, abs=1e-3)  # the position belief stays
+    assert p[10].min() > 0.5 * 0.7 / g.psi.size  # every heading is possible again
+    assert p[10, 0] > p[10, 45]  # ... the old one a little more
+    g.reanchor((0.0, 0.0), 40.0, jump_p=0.15)
+    assert g.posterior().sum() == pytest.approx(1.0)
+    pf = ParticleFilter(PFConfig(n=4000), occ, np.random.default_rng(1), 0.05)
+    pf.psi[:] = 90.0
+    pf.lose_heading(keep=0.3, sigma_deg=30.0)
+    far = np.abs((pf.psi - 90.0 + 180.0) % 360.0 - 180.0) > 90.0
+    assert 0.25 < far.mean() < 0.45  # ~0.7 x half the circle is re-drawn far away

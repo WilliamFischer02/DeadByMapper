@@ -45,6 +45,16 @@ SUPPORT_K = 6000  # read-outs (modes, confirmation) look at the heaviest K hypot
 LOGP_FLOOR = 40.0  # nats below the best: never quite zero, so a wrongly penalised truth can recover
 SNAP_CELLS = 1.5  # re-anchor targets up to 1.5 cells outside walkable space snap to the nearest walkable cell
 PAD_M = 20.0  # outline lookups beyond the map: the cost saturates OUTSIDE_COST_CAP / 1.2 = 3.3 m past tolerance
+# Round 4: the dead-reckoned heading is lost in JUMPS (heading audit: 10-25 deg within a minute, alternating at
+# generator stops; ~150 deg across a carry), not by Gaussian drift. A Gaussian process model explains a jump by
+# moving mass to a wrong placement. So psi gets a heavy-tailed process:
+HEADING_JUMP_P = 0.15  # chance of a heading jump per REANCHOR_M of route (ASSUMPTION: 4-28 jumps per audited trial)
+HEADING_JUMP_SIGMA_DEG = 15.0  # its size, N(0, 15 deg) (ASSUMPTION: the audit's 6-25 deg jumps)
+# ... and at the end of a carry (the killer's walk turns the camera while the counts are zero) psi is mostly
+# LOST: KEEP x N(0, CARRY_PSI_SIGMA_DEG) + (1 - KEEP) x uniform. ASSUMPTION: the size of one carry's turn was
+# never measured (Azarov: +139 / +165 deg); a carry without a turn costs a slower re-lock, never a wrong one.
+CARRY_PSI_KEEP = 0.3
+CARRY_PSI_SIGMA_DEG = 30.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,6 +82,24 @@ def _nearest_walkable(mask: NDArray[np.bool_], cell_of: NDArray[np.int64], max_c
     out = np.where(nearest >= 0, cell_of[np.clip(nearest, 0, None)], -1)
     out[dist.ravel() > max_cells] = -1
     return out
+
+
+def psi_kernel_fft(n_psi: int, step_deg: float, sigma_deg: float) -> NDArray[np.complex128]:
+    """rfft of a circular Gaussian of ``sigma_deg`` over ``n_psi`` heading bins (sums to 1)."""
+    k = np.arange(n_psi)
+    d = np.minimum(k, n_psi - k) * step_deg
+    w = np.exp(-0.5 * (d / max(sigma_deg, 1e-6)) ** 2)
+    return np.fft.rfft(w / w.sum())
+
+
+def mix_psi(p: F64, kernel_fft: NDArray[np.complex128], weight: float) -> F64:
+    """(1 - weight) x p + weight x (p circularly convolved over the LAST axis with the kernel) - a heavy-tailed
+    heading kernel applied in one FFT pass (H x 90 bins: ~1 ms)."""
+    if weight <= 0.0:
+        return p
+    conv = np.fft.irfft(np.fft.rfft(p, axis=-1) * kernel_fft, n=p.shape[-1], axis=-1)
+    np.maximum(conv, 0.0, out=conv)
+    return (1.0 - weight) * p + weight * conv
 
 
 def _box_blur(a: F64, axis: int, half: int) -> F64:
@@ -321,14 +349,31 @@ class StartPoseGrid:
             ll = np.logaddexp(best, floor)
         self.apply_loglik(weight * (ll - float(np.max(ll))))
 
+    def lose_heading(self, keep: float = CARRY_PSI_KEEP, sigma_deg: float = CARRY_PSI_SIGMA_DEG) -> None:
+        """The camera was turned by an unknown amount (a carry): psi becomes ``keep`` x (psi blurred by
+        ``sigma_deg``) + (1 - keep) x uniform over psi - per position, so the position belief stays."""
+        p = self.posterior()
+        kf = psi_kernel_fft(self.psi.size, float(self.psi[1] - self.psi[0]), sigma_deg)
+        newp = keep * mix_psi(p, kf, 1.0) + (1.0 - keep) * p.sum(axis=1, keepdims=True) / self.psi.size
+        total = float(newp.sum())
+        if total > 0.0:
+            self._set_posterior(newp / total)
+
     def reanchor(
-        self, now_rel: tuple[float, float], now_len_m: float, *, psi_sigma_deg: float = 0.0, pos_sigma_m: float = 0.0
+        self,
+        now_rel: tuple[float, float],
+        now_len_m: float,
+        *,
+        psi_sigma_deg: float = 0.0,
+        pos_sigma_m: float = 0.0,
+        jump_p: float = 0.0,
     ) -> None:
         """Move the anchor to the current breadcrumb point, carrying the posterior along.
 
         Drift over the stretch since the last anchor is a 3-tap blur of position and psi; a known
         extra uncertainty (an unsettled turn rate: heading error = sigma_k x yaw turned since the
-        anchor) widens psi by ``psi_sigma_deg`` and position by ``pos_sigma_m``."""
+        anchor) widens psi by ``psi_sigma_deg`` and position by ``pos_sigma_m``. ``jump_p``: the chance
+        of a heading JUMP over the stretch (HEADING_JUMP_SIGMA_DEG), mixed into psi (heavy tail)."""
         p = self.posterior()
         x, y = self.map_points(now_rel)
         ix = np.floor(x / self.pos_step).astype(np.int64)
@@ -364,6 +409,9 @@ class StartPoseGrid:
                     acc += np.roll(full, d, axis=2) + np.roll(full, -d, axis=2)
                 full = acc / (2 * psi_half + 1)
             newp = full.reshape(-1, self.psi.size)[self.dense_idx]
+        if jump_p > 0.0:
+            kf = psi_kernel_fft(self.psi.size, float(self.psi[1] - self.psi[0]), HEADING_JUMP_SIGMA_DEG)
+            newp = mix_psi(newp, kf, min(jump_p, 1.0))
         total = float(newp.sum())
         if self.track_evidence:
             self.log_evidence += math.log(max(total, 1e-300))  # mass whose anchor left the map

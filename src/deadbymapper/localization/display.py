@@ -35,7 +35,7 @@ from dataclasses import dataclass, field
 from ..core.events import PoseStatus
 from ..core.geometry import wrap_deg
 
-DOT_MIN_MASS = 0.25  # bench-chosen (docs/LOCALIZATION.md Round 4): dot-level samples > 20 m wrong stay rare
+DOT_MIN_MASS = 0.4  # bench-chosen (docs/LOCALIZATION.md Round 4): at 0.25 a third of the dot samples were > 20 m off
 DOT_RATIO = 2.0  # ... and twice the next placement (a mirror pose can hold 0.4 on a symmetric outline)
 DWELL_S = 3.0  # ... for this long
 DOT_KEEP_FRAC = 0.8  # a shown dot stays while its mass >= this x DOT_MIN_MASS ...

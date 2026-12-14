@@ -56,6 +56,7 @@ from ..input.input_state import InputState
 from ..input.keymap import KeyMap
 from ..world.map_model import MapData, SpawnCandidate
 from ..world.map_registry import MapRegistry
+from . import grid_feed
 from .display import (
     DISPLAY_DOT,
     DISPLAY_NONE,
@@ -732,6 +733,8 @@ class Localizer:
             radius = self.speeds.carried * secs
             self._carry_t0 = None
             self.display.carry_ended(e.ts_ns / 1e9)
+            if self.pf is not None and grid_feed.CARRY_LOSES_HEADING:
+                self.pf.lose_heading()  # the killer's walk turned the camera by an unknown amount
             self.turn.add_break(radius)
             self._carries.append((self.rel_len, radius))
             if self.feed is not None:
