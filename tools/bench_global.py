@@ -85,6 +85,7 @@ class DisplayMetrics:
     dot_wrong20: int = 0
     area_n: int = 0
     area_cover: int = 0
+    area_r_sum: float = 0.0  # summed radius of the heaviest region (mean radius = how much an area says)
     t_area: float | None = None
     t_dot: float | None = None
     t_locked: float | None = None
@@ -130,6 +131,7 @@ def display_metrics(
             dm.t_area = t if dm.t_area is None else dm.t_area
             regs = p.regions or ((p.x, p.y, max(p.sigma_m, 6.0) if math.isfinite(p.sigma_m) else 6.0, 1.0),)
             dm.area_cover += any(math.hypot(rx - tx, ry - ty) <= rr for rx, ry, rr, _w in regs)
+            dm.area_r_sum += regs[0][2]
             continue
         dm.dot_n += 1
         dm.t_dot = t if dm.t_dot is None else dm.t_dot
@@ -303,6 +305,7 @@ def summarize_display(name: str, runs: list[RunMetrics], seeds: int) -> str:
     wrong = sum(d.dot_wrong20 for d in ds)
     area_n = sum(d.area_n for d in ds)
     cover = sum(d.area_cover for d in ds)
+    r_mean = sum(d.area_r_sum for d in ds) / max(area_n, 1)
 
     def when(attr: str) -> str:
         v = [getattr(d, attr) for d in ds if getattr(d, attr) is not None]
@@ -318,7 +321,7 @@ def summarize_display(name: str, runs: list[RunMetrics], seeds: int) -> str:
     return (
         f"| {name} | {np.mean(jumps) if jumps else 0:.1f} ({max(jumps) if jumps else 0}) "
         f"| {100 * wrong / max(dot_n, 1):.1f} % ({wrong}/{dot_n}) "
-        f"| {f'{100 * cover / area_n:.0f} %' if area_n else '-'} ({area_n}) "
+        f"| {f'{100 * cover / area_n:.0f} %, r {r_mean:.0f} m' if area_n else '-'} ({area_n}) "
         f"| {when('t_area')} | {when('t_dot')} | {when('t_locked')} "
         f"| {when('t_estimate')} ({'+' if lead and np.median(lead) >= 0 else ''}{_med(lead)} s vs. 1st gen) "
         f"| {sw} | {hj:.1f} | {pubs} |"
@@ -326,11 +329,49 @@ def summarize_display(name: str, runs: list[RunMetrics], seeds: int) -> str:
 
 
 DISPLAY_HEADER = [
-    "| map | display jumps / trial (max) | dot shown while > 20 m wrong | AREA covers truth (samples) "
+    "| map | display jumps / trial (max) | dot shown while > 20 m wrong | AREA covers truth, top radius (samples) "
     "| first AREA | first DOT | first LOCKED | first estimate (vs. first generator) | switches granted / withheld "
     "| truth heading jumps / trial | ms / publish mean / p99 |",
     "|---|---|---|---|---|---|---|---|---|---|---|",
 ]
+
+
+def apply_gov_overrides(items: list[str]) -> None:
+    """``--gov`` NAME=VALUE pairs onto localization/display.py; ``module.NAME=VALUE`` onto another module of
+    localization/ (``grid_feed.HEADING_JUMPS=0``; ``particle_filter.HEADING_JUMP_PER_M=none``); OFF switches the
+    governor off (localizer.DISPLAY_GOVERNOR = False); OLDHEADING = the round-3 Gaussian heading model (no
+    heading jumps, no heading loss at a carry)."""
+    if not items:
+        return
+    import importlib
+
+    from deadbymapper.localization import localizer
+
+    for it in items:
+        if it.upper() == "OFF":
+            localizer.DISPLAY_GOVERNOR = False
+            continue
+        if it.upper() == "OLDHEADING":
+            items = [*items, "grid_feed.HEADING_JUMPS=0", "grid_feed.CARRY_LOSES_HEADING=0"]
+            items.append("particle_filter.HEADING_JUMP_PER_M=none")
+            continue
+    for it in items:
+        if it.upper() in ("OFF", "OLDHEADING"):
+            continue
+        name, _, val = it.partition("=")
+        modname, _, const = name.rpartition(".")
+        mod = importlib.import_module(f"deadbymapper.localization.{modname or 'display'}")
+        if not hasattr(mod, const):
+            raise SystemExit(f"--gov: no constant {const} in localization/{modname or 'display'}.py")
+        cur = getattr(mod, const)
+        if val.lower() == "none":
+            new = None
+        elif isinstance(cur, bool):
+            new = bool(float(val))
+        else:
+            new = type(cur)(float(val)) if cur is not None else float(val)
+        setattr(mod, const, new)
+    print("overrides:", " ".join(items))
 
 
 def _preamble_for(m: MapData) -> list:
@@ -386,8 +427,17 @@ def main() -> int:
         choices=sorted(REALISM_SWITCHES),
         help="simulator realism switches (none named = all of them)",
     )
+    ap.add_argument(
+        "--gov",
+        nargs="*",
+        default=[],
+        metavar="NAME=VALUE",
+        help="override display-governor constants (localization/display.py), e.g. DOT_MIN_MASS=0.4; "
+        "OFF switches the governor off (localizer.DISPLAY_GOVERNOR)",
+    )
     args = ap.parse_args()
     realism = Realism.from_names(args.realism) if args.realism is not None else None
+    apply_gov_overrides(args.gov)
     maps = sim_maps()
     truths = truth_maps()
     names = args.maps or list(maps)

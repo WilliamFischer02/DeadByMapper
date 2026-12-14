@@ -33,7 +33,7 @@ from deadbymapper.localization.localizer import Localizer  # noqa: E402
 from deadbymapper.sim.simulator import REALISM_SWITCHES, Realism, run_gen_scenario  # noqa: E402
 
 sys.path.insert(0, str(ROOT / "tools"))
-from bench_global import display_metrics  # noqa: E402
+from bench_global import apply_gov_overrides, display_metrics  # noqa: E402
 from deadbymapper.world.map_registry import MapRegistry  # noqa: E402
 
 
@@ -46,7 +46,9 @@ def main() -> int:
     ap.add_argument("--particles", type=int, default=5000)
     ap.add_argument("--dpc-error", type=float, default=0.015, help="relative mouse-calibration error")
     ap.add_argument("--realism", nargs="*", default=None, choices=sorted(REALISM_SWITCHES))
+    ap.add_argument("--gov", nargs="*", default=[], metavar="NAME=VALUE", help="see bench_global.py --gov")
     args = ap.parse_args()
+    apply_gov_overrides(args.gov)
     realism = Realism.from_names(args.realism) if args.realism is not None else None
 
     reg = MapRegistry.load()

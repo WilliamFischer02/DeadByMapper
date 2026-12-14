@@ -227,6 +227,19 @@ def route_to_map(rx: float, ry: float, pose: Any) -> tuple[float, float] | None:
     return (c * dx - s * dy + px, s * dx + c * dy + py)
 
 
+def regions_view(pose: Any) -> list[dict[str, float]]:
+    """The soft regions of an "area" pose (round 4, localization/display.py), heaviest first:
+    {x, y, r (metres), w (smoothed mass)}. Empty for every other pose."""
+    if pose is None or getattr(pose, "display", "") != "area":
+        return []
+    out = []
+    for reg in getattr(pose, "regions", ()) or ():
+        x, y, r, w = (_f(v, float("nan")) for v in reg)
+        if math.isfinite(x) and math.isfinite(y) and math.isfinite(r) and r > 0:
+            out.append({"x": round(x, 2), "y": round(y, 2), "r": round(r, 1), "w": _f(w, 0.0, 3)})
+    return out
+
+
 def _snap(x: float, y: float, spots: Any, radius: float) -> Any:
     best, best_d = None, radius
     for sp in spots or ():
@@ -552,6 +565,7 @@ class AppBridge(QObject):
     trailChanged = Signal()
     crumbsChanged = Signal()
     hypothesesChanged = Signal()
+    regionsChanged = Signal()
     terrorChanged = Signal()
     hudChanged = Signal()
     libraryChanged = Signal()
@@ -593,6 +607,7 @@ class AppBridge(QObject):
             "trail": [],
             "crumbs": [],
             "hyp": [],
+            "regions": [],
             "terror": {},
             "hud": {},
             "library": {},
@@ -698,6 +713,7 @@ class AppBridge(QObject):
             self.gatesChanged,
         )
         self._set("player", self._player(snap), self.playerChanged)
+        self._set("regions", regions_view(m.pose), self.regionsChanged)
         if self._tick % 3 == 0:
             self._set("trail", self._route_view() if mode == "review" else self._trail(m), self.trailChanged)
             pose = m.pose
@@ -791,10 +807,19 @@ class AppBridge(QObject):
 
     def _trail(self, m: Any) -> list[dict[str, float]]:
         """Recent route = the dead-reckoned breadcrumb mapped through the CURRENT hypothesis.
-        Smooth by construction (no estimator jitter) and it snaps as a whole if the lock changes."""
+        Smooth by construction (no estimator jitter) and it snaps as a whole if the lock changes.
+        Round 4: only where the pane may draw a dot (``display`` "dot", or "" from an ungoverned pose), and
+        through ``Localizer.route_points`` - the route at the turn scale the estimate uses."""
         p = m.pose
         if p is None or p.relative or p.psi_deg is None or p.rel_xy is None or p.status not in MAPPED_STATUSES:
             return []
+        if getattr(p, "display", "") in ("none", "area"):
+            return []  # an area is not a place: no crisp line through one of its guesses
+        route = getattr(self._app.localizer, "route_points", None)
+        if callable(route):
+            pts = route()
+            if len(pts) >= 2:
+                return [{"x": _f(x, 0.0, 2), "y": _f(y, 0.0, 2)} for x, y in pts]
         path = list(self._app.localizer.rel_path[-400:])  # ~40 s of movement at 10 Hz
         if len(path) < 2:
             return []
@@ -922,11 +947,22 @@ class AppBridge(QObject):
                 "sigma": -1.0,
                 "conf": 0.0,
                 "relative": True,
+                "display": "none",
+                "switchSeq": 0,
+                "reason": "",
             }
         x, y = _f(p.x, float("nan")), _f(p.y, float("nan"))
+        display = str(getattr(p, "display", "") or "")
         relative = bool(p.relative) or not (math.isfinite(x) and math.isfinite(y))  # no usable fix: breadcrumb
+        # Round 4: "area" / "none" = the pane may not draw a dot. Until the minimap draws ``regions``, the
+        # existing no-dot path does the right thing: a mapped trial with relative = True shows the map with
+        # NO dot, trail or ghosts (MapCanvas). The UI lane replaces this with the regions + ``reason``.
+        relative = relative or display in ("none", "area")
         heading = _f(p.heading_deg, -1.0)
         return {
+            "display": display,
+            "switchSeq": _i(getattr(p, "switch_seq", 0)),
+            "reason": str(getattr(p, "reason", "") or ""),
             "status": p.status.value,
             "x": round(x, 2) if math.isfinite(x) else 0.0,
             "y": round(y, 2) if math.isfinite(y) else 0.0,
@@ -955,6 +991,7 @@ class AppBridge(QObject):
     trail = Property("QVariantList", lambda self: self._s["trail"], notify=trailChanged)
     crumbs = Property("QVariantList", lambda self: self._s["crumbs"], notify=crumbsChanged)
     hypotheses = Property("QVariantList", lambda self: self._s["hyp"], notify=hypothesesChanged)
+    regions = Property("QVariantList", lambda self: self._s["regions"], notify=regionsChanged)
     terror = Property("QVariantMap", lambda self: self._s["terror"], notify=terrorChanged)
     hud = Property("QVariantMap", lambda self: self._s["hud"], notify=hudChanged)
     library = Property("QVariantMap", lambda self: self._s["library"], notify=libraryChanged)

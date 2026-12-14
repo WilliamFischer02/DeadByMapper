@@ -16,9 +16,12 @@ wrong lock is corrected at the next landmark instead of persisting.
 
 from __future__ import annotations
 
+import bisect
 import dataclasses
 import logging
 import math
+import time
+from collections import deque
 
 import numpy as np
 
@@ -53,6 +56,15 @@ from ..input.input_state import InputState
 from ..input.keymap import KeyMap
 from ..world.map_model import MapData, SpawnCandidate
 from ..world.map_registry import MapRegistry
+from .display import (
+    DISPLAY_DOT,
+    DISPLAY_NONE,
+    REASON_CATCHING_UP,
+    REASON_NOFIT,
+    REASON_WAIT_GEN,
+    DisplayGovernor,
+    Placement,
+)
 from .global_match import Mode, StartPoseGrid
 from .grid_feed import KBankFeeder, extent_fits
 from .measurements import EXIT_GATE_STANDOFF_M, GENERATOR_STANDOFF_M, heading_loglik, near_candidates_loglik
@@ -122,6 +134,11 @@ OFFMAP_SNAP_M = 3.0  # a published map dot off the walkable area moves to the ne
 # is blocked while pushing forward before the first generator, he is most likely at the OUTER wall, facing it.
 WALL_BLOCK_S = 0.6  # input says moving, optical flow says not, for this long
 WALL_WEIGHT = 1.0
+# Round 4: every published pose says what the pane may DRAW (localization/display.py): nothing, soft regions
+# or a dot. The governor can only be more careful than the status. False = the round-3 output (display "").
+DISPLAY_GOVERNOR = True
+ROUTE_SINCE_S = 40.0  # route_points default: the trail of the last ~40 s ...
+ROUTE_MAX_POINTS = 160  # ... in at most this many points
 
 
 class Localizer:
@@ -210,6 +227,13 @@ class Localizer:
         self._pending_psi: tuple[float, float] | None = None
         self._last_xy: tuple[float, float] | None = None
         self._last_landmark_ns: dict[InteractionKind, int] = {}
+        self.display = DisplayGovernor()
+        self._gov_in: tuple | None = None  # what _pose saw for the governor: ("grid", modes) / ("pf", clusters, k)
+        self._gov_fresh = False  # a new grid read-out since the governor last looked
+        self._gov_mass_cache: tuple[float, float, float, float] = (-1.0, 0.0, 0.0, 0.0)
+        self.publish_ms: deque[float] = deque(maxlen=20000)  # governor cost per publish (benches read it)
+        # (x, y, psi in the route frame at turn scale k, k, steps so far) of the last published map pose
+        self._route_basis: tuple[float, float, float, float, int] | None = None
         self._reset_breadcrumb()
 
     def set_turn_rate(self, deg_per_count: float | None, rel_sigma: float | None = None) -> None:
@@ -307,6 +331,7 @@ class Localizer:
         self.status = PoseStatus.NO_FIX if self.occ is not None else PoseStatus.NO_MAP
         self._was_locked = False
         self.outline = OutlineFields(self.map, self.occ) if self.occ is not None else None
+        self.display.reset()
         if self.occ is not None:
             rows = np.flatnonzero(self.occ.walkable.any(axis=1))
             cols = np.flatnonzero(self.occ.walkable.any(axis=0))
@@ -340,6 +365,7 @@ class Localizer:
         self._last_xy = None
         self.status = PoseStatus.NO_MAP
         self._was_locked = False
+        self.display.reset()
         self._reset_grid()
 
     def _reset_grid(self, *, replay: bool = False) -> None:
@@ -388,6 +414,7 @@ class Localizer:
             self._grid_cache = (0.0, f.modes(n=4, radius_m=GRID_CONFIRM_RADIUS_M, min_mass=floor))
             self._grid_cache_xy = f.rel
             self._est_fresh = True  # new read-out: the shown placement may be reconsidered
+            self._gov_fresh = True
         dx = f.x - self._grid_cache_xy[0]
         dy = f.y - self._grid_cache_xy[1]
         out = []
@@ -434,6 +461,7 @@ class Localizer:
             self._apply_turn_evidence(force=True)
             self._grid_next_inject = self.feed.length + GRID_INJECT_EVERY_M
             return self.current_pose(ts)
+        self._gov_in = ("grid", modes)
         top = self._shown_mode(modes)
         others = [md for md in modes if not self._same_placement(md, top)]
         # A cluster's own spread says how tight it is, not how likely: a weak one gets a wide halo.
@@ -671,6 +699,7 @@ class Localizer:
                 self._carry_t0 = None
                 self._grid_anchor = False
                 self._wall_used, self._blocked_s = False, 0.0
+                self.display.reset()
                 self._reset_grid()
             self.in_match = True
         else:
@@ -686,6 +715,8 @@ class Localizer:
         self._last_xy = None
         self._last_landmark_ns = {}
         self._steps = []
+        self._step_t: list[float] = []  # trial time (s) of each step in _steps (route_points)
+        self._route_basis = None
         self._last_repair_ns: int | None = None
         self._carries: list[tuple[float, float]] = []  # (route length, radius) of each carry this trial
 
@@ -700,6 +731,7 @@ class Localizer:
             secs = max(self._rel_t - self._carry_t0, 0.0) if self._carry_t0 is not None else 10.0
             radius = self.speeds.carried * secs
             self._carry_t0 = None
+            self.display.carry_ended(e.ts_ns / 1e9)
             self.turn.add_break(radius)
             self._carries.append((self.rel_len, radius))
             if self.feed is not None:
@@ -990,6 +1022,7 @@ class Localizer:
                 if len(self.rel_path) > 4000:
                     self.rel_path = self.rel_path[-3000:]
             self._steps.append((yaw_deg, cmd.intent_deg, d))
+            self._step_t.append(self._rel_t)
             self.turn.step(yaw_deg, cmd.intent_deg, d)
             self._grid_step(yaw_deg, cmd.intent_deg, d)
         if self.pf is not None:
@@ -1003,15 +1036,182 @@ class Localizer:
             self._apply_turn_evidence()
         if e.ts_ns - self._last_pub_ns >= self.publish_period_ns:
             self._last_pub_ns = e.ts_ns
-            pose = self.current_pose(e.ts_ns)
+            pose = self.published_pose(e.ts_ns)
             if self.bus is not None:
                 self.bus.publish(pose)
 
     # ------------------------------------------------------------------ output
     def current_pose(self, ts_ns: int | None = None) -> PoseEstimate:
+        """The estimator's pose (status, the placement it would show) - NOT governed for display, and
+        side-effect free for the governor: benches and the landmark path may call it at any time."""
         ts = self.clock.now_ns() if ts_ns is None else ts_ns
         yaw_counts = self.input.snapshot().yaw_counts
+        self._gov_in = None
         return self._keep_on_map(self._pose(ts), yaw_counts)
+
+    def published_pose(self, ts_ns: int) -> PoseEstimate:
+        """What goes on the bus: ``current_pose`` plus what the pane may draw (``display``, ``regions``,
+        ``switch_seq``, ``reason``; localization/display.py). Never changes the status."""
+        pose = self.current_pose(ts_ns)
+        yaw_counts = self.input.snapshot().yaw_counts
+        if DISPLAY_GOVERNOR:
+            t0 = time.perf_counter()
+            pose = self._govern(pose, ts_ns, yaw_counts)
+            self.publish_ms.append(1000.0 * (time.perf_counter() - t0))
+        self._set_route_basis(pose, yaw_counts)
+        return pose
+
+    def _none_reason(self) -> str:
+        if self.map is None or self.occ is None:
+            return ""
+        if self.feed is not None:
+            if self._nofit:
+                return REASON_NOFIT
+            if self.feed.catching_up:
+                return REASON_CATCHING_UP
+            if not self._grid_anchor:
+                return REASON_WAIT_GEN
+        return ""
+
+    def _mass_at(self, x: float, y: float) -> float:
+        """Grid mass near a map position, cached per read-out (the governor and _shown_mode ask alike)."""
+        assert self.feed is not None
+        t, cx, cy, m = self._gov_mass_cache
+        if t == self._grid_readout_t and math.hypot(cx - x, cy - y) < 1.0:
+            return m
+        m = self.feed.mass_near((x, y), GRID_CONFIRM_RADIUS_M)
+        self._gov_mass_cache = (self._grid_readout_t, x, y, m)
+        return m
+
+    def _on_map_ok(self, x: float, y: float) -> bool:
+        return self.occ is None or self.occ.nearest_walkable(x, y, OFFMAP_SNAP_M) is not None
+
+    def _route_frame(self) -> tuple[object, tuple[float, float], float]:
+        """(frame token, current breadcrumb point, its turn scale) of the placements the governor gets."""
+        gi = self._gov_in
+        if gi is not None and gi[0] == "grid" and self.feed is not None:
+            best = self.feed.best
+            return (id(best), best.k), best.rel, best.k
+        return "pf", (self.rel_x, self.rel_y), 1.0
+
+    def _govern(self, pose: PoseEstimate, ts: int, yaw_counts: int) -> PoseEstimate:
+        t = ts / 1e9
+        yaw_deg = yaw_counts * self.dpc
+        gi = self._gov_in
+        frame, rel, k = self._route_frame()
+        placements: list[Placement] | None = None
+        fresh = True
+        mass_at = None
+        if gi is not None and gi[0] == "grid":
+            placements = [Placement(md.x, md.y, md.psi_deg, md.mass, md.sigma_m) for md in gi[1]]
+            fresh, self._gov_fresh = self._gov_fresh, False
+            mass_at = self._mass_at
+        elif gi is not None and gi[0] == "pf":
+            placements = [Placement(c.x, c.y, wrap_deg(c.heading_deg - yaw_deg), c.mass, c.sigma_m) for c in gi[1]]
+        carried = None
+        if self.player_status == PlayerStatus.CARRIED and self._carry_t0 is not None:
+            carried = self.speeds.carried * max(self._rel_t - self._carry_t0, 0.0)
+        head = None if pose.psi_deg is None else pose.psi_deg + yaw_deg
+        sigma = pose.sigma_m if math.isfinite(pose.sigma_m) else 40.0
+        d = self.display.update(
+            t,
+            pose.status,
+            relative=pose.relative,
+            rel=rel,
+            frame=frame,
+            frame_k=k,
+            yaw_deg=yaw_deg,
+            placements=placements,
+            fresh=fresh,
+            fit_ok=self._fit_ok(),
+            withhold=REASON_CATCHING_UP if self.feed is not None and self.feed.catching_up else "",
+            carried_radius_m=carried,
+            pose_xy=None if pose.relative else (pose.x, pose.y),
+            pose_head=head,
+            pose_sigma_m=sigma,
+            mass_at=mass_at,
+            on_map=self._on_map_ok,
+            none_reason=self._none_reason(),
+        )
+        if d.display == DISPLAY_DOT and d.dot is not None:
+            dot = d.dot
+            spot = (dot.x, dot.y) if self.occ is None else self.occ.nearest_walkable(dot.x, dot.y, OFFMAP_SNAP_M)
+            if spot is not None:
+                m = dot.mass
+                sig = dot.sigma_m if m >= 0.5 else min(EST_SIGMA_MAX_M, dot.sigma_m / math.sqrt(max(m, 1e-3)))
+                others = tuple(h for h in pose.hypotheses if math.hypot(h[0] - spot[0], h[1] - spot[1]) > EST_SAME_M)
+                return dataclasses.replace(
+                    pose,
+                    x=spot[0],
+                    y=spot[1],
+                    heading_deg=wrap_deg(dot.psi_deg + k * yaw_deg),
+                    psi_deg=wrap_deg(dot.psi_deg + (k - 1.0) * yaw_deg),
+                    sigma_m=sig,
+                    confidence=m,
+                    hypotheses=((round(spot[0], 2), round(spot[1], 2), round(m, 4)), *others),
+                    display=DISPLAY_DOT,
+                    switch_seq=d.switch_seq,
+                    reason="",
+                )
+            regions = self.display.regions() or ((round(pose.x, 2), round(pose.y, 2), 40.0, 0.0),)
+            return dataclasses.replace(pose, display="area", regions=regions, switch_seq=d.switch_seq,
+                                       reason=d.reason)  # fmt: skip
+        if d.display == DISPLAY_NONE and not pose.relative:
+            # (a governed estimate whose placements all left the map: nothing worth drawing)
+            return dataclasses.replace(pose, display="area", regions=(), switch_seq=d.switch_seq, reason=d.reason)
+        return dataclasses.replace(pose, display=d.display, regions=d.regions, switch_seq=d.switch_seq, reason=d.reason)
+
+    def _set_route_basis(self, pose: PoseEstimate, yaw_counts: int) -> None:
+        """Remember how the route maps onto the map for the pose just published (route_points)."""
+        if pose.relative or pose.psi_deg is None or not (math.isfinite(pose.x) and math.isfinite(pose.y)):
+            self._route_basis = None
+            return
+        yaw_deg = yaw_counts * self.dpc
+        if self.grid is not None and not self._grid_confirmed and self.feed is not None:
+            k = self.feed.k
+        elif self.pf is not None:
+            k = float(np.average(self.pf.k, weights=self.pf.weights()))
+        else:
+            k = 1.0
+        psi_k = pose.psi_deg + yaw_deg - k * yaw_deg  # heading = psi(k=1) + yaw = psi(k) + k yaw
+        self._route_basis = (pose.x, pose.y, psi_k, k, len(self._steps))
+
+    def route_points(
+        self, since_s: float = ROUTE_SINCE_S, max_points: int = ROUTE_MAX_POINTS
+    ) -> list[tuple[float, float]]:
+        """The recent route (last ``since_s`` seconds) in MAP metres, oldest first, ending at the published
+        position: the trial's dead-reckoning steps integrated at the turn scale the estimate actually uses
+        (the grid's best slice, or the filter's mean k - not the k = 1 breadcrumb) and placed through the
+        shown placement. Empty while no map position is published. Safe to call from another thread (reads
+        append-only lists and an immutable basis)."""
+        basis = self._route_basis
+        if basis is None:
+            return []
+        x, y, psi_k, k, n_basis = basis
+        steps, times = self._steps, self._step_t
+        n = min(n_basis, len(steps), len(times))
+        if n <= 0:
+            return [(x, y)]
+        start = bisect.bisect_left(times, times[n - 1] - since_s, 0, n)
+        a = np.asarray(steps[start:n], dtype=np.float64)
+        if a.size == 0:
+            return [(x, y)]
+        h = np.radians(k * a[:, 0] + a[:, 1])
+        px = np.concatenate([[0.0], np.cumsum(np.sin(h) * a[:, 2])])
+        py = np.concatenate([[0.0], np.cumsum(-np.cos(h) * a[:, 2])])
+        px -= px[-1]  # relative to the current point
+        py -= py[-1]
+        keep = np.flatnonzero(np.diff(np.floor(np.cumsum(np.concatenate([[0.0], a[:, 2]])) / 0.4), prepend=-1.0) > 0)
+        if keep.size > max_points:
+            keep = keep[np.linspace(0, keep.size - 1, max_points).round().astype(np.int64)]
+        r = math.radians(psi_k)
+        c, s = math.cos(r), math.sin(r)
+        qx, qy = px[keep], py[keep]
+        wx, wy = x + c * qx - s * qy, y + s * qx + c * qy
+        out = [(round(float(u), 2), round(float(v), 2)) for u, v in zip(wx, wy, strict=True)]
+        if not out or out[-1] != (round(x, 2), round(y, 2)):
+            out.append((round(x, 2), round(y, 2)))
+        return out
 
     def _pose(self, ts: int) -> PoseEstimate:
         snap = self.input.snapshot()
@@ -1027,6 +1227,7 @@ class Localizer:
                 relative=True,
             )
         est = self.pf.estimate(snap.yaw_counts)
+        self._gov_in = ("pf", est.clusters)
         # Hysteresis: keep reporting the cluster we reported last unless another clearly outweighs
         # it - a marker that flips between two hypotheses every frame is unreadable at a glance.
         chosen = est.clusters[0] if est.clusters else None
