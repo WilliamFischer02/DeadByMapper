@@ -351,6 +351,85 @@ Cost (i5-13600K, 1280x720 frames, single-threaded OpenCV, Windows OCR): classifi
 ~3-5 ms in menus (includes 1 Hz button OCR); Windows OCR 2-7 ms per small crop (mean 2.9 ms, max 27 ms
 over 3657 calls); whole pipeline ~7 ms per analysed frame -> ~7 % of one core at 10 Hz.
 
+## Other aspect ratios (2026-12-14, branch `m10/hud-aspect`)
+
+Every region, the portrait slots, the perk diamonds and the progress bar were measured at 1920x1080
+(16:9, HUD 100). The owner now also plays at 2560x1600 (16:10, windowed fullscreen, HUD 100,
+`HUDConstrainedAspectRatio=False`). How DBD lays its HUD out at another aspect ratio is **not known** -
+no frame of it exists yet. So the code does not guess one rule; it tries the plausible ones and keeps
+the one whose regions READ.
+
+**Models** (`capture/regions.HudLayout`; a point authored at fraction `v` with anchor `a` maps to
+`off + size * (a + (v - a) * k)` per axis):
+
+| model | rule | at 16:10 |
+|---|---|---|
+| `height` | Unreal "shortest side": UI scaled by h / 1080, glued to its anchor | elements 11 % wider in fractions of the width, same in height |
+| `width` | Unreal "scale to fit", min(w / 1920, h / 1080) | same fractions of the width, 10 % lower in height, anchored to the real edges |
+| `box` | HUD laid out in a centred 16:9 box (a constrained HUD) | as `width`, but anchored to a box with 5 % bands above and below (another DBD tool anchors like this at 16:10; research note 2026-12-14, technique 4 - rule re-derived, nothing copied) |
+| `stretch` | the same fractions at every aspect (the behaviour before this change) | kept as the honest "nothing known" |
+
+Wider than 16:9 (21:9) `width` equals `height` and is not offered; `box` becomes pillarboxed. Regions
+with `scope: "screen"` (heart search area, own-character mask, loading-screen band) belong to the 3-D
+picture and keep their fractions; per-PC calibrated regions (`calibration/hud_<w>x<h>_<scale>.json`,
+`regions`) are used exactly as measured (`scope: "client"`) and win over the defaults.
+
+**16:9 is untouched**: within 1 % of 16:9 (1366x768, 1600x900 included) there is one candidate and the
+arithmetic reduces to the old one bit for bit - `tests/test_hud_aspect.py` pins every region box at
+1280x720 / 1920x1080 and the portrait / perk / progress-bar geometry against the old formulas at HUD 100,
+85 and 70. Regression on real recordings (`tools/perception_probe.py --json`, before vs after, all
+items): see the lane report; the timelines are identical.
+
+**Choosing the model without asking** (`perception/hud_layout.LayoutArbiter`, driven by the screen
+classifier): while undecided every frame is evaluated under every candidate for the language-free
+evidence - the loading screen's bar inside the model's `loading_bar`, the four perk diamonds at the
+model's slot centres and size (a model counts only if it is also within 0.2 of the best model on that
+frame) - and the 1 Hz text anchors OCR the UNION of the candidates' button boxes, then re-read the one
+box that held a word under each candidate to attribute it. A vote needs a believable reading that does
+NOT hold for every candidate, at most one per kind of evidence per 0.5 s; a model is decided at >= 6
+votes and >= 3x any other. Until then a frame is loading / in-match if ANY candidate reads (the wrong
+model's empty region never makes the HUD look absent), the HUD readers use the model leading the vote,
+and the title / action-label OCR read the union boxes. Synthetic 1280x800 scenes drawn under `height`,
+`width` and `box` (first-principles pixel placement, independent of the fraction algebra): the right
+model scores 0.94 on the perks, the nearest wrong one <= 0.36; decided after ~3 s of HUD; gen counter,
+portraits and loading screen read under it. Loading bars cannot tell `height` from `width` (their boxes
+overlap); menu words separate `box` from the full-screen models only.
+
+The decision is saved with how it was reached (`layout: {model, decided, how, votes, evidence, aspect,
+client, hud_scale}`) in `calibration/hud_<client w>x<h>_<HUD %>.json` and used at once next time; the
+learner `trial_timeline` reads it READ-ONLY. Every 5 s all candidates are evaluated on one frame (an
+audit); 5 audits in a row in which another model reads and the decided one does not re-open the
+question (the file says so). The perception health line says which model is in use and whether it is
+decided, decided earlier on this PC, or still being tried (`PerceptionService`, throttled to changes /
+5 s; nothing is added at 16:9). Cost while undecided: ~16 ms per analysed frame on the synthetic scenes
+(four perk evaluations) - a few seconds per new resolution; decided: as before plus one 4x frame per 5 s.
+
+Intro letterbox: at 16:9 unchanged. At another aspect the bar height is measured (a fixed-aspect intro
+picture gives 80 px bars at 1280x800 for a 2:1 picture): bars 4.5-20 % high, top and bottom within 2 %,
+the same black / edge thresholds just inside them (`screen_features.letterbox_score_any`, UNVERIFIED).
+
+**Look at a new resolution in one go**: `tools/hud_probe.py <session or screenshot> --out <dir>`
+(docs/DATA_COLLECTION.md S6) - one PNG per picked frame, one panel per candidate model with every box
+and what each reader reads through it; never-OCR regions are blacked out under every candidate.
+
+Not verified / open:
+- Everything about real 16:10 frames: which model DBD uses, whether `HUDConstrainedAspectRatio` switches
+  between `box` and a full-screen model, whether the menus (MenuScaleFactor) follow the same rule as the
+  in-trial HUD (they share one model here), the intro bar height.
+- Not aspect-aware yet (listed, not changed): optical-flow and exit-gate HUD masks (`motion_flow.
+  MASK_BOXES`, `exit_gate.EXCLUDE`, the place / view-shift masks) are fixed fractions - at 16:10 under
+  `height` the portrait column ends at x 0.105 and the perks start at 0.81, still inside them; learned
+  exit-gate models store keypoints as frame fractions and `exit_gate.similarity` assumes 16:9 pixels
+  (a model harvested at 16:9 is not comparable with a 16:10 frame); `mouse_yaw` falls back to 9/16 when
+  the session has no resolution; the stored-video name mask (`app._stored_video_mask`) is the 16:9
+  rectangle - `capture/regions.privacy_mask_rects` gives the union over every candidate for the real
+  client size (wiring is the lead's).
+- FOV: perception takes the ini `FieldOfView` as the HORIZONTAL angle (`motion_flow` focal and yaw
+  rate, exit-gate bearings, place-recognition bearings). Measured once at the default 95 (focal from the
+  footage: hfov 90-99). Whether the key changes the SURVIVOR camera at all (the 87-103 slider is described
+  for first-person killers) is open; at 16:10 the horizontal angle is the same only if the game keeps
+  the horizontal FOV (Unreal's default). One recording decides both: see DATA_COLLECTION.md S6 step 6.
+
 ## Log probing workflow (obsolete for maps)
 DBD's log files are encrypted (8.0 bits/byte). We do not decrypt them, so no map or state rule can come
 from the log; the section is kept only for history. **Never** add rules for lobby information the

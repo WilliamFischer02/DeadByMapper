@@ -29,7 +29,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from ..capture.regions import Region
+from ..capture.regions import HudLayout, Region, as_layout
 from ..core.events import GenCounterObserved, PlayerStatus, PlayerStatusObserved, TrialCue, TrialCueObserved
 from .digits import DigitRead, GlyphDigitReader
 
@@ -276,11 +276,14 @@ class SlotReading:
     aspect: float
 
 
-def slot_crop(image_bgr: np.ndarray, slot: int, hud_scale: float = 1.0) -> np.ndarray:
+def slot_crop(image_bgr: np.ndarray, slot: int, hud_scale: float | HudLayout = 1.0) -> np.ndarray:
+    """The square portrait crop of ``slot`` (the column is anchored bottom-left; ``hud_scale`` is the HUD
+    scale - the 16:9 behaviour - or a :class:`HudLayout` for another aspect ratio)."""
+    lay = as_layout(hud_scale)
     h, w = image_bgr.shape[:2]
-    cx = SLOT_X * hud_scale * w
-    cy = (1.0 - (1.0 - SLOT_YS[slot]) * hud_scale) * h
-    r = SLOT_R_H * hud_scale * h
+    cx = lay.x(SLOT_X, 0.0) * w
+    cy = lay.y(SLOT_YS[slot], 1.0) * h
+    r = SLOT_R_H * lay.unit_h * h
     return image_bgr[int(cy - r) : int(cy + r), int(cx - r) : int(cx + r)]
 
 
@@ -350,10 +353,25 @@ _NEXT = {
 class PortraitTracker:
     """Debounced per-slot states -> PlayerStatusObserved (slot 0) and TrialCueObserved (teammates)."""
 
-    def __init__(self, *, agree: int = 3, hud_scale: float = 1.0, learn_refs: bool = True) -> None:
+    def __init__(self, *, agree: int = 3, hud_scale: float | HudLayout = 1.0, learn_refs: bool = True) -> None:
         self.agree = agree
-        self.hud_scale = hud_scale
+        self.layout = as_layout(hud_scale)
         self.reset(learn_refs=learn_refs)
+
+    @property
+    def hud_scale(self) -> float:
+        return self.layout.hud_scale
+
+    def set_layout(self, layout: HudLayout) -> None:
+        """The HUD layout changed (another aspect ratio, decided mid-trial): portraits learned through
+        the old crop are not this slot's portrait - drop them (the colour test decides until a new one
+        is learned, which happens only in the first seconds of a trial)."""
+        if layout.geometry == self.layout.geometry:
+            self.layout = layout
+            return
+        self.layout = layout
+        self.refs = [None] * len(SLOT_YS)
+        self._ref_buf = [[] for _ in SLOT_YS]
 
     def reset(self, *, learn_refs: bool = False) -> None:
         """``learn_refs``: this is the REAL start of a trial (everyone shows their portrait), so each
@@ -403,7 +421,7 @@ class PortraitTracker:
         return None
 
     def read_slot(self, image_bgr: np.ndarray, slot: int, ts_ns: int) -> SlotReading:
-        crop = slot_crop(image_bgr, slot, self.hud_scale)
+        crop = slot_crop(image_bgr, slot, self.layout)
         r = classify_slot(crop)
         face = self._face_score(slot, crop, ts_ns, r.state)
         need = DEAD_FACE_NCC if r.state == "dead" else FACE_NCC

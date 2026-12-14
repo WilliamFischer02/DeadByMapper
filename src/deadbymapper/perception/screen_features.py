@@ -24,7 +24,7 @@ from functools import lru_cache
 
 import numpy as np
 
-from ..capture.regions import Region
+from ..capture.regions import HudLayout, Region, as_layout, is_reference_aspect
 
 ANALYSIS_H = 360  # rows of the analysis image (1280x720 recordings -> 640x360)
 
@@ -91,26 +91,35 @@ def diamond_profile_score(v: np.ndarray, cx: float, cy: float, half: float) -> f
 _OFFSETS = sorted(((ox, oy) for ox in range(-2, 3) for oy in range(-2, 3)), key=lambda o: abs(o[0]) + abs(o[1]))
 
 
-def perk_cluster_score(image_bgr: np.ndarray, hud_scale: float = 1.0) -> float:
+def perk_geometry(
+    width: int, height: int, hud_scale: float | HudLayout = 1.0
+) -> tuple[int, int, float, float, list[tuple[float, float]]]:
+    """(x0, y0) of the bottom-right crop holding the cluster, the analysis scale ``s``, the diamond
+    half-diagonal and the four slot centres (px of the scaled crop). ``hud_scale``: the HUD scale (16:9
+    behaviour) or a :class:`HudLayout` (another aspect ratio; the cluster is anchored bottom-right, the
+    diamonds keep their shape)."""
+    lay = as_layout(hud_scale)
+    w, h = width, height
+    s = PERK_SCALE_H / h
+    x0, y0 = int(w * lay.right(0.17)), int(h * lay.bottom(0.30))
+    half = PERK_HALF_DIAG_H * PERK_SCALE_H * lay.unit_h
+    centres = [((lay.x(fx, 1.0) * w - x0) * s, (lay.y(fy, 1.0) * h - y0) * s) for fx, fy in PERK_CENTRES]
+    return x0, y0, s, half, centres
+
+
+def perk_cluster_score(image_bgr: np.ndarray, hud_scale: float | HudLayout = 1.0) -> float:
     """Mean diamond score of the four perk slots (0..1); ~0.4-0.6 on the trial HUD, <0.2 elsewhere."""
     import cv2
 
     h, w = image_bgr.shape[:2]
-    s = PERK_SCALE_H / h
     # crop the bottom-right corner that holds the cluster, then bring it to the analysis scale
-    x0, y0 = int(w * (1.0 - 0.17 * hud_scale)), int(h * (1.0 - 0.30 * hud_scale))
+    x0, y0, s, half, centres = perk_geometry(w, h, hud_scale)
     roi = image_bgr[y0:, x0:]
     if roi.ndim == 3:
         roi = roi.max(axis=2)
     if s != 1.0:
         roi = cv2.resize(roi, None, fx=s, fy=s, interpolation=cv2.INTER_AREA if s < 1 else cv2.INTER_LINEAR)
-    half = PERK_HALF_DIAG_H * PERK_SCALE_H * hud_scale
-    scores = []
-    for fx, fy in PERK_CENTRES:
-        cx = ((1.0 + (fx - 1.0) * hud_scale) * w - x0) * s
-        cy = ((1.0 + (fy - 1.0) * hud_scale) * h - y0) * s
-        scores.append(diamond_profile_score(roi, cx, cy, half))
-    return float(np.mean(scores))
+    return float(np.mean([diamond_profile_score(roi, cx, cy, half) for cx, cy in centres]))
 
 
 def dark_fraction(gray: np.ndarray, level: int = 16) -> float:
@@ -137,8 +146,13 @@ def letterbox_score(gray: np.ndarray) -> float:
     there, but still >= 26 % above the black level, while the bars are exactly black. Screens with dark
     but not black edges (the settings menu's vignette) fail the bar test; a lit window or logo in the
     middle of a black frame fails the edge test.
+
+    At another aspect ratio than 16:9 the bar height is not known (a fixed-aspect intro picture gives
+    taller bars at 16:10: 10 % each for a 2:1 picture): :func:`letterbox_score_any` finds it.
     """
-    h = gray.shape[0]
+    h, w = gray.shape[:2]
+    if not is_reference_aspect(w, h):
+        return letterbox_score_any(gray)
     top = gray[int(0.005 * h) : int(0.045 * h)]
     bot = gray[int(0.955 * h) : int(0.995 * h)]
     for bar in (top, bot):
@@ -149,6 +163,36 @@ def letterbox_score(gray: np.ndarray) -> float:
         return 0.0
     for edge in (gray[int(0.06 * h) : int(0.09 * h)], gray[int(0.91 * h) : int(0.94 * h)]):
         if np.count_nonzero(edge > EDGE_BLACK) < EDGE_LIT_MIN * edge.size:
+            return 0.0
+    return 1.0
+
+
+BAR_MAX_FRAC = 0.2  # a bar higher than this is not a letterbox (a fade, a dark screen)
+BAR_SYMMETRY = 0.02  # top and bottom bar heights agree within this fraction of the height
+
+
+def letterbox_score_any(gray: np.ndarray) -> float:
+    """The same test with the bar height MEASURED (frames of another aspect ratio than 16:9): the bars
+    run from the edge to the first row with more than ``BAR_LIT_MAX`` lit pixels; both must be at least
+    4.5 % and at most ``BAR_MAX_FRAC`` high and agree within ``BAR_SYMMETRY``; then the 16:9 thresholds
+    apply to the 3 % of rows just inside each bar. UNVERIFIED: no intro of another aspect ratio was
+    recorded yet."""
+    h = gray.shape[0]
+    lit = np.count_nonzero(gray > BAR_BLACK, axis=1) > BAR_LIT_MAX * gray.shape[1]
+    lim = int(BAR_MAX_FRAC * h) + 1
+    top_rows = np.flatnonzero(lit[:lim])
+    bot_rows = np.flatnonzero(lit[::-1][:lim])
+    if not len(top_rows) or not len(bot_rows):
+        return 0.0
+    tb, bb = int(top_rows[0]), int(bot_rows[0])
+    if min(tb, bb) < int(0.045 * h) or abs(tb - bb) > BAR_SYMMETRY * h:
+        return 0.0
+    mid = gray[tb + int(0.1 * h) : h - bb - int(0.1 * h)]
+    if mid.size == 0 or float(mid.mean()) < MID_MEAN_MIN:
+        return 0.0
+    band = max(2, int(0.03 * h))
+    for edge in (gray[tb + 1 : tb + 1 + band], gray[h - bb - 1 - band : h - bb - 1]):
+        if edge.size == 0 or np.count_nonzero(edge > EDGE_BLACK) < EDGE_LIT_MIN * edge.size:
             return 0.0
     return 1.0
 
@@ -224,7 +268,7 @@ def cheap_features(gray: np.ndarray, regions: dict[str, Region], *, with_smooth:
 
 
 def frame_features(
-    image_bgr: np.ndarray, gray: np.ndarray, regions: dict[str, Region], hud_scale: float = 1.0
+    image_bgr: np.ndarray, gray: np.ndarray, regions: dict[str, Region], hud_scale: float | HudLayout = 1.0
 ) -> FrameFeatures:
     f = cheap_features(gray, regions)
     return FrameFeatures(

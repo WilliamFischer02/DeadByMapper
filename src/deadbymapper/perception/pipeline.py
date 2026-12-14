@@ -18,6 +18,11 @@ caller (PerceptionService live, the trial_timeline learner offline) publishes ``
 A running action (``InteractionObserved``) ends when its label is gone, and AT ONCE when the player's
 own state takes the bar over (RECOVER / WIGGLE read) or the portrait says downed / carried / hooked /
 dead - the language-free bar must not keep a repair alive through a RECOVER bar.
+
+Aspect ratio: the classifier decides the HUD layout from the frames (hud_layout.py); whenever its
+layout changes the readers here are re-pointed (regions, portrait / progress-bar geometry). While the
+layout is undecided the title and action-label OCR read the union of the candidate boxes and the other
+readers use the model leading the vote. At 16:9 nothing changes.
 """
 
 from __future__ import annotations
@@ -28,7 +33,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from ..capture.regions import Region, load_regions
+from ..capture.regions import HudLayout, Region, load_regions
 from ..core.events import (
     Event,
     InteractionObserved,
@@ -48,7 +53,7 @@ from .ocr import OcrBackend
 from .prompt_reader import BAR_VISIBLE, ProgressReader, progress_bar_score
 from .screen_features import analysis_gray
 from .screen_text import TextSpotter, UiStrings, load_ui_strings
-from .state_classifier import ScreenClassifier, ScreenReading
+from .state_classifier import ScreenClassifier, ScreenReading, StoreFactory
 from .state_machine import MENU_ENDS_TRIAL_NS
 
 TRIAL_LABELS = ("intro", "in_match")
@@ -95,13 +100,17 @@ class PerceptionPipeline:
         flow_enabled: bool = True,
         hfov_deg: float = HFOV_DEG,
         gate_models: list[GateModel] | None = None,
+        store_factory: StoreFactory | None = None,
     ) -> None:
         base = regions or load_regions()
         regs = {k: v.scaled(hud_scale) for k, v in base.items()}
         self.regions = regs
         self.spotter = TextSpotter(ocr)
         self.strings = strings or load_ui_strings("en")
-        self.classifier = ScreenClassifier(base, self.spotter, self.strings, hud_scale=hud_scale)
+        self.classifier = ScreenClassifier(
+            base, self.spotter, self.strings, hud_scale=hud_scale, store_factory=store_factory
+        )
+        self._layout_version = -1
         self.digits = GlyphDigitReader(ocr)
         self.gens = GenCounterReader(
             regs["gen_counter"], self.digits, agree=3, gen_icon=regs.get("gen_icon"), gates_icon=regs.get("gates_icon")
@@ -111,6 +120,7 @@ class PerceptionPipeline:
         self.progress = ProgressReader(regs["progress_label"], self.spotter, self.strings, hud_scale=hud_scale)
         self.flow = FlowMotionEstimator(hfov_deg=hfov_deg) if flow_enabled else None
         self.hud_scale = hud_scale
+        self.layout: HudLayout = self.classifier.layout
         self.gate_open = GateOpeningInference()
         self.gate_sighter = GateSighter(gate_models, hfov_deg=hfov_deg)  # silent without learned models
         self.title = MapTitleReader(regs["intro_map_title"], self.spotter, registry)
@@ -179,17 +189,43 @@ class PerceptionPipeline:
     def _gate_opening(self, image_bgr: np.ndarray, ts_ns: int) -> list[InteractionObserved]:
         powered = self.gens.value == 0
         known = self.progress.interp.active is not None or bool(self.progress.last and self.progress.last.phrases)
-        bar = powered and not known and progress_bar_score(image_bgr, self.hud_scale) >= BAR_VISIBLE
+        bar = powered and not known and progress_bar_score(image_bgr, self.layout) >= BAR_VISIBLE
         collapse = self.collapse.seen_ns if self.collapse is not None else None
         return self.gate_open.update(
             ts_ns, gates_powered=powered, bar_visible=bar, label_known=known, collapse_ns=collapse
         )
+
+    def _use_layout(self) -> None:
+        """Point the readers at the classifier's current layout (regions incl. per-PC calibration)."""
+        c = self.classifier
+        self._layout_version = c.layout_version
+        regs, union = c.regions, c.union_regions
+        self.regions = regs
+        self.layout = c.layout
+        self.gens.region = regs["gen_counter"]
+        self.gens.gen_icon = regs.get("gen_icon")
+        self.gens.gates_icon = regs.get("gates_icon")
+        if self.collapse is not None and "collapse_bar" in regs:
+            self.collapse.region = regs["collapse_bar"]
+        self.portraits.set_layout(c.layout)
+        self.progress.region = union.get("progress_label") or regs["progress_label"]
+        self.progress.layout = c.layout
+        self.title.region = union.get("intro_map_title") or regs["intro_map_title"]
+        if self.heart is not None:
+            self.heart.region = regs["heart_search"]
+
+    @property
+    def layout_status(self) -> str:
+        """Which HUD layout model is in use and whether it is decided (ServiceHealth detail)."""
+        return self.classifier.layout_status()
 
     # ------------------------------------------------------------------ main entry
     def process(self, image_bgr: np.ndarray, ts_ns: int) -> FrameResult:
         out: list[Event] = []
         gray = self._timed("gray", analysis_gray, image_bgr)
         reading: ScreenReading = self._timed("classify", lambda: self.classifier.read(image_bgr, ts_ns, gray=gray))
+        if self.classifier.layout_version != self._layout_version:
+            self._use_layout()
         label = reading.label
         if label == "loading":
             self._last_loading_ns = ts_ns

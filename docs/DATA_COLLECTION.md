@@ -99,6 +99,54 @@ The editor overlays the marks on the authored map.
 
 Normal play, recorded, on verified maps. Press F8 whenever the dot is visibly wrong.
 
+**S6 - First recording at a new resolution / aspect ratio (laptop, 2560x1600, ~3 min, Custom Game with bots)**
+
+One short session that shows every screen the HUD readers need, so the layout question
+(docs/MAP_DETECTION.md "Other aspect ratios") is answered in one look.
+
+Before: DBD in **Windowed Fullscreen** at the resolution you play at, HUD scale and UI scale 100, language
+English (write down anything you changed). Only one DeadByMapper running.
+
+1. Start recording with the whole menu trail kept:
+   `uv run python -m deadbymapper --learn --record` (installed exe: `DeadByMapper.exe --learn --record`).
+   `--record` matters: a session the app could not find a trial in is otherwise deleted after its digest,
+   and at a new aspect ratio an older build may well not find it.
+2. **Main menu**: stay 10 s on the screen with the big PLAY button. Do not move the mouse over it.
+3. Open **Custom Game**, survivor side, bots, any map. In the **lobby** wait 10 s with READY / START
+   visible, then start.
+4. **Loading screen** and **intro**: touch nothing; let the map title in the bottom-left fade in and out
+   (about 8 s).
+5. In the trial (60-90 s):
+   - stand still for 10 s right after the intro (HUD with the generator counter, portraits, perks);
+   - walk to the nearest generator and **repair it for 10 s** (the REPAIR label above the progress bar);
+   - press **Esc** once, stay 5 s on the menu, close it;
+   - FOV check (the open question of perception's hfov, ~30 s): stand still facing a generator or a
+     wall with detail, 5 s; Esc -> Settings -> Graphics -> Field of View to **103**, back, 5 s without
+     moving the mouse; set it to **87**, back, 5 s; then set your usual value again (if the setting
+     cannot be changed during a trial, skip this and record the two turn sessions at 87 and 103 you
+     planned anyway - say which is which);
+   - (optional) one slow full camera circle, about 4 s.
+6. Leave the trial (Esc -> Leave Game, or let the bot killer finish it) and wait 10 s on the **end
+   screen** (MATCH RESULT / CONTINUE). Back to the main menu, wait 5 s, close the dashboard (X).
+7. Put an empty file named `keep` into the new session folder
+   (`%LOCALAPPDATA%\DeadByMapper\recordings\<stamp>\keep`) so the digest never prunes its picture.
+8. Tell us the folder name, the resolution, HUD / UI scale, the FOV you play at, and
+   `HUDConstrainedAspectRatio` from `GameUserSettings.ini`.
+
+What we run on it (outputs go outside the repo; the PNGs contain game frames, other players' names are
+blacked out under every candidate layout):
+```
+uv run python tools/hud_probe.py <session> --out <dir>              # one PNG per screen kind, one panel per model
+uv run python tools/hud_probe.py <session> --out <dir> --at 41,95   # chosen seconds
+uv run python tools/perception_probe.py <session>                   # the whole timeline + "HUD layout ..." line
+```
+`hud_probe` prints the layout the classifier decides over the whole session and, per model, how many
+picked frames read (perks, loading bar, gen digit, words, title). A model is believed when its boxes sit
+on the elements in the PNGs AND it is the one the classifier decided; if none fits, calibrate the
+regions by hand into `calibration/hud_2560x1600_100.json` (`regions`, client fractions - they win).
+The FOV step: if the generator's width in pixels differs by ~1.3x between FOV 87 and 103, the key DOES
+change the survivor camera (tan 51.5 / tan 43.5 = 1.32); if it stays, it does not.
+
 ## What agents do with a session
 1. Run `recording_info.py`. Check durations, states, marks and maps.
 2. Replay through the pipeline:

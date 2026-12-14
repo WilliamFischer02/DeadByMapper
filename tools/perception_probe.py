@@ -88,7 +88,7 @@ def main() -> int:
             if reg.never_ocr:
                 continue
             cv2.imwrite(str(crop_dir / f"{stem}_{name}.png"), reg.crop(img[1]))
-        cv2.imwrite(str(crop_dir / f"{stem}_own_portrait.png"), slot_crop(img[1], 0, hud))
+        cv2.imwrite(str(crop_dir / f"{stem}_own_portrait.png"), slot_crop(img[1], 0, pipeline.layout))
 
     print(f"session {session.id}: {session.duration_s:.0f} s, OCR backend: {ocr.name}, HUD scale {hud:.2f}")
     run = run_frames(session.iter_frames(lo, hi, every_s=1.0 / args.fps), pipeline, on_result=dump)
@@ -163,6 +163,9 @@ def main() -> int:
 
     if pipeline.flow is not None:
         print(f"\n== optical flow: {pipeline.flow.samples} MotionObserved samples (in-trial HUD frames)")
+
+    if pipeline.layout_status:
+        print(f"\n== {pipeline.layout_status}")
 
     print("\n== recorded human marks (NOT detector output)")
     for e in session.events_of(UserTrialControl):
