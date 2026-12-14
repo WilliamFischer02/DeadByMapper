@@ -936,17 +936,24 @@ def test_a_second_launch_brings_the_dashboard_up_during_a_trial(qt, live):
     del engine
 
 
-def test_only_structures_that_never_move_reach_the_live_pane():
+def test_structures_that_move_are_reference_material_on_the_live_pane():
     """The layout diagrams' main building / shack / maze tiles are ONE possible layout (`fixed: false`):
-    the map view says so, and MapCanvas does not draw them on the live pane."""
+    the map view marks them `ref`, and the live pane draws them only under the tiles switch and then
+    only as reference (dashed, never filled). With the switch off the live pane is as before: without
+    them (the lead relaxed CLAUDE.md's "never on the live pane" for exactly this, round 4)."""
     from deadbymapper.config.paths import qml_dir
     from deadbymapper.ui.bridge import map_view
     from deadbymapper.world.map_registry import MapRegistry
 
     reg = MapRegistry.load()
     derived = map_view(reg.get("crotus_prenn_asylum.father_campbells_chapel"))["structures"]
-    assert derived and all(s["fixed"] is False for s in derived)
+    assert derived and all(s["fixed"] is False and s["ref"] is True for s in derived)
     authored = map_view(reg.get("test_realm.test_arena"))["structures"]
-    assert authored and all(s["fixed"] is True for s in authored)
+    assert [s["name"] for s in authored if s["ref"]] == ["Jungle gym (one arrangement)"]
+    assert all(
+        s["fixed"] is True and s["ref"] is False for s in authored if s["name"] != "Jungle gym (one arrangement)"
+    )
     qml = (qml_dir() / "components" / "MapCanvas.qml").read_text(encoding="utf-8")
-    assert "visible: !cv.live || modelData.fixed !== false" in qml
+    assert "visible: !cv.live || modelData.fixed !== false || cv.tiles" in qml
+    assert 'fillColor: !parent.ref && modelData.solid ? theme.structFillGlass : "transparent"' in qml
+    assert "strokeColor: parent.ref ? theme.refStroke" in qml

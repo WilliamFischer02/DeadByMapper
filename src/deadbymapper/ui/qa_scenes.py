@@ -8,9 +8,11 @@ drives one scripted trial through the bus instead (loading -> no fix + heartbeat
 generator worked on and an exit gate seen -> gates powered -> post-match), then every dashboard
 page on the icon rail (Live with badges, Routes waiting / suggested / placed through a FAKE
 placement backend, Learning, Calibrate placeholder / learned-rough / typed-in, Maps), the
-underlay, the pane as a resizable window, and a breadcrumb trial with things found - so every
-state is reviewed at every scale. Set ``QT_SCALE_FACTOR`` (1 / 1.5 / 2) before running, one
-process per scale.
+underlay, the pane as a resizable window, and a breadcrumb trial with things found; then the map
+detail (clock / zones / off), the governed position display (dot / none / one to three regions, a
+switch caught mid cross-fade and after it, the window form), the Routes and Maps pages with the
+detail, and the 960 x 680 dashboard - so every state is reviewed at every scale. Set
+``QT_SCALE_FACTOR`` (1 / 1.5 / 2) before running, one process per scale.
 
 ``--frames``: composite the pane over real game screenshots (top-right, as on a 1080p screen) to
 check the see-through surface. Composites are written next to the PNGs - keep them out of git
@@ -56,6 +58,23 @@ SCENES = (
     "underlay",
     "window",
     "crumbs",
+    # map detail and the governed position display (m10): the Test Arena carries synthetic callouts,
+    # a tile grid and a reference structure
+    "detail_clock",
+    "detail_zones",
+    "detail_off",
+    "dot",
+    "none",
+    "area1",
+    "area2",
+    "area3",
+    "switch_mid",
+    "switch_after",
+    "window_area",
+    "routes_detail",
+    "maps_arena",
+    "maps_partial",
+    "live_min",
 )
 ARENA = "test_realm.test_arena"
 # route frame -> map for the scripted routes: map = R(35 deg) @ r + (20, 75)
@@ -180,6 +199,45 @@ def install_fake_placement(routes: list[Any]) -> list[tuple[str, int, Any]]:
     return calls
 
 
+def bridge_class() -> Any:
+    """The bridge to render with. Until the display-governor lane exposes ``player.display`` /
+    ``switchSeq`` / ``reason`` and ``bridge.regions`` (contract of 2026-12-14, commit 54220fd), a
+    stand-in adds exactly those keys from the PoseEstimate, so the QML can be reviewed and tested; once
+    AppBridge has ``regions`` the real one is used."""
+    from PySide6.QtCore import Property, Signal
+
+    from deadbymapper.ui.bridge import AppBridge
+
+    if hasattr(AppBridge, "regions"):
+        return AppBridge
+
+    class GovernedBridge(AppBridge):  # QA / tests only
+        regionsChanged = Signal()
+
+        def _player(self, snap: Any) -> dict[str, Any]:
+            d = super()._player(snap)
+            p = snap.match.pose
+            if p is not None:
+                d.update(display=str(p.display or ""), switchSeq=int(p.switch_seq), reason=str(p.reason or ""))
+            return d
+
+        def refresh(self) -> None:
+            super().refresh()
+            p = self._app.snapshot().match.pose
+            regs = (
+                [{"x": float(x), "y": float(y), "r": float(r), "w": float(w)} for x, y, r, w in p.regions]
+                if p is not None and p.display == "area"
+                else []
+            )
+            if regs != getattr(self, "_regions", []):
+                self._regions = regs
+                self.regionsChanged.emit()
+
+        regions = Property("QVariantList", lambda self: getattr(self, "_regions", []), notify=regionsChanged)
+
+    return GovernedBridge
+
+
 def _build_app() -> Any:
     import deadbymapper.app as app_mod
     from deadbymapper.config.settings import Settings
@@ -197,6 +255,7 @@ class Director:
         self.app = app
         self.t = app.clock.now_ns()
         self.map_id = "test_realm.test_arena"
+        self._arena = app.registry.get(self.map_id)  # without the underlay the underlay scene adds
         self._learn: Any = None
         orig = app.learn_view
         app.learn_view = lambda: self._learn if self._learn is not None else orig()
@@ -431,6 +490,49 @@ class Director:
         self.interact(InteractionKind.EXIT_GATE, False)
         at(0.0, 0.0, 300.0)
 
+    # ---------------------------------------------------------------- map detail + governed display
+    def arena_trial(self) -> None:
+        """A fresh trial on the plain Test Arena (no underlay): nothing found yet."""
+        from deadbymapper.core.events import MatchState, MatchStateChanged, Role, UserMapOverride
+
+        self.app.registry._maps[self.map_id] = self._arena
+        self.pub(MatchStateChanged(ts_ns=self.now(), state=MatchState.MENU))
+        self.pub(MatchStateChanged(ts_ns=self.now(), state=MatchState.IN_MATCH, role=Role.SURVIVOR))
+        self.pub(UserMapOverride(ts_ns=self.now(), map_id=self.map_id))
+
+    def governed(
+        self,
+        display: str,
+        x: float,
+        y: float,
+        *,
+        regions: tuple[tuple[float, float, float, float], ...] = (),
+        seq: int = 0,
+        reason: str = "",
+        locked: bool = False,
+        heading: float = 60.0,
+    ) -> None:
+        from deadbymapper.core.events import PoseEstimate, PoseStatus
+
+        self.pub(
+            PoseEstimate(
+                ts_ns=self.now(),
+                status=PoseStatus.LOCKED if locked else PoseStatus.SEARCHING,
+                x=x,
+                y=y,
+                heading_deg=heading,
+                heading_sigma_deg=12.0 if locked else 30.0,
+                sigma_m=1.6 if locked else 14.0,
+                confidence=0.9 if locked else 0.2,
+                psi_deg=0.0,
+                rel_xy=(x - 10.0, y - 60.0),
+                display=display,
+                regions=regions,
+                switch_seq=seq,
+                reason=reason,
+            )
+        )
+
     def underlay(self) -> None:
         from deadbymapper.config.paths import overlays_dir
         from deadbymapper.core.events import (
@@ -501,7 +603,6 @@ def main(argv: list[str] | None = None) -> int:
     from PySide6.QtQuick import QQuickWindow
 
     from deadbymapper.config.paths import qml_dir
-    from deadbymapper.ui.bridge import AppBridge
     from deadbymapper.ui.theme import theme
 
     QGuiApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
@@ -510,7 +611,7 @@ def main(argv: list[str] | None = None) -> int:
     install_fake_placement(scripted_routes(time.time()))
     app = _build_app()
     director = Director(app)
-    bridge = AppBridge(app)
+    bridge = bridge_class()(app)
     if args.opacity is not None:
         bridge.setPaneOpacity(args.opacity)
     engine = QQmlApplicationEngine()
@@ -577,6 +678,66 @@ def main(argv: list[str] | None = None) -> int:
         bridge.setPaneMode("auto")
         director.crumbs()
 
+    def detail(callouts: str, tiles: bool) -> Callable[[], None]:
+        def go() -> None:
+            bridge.setPaneWindow("overlay")
+            bridge.setPaneMode("auto")
+            bridge.setMapCallouts(callouts)
+            bridge.setMapTiles(tiles)
+            director.arena_trial()
+            director.walk([(20.0 + i * 1.5, 70.0 - i * 2.0) for i in range(10)])
+
+        return go
+
+    def gov(display: str, **kw: Any) -> Callable[[], None]:
+        def go() -> None:
+            bridge.setMapCallouts(kw.pop("callouts", "clock"))
+            bridge.setMapTiles(True)
+            director.governed(display, **kw)
+
+        return go
+
+    def switch_mid() -> None:
+        bridge.setMapCallouts("clock")
+        director.governed("dot", 28.0, 66.0, seq=4, heading=30.0)
+        pump(1.0)
+        director.governed("dot", 74.0, 24.0, seq=5, heading=200.0)  # another placement: cross-fade
+
+    def window_area() -> None:
+        bridge.setPaneWindow("window")
+        bridge.setPaneMode("on")
+        bridge.setMapCallouts("zones")
+        if pane_ctl is not None:
+            pane_ctl.pane.resize(570, 678)
+        director.governed("area", 40.0, 62.0, regions=((40.0, 62.0, 10.0, 0.5), (78.0, 22.0, 14.0, 0.3)))
+
+    def routes_detail() -> None:
+        from deadbymapper.core.events import MatchState, MatchStateChanged
+
+        bridge.setPaneWindow("overlay")
+        bridge.setPaneMode("auto")
+        bridge.setMapCallouts("clock")
+        director.pub(MatchStateChanged(ts_ns=director.now(), state=MatchState.MENU))  # the dashboard is back
+        route("2026-11-09_224000#1")()
+
+    def maps_sel(map_id: str) -> Callable[[], None]:
+        def go() -> None:
+            page("maps")()
+            for win in qapp.topLevelWindows():
+                if win.title() == DASH_TITLE:
+                    win.setProperty("mapSel", map_id)
+
+        return go
+
+    def live_min() -> None:
+        """The narrowest, shortest dashboard (960 x 680): every pane switch still fits."""
+        page("live")()
+        for win in qapp.topLevelWindows():
+            if win.title() == DASH_TITLE:
+                win.resize(960, 680)
+
+    two = ((30.0, 66.0, 9.0, 0.45), (74.0, 26.0, 12.0, 0.3))
+    three = ((30.0, 66.0, 9.0, 0.4), (74.0, 26.0, 12.0, 0.25), (62.0, 80.0, 22.0, 0.12))
     steps: dict[str, tuple[Callable[[], None], tuple[str, ...]]] = {
         "loading": (director.loading, ("pane",)),
         "nofix": (director.nofix, ("pane",)),
@@ -598,12 +759,29 @@ def main(argv: list[str] | None = None) -> int:
         "underlay": (lambda: (page("live")(), director.underlay()), ("pane",)),
         "window": (window_mode, ("pane",)),
         "crumbs": (crumbs, ("pane",)),
+        "detail_clock": (detail("clock", True), ("pane",)),
+        "detail_zones": (detail("zones", True), ("pane",)),
+        "detail_off": (detail("off", False), ("pane",)),
+        "dot": (gov("dot", x=36.0, y=60.0), ("pane",)),
+        "none": (gov("none", x=36.0, y=60.0, reason="waiting for a generator"), ("pane",)),
+        "area1": (gov("area", x=34.0, y=64.0, regions=((34.0, 64.0, 11.0, 0.6),), reason="rough area"), ("pane",)),
+        "area2": (gov("area", x=30.0, y=66.0, regions=two, reason="two places look alike"), ("pane",)),
+        "area3": (gov("area", x=30.0, y=66.0, regions=three, reason="", callouts="zones"), ("pane",)),
+        "switch_mid": (switch_mid, ("pane",)),
+        "switch_after": (lambda: None, ("pane",)),
+        "window_area": (window_area, ("pane",)),
+        "routes_detail": (routes_detail, ("dashboard",)),
+        "maps_arena": (maps_sel(ARENA), ("dashboard",)),
+        # a real outline-only map with the layout diagram's (unverified) buildings: reference styling
+        "maps_partial": (maps_sel("crotus_prenn_asylum.father_campbells_chapel"), ("dashboard",)),
+        "live_min": (live_min, ("dashboard",)),
     }
+    delays = {"switch_mid": 0.18}
     try:
         for name in SCENES:  # fixed order: the scenes are one trial's timeline
             step, wins = steps[name]
             step()
-            pump(1.2)
+            pump(delays.get(name, 1.2))
             if name not in args.scenes:
                 continue
             for path in _grab(qapp, args.out, name, wins):

@@ -25,6 +25,27 @@ Window {
     }
 
     property string page: "live"   // "live" | "routes" | "learning" | "calibrate" | "maps"
+    // Maps page: the map whose diagram is shown (the current map, else the first one with a layout)
+    property string mapSel: ""
+    readonly property string mapShown: {
+        if (mapSel !== "") return mapSel
+        if (bridge.map.id) return bridge.map.id
+        var maps = lib.maps || []
+        for (var i = 0; i < maps.length; ++i)
+            if (maps[i].status !== "stub") return maps[i].id
+        return maps.length ? maps[0].id : ""
+    }
+    property var mapPreview: ({})
+    function loadPreview() { if (page === "maps") mapPreview = mapShown ? bridge.routeMap(mapShown) : ({}) }
+    onMapShownChanged: {
+        loadPreview()
+        for (var i = 0; i < libRows.length; ++i)
+            if (!libRows[i].header && libRows[i].id === mapShown) {
+                libList.positionViewAtIndex(Math.max(0, i - 1), ListView.Contain)  // with its realm header
+                break
+            }
+    }
+    onPageChanged: loadPreview()
 
     readonly property var link: bridge.link
     readonly property var lib: bridge.library
@@ -37,7 +58,7 @@ Window {
                 out.push({ header: true, label: maps[i].realm, name: "", status: "" })
                 last = maps[i].realm
             }
-            out.push({ header: false, label: "", name: maps[i].name, status: maps[i].status })
+            out.push({ header: false, label: "", id: maps[i].id, name: maps[i].name, status: maps[i].status })
         }
         return out
     }
@@ -359,10 +380,10 @@ Window {
             anchors { left: parent.left; right: parent.right; top: head.bottom; bottom: foot.top; topMargin: 20; bottomMargin: 16 }
             eyebrow: "Live map pool"
             title: (dash.counts.total || 0) + " maps · " + (dash.counts.verified || 0) + " mapped · " + (dash.counts.partial || 0) + " partial"
-            Column {
+            Item {
                 anchors.fill: parent
-                spacing: 12
                 Rectangle {
+                    id: libBar0
                     width: parent.width; height: 6; radius: 3
                     color: theme.surface2
                     Rectangle {
@@ -372,10 +393,13 @@ Window {
                     }
                 }
                 Item {
-                    width: parent.width
-                    height: parent.height - 18
+                    id: libListBox
+                    y: 18
+                    width: 2 * Math.floor(Math.min(340, parent.width * 0.42) / 2)
+                    height: parent.height - y
                     ListView {
                         id: libList
+                        objectName: "mapsList"
                         // Gutter: the scrollbar sits beside the rows, never over the badges.
                         width: parent.width - theme.scrollBar - 8
                         height: parent.height
@@ -386,6 +410,7 @@ Window {
                         delegate: Item {
                             width: ListView.view.width
                             height: modelData.header ? 36 : 32
+                            readonly property bool picked: !modelData.header && modelData.id === dash.mapShown
                             Text {
                                 visible: modelData.header
                                 x: 8
@@ -403,12 +428,18 @@ Window {
                                 visible: !modelData.header
                                 anchors.fill: parent
                                 radius: theme.radiusTiny
-                                color: rowHover.hovered ? theme.surface2 : "transparent"
+                                color: parent.picked ? theme.surfaceHover : rowHover.hovered ? theme.surface2 : "transparent"
+                            }
+                            // selected = filled row + a 3 px bar at its edge (shape, not only a fill)
+                            Rectangle {
+                                visible: parent.picked
+                                x: 0; y: 6; width: 3; height: parent.height - 12; radius: 1.5
+                                color: theme.player
                             }
                             Text {
                                 visible: !modelData.header
-                                x: 8
-                                width: parent.width - libBadge.width - 24
+                                x: 12
+                                width: parent.width - libBadge.width - 28
                                 height: parent.height
                                 verticalAlignment: Text.AlignVCenter
                                 elide: Text.ElideRight
@@ -416,13 +447,46 @@ Window {
                                 color: theme.text
                                 font.family: theme.font
                                 font.pixelSize: 13
+                                font.weight: parent.picked ? Font.DemiBold : Font.Normal
                             }
                             StatusBadge { id: libBadge; visible: !modelData.header; x: parent.width - width - 8; y: 6; status: modelData.status }
                             HoverHandler { id: rowHover; enabled: !modelData.header }
+                            TapHandler { enabled: !modelData.header; onTapped: dash.mapSel = modelData.id }
                         }
                     }
                     ListFade { list: libList; width: libList.width; y: libList.height - height }
                     SlimScrollBar { id: libBar; x: parent.width - width; height: parent.height }
+                }
+                // the selected map's diagram, with the same detail the pane draws (MAP / TILES switches)
+                Rectangle {
+                    id: libPreview
+                    objectName: "mapPreview"
+                    x: libListBox.width + 16; y: 18
+                    width: parent.width - x; height: parent.height - y
+                    radius: theme.radiusSmall
+                    color: theme.bg
+                    border.width: 1
+                    border.color: theme.hairline
+                    MapCanvas {
+                        id: libCanvas
+                        anchors.fill: parent
+                        anchors.margins: 2
+                        live: false
+                        glass: 1.0
+                        mapData: dash.mapPreview && dash.mapPreview.map ? dash.mapPreview.map : ({})
+                        under: dash.mapPreview && dash.mapPreview.underlay ? dash.mapPreview.underlay : ({})
+                    }
+                    Text {
+                        visible: !libCanvas.hasMap
+                        anchors.centerIn: parent
+                        width: parent.width - 48
+                        horizontalAlignment: Text.AlignHCenter
+                        wrapMode: Text.WordWrap
+                        text: "No layout for this map yet: the pane shows your route as a breadcrumb."
+                        color: theme.textMute
+                        font.family: theme.font
+                        font.pixelSize: 13
+                    }
                 }
             }
         }

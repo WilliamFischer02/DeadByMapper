@@ -70,7 +70,8 @@
       ],
       "floor": "ground",
       "solid": true,
-      "fixed": true
+      "fixed": true,
+      "label": "M"
     },
     {
       "id": "shack",
@@ -96,7 +97,8 @@
       ],
       "floor": "ground",
       "solid": true,
-      "fixed": true
+      "fixed": true,
+      "label": "S"
     },
     {
       "id": "w1",
@@ -227,6 +229,33 @@
       "floor": "ground",
       "solid": false,
       "fixed": true
+    },
+    {
+      "id": "ref_gym",
+      "type": "tile",
+      "name": "Jungle gym (one arrangement)",
+      "polygon_m": [
+        [
+          76.0,
+          52.0
+        ],
+        [
+          92.0,
+          52.0
+        ],
+        [
+          92.0,
+          68.0
+        ],
+        [
+          76.0,
+          68.0
+        ]
+      ],
+      "floor": "ground",
+      "solid": false,
+      "fixed": false,
+      "label": "JG"
     }
   ],
   "tile_slots": [
@@ -597,6 +626,207 @@
     }
   ],
   "overlay": null,
+  "callouts": {
+    "clock": [
+      {
+        "text": "1",
+        "pos_m": [
+          72.2,
+          6.0
+        ]
+      },
+      {
+        "text": "2",
+        "pos_m": [
+          90.0,
+          23.8
+        ]
+      },
+      {
+        "text": "3",
+        "pos_m": [
+          90.0,
+          48.0
+        ]
+      },
+      {
+        "text": "4",
+        "pos_m": [
+          90.0,
+          72.2
+        ]
+      },
+      {
+        "text": "5",
+        "pos_m": [
+          72.2,
+          90.0
+        ]
+      },
+      {
+        "text": "6",
+        "pos_m": [
+          48.0,
+          90.0
+        ]
+      },
+      {
+        "text": "7",
+        "pos_m": [
+          23.8,
+          90.0
+        ]
+      },
+      {
+        "text": "8",
+        "pos_m": [
+          6.0,
+          72.2
+        ]
+      },
+      {
+        "text": "9",
+        "pos_m": [
+          6.0,
+          48.0
+        ]
+      },
+      {
+        "text": "10",
+        "pos_m": [
+          6.0,
+          23.8
+        ]
+      },
+      {
+        "text": "11",
+        "pos_m": [
+          23.8,
+          6.0
+        ]
+      },
+      {
+        "text": "12",
+        "pos_m": [
+          48.0,
+          6.0
+        ]
+      }
+    ],
+    "zones": [
+      {
+        "text": "1",
+        "pos_m": [
+          16.0,
+          80.0
+        ]
+      },
+      {
+        "text": "2",
+        "pos_m": [
+          48.0,
+          80.0
+        ]
+      },
+      {
+        "text": "3",
+        "pos_m": [
+          80.0,
+          80.0
+        ]
+      },
+      {
+        "text": "4",
+        "pos_m": [
+          16.0,
+          48.0
+        ]
+      },
+      {
+        "text": "5",
+        "pos_m": [
+          48.0,
+          48.0
+        ]
+      },
+      {
+        "text": "6",
+        "pos_m": [
+          80.0,
+          48.0
+        ]
+      },
+      {
+        "text": "7",
+        "pos_m": [
+          16.0,
+          16.0
+        ]
+      },
+      {
+        "text": "8",
+        "pos_m": [
+          48.0,
+          16.0
+        ]
+      },
+      {
+        "text": "9",
+        "pos_m": [
+          80.0,
+          16.0
+        ]
+      }
+    ],
+    "words": [
+      {
+        "text": "TOP MID",
+        "pos_m": [
+          42.0,
+          22.0
+        ]
+      },
+      {
+        "text": "MID",
+        "pos_m": [
+          42.0,
+          58.0
+        ]
+      },
+      {
+        "text": "BOT MID",
+        "pos_m": [
+          42.0,
+          78.0
+        ]
+      }
+    ],
+    "source": "Synthetic: drawn for the Test Arena (tests, demo, QA).",
+    "verified": false
+  },
+  "tile_grid": {
+    "cell_m": 8.0,
+    "origin_m": [
+      0.0,
+      0.0
+    ],
+    "rows": [
+      "eeeeeeeeeeee",
+      "emm####mm##e",
+      "emm####mm##e",
+      "e##########e",
+      "e##########e",
+      "e##########e",
+      "e##########e",
+      "e##########e",
+      "emm##L#####e",
+      "emm####mm##e",
+      "e######mm##e",
+      "eeeeeeeeeeee"
+    ],
+    "source": "Synthetic: one arrangement drawn for the Test Arena.",
+    "verified": false
+  },
   "sources": [
     {
       "title": "Synthetic map for tests and --demo. Not a real DBD map.",
