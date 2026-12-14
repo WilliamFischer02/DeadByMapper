@@ -256,11 +256,13 @@ def find_learned_entry(by_settings: dict[str, Any], gs: dict[str, str]) -> tuple
     """The knowledge entry learned for these settings: the exact key, else one that differs only in
     fields the older key did not record ("?"). The tightest usable one; None when there is none."""
     want = settings_key(gs)
-    exact = by_settings.get(want)
-    if usable_entry(exact) is not None:
-        return want, exact  # type: ignore[return-value]
     dst = parse_key(want) or {}
-    best: tuple[float, str, dict[str, Any]] | None = None
+    exact = by_settings.get(want)
+    if not dst and usable_entry(exact) is not None:
+        return want, exact  # type: ignore[return-value]
+    # the exact key competes like any other (transfer of a key to itself adds nothing): the TIGHTEST
+    # wins, as in ``select_prior`` - an older entry may be better than a fresh exact one (review 8)
+    best: tuple[float, bool, str, dict[str, Any]] | None = None
     for key, entry in by_settings.items():
         got = usable_entry(entry)
         src = parse_key(key)
@@ -269,10 +271,10 @@ def find_learned_entry(by_settings: dict[str, Any], gs: dict[str, str]) -> tuple
         t = transfer(src, dst)
         if t is None or not t.only_unknown or t.log_shift != 0.0:
             continue
-        rel = math.sqrt(got[1] ** 2 + t.var)
-        if best is None or rel < best[0]:
-            best = (rel, key, entry)
-    return (best[1], best[2]) if best else None
+        rank = (math.sqrt(got[1] ** 2 + t.var), key != want)  # ties: the exact key
+        if best is None or rank < best[:2]:
+            best = (*rank, key, entry)
+    return (best[2], best[3]) if best else None
 
 
 def select_prior(

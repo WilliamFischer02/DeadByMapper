@@ -109,6 +109,10 @@ def pose_pin_quality(pose: PoseEstimate | None) -> int:
     """How well a pose places the route on the map: 0 not at all, 1 an estimate, 2 a lock."""
     if pose is None or pose.relative or pose.psi_deg is None or pose.rel_xy is None:
         return 0
+    if getattr(pose, "display", "") in ("area", "none"):
+        # The display governor refused to show this placement as a place (localization/display.py): a find
+        # pinned through it would put the same guess back on the pane, often tens of metres off (review 8).
+        return 0
     if not (math.isfinite(pose.x) and math.isfinite(pose.y) and math.isfinite(pose.psi_deg)):
         return 0
     if pose.status == PoseStatus.LOCKED:

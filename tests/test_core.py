@@ -57,6 +57,23 @@ def _sample_events() -> list[ev.Event]:
             rel_xy=(3.0, 4.0),
         ),
         ev.PoseEstimate(ts_ns=11, status=ev.PoseStatus.NO_FIX),  # sigma inf, heading None
+        ev.PoseEstimate(  # round 4: a governed pose (area with two regions)
+            ts_ns=11,
+            status=ev.PoseStatus.SEARCHING,
+            x=1.0,
+            y=2.0,
+            display="area",
+            regions=((1.0, 2.0, 12.0, 0.3), (40.0, 50.0, 30.0, 0.1)),
+            switch_seq=3,
+            reason="two places look alike",
+        ),
+        ev.MouseDelta(ts_ns=11, dx=40, dy=-2, reports=5),
+        ev.GameSettingsObserved(
+            ts_ns=11,
+            values={"SurvivorMouseSensitivity": "50", "FieldOfView": "87"},
+            source="GameUserSettings.ini",
+            changed=("FieldOfView",),
+        ),
         ev.LogEvent(ts_ns=12, kind="map_hint", data={"token": "Ind_CoalTower"}),
         ev.UserMark(ts_ns=13, kind="generator"),
         ev.HeadingAnchorObserved(ts_ns=13, anchor="moon", bearing_deg=-12.5, elevation_deg=31.0, confidence=0.8),
@@ -173,3 +190,12 @@ def test_points_in_polygon_and_area():
     assert points_in_polygon(xs, ys, sq).tolist() == [True, False, True]
     assert polygon_area(sq) == pytest.approx(100.0)
     assert math.isclose(polygon_area([(0, 0), (4, 0), (0, 3)]), 6.0)
+
+
+def test_records_written_before_round_4_still_load():
+    """Old recordings have no display / regions / switch_seq / reason on a pose and no reports on a mouse
+    delta: the defaults apply (ungoverned pose, one report)."""
+    pose = ev.from_record({"type": "PoseEstimate", "ts_ns": 5, "status": "searching", "x": 1.0, "y": 2.0})
+    assert pose.display == "" and pose.regions == () and pose.switch_seq == 0 and pose.reason == ""
+    delta = ev.from_record({"type": "MouseDelta", "ts_ns": 6, "dx": 3, "dy": -1})
+    assert delta.reports == 1

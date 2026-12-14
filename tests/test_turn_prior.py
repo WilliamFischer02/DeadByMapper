@@ -280,3 +280,38 @@ def test_a_typed_turn_rate_still_wins(monkeypatch):
     cal = app.snapshot().calibration
     assert cal.source == "settings" and app.localizer.dpc == 0.05 and cal.rel_sigma is None
     assert app.snapshot().calibrated is True
+
+
+def test_old_and_new_key_trials_are_combined_not_split():
+    """Review 8: the round-4 key has four fields; trials filed under the old two-field key and trials
+    filed under the new one are the same settings as far as anybody knows and must be pooled."""
+    from deadbymapper.learning.learners import mouse_yaw as my
+
+    new_key = tp.settings_key(THIS_PC)
+    assert new_key != OLD_KEY_87 and my._pools_into(OLD_KEY_87, new_key) and my._pools_into(new_key, OLD_KEY_87)
+    assert not my._pools_into(OLD_KEY_95, new_key)  # a known difference (FOV) is carried, never pooled
+
+    def item(key: str, v: float, i: int) -> dict:
+        return {"kind": "yaw_estimate", "settings": key, "closure_deg_per_count": v, "closure_sigma": 0.001,
+                "camera_owner_known": True, "deg_per_count": v, "_session": f"s{i}", "trial": 0}  # fmt: skip
+
+    old = [item(OLD_KEY_87, v, i) for i, v in enumerate((0.104, 0.106))]
+    new = [item(new_key, v, 10 + i) for i, v in enumerate((0.105, 0.107))]
+    both = my.aggregate_yaw(old + new)["by_settings"]
+    alone = my.aggregate_yaw(new)["by_settings"]
+    assert set(both) == {OLD_KEY_87, new_key}
+    assert both[new_key]["trials"] == 4 and alone[new_key]["trials"] == 2
+    assert both[new_key]["deg_per_count"] == pytest.approx(0.1055, rel=0.01)
+    assert both[new_key]["rel_sigma"] <= alone[new_key]["rel_sigma"]
+    # another frame cap is a KNOWN difference between two new keys: not pooled
+    other = tp.settings_key({**THIS_PC, "FPSLimitMode": "30", "FrameRateLimit": "30.000000"})
+    assert other != new_key and not my._pools_into(other, new_key)
+
+
+def test_the_learned_entry_is_the_tightest_not_merely_the_exact_one():
+    new_key = tp.settings_key(THIS_PC)
+    by = {new_key: _entry(0.110, 0.09, trials=1), OLD_KEY_87: _entry(0.105, 0.03, trials=3)}
+    key, entry = tp.find_learned_entry(by, THIS_PC)
+    assert key == OLD_KEY_87 and entry["trials"] == 3
+    by[new_key] = _entry(0.106, 0.02, trials=5)
+    assert tp.find_learned_entry(by, THIS_PC)[0] == new_key

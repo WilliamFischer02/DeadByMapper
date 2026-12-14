@@ -33,7 +33,7 @@ Row {
     Text {
         height: lg.height
         verticalAlignment: Text.AlignVCenter
-        text: "reference layout"
+        text: "reference, may differ"
         color: theme.textMute
         font.family: theme.font
         font.pixelSize: lg.px

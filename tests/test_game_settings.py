@@ -293,3 +293,51 @@ def test_watcher_thread_runs_and_stops(tmp_path, bus):
         w.stop()
         bus.stop()
     assert w.published == 1 and rec.events and rec.events[0].values["FieldOfView"] == "87"
+
+
+def test_reading_a_config_file_leaves_the_game_free_to_move_or_delete_it(tmp_path):
+    """Review 8: our read opens the game's file sharing read, write AND delete, so the game can rename
+    the file away or delete it while we hold it (Python's own open would block both). Replacing a file
+    that anybody holds open is refused by Windows whatever the reader shares - which is why the handle
+    lives only for the read itself. A missing file is an OSError like before."""
+    import sys
+
+    from deadbymapper.gamelink import game_config as gc
+
+    ini = tmp_path / "GameUserSettings.ini"
+    ini.write_bytes(b"[/Script/DeadByDaylight.DBDGameUserSettings]\nFieldOfView=87\n")
+    assert gc.read_bytes_shared(ini).endswith(b"FieldOfView=87\n")
+    assert gc.read_ini(ini).find("FieldOfView")
+    with pytest.raises(OSError):
+        gc.read_bytes_shared(tmp_path / "missing.ini")
+    if sys.platform == "win32":
+        import ctypes
+        from ctypes import wintypes
+
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+                                    wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]  # fmt: skip
+        k32.CreateFileW.restype = wintypes.HANDLE
+        k32.CloseHandle.argtypes = [wintypes.HANDLE]
+
+        def held(path, share):
+            h = k32.CreateFileW(str(path), 0x80000000, share, None, 3, 0, None)
+            assert h not in (None, wintypes.HANDLE(-1).value)
+            return h
+
+        ours = held(ini, 0x7)  # the way read_bytes_shared opens
+        try:
+            away = tmp_path / "GameUserSettings.old"
+            ini.rename(away)  # the game moves its file away while we hold it
+            away.unlink()  # ... and deletes it
+        finally:
+            k32.CloseHandle(ours)
+        # the contrast: without delete sharing (Python's open) the same rename is refused
+        ini.write_bytes(b"[x]\nFieldOfView=103\n")
+        theirs = held(ini, 0x3)
+        try:
+            with pytest.raises(PermissionError):
+                ini.rename(tmp_path / "GameUserSettings.old2")
+        finally:
+            k32.CloseHandle(theirs)
+        assert gc.read_bytes_shared(ini).endswith(b"FieldOfView=103\n")

@@ -26,12 +26,16 @@ Item {
         if (src === "learned") return "Learned from " + (cal.trials || 0) + ((cal.trials || 0) === 1 ? " trial" : " trials")
         if (src === "settings") return "Typed in by you"
         if (src === "simulator") return "The demo's simulated mouse"
+        if (src === "carried") return "Carried over from other game settings"
+        if (src === "seed") return "Starting value, not yet measured on this PC"
         return "Rough starting value"
     }
     function sourceLine() {
         if (src === "learned") return "Measured from your own trials: how far the picture turns for each mouse count."
         if (src === "settings") return "Your own number is used as it is. The app keeps learning in the background, but does not change it."
         if (src === "simulator") return "Demo mode drives a simulated survivor; your mouse is not used."
+        if (src === "carried") return "Measured in your trials under other game settings and carried over with extra uncertainty. It tightens as you play with these settings."
+        if (src === "seed") return "A value measured on earlier recordings at sensitivity 50, used until your own trials on this PC replace it."
         return "Nothing measured yet, so the breadcrumb's turns are only roughly right. It fixes itself as you play."
     }
     function settingsLine() {
@@ -72,6 +76,18 @@ Item {
                 color: theme.textDim
                 font.family: theme.font
                 font.pixelSize: 13
+                lineHeight: 1.2
+            }
+            Text {
+                // where the number comes from and what was assumed (a transfer between settings)
+                objectName: "calDetail"
+                visible: (page.src === "carried" || page.src === "seed") && !!page.cal.detail
+                width: parent.width
+                wrapMode: Text.WordWrap
+                text: page.cal.detail || ""
+                color: theme.textMute
+                font.family: theme.font
+                font.pixelSize: 12
                 lineHeight: 1.2
             }
             // how sure: a word and a bar (never a sigma). A typed-in number has no meter: it is yours.

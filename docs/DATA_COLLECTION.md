@@ -147,6 +147,47 @@ regions by hand into `calibration/hud_2560x1600_100.json` (`regions`, client fra
 The FOV step: if the generator's width in pixels differs by ~1.3x between FOV 87 and 103, the key DOES
 change the survivor camera (tan 51.5 / tan 43.5 = 1.32); if it stays, it does not.
 
+**S7 - Mouse turn-rate calibration (any PC you play on, ~6 min, Custom Game with a bot killer far away)**
+
+Why: the app learns degrees-per-mouse-count from play, but three clean measurements differ by up to
+11 % and nobody knows why (docs/research/2026-12-14/4_mouse_sensitivity.md: Unreal's mouse smoothing is
+the leading explanation, the FOV setting and the frame cap are the others). This one recording tells
+them apart. Do it once per PC.
+
+Before: write down your mouse **DPI**, its **polling rate** (125 / 500 / 1000 Hz ...) and whether the
+mouse software has acceleration on. Windows "Enhance pointer precision" does not matter (the app reads
+raw counts). Start `uv run python -m deadbymapper --learn --record`.
+
+In the trial, stand in an open place with distinct scenery all around (not against a wall), healthy,
+and do not walk during a block. Each block starts with **F9**:
+
+1. **F9**, then 40 s of slow, even looking around, then **2 slow full turns to the right** (about 5 s
+   each) and **2 fast full turns to the right** (under 1 s each). End each turn looking at the same
+   object you started on.
+2. **F9**, then 40 s of fast flicks left and right as in a chase, then 2 slow and 2 fast full turns to
+   the **left**.
+3. Esc -> Settings -> Graphics -> **Field of View 103** (or 87 if you play at 103). **F9**, 2 slow + 2
+   fast full turns to the right. Set your usual FOV again.
+4. Esc -> Settings -> Graphics -> **FPS limit 30**. **F9**, 2 slow + 2 fast full turns to the right. Set
+   your usual limit again.
+5. Leave the trial, wait on the end screen, close the dashboard. Put an empty `keep` file into the session
+   folder. Tell us the folder name, DPI, polling rate, and your usual FOV / FPS limit.
+
+What it decides: slow and fast turns agreeing -> smoothing is not the cause; block 3 against block 1 ->
+whether the FOV key changes the survivor's turn rate (and with it how a value learned on one PC carries
+to the other); block 4 -> whether the frame cap does. The app never writes the game's files: if smoothing
+turns out to matter, switching it off in `Input.ini` is your own decision and your own edit.
+
+**S8 - Two learn trials on ONE map, then place the routes (the strongest lever for the dot)**
+
+Real maps have an outline and a reference layout but no generator or hook spots: those are learned from
+YOUR trials, and only from trials whose route has been placed on the map. Play two or three learn-mode
+trials on the same map (Custom Game lets you choose it), repair at least three generators in each, open
+a gate if you can. Afterwards: dashboard -> **Routes** -> pick the trial -> drag / rotate the route until
+the generators you repaired sit where you remember them -> save. Ten minutes of this does more for
+positioning than any amount of tuning: each placed trial becomes learned generator spots, and every later
+trial on that map locks onto them.
+
 ## What agents do with a session
 1. Run `recording_info.py`. Check durations, states, marks and maps.
 2. Replay through the pipeline:

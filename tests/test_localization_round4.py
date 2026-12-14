@@ -475,3 +475,21 @@ def test_heading_loss_and_heavy_tail_keep_the_belief_normalised():
     pf.lose_heading(keep=0.3, sigma_deg=30.0)
     far = np.abs((pf.psi - 90.0 + 180.0) % 360.0 - 180.0) > 90.0
     assert 0.25 < far.mean() < 0.45  # ~0.7 x half the circle is re-drawn far away
+
+
+def test_a_find_is_not_pinned_or_drawn_through_a_placement_the_governor_hides():
+    """Review 8: under "area" / "none" the heaviest placement is a guess the pane refuses to show; a
+    generator worked on must not be pinned through it or drawn through it either."""
+    from deadbymapper.ui.bridge import route_to_map as bridge_route_to_map
+    from deadbymapper.world.match_model import pose_pin_quality, route_to_map
+
+    kw = dict(ts_ns=1, status=PoseStatus.SEARCHING, x=10.0, y=20.0, psi_deg=0.0, rel_xy=(0.0, 0.0))
+    for display in ("area", "none"):
+        hidden = PoseEstimate(**kw, display=display)
+        assert pose_pin_quality(hidden) == 0
+        assert route_to_map(1.0, 2.0, hidden) is None and bridge_route_to_map(1.0, 2.0, hidden) is None
+    for display in ("dot", ""):
+        shown = PoseEstimate(**kw, display=display)
+        assert pose_pin_quality(shown) == 1
+        assert route_to_map(1.0, 2.0, shown) is not None and bridge_route_to_map(1.0, 2.0, shown) is not None
+    assert pose_pin_quality(PoseEstimate(**{**kw, "status": PoseStatus.LOCKED}, display="dot")) == 2

@@ -224,6 +224,18 @@ def starved_intervals(session: SessionData, start_ns: int, end_ns: int) -> tuple
     return out, sum(b - a for a, b in out) / (end_ns - start_ns)
 
 
+def _pools_into(src_key: str, dst_key: str) -> bool:
+    """True when a measurement filed under ``src_key`` counts for ``dst_key`` as it is: the same key, or
+    one that differs only in fields unknown on one side (no known difference, no shift)."""
+    if src_key == dst_key:
+        return True
+    src, dst = tp.parse_key(src_key), tp.parse_key(dst_key)
+    if src is None or dst is None:
+        return False
+    t = tp.transfer(src, dst)
+    return t is not None and t.only_unknown and t.log_shift == 0.0
+
+
 def settings_key(game_settings: dict[str, str]) -> str:
     """``SurvivorMouseSensitivity=50|FieldOfView=87|MouseSmoothing=default|FrameRateCap=60`` (see
     ``turn_prior.settings_key``)."""
@@ -892,7 +904,14 @@ def aggregate_yaw(
     by: dict[str, dict[str, Any]] = {}
     keys = sorted({str(e.get("settings", "")) for e in evidence if e.get("kind") == "yaw_estimate"})
     for key in keys:
-        items = [e for e in evidence if e.get("kind") == "yaw_estimate" and e.get("settings") == key]
+        # A key pools every measurement made under the same settings as far as anybody knows: its own,
+        # and those whose key differs only in fields one side did not record ("?": smoothing / frame cap
+        # of the sessions before round 4). Otherwise old and new trials would never be combined and the
+        # rate would stop improving across them (review 8). The between-trial scatter of
+        # ``combine_trials`` carries what an unrecorded regime may have changed.
+        items = [
+            e for e in evidence if e.get("kind") == "yaw_estimate" and _pools_into(str(e.get("settings", "")), key)
+        ]
         abs_v: list[float] = []
         abs_s: list[float] = []
         settle_trials: set[str] = set()  # distinct session#trial with a camera-owner-known absolute value

@@ -117,7 +117,7 @@ Everything is drawn from NUMBERS in the map data (`MapData.callouts`, `MapData.t
   group of cells (one square around a 2 x 2 block, never four), and the `fixed: false` structures
   (the layout diagrams' buildings) in the same reference styling, plus their letters. REFERENCE = one
   published arrangement, not a claim about this trial: dashed, dim, never filled, and a legend
-  "reference layout" with the same dashed square - in the pane's footer, right of the hint (the 360 px
+  "reference, may differ" (review 8: the layout is one published arrangement) with the same dashed square - in the pane's footer, right of the hint (the 360 px
   map has no free corner: every corner holds a clock number), inside the map on the dashboard. With
   TILES off the live pane is exactly as before round 4 (no reference material at all).
 
@@ -162,7 +162,7 @@ guidance > next gen.
 ││        ◎◆ (next)    ·             ││
 ││    ◆          ◉→  ((killer band))  ││
 │└────────────────────────────────────┘│
-│ Next gen ringed — breaks the tightest 3-gen │  ONE line of guidance (hint()); "⬚ reference layout" right of it under TILES
+│ Next gen ringed — breaks the tightest 3-gen │  ONE line of guidance (hint()); "⬚ reference, may differ" right of it under TILES
 └──────────────────────────────────────┘
 ```
 - **See-through glass, no blur.** The frame (header, footer, 8 px side rails) is `paneBase` at

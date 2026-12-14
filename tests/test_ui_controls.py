@@ -88,6 +88,14 @@ def test_calibration_view_is_words_and_a_level_never_a_sigma():
     assert typed["word"] == "Your number" and typed["level"] < 0 and typed["rough"] is False
     assert "rel_sigma" not in typed and "relSigma" not in typed  # never shown raw
     assert all(type(v) in (bool, int, float, str) for v in rough.values())
+    # review 8: a seed / carried value is a real number but not measured for THESE settings on this PC -
+    # amber, its own word, never "solid", and its origin line reaches the page
+    seed = calibration_view_dict(CalibrationView("seed", 0.1058, 3403.0, 0.097, detail="shipped starting value"))
+    carried = calibration_view_dict(CalibrationView("carried", 0.1056, 3409.0, 0.02, trials=11, detail="FOV 95 -> 87"))
+    assert seed["word"] == "Starting value" and seed["rough"] is True and 0.08 <= seed["level"] <= 0.6
+    assert carried["word"] == "Carried over" and carried["rough"] is True and carried["level"] <= 0.6
+    assert seed["detail"] == "shipped starting value" and carried["detail"] == "FOV 95 -> 87"
+    assert ph["detail"] == "" and "relSigma" not in seed
 
 
 def _pose(**kw):
@@ -946,8 +954,13 @@ def test_structures_that_move_are_reference_material_on_the_live_pane():
     from deadbymapper.world.map_registry import MapRegistry
 
     reg = MapRegistry.load()
-    derived = map_view(reg.get("crotus_prenn_asylum.father_campbells_chapel"))["structures"]
-    assert derived and all(s["fixed"] is False and s["ref"] is True for s in derived)
+    chapel = reg.get("crotus_prenn_asylum.father_campbells_chapel")
+    assert any(s.id.startswith("layout_") and not s.fixed for s in chapel.structures)
+    view = map_view(chapel)
+    # every derived structure is reference material; the ones the tile grid already draws as squares
+    # (M, S) are left to the grid, so no dashed line is drawn twice
+    assert all(s["fixed"] is False and s["ref"] is True for s in view["structures"])
+    assert {r["k"] for r in view["tiles"]["refs"]} >= {"M", "S"}
     authored = map_view(reg.get("test_realm.test_arena"))["structures"]
     assert [s["name"] for s in authored if s["ref"]] == ["Jungle gym (one arrangement)"]
     assert all(

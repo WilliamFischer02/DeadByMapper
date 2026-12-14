@@ -9,7 +9,9 @@ in GameUserSettings.ini and axis ``Scale=`` values in Input.ini).
 
 from __future__ import annotations
 
+import os
 import re
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -56,8 +58,40 @@ def parse_ini(text: str, path: Path | None = None) -> IniFile:
     return ini
 
 
+MAX_INI_BYTES = 4 * 1024 * 1024  # a config file is a few kB; never slurp something else
+
+
+def read_bytes_shared(path: Path) -> bytes:
+    """Read a file the GAME owns without getting in its way: opened for reading only, sharing read, write
+    AND delete. Python's own ``open`` on Windows shares read and write but not delete, which would stop
+    the game from renaming or deleting its own file during our read (review 8). Windows refuses to
+    REPLACE a file anybody holds open, whatever the reader shares - so the handle lives only for this
+    one read (well under a millisecond) and the watcher reads only after a change has held still.
+    We never write, lock or keep the handle."""
+    if sys.platform != "win32":
+        with path.open("rb") as f:
+            return f.read(MAX_INI_BYTES)
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+
+    generic_read, open_existing = 0x80000000, 3
+    share_all = 0x00000001 | 0x00000002 | 0x00000004  # FILE_SHARE_READ | WRITE | DELETE
+    create = ctypes.WinDLL("kernel32", use_last_error=True).CreateFileW
+    create.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD,
+                       wintypes.DWORD, wintypes.HANDLE]  # fmt: skip
+    create.restype = wintypes.HANDLE
+    handle = create(str(path), generic_read, share_all, None, open_existing, 0, None)
+    if handle is None or handle == wintypes.HANDLE(-1).value:
+        err = ctypes.get_last_error()
+        raise OSError(err, ctypes.FormatError(err).strip(), str(path))
+    fd = msvcrt.open_osfhandle(handle, os.O_RDONLY | getattr(os, "O_BINARY", 0))  # the fd owns the handle
+    with os.fdopen(fd, "rb") as f:
+        return f.read(MAX_INI_BYTES)
+
+
 def read_ini(path: Path) -> IniFile:
-    data = path.read_bytes()
+    data = read_bytes_shared(path)
     if data.startswith(b"\xff\xfe") or data.startswith(b"\xfe\xff"):
         text = data.decode("utf-16")
     else:

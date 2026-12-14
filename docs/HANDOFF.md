@@ -15,6 +15,77 @@ what's next, what we need from the user. Details go in DECISIONS.md, ROADMAP.md 
 
 ---
 
+## 2026-12-14 - Round 4 (m10) - map detail (clock / zones / tiles), area-until-earned display, turn-rate prior, 16:10 groundwork; review 8
+**State:** main = round-4 merges + review-8 fixes + this note (local commits, NOT pushed); full suite green
+(875 passed, 2 skipped), ruff clean, `validate_maps` 48 maps OK (38 partial, 9 stub, 1
+synthetic). **Made on the owner's LAPTOP** (fresh clone, 2560x1600, FOV 87, nothing installed; `uv` under
+`%USERPROFILE%\.local\bin`). The November data came over as a zip (checksums verified, 1,265 files) and was
+re-digested here: 22 sessions, 15 trials on 14 maps; turn rate 0.1087 deg/count +- 7.1 % from 11 trials.
+
+**The owner's ask:** more detailed overheads with numbered zones / tiles; much better positioning (triage of
+evidence, outlier removal, smooth display, early accuracy, self-calibrating sensitivity); research with a
+fleet; "walk me through what you need from me".
+
+**Changed** (docs/DECISIONS.md has one row per decision; research in `docs/research/2026-12-14/`, index in
+docs/RESEARCH.md section 9):
+- **Contracts (lead):** `MouseDelta.reports`, `GameSettingsObserved`, `PoseEstimate.display / regions /
+  switch_seq / reason`; map model `Callouts`, `TileGrid`, `Structure.label`; settings `ui.map_callouts`
+  (clock / zones / off), `ui.map_tiles`.
+- **Map data (`m10/map-detail-data`):** `tools/import_callouts.py` -> 8 m tile grid on 36 maps, clock 1-12
+  and words on 35, 3x3 zones on 38, main building / shack on 30 / 31 - numbers only, all unverified.
+  `tools/fetch_overlays.py` follows Hens' new hashed file names and fetches the MIT dataset to the user's
+  folder. `THIRD_PARTY_NOTICES.md`.
+- **UI (`m10/map-detail-ui`):** pane and Maps page draw the detail layer and the governed display (dot /
+  soft regions / nothing, with the reason); MAP and TILES switches on the dashboard.
+- **Localization (`m10/display-governor`):** `sim --realism`; `DisplayGovernor`; heading-loss models built
+  and OFF. Bench: display jumps 7.8-13 -> 0 per trial, "dot shown while more than 20 m wrong" 54-69 % ->
+  0-2.6 %, false-LOCKED 0 % on outline rows. Real replays: Mother's 14 -> 0, Azarov 7 -> 0, Toba 11 -> 0,
+  Ormond 10 -> 0, Freddy Fazbear's 8 -> 0 jumps (the last two after the re-digest on the laptop); none of
+  them earns a dot (area for the whole trial).
+- **Input (`m10/turn-rate-prior`):** `gamelink/settings_watcher.py` (read-only, whitelisted keys),
+  `input/turn_prior.py` + shipped seed; this laptop starts at 0.106 +- 9.7 % instead of 0.04.
+- **Vision (`m10/hud-aspect`):** four candidate HUD layouts off 16:9, decided by what reads, saved per
+  resolution; `tools/hud_probe.py`. Lead: `App` passes the calibration folder; the stored-video name mask
+  follows the frame's aspect (union of all candidates, never open).
+- **Review 8 (PASS WITH FIXES, all applied):** finds are no longer pinned or drawn through a placement the
+  governor hides; old- and new-key turn-rate trials are pooled and the tightest entry wins; seed / carried
+  values are amber with their own wording; legend "reference, may differ"; the game's ini files are read
+  sharing delete; round-trip tests for the new event fields; third-party notices.
+
+**Verified on hardware:** none. Everything was rendered offscreen or replayed. Nothing has been seen on the
+real display, and no frame at 2560x1600 exists yet.
+
+**Next (in order):**
+1. (owner) S6 on the laptop, then S7 (turn rate), then S8 (two trials on one map + place the routes) -
+   docs/DATA_COLLECTION.md. S6 decides the 16:10 HUD model; S7 decides how a turn rate carries between PCs.
+2. (localization) the robust evidence layer and the live 360 closure (`TurnClosureObserved`) + DPI-step
+   detector - plan items 4-5 of `docs/research/2026-12-14/3_localization_design.md`; then the fixed-lag
+   smoother. A veto for the 1.02 % false-LOCKED the authored map shows under FULL realism (pre-existing,
+   found by the new simulator) BEFORE any heading-loss model is switched on.
+3. (localization + map data) spawn prior and hook spots (`hooks[]` schema - lead freezes it first); exit-gate
+   switch auras as bearings when the gates are powered; the carry-speed bound.
+4. (vision) the Manhattan-world compass (heading modulo 90 degrees from wall / tile edges); the 16:9
+   assumptions still listed in docs/MAP_DETECTION.md "Other aspect ratios" (flow / gate / place masks).
+5. (map data) the 9 stub maps (indoor, multi-floor) - needs per-floor registration.
+
+**Needs from the user:** S6, S7, S8 above; which numbering they meant (clock 1-12 or 3x3 keypad - both are
+drawn, the switch picks); whether clock 12 on the pane matches how they call a map in play (per map: it is the
+artist's "up"); their habits in the first 30 s of a trial (for the spawn prior); say-so before the exe is
+built / installed on the laptop.
+
+**Open questions / risks:**
+- No real trial earns a dot: the display is now honest, not yet accurate. Accuracy needs the new evidence.
+- Does `FieldOfView` in the ini change the SURVIVOR camera at all (the slider is documented for killers)?
+  `app._fov()` feeds it to perception as hfov; S6 / S7 answer it.
+- Tile-cell KINDS (main / shack / shaded squares) come from sheets with no published licence: numbers only
+  are in git; the owner should know.
+- The governor's reason strings (`display.py` REASON_*) are shown on the pane: wording not reviewed by the
+  owner. (`layout_learning.trial_data_from_track` looks its
+  turn rate up by the trial's exact key: fine, every evidence key has its own pooled entry.)
+- Lane worktrees and branches (`m10/*`, `.claude/worktrees/`) are still there; remove when the owner agrees.
+
+---
+
 ## 2026-11-11 (evening) - M2 / M3 / M6 - What five clean trials showed: false cues, false hooks, a turn rate that flips; three lanes, review 7
 **State:** main = `a33376f` + this note; full suite green (706 passed, 2 skipped), ruff clean.
 **The exe is NOT rebuilt: the owner's app (`ec01b38`, started 17:15) ran all evening.** Nothing of this round is in

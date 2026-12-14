@@ -170,6 +170,11 @@ def calibration_level(source: str, rel_sigma: float | None, settled: bool) -> fl
         return 1.0
     if source == "settings":
         return -1.0
+    if source in ("seed", "carried"):
+        # a real measurement, but not of THESE settings on THIS PC: never better than "getting there"
+        if rel_sigma is None or not math.isfinite(rel_sigma):
+            return 0.2
+        return round(min(max(1.0 - float(rel_sigma) / 0.25, 0.08), 0.6), 3)
     if source != "learned":
         return 0.08  # the placeholder: a rough guess that only gets the breadcrumb's shape roughly right
     if rel_sigma is None or not math.isfinite(rel_sigma):
@@ -185,6 +190,10 @@ def calibration_word(source: str, level: float) -> str:
         return "Simulator value"
     if source == "settings":
         return "Your number"
+    if source == "carried":
+        return "Carried over"
+    if source == "seed":
+        return "Starting value"
     if source != "learned":
         return "Rough guess"
     return "Solid" if level >= 0.75 else "Getting there" if level >= 0.4 else "Rough"
@@ -204,7 +213,9 @@ def calibration_view_dict(cv: Any) -> dict[str, Any]:
         "level": level,
         "word": calibration_word(source, level),
         # amber badge on the rail: the breadcrumb's shape is still only roughly right
-        "rough": source == "placeholder" or (source == "learned" and not settled and level < 0.75),
+        "rough": source in ("placeholder", "seed", "carried") or (source == "learned" and not settled and level < 0.75),
+        # one line: where the number comes from and what was assumed (input/turn_prior.py)
+        "detail": str(getattr(cv, "detail", "") or ""),
         "settled": settled,
         "trials": _i(getattr(cv, "trials", 0)),
         "sensitivity": str(getattr(cv, "game_sensitivity", "") or ""),
@@ -223,6 +234,7 @@ def route_to_map(rx: float, ry: float, pose: Any) -> tuple[float, float] | None:
         or pose.psi_deg is None
         or pose.rel_xy is None
         or pose.status not in MAPPED_STATUSES
+        or getattr(pose, "display", "") in ("area", "none")  # an area is not a place (review 8)
     ):
         return None
     px, py = _f(pose.x, float("nan")), _f(pose.y, float("nan"))
