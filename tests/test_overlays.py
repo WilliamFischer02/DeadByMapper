@@ -244,3 +244,132 @@ def test_gen_map_stubs_never_overwrites_authored(tmp_path, monkeypatch):
     index = json.loads((maps_dir / "_index.json").read_text(encoding="utf-8"))
     row = next(r for r in index["maps"] if r["id"] == "macmillan_estate.coal_tower")
     assert row["status"] == "partial"
+
+
+# --------------------------------------------------------------------------- hashed names resolved from the page
+_FAKE_PAGE = """<!doctype html><html><body>
+<a href="/callouts/other-map/"><img src="/_astro/other-map.AAAAAAAA_x1.webp"
+ srcset="/_astro/other-map.AAAAAAAA_x2.webp 160w" data-style="dark"></a>
+<img src="/_astro/fake-map.B6Iz_6ck_Zq1.webp" srcset="/_astro/fake-map.B6Iz_6ck_Zq2.webp 160w" data-style="classic">
+<img src="/_astro/fake-map.B6Iz_6ck.webp" width="2000" height="2200" alt="Fake Map" data-style="classic">
+<img src="/_astro/fake-map.D-xxJFVh.webp" width="1080" height="1480" alt="Fake Map" data-style="dark">
+<img src="https://elsewhere.example/_astro/fake-map.CQs7kukC.webp" data-style="empty">
+</body></html>"""
+
+
+def test_resolve_page_image_picks_the_full_size_file(fo):
+    page = "https://site.example/callouts/fake-map/"
+    assert fo.resolve_page_image(_FAKE_PAGE, page, "classic") == "https://site.example/_astro/fake-map.B6Iz_6ck.webp"
+    assert fo.resolve_page_image(_FAKE_PAGE, page, "dark") == "https://site.example/_astro/fake-map.D-xxJFVh.webp"
+    # another host, a thumbnail with srcset, a missing style: refused loudly, never guessed
+    for style in ("empty", "nope"):
+        with pytest.raises(ValueError, match="full-size"):
+            fo.resolve_page_image(_FAKE_PAGE, page, style)
+    two = _FAKE_PAGE + '<img src="/_astro/fake-map.ZZZZZZZZ.webp" data-style="dark">'
+    with pytest.raises(ValueError, match="2 full-size"):
+        fo.resolve_page_image(two, page, "dark")
+    with pytest.raises(ValueError, match="slug"):
+        fo.resolve_page_image(_FAKE_PAGE, "https://site.example/", "dark")
+
+
+def test_manifest_resolve_and_datasets_validated(fo):
+    d = _minimal()
+    d["maps"]["realm.map"][1].update(resolve="page_img:dark", page_url="https://example.org/callouts/x/")
+    d["datasets"] = {"trace": {"site": "s", "url": "https://example.org/final.json", "licence": "MIT"}}
+    m = fo.parse_manifest(d)
+    assert m.entries[1].resolve == "page_img:dark" and m.datasets[0].name == "trace"
+    assert fo.dataset_filename(m.datasets[0]) == "dataset.trace.json"
+    for mutate, msg in (
+        (lambda x: x["maps"]["realm.map"][1].update(resolve="script:x"), "bad resolve"),
+        (lambda x: x["maps"]["realm.map"][1].update(page_url="http://example.org/p/"), "https page_url"),
+        (lambda x: x["datasets"].update({"../x": {"site": "s", "url": "https://e.org/a"}}), "bad dataset"),
+        (lambda x: x["datasets"]["trace"].update(url="http://e.org/a"), "https"),
+    ):
+        bad = copy.deepcopy(d)
+        mutate(bad)
+        with pytest.raises(fo.ManifestError, match=msg):
+            fo.parse_manifest(bad)
+
+
+def test_check_json(fo):
+    assert fo.check_json(b'{"a": 1}') is None
+    assert fo.check_json(b"\xef\xbb\xbf{}") is None
+    assert fo.check_json(b"[1, 2]") == "not a JSON object"
+    assert "not JSON" in fo.check_json(b"<html>")
+
+
+class _Resp:
+    def __init__(self, data: bytes) -> None:
+        self._data = data
+
+    def read(self, n: int = -1) -> bytes:
+        return self._data if n < 0 else self._data[:n]
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc) -> None:
+        return None
+
+
+def test_fetch_resolves_from_page_once_per_run(fo, tmp_path, monkeypatch):
+    """End to end with a stub opener: one page request serves two styles; the image written is the
+    resolved one, the manifest records the resolved URL; a dataset lands as dataset.<name>.json."""
+    page = "https://site.example/callouts/fake-map/"
+    png = _png_bytes(12, 8)
+    served: list[str] = []
+
+    def opener(req, timeout=0):
+        url = req.full_url
+        served.append(url)
+        assert "personal-reference" in req.get_header("User-agent")
+        if url.endswith("/robots.txt"):
+            return _Resp(b"User-agent: *\nDisallow: /private/\n")
+        if url == page:
+            return _Resp(_FAKE_PAGE.encode())
+        if url.endswith(".webp"):
+            return _Resp(png)
+        if url.endswith("final.json"):
+            return _Resp(b'{"Fake Map": {"grid": ["##"]}}')
+        raise AssertionError(url)
+
+    monkeypatch.setattr(fo.urllib.request, "urlopen", opener)
+    monkeypatch.setattr(fo.time, "sleep", lambda s: None)
+    raw = {
+        "sites": {"s": {"name": "S", "home": "https://site.example/", "licence": "x", "min_interval_s": 5}},
+        "maps": {
+            "realm.map": [
+                {"variant": "callouts", "site": "s", "url": "https://site.example/old/dead.webp", "page_url": page,
+                 "resolve": "page_img:classic", "author": "a"},
+                {"variant": "callouts_dark", "site": "s", "url": "https://site.example/old/d2.webp", "page_url": page,
+                 "resolve": "page_img:dark", "author": "a"},
+            ]
+        },
+        "datasets": {"trace": {"site": "s", "url": "https://site.example/final.json", "licence": "MIT"}},
+    }  # fmt: skip
+    man = tmp_path / "sources.json"
+    man.write_text(json.dumps(raw), encoding="utf-8")
+    out = tmp_path / "overlays"
+    assert fo.main(["--manifest", str(man), "--out", str(out)]) == 0
+    assert served.count(page) == 1
+    assert "https://site.example/old/dead.webp" not in served
+    assert (out / "realm.map.callouts.png").exists() and (out / "realm.map.callouts_dark.png").exists()
+    assert json.loads((out / "dataset.trace.json").read_text(encoding="utf-8"))["Fake Map"]["grid"] == ["##"]
+    rec = json.loads(man.read_text(encoding="utf-8"))
+    assert rec["maps"]["realm.map"][0]["url"] == "https://site.example/_astro/fake-map.B6Iz_6ck.webp"
+    assert rec["maps"]["realm.map"][1]["size_px"] == [12, 8]
+    assert len(rec["datasets"]["trace"]["sha256"]) == 64
+    # a second run fetches nothing and never overwrites
+    served.clear()
+    assert fo.main(["--manifest", str(man), "--out", str(out)]) == 0
+    assert served == []
+
+
+def test_committed_hens_entries_resolve_from_their_page(fo, manifest_raw):
+    m = fo.parse_manifest(manifest_raw)
+    hens = [e for e in m.entries if e.site == "hens333"]
+    assert hens and all(
+        e.resolve and e.page_url and e.page_url.startswith("https://hens333.com/callouts/") for e in hens
+    )
+    assert m.sites["hens333"].min_interval_s >= 5.0
+    assert {d.name for d in m.datasets} >= {"amel_callout_trace"}
