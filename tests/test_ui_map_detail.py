@@ -333,3 +333,23 @@ def test_an_ungoverned_pose_draws_exactly_as_before(qt, live):
     assert status.property("text") == "LOCKED"
     assert warnings == []
     del engine
+
+
+def test_a_layout_structure_the_tile_grid_already_draws_is_not_drawn_twice():
+    from deadbymapper.ui.bridge import map_view
+    from deadbymapper.world.map_model import MapData, Structure, TileGrid
+
+    sq = [(8.0, 8.0), (24.0, 8.0), (24.0, 24.0), (8.0, 24.0)]
+    base = dict(id="r.m", name="M", realm="R", status="partial", width_m=32.0, height_m=32.0,
+                bounds_polygon_m=[(0.0, 0.0), (32.0, 0.0), (32.0, 32.0), (0.0, 32.0)])  # fmt: skip
+    structs = [
+        Structure(id="layout_main_building", type="main_building", polygon_m=sq, fixed=False),
+        Structure(id="layout_killer_shack", type="killer_shack", polygon_m=sq, fixed=False),
+        Structure(id="authored_main", type="main_building", polygon_m=sq, fixed=True, solid=True),
+    ]
+    grid = TileGrid(rows=["####", "#MM#", "#MM#", "####"], source="test")
+    with_grid = map_view(MapData(**base, structures=structs, tile_grid=grid))
+    # the grid shows M, not S: the diagram's main building goes, its shack and the authored one stay
+    assert [s["type"] for s in with_grid["structures"]] == ["killer_shack", "main_building"]
+    assert with_grid["structures"][1]["fixed"] is True
+    assert len(map_view(MapData(**base, structures=structs))["structures"]) == 3

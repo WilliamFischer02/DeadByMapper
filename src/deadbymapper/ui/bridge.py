@@ -493,6 +493,15 @@ def tile_view(grid: Any) -> dict[str, Any]:
     return {"cell": cell, "x0": x0, "y0": y0, "rows": rows, "refs": refs, "verified": bool(grid.verified)}
 
 
+# A layout-diagram structure and the tile grid's squares are two readings of the same published
+# arrangement, about a metre apart: drawn together they double every dashed line. The grid wins.
+_GRID_KIND_OF = {"main_building": "M", "killer_shack": "S", "tile": "m"}
+
+
+def _drawn_by_grid(s: Any, grid_kinds: set[str]) -> bool:
+    return (not s.fixed) and s.id.startswith("layout_") and _GRID_KIND_OF.get(s.type, "") in grid_kinds
+
+
 EMPTY_MAP_VIEW: dict[str, Any] = {
     "id": "",
     "name": "",
@@ -521,6 +530,7 @@ def map_view(mp: MapData | None) -> dict[str, Any]:
     outline = [(_f(x), _f(y)) for x, y in (mp.bounds_polygon_m or [])]
     co = mp.callouts
     zones = _labels(co.zones) if co is not None else []
+    grid_kinds = set("".join(mp.tile_grid.rows)) if mp.tile_grid is not None else set()
     return {
         "id": mp.id,
         "name": mp.name,
@@ -544,7 +554,7 @@ def map_view(mp: MapData | None) -> dict[str, Any]:
                 "points": [{"x": _f(x), "y": _f(y)} for x, y in s.polygon_m],
             }
             for s in mp.structures
-            if s.floor == "ground"
+            if s.floor == "ground" and not _drawn_by_grid(s, grid_kinds)
         ],
         "clock": _labels(co.clock) if co is not None else [],
         "zones": zones,
