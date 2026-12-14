@@ -587,14 +587,26 @@ round 4 with `--gov OFF` 2.39 ms, round 4 2.48 ms per 60 Hz tick (+0.09-0.14 ms;
 per publish on the authored map (particle clusters), 0.05-0.06 / 0.33-0.40 ms on the outline grid. The
 outline rows' ms/tick moved between -0.17 and +0.42 ms with the load (both directions) - not attributable.
 
-**Not verified on real recordings** (this PC has none; everything above is the simulator):
-- The thresholds were chosen on simulated outlines. Whether real trials ever earn a SEARCHING dot at 0.4 -
-  and whether the area's 26-36 m regions are useful on the pane - needs replays of Toba Landing
-  (`2026-11-10_183932`; starved, judge only the display), Mother's Dwelling (`2026-11-10_165507`) and
-  Ormond (`2026-11-09_225642`) with `--replay ... --headless --watch 5`, counting display jumps (owner's
-  7-14 per trial, Toba 29) and comparing with the round-3 run.
-- Carries: Azarov (`2026-11-09_222643`, +139 / +165 deg across two carries) is the recording that would
-  show whether the post-carry area holds the truth and whether `CARRY_LOSES_HEADING` should go on.
+**Replayed on the owner's recordings** (restored late in the round; `tools/replay_localizer.py` now prints a
+`display:` line, `--gov OFF` = what the round-3 pane drew; learned rate 0.10172 +- 6.9 %; no ground truth
+for position exists in a recording, so "dot wrong" cannot be measured - only jumps and what was drawn):
+| recording | display jumps OFF -> ON | drawn ON (s): dot / area / none | first AREA (vs. 1st generator) |
+|---|---|---|---|
+| Mother's Dwelling `2026-11-10_165507`, 1158 s | 14 -> 0 | 0 / 1121 / 36 | 24 s (+0 s) |
+| Azarov `2026-11-09_222643`, 472 s (two carries) | 7 -> 0 | 0 / 457 / 14 | 14 s (+0 s) |
+| Toba Landing `2026-11-10_183932`, 891 s (starved - jumps only) | 11 -> 0 | 0 / 821 / 70 | 50 s (+0 s) |
+| Ormond `2026-11-09_225642` | not run: no trial window (no recorded match states; its `trial_timeline` evidence awaits the lead's re-digest) | | |
+Status times, the inside-outline share and ms/tick are identical ON and OFF (the governor changes only what
+is drawn); 0.06-0.09 ms per publish. No real trial earned a SEARCHING dot: on today's maps the governed
+pane is an AREA for the whole trial - with today's QML that is NOTHING on the map (relative path) until
+the UI lane draws `bridge.regions`.
+
+**Not verified:**
+- Whether the area holds the truth on a real trial, and whether 26-36 m regions help on the pane: needs
+  the owner's eyes (or placed routes from the Routes page as truth: `learning/placement.py`).
+- Carries: Azarov (`2026-11-09_222643`, +139 / +165 deg across two carries) shows no jump either way;
+  whether `CARRY_LOSES_HEADING` should go on needs a placed route of that trial to score the post-carry
+  area.
 - The heading-jump rate and size (`HEADING_JUMP_P`, `HEADING_JUMP_SIGMA_DEG`) are the heading audit's
   ranges, not fits; `tools/heading_audit.py` on Ormond and Mother's would give the per-trial jump list.
 - `route_points`, the bridge keys and today's QML were checked by unit tests only, never on the real pane.
