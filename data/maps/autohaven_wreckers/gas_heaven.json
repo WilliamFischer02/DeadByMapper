@@ -59,7 +59,62 @@
       "z_m": null
     }
   ],
-  "structures": [],
+  "structures": [
+    {
+      "id": "callout_killer_shack",
+      "type": "killer_shack",
+      "name": "Killer shack (callout trace, unverified)",
+      "polygon_m": [
+        [
+          26.2,
+          73.7
+        ],
+        [
+          39.6,
+          73.7
+        ],
+        [
+          39.6,
+          87.2
+        ],
+        [
+          26.2,
+          87.2
+        ]
+      ],
+      "floor": "ground",
+      "solid": false,
+      "fixed": false,
+      "label": "S"
+    },
+    {
+      "id": "callout_main_building",
+      "type": "main_building",
+      "name": "Main building (callout trace, unverified)",
+      "polygon_m": [
+        [
+          45.4,
+          12.1
+        ],
+        [
+          78.3,
+          12.1
+        ],
+        [
+          78.3,
+          38.0
+        ],
+        [
+          45.4,
+          38.0
+        ]
+      ],
+      "floor": "ground",
+      "solid": false,
+      "fixed": false,
+      "label": "M"
+    }
+  ],
   "tile_slots": [],
   "generators": [],
   "exit_gates": [],
@@ -99,8 +154,212 @@
       "title": "Gas Heaven I - Map Layout outline (GasHeavenOutline.png)",
       "url": "https://deadbydaylight.wiki.gg/wiki/Gas_Heaven",
       "accessed": "2026-11-09"
+    },
+    {
+      "title": "ameljavaid/dbd-clock-overlay - tools/final.json (callout trace)",
+      "url": "https://github.com/ameljavaid/dbd-clock-overlay/blob/main/tools/final.json",
+      "accessed": "2026-12-14"
+    },
+    {
+      "title": "Hens' Callouts - Gas Heaven (empty) - 'No numbers' tile raster",
+      "url": "https://hens333.com/callouts/gas-heaven/",
+      "accessed": "2026-12-14"
     }
   ],
   "verified_patch": null,
-  "notes": "[overlay registration] SOURCED: playable shape and tile area (156 sqT = 9984 m2) from the DBD Wiki Map Layout outline. DERIVED: bounds traced from that outline (rectilinear on a 4 m grid, area 156 sqT); bbox 112 x 96 m; overlay affine fitted to the callouts image by image processing (x/y scale diff 0.0%, IoU 0.995 against the wiki shape). Orientation is the overlay image's as published - its relation to the in-game compass is UNVERIFIED. Not checked in game (overlay.calibrated=false). No generator/gate/hatch candidates (procedural; learned from play). Registered 2026-11-09 by tools/register_overlays.py."
+  "notes": "[overlay registration] SOURCED: playable shape and tile area (156 sqT = 9984 m2) from the DBD Wiki Map Layout outline. DERIVED: bounds traced from that outline (rectilinear on a 4 m grid, area 156 sqT); bbox 112 x 96 m; overlay affine fitted to the callouts image by image processing (x/y scale diff 0.0%, IoU 0.995 against the wiki shape). Orientation is the overlay image's as published - its relation to the in-game compass is UNVERIFIED. Not checked in game (overlay.calibrated=false). No generator/gate/hatch candidates (procedural; learned from play). Registered 2026-11-09 by tools/register_overlays.py. [callout import] SOURCED: tools/final.json of ameljavaid/dbd-clock-overlay (MIT; grid = the DBD Wiki's shape in 8 m tiles, clock / word positions following Hens' callout sheets) and, for cell kinds, Hens' 'No numbers' tile raster (owner's overlays folder, never committed). DERIVED by tools/import_callouts.py on 2026-12-14: tile grid from the trace 'Gas Heaven' (exact, turned 0 deg counter-clockwise); tile raster kinds used (turned 0 deg counter-clockwise: its shape decides the turn; exact shape); turn for labels / boxes: turned 0 deg counter-clockwise by '12' at the top middle (this frame follows Hens' classic sheet); M / S on Hens' tile raster's; 12 clock numbers, 2 words, 2 boxes added; 9 keypad zones; compared: trace vs Hens' tile raster: M 6 m, S 1 m (agree). UNVERIFIED: a clock number is a statement about a picture (12 = top middle of the sheet) and how this frame is turned against a trial is NOT known; boxes and cell kinds are ONE published arrangement (structures solid=false, fixed=false); nothing here is a generator / gate / hatch candidate. Nothing was checked in game.",
+  "tile_grid": {
+    "cell_m": 8.0,
+    "origin_m": [
+      0.0,
+      0.0
+    ],
+    "rows": [
+      "..eeeeeeeeeeee",
+      "..e##MMMM##mme",
+      "eee##MMMM##mme",
+      "emm##MMMM####e",
+      "emm##MMMM####e",
+      "e##LL######LLe",
+      "e##LL######LLe",
+      "eLL####LL##eee",
+      "eLL####LL##e..",
+      "e##SS####mme..",
+      "e##SS####mme..",
+      "eeeeeeeeeeee.."
+    ],
+    "source": "'#' cells: tools/final.json of ameljavaid/dbd-clock-overlay (MIT, github.com/ameljavaid/dbd-clock-overlay), the DBD Wiki's shape, fitted to bounds_polygon_m (exact, turned 0 deg counter-clockwise); cell kinds e / M / S / m / L: Hens' 'No numbers' raster (https://hens333.com/callouts/gas-heaven/; Callout map images by Lethia and diesermerlin; callouts page for Hens) - 'm' = #262626 and 'L' = #404040 squares, their meaning (maze tile / other landmark tile) inferred, UNVERIFIED",
+    "verified": false
+  },
+  "callouts": {
+    "clock": [
+      {
+        "text": "1",
+        "pos_m": [
+          91.8,
+          7.7
+        ]
+      },
+      {
+        "text": "2",
+        "pos_m": [
+          104.2,
+          22.1
+        ]
+      },
+      {
+        "text": "3",
+        "pos_m": [
+          105.3,
+          42.2
+        ]
+      },
+      {
+        "text": "4",
+        "pos_m": [
+          89.6,
+          64.3
+        ]
+      },
+      {
+        "text": "5",
+        "pos_m": [
+          77.3,
+          87.4
+        ]
+      },
+      {
+        "text": "6",
+        "pos_m": [
+          51.5,
+          88.3
+        ]
+      },
+      {
+        "text": "7",
+        "pos_m": [
+          22.4,
+          88.3
+        ]
+      },
+      {
+        "text": "8",
+        "pos_m": [
+          9.0,
+          73.9
+        ]
+      },
+      {
+        "text": "9",
+        "pos_m": [
+          9.0,
+          52.8
+        ]
+      },
+      {
+        "text": "10",
+        "pos_m": [
+          13.4,
+          30.7
+        ]
+      },
+      {
+        "text": "11",
+        "pos_m": [
+          30.2,
+          10.6
+        ]
+      },
+      {
+        "text": "12",
+        "pos_m": [
+          60.5,
+          5.8
+        ]
+      }
+    ],
+    "zones": [
+      {
+        "text": "7",
+        "pos_m": [
+          21.6,
+          18.2
+        ]
+      },
+      {
+        "text": "8",
+        "pos_m": [
+          56.0,
+          16.0
+        ]
+      },
+      {
+        "text": "9",
+        "pos_m": [
+          93.3,
+          16.0
+        ]
+      },
+      {
+        "text": "4",
+        "pos_m": [
+          18.7,
+          48.0
+        ]
+      },
+      {
+        "text": "5",
+        "pos_m": [
+          56.0,
+          48.0
+        ]
+      },
+      {
+        "text": "6",
+        "pos_m": [
+          93.3,
+          48.0
+        ]
+      },
+      {
+        "text": "1",
+        "pos_m": [
+          18.7,
+          80.0
+        ]
+      },
+      {
+        "text": "2",
+        "pos_m": [
+          56.0,
+          80.0
+        ]
+      },
+      {
+        "text": "3",
+        "pos_m": [
+          85.3,
+          80.0
+        ]
+      }
+    ],
+    "words": [
+      {
+        "text": "MID",
+        "pos_m": [
+          58.2,
+          59.5
+        ]
+      },
+      {
+        "text": "TCB",
+        "pos_m": [
+          21.7,
+          54.9
+        ]
+      }
+    ],
+    "source": "clock and words: tools/final.json of ameljavaid/dbd-clock-overlay (MIT, github.com/ameljavaid/dbd-clock-overlay), positions following Hens' callout sheets (clock system: 12 = top middle of the sheet, then clockwise; hens333.com/callouts); zones: computed by tools/import_callouts.py - this frame's bbox cut in thirds, keypad numbering 7 8 9 / 4 5 6 / 1 2 3 (as on KaiserAleex's numbered-zone maps), each at the centroid of its playable part",
+    "verified": false
+  }
 }

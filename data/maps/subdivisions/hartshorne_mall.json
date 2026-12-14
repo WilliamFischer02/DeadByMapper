@@ -4,7 +4,7 @@
   "name": "Hartshorne Mall",
   "realm": "The Subdivisions",
   "status": "stub",
-  "available": false,
+  "available": true,
   "kind": "indoor",
   "modes": [
     "1v4"
@@ -34,9 +34,12 @@
   "tile_slots": [],
   "generators": [],
   "exit_gates": [],
+  "exit_gate_hints": [],
   "hatches": [],
   "survivor_spawns": [],
   "overlay": null,
+  "callouts": null,
+  "tile_grid": null,
   "sources": [
     {
       "title": "DBD Maps List 2026 (timesaver.gg) - sizes per DBD wiki",
@@ -47,8 +50,13 @@
       "title": "Dead by Daylight Wiki - Maps/Realms",
       "url": "https://deadbydaylight.wiki.gg/wiki/Map",
       "accessed": "2026-11-08"
+    },
+    {
+      "title": "Dead by Daylight Wiki - Patch Notes 10.3.X (10.3.0 live, 2026-11-24)",
+      "url": "https://deadbydaylight.wiki.gg/wiki/Patch_10.3.0",
+      "accessed": "2026-12-14"
     }
   ],
   "verified_patch": null,
-  "notes": "PTB 10.3.0 map (Terrifier Chapter, expected 2026-11-24). Two floors; hatch can spawn on either; drop-downs to the Gym and Fountain tiles (community PTB notes). Flip available=true when live."
+  "notes": "Live since patch 10.3.0 (Terrifier Chapter, 2026-11-24; DBD Wiki patch notes: 'New Map: Hartshorne Mall'). Two floors; hatch can spawn on either; drop-downs to the Gym and Fountain tiles (community PTB notes, unverified on live). No wiki Map Layout outline yet (2026-12-14: the page's HartshorneMallOutline.png is a broken link) - stays a stub."
 }

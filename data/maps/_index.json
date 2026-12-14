@@ -327,7 +327,7 @@
       "name": "Hartshorne Mall",
       "realm": "The Subdivisions",
       "status": "stub",
-      "available": false,
+      "available": true,
       "path": "subdivisions/hartshorne_mall.json"
     },
     {

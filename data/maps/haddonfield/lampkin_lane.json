@@ -88,5 +88,76 @@
     }
   ],
   "verified_patch": null,
-  "notes": "Removed from the map pool in January 2026 (Halloween licence ended). Kept so old recordings resolve. [overlay registration] SOURCED: playable shape and tile area (132 sqT = 8448 m2) from the DBD Wiki Map Layout outline. DERIVED: bounds traced from that outline (rectilinear on a 4 m grid, area 132 sqT); bbox 80 x 112 m; overlay affine fitted to the outline image by image processing (the outline's own bbox). Callouts image rejected (best fit: rotated 0 deg, x/y scale diff 16.7%, IoU 0.84 vs the wiki shape - likely an older layout); the wiki outline is the overlay. Orientation is the overlay image's as published - its relation to the in-game compass is UNVERIFIED. Not checked in game (overlay.calibrated=false). No generator/gate/hatch candidates (procedural; learned from play). Registered 2026-11-09 by tools/register_overlays.py."
+  "notes": "Removed from the map pool in January 2026 (Halloween licence ended). Kept so old recordings resolve. [overlay registration] SOURCED: playable shape and tile area (132 sqT = 8448 m2) from the DBD Wiki Map Layout outline. DERIVED: bounds traced from that outline (rectilinear on a 4 m grid, area 132 sqT); bbox 80 x 112 m; overlay affine fitted to the outline image by image processing (the outline's own bbox). Callouts image rejected (best fit: rotated 0 deg, x/y scale diff 16.7%, IoU 0.84 vs the wiki shape - likely an older layout); the wiki outline is the overlay. Orientation is the overlay image's as published - its relation to the in-game compass is UNVERIFIED. Not checked in game (overlay.calibrated=false). No generator/gate/hatch candidates (procedural; learned from play). Registered 2026-11-09 by tools/register_overlays.py. [callout import] SOURCED: tools/final.json of ameljavaid/dbd-clock-overlay (MIT; grid = the DBD Wiki's shape in 8 m tiles, clock / word positions following Hens' callout sheets) and, for cell kinds, Hens' 'No numbers' tile raster (owner's overlays folder, never committed). DERIVED by tools/import_callouts.py on 2026-12-14: 9 keypad zones; refused: no entry in the callout trace. UNVERIFIED: a clock number is a statement about a picture (12 = top middle of the sheet) and how this frame is turned against a trial is NOT known; boxes and cell kinds are ONE published arrangement (structures solid=false, fixed=false); nothing here is a generator / gate / hatch candidate. Nothing was checked in game.",
+  "callouts": {
+    "clock": [],
+    "zones": [
+      {
+        "text": "7",
+        "pos_m": [
+          13.3,
+          18.7
+        ]
+      },
+      {
+        "text": "8",
+        "pos_m": [
+          40.0,
+          18.7
+        ]
+      },
+      {
+        "text": "9",
+        "pos_m": [
+          66.7,
+          18.7
+        ]
+      },
+      {
+        "text": "4",
+        "pos_m": [
+          13.3,
+          56.0
+        ]
+      },
+      {
+        "text": "5",
+        "pos_m": [
+          40.0,
+          56.0
+        ]
+      },
+      {
+        "text": "6",
+        "pos_m": [
+          66.7,
+          56.0
+        ]
+      },
+      {
+        "text": "1",
+        "pos_m": [
+          13.3,
+          93.3
+        ]
+      },
+      {
+        "text": "2",
+        "pos_m": [
+          40.0,
+          93.3
+        ]
+      },
+      {
+        "text": "3",
+        "pos_m": [
+          61.0,
+          90.5
+        ]
+      }
+    ],
+    "words": [],
+    "source": "zones: computed by tools/import_callouts.py - this frame's bbox cut in thirds, keypad numbering 7 8 9 / 4 5 6 / 1 2 3 (as on KaiserAleex's numbered-zone maps), each at the centroid of its playable part",
+    "verified": false
+  }
 }

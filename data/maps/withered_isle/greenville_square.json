@@ -82,7 +82,62 @@
       "z_m": null
     }
   ],
-  "structures": [],
+  "structures": [
+    {
+      "id": "callout_main_building_1",
+      "type": "main_building",
+      "name": "Main building (callout trace, unverified)",
+      "polygon_m": [
+        [
+          9.8,
+          118.5
+        ],
+        [
+          39.4,
+          118.5
+        ],
+        [
+          39.4,
+          134.8
+        ],
+        [
+          9.8,
+          134.8
+        ]
+      ],
+      "floor": "ground",
+      "solid": false,
+      "fixed": false,
+      "label": "M"
+    },
+    {
+      "id": "callout_main_building_2",
+      "type": "main_building",
+      "name": "Main building (callout trace, unverified)",
+      "polygon_m": [
+        [
+          39.6,
+          7.6
+        ],
+        [
+          68.9,
+          7.6
+        ],
+        [
+          68.9,
+          34.6
+        ],
+        [
+          39.6,
+          34.6
+        ]
+      ],
+      "floor": "ground",
+      "solid": false,
+      "fixed": false,
+      "label": "M"
+    }
+  ],
   "tile_slots": [],
   "generators": [],
   "exit_gates": [],
@@ -122,8 +177,196 @@
       "title": "Greenville Square - Map Layout outline (GreenvilleSquareOutline.png)",
       "url": "https://deadbydaylight.wiki.gg/wiki/Greenville_Square",
       "accessed": "2026-11-09"
+    },
+    {
+      "title": "ameljavaid/dbd-clock-overlay - tools/final.json (callout trace)",
+      "url": "https://github.com/ameljavaid/dbd-clock-overlay/blob/main/tools/final.json",
+      "accessed": "2026-12-14"
+    },
+    {
+      "title": "Hens' Callouts - Greenville Square (empty) - 'No numbers' tile raster",
+      "url": "https://hens333.com/callouts/greenville-square/",
+      "accessed": "2026-12-14"
     }
   ],
   "verified_patch": null,
-  "notes": "[overlay registration] SOURCED: playable shape and tile area (160 sqT = 10240 m2) from the DBD Wiki Map Layout outline. DERIVED: bounds traced from that outline (rectilinear on a 4 m grid, area 160 sqT); bbox 96 x 144 m; overlay affine fitted to the callouts image by image processing (x/y scale diff 0.5%, IoU 0.993 against the wiki shape). Orientation is the overlay image's as published - its relation to the in-game compass is UNVERIFIED. Not checked in game (overlay.calibrated=false). No generator/gate/hatch candidates (procedural; learned from play). Registered 2026-11-09 by tools/register_overlays.py."
+  "notes": "[overlay registration] SOURCED: playable shape and tile area (160 sqT = 10240 m2) from the DBD Wiki Map Layout outline. DERIVED: bounds traced from that outline (rectilinear on a 4 m grid, area 160 sqT); bbox 96 x 144 m; overlay affine fitted to the callouts image by image processing (x/y scale diff 0.5%, IoU 0.993 against the wiki shape). Orientation is the overlay image's as published - its relation to the in-game compass is UNVERIFIED. Not checked in game (overlay.calibrated=false). No generator/gate/hatch candidates (procedural; learned from play). Registered 2026-11-09 by tools/register_overlays.py. [callout import] SOURCED: tools/final.json of ameljavaid/dbd-clock-overlay (MIT; grid = the DBD Wiki's shape in 8 m tiles, clock / word positions following Hens' callout sheets) and, for cell kinds, Hens' 'No numbers' tile raster (owner's overlays folder, never committed). DERIVED by tools/import_callouts.py on 2026-12-14: tile grid from the trace 'Greenville Square' (exact, turned 0 deg counter-clockwise); tile raster kinds used (turned 0 deg counter-clockwise: its shape decides the turn; exact shape); turn for labels / boxes: turned 0 deg counter-clockwise by '12' at the top middle (this frame follows Hens' classic sheet); M / S on Hens' tile raster's; 12 clock numbers, 0 words, 2 boxes added; 8 keypad zones; compared: trace vs Hens' tile raster: M 3 m (agree); the trace's M box at (25,127) has no counterpart on Hens' tile raster (added, unconfirmed). UNVERIFIED: a clock number is a statement about a picture (12 = top middle of the sheet) and how this frame is turned against a trial is NOT known; boxes and cell kinds are ONE published arrangement (structures solid=false, fixed=false); nothing here is a generator / gate / hatch candidate. Nothing was checked in game.",
+  "tile_grid": {
+    "cell_m": 8.0,
+    "origin_m": [
+      0.0,
+      0.0
+    ],
+    "rows": [
+      "....eeeeeeee",
+      "....eMMMMLLL",
+      "....eMMMMLLL",
+      "....eMMMMLLL",
+      "..eeeMMMMLLL",
+      "..emm######e",
+      "eeemm######e",
+      "eSS######mme",
+      "eSS######mme",
+      "e########eee",
+      "e########e..",
+      "e####mmeee..",
+      "e####mme....",
+      "eLLLLeee....",
+      "eLLLLe......",
+      "eLLLLe......",
+      "eLLLLe......",
+      "eeeeee......"
+    ],
+    "source": "'#' cells: tools/final.json of ameljavaid/dbd-clock-overlay (MIT, github.com/ameljavaid/dbd-clock-overlay), the DBD Wiki's shape, fitted to bounds_polygon_m (exact, turned 0 deg counter-clockwise); cell kinds e / M / S / m / L: Hens' 'No numbers' raster (https://hens333.com/callouts/greenville-square/; Callout map images by Lethia and diesermerlin; callouts page for Hens) - 'm' = #262626 and 'L' = #404040 squares, their meaning (maze tile / other landmark tile) inferred, UNVERIFIED",
+    "verified": false
+  },
+  "callouts": {
+    "clock": [
+      {
+        "text": "1",
+        "pos_m": [
+          90.2,
+          11.5
+        ]
+      },
+      {
+        "text": "2",
+        "pos_m": [
+          90.2,
+          37.4
+        ]
+      },
+      {
+        "text": "3",
+        "pos_m": [
+          90.2,
+          69.1
+        ]
+      },
+      {
+        "text": "4",
+        "pos_m": [
+          69.1,
+          83.5
+        ]
+      },
+      {
+        "text": "5",
+        "pos_m": [
+          50.9,
+          103.7
+        ]
+      },
+      {
+        "text": "6",
+        "pos_m": [
+          25.0,
+          136.8
+        ]
+      },
+      {
+        "text": "7",
+        "pos_m": [
+          7.7,
+          112.3
+        ]
+      },
+      {
+        "text": "8",
+        "pos_m": [
+          6.7,
+          85.0
+        ]
+      },
+      {
+        "text": "9",
+        "pos_m": [
+          11.5,
+          61.9
+        ]
+      },
+      {
+        "text": "10",
+        "pos_m": [
+          26.9,
+          40.3
+        ]
+      },
+      {
+        "text": "11",
+        "pos_m": [
+          37.4,
+          14.4
+        ]
+      },
+      {
+        "text": "12",
+        "pos_m": [
+          62.4,
+          7.2
+        ]
+      }
+    ],
+    "zones": [
+      {
+        "text": "7",
+        "pos_m": [
+          24.0,
+          40.0
+        ]
+      },
+      {
+        "text": "8",
+        "pos_m": [
+          48.0,
+          24.0
+        ]
+      },
+      {
+        "text": "9",
+        "pos_m": [
+          80.0,
+          24.0
+        ]
+      },
+      {
+        "text": "4",
+        "pos_m": [
+          16.0,
+          72.0
+        ]
+      },
+      {
+        "text": "5",
+        "pos_m": [
+          48.0,
+          72.0
+        ]
+      },
+      {
+        "text": "6",
+        "pos_m": [
+          78.4,
+          68.8
+        ]
+      },
+      {
+        "text": "1",
+        "pos_m": [
+          16.0,
+          120.0
+        ]
+      },
+      {
+        "text": "2",
+        "pos_m": [
+          44.0,
+          116.0
+        ]
+      }
+    ],
+    "words": [],
+    "source": "clock and words: tools/final.json of ameljavaid/dbd-clock-overlay (MIT, github.com/ameljavaid/dbd-clock-overlay), positions following Hens' callout sheets (clock system: 12 = top middle of the sheet, then clockwise; hens333.com/callouts); zones: computed by tools/import_callouts.py - this frame's bbox cut in thirds, keypad numbering 7 8 9 / 4 5 6 / 1 2 3 (as on KaiserAleex's numbered-zone maps), each at the centroid of its playable part",
+    "verified": false
+  }
 }

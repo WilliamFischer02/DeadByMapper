@@ -51,6 +51,7 @@ from deadbymapper.world.map_model import MapData  # noqa: E402
 
 MAPS_DIR = ROOT / "data" / "maps"
 NOTES_MARK = "[layout extraction]"
+CALLOUT_MARK = "[callout import]"  # tools/import_callouts.py's paragraph: kept, always last
 ID_PREFIX = "layout_"
 TILE_M = 16.0
 RASTER_PPM = 4.0  # metric raster resolution (px per metre) for the square analysis
@@ -869,8 +870,13 @@ def _notes(prev: str | None, lay: Layout, today: str) -> str:
         f"(structures solid=false, fixed=false). Gate bars are hints only - they are NOT exit_gates candidates. "
         f"Nothing here was checked in game."
     )
-    keep = (prev or "").split(NOTES_MARK)[0].strip()
-    return " ".join(x for x in (keep, " ".join(text.split())) if x)
+    prev = prev or ""
+    tail = ""
+    if CALLOUT_MARK in prev:
+        prev, rest = prev.split(CALLOUT_MARK, 1)
+        tail = (CALLOUT_MARK + rest).strip()
+    keep = prev.split(NOTES_MARK)[0].strip()
+    return " ".join(x for x in (keep, " ".join(text.split()), tail) if x)
 
 
 def callouts_boxes_metric(cimg: np.ndarray, px_to_m, width_m: float, height_m: float) -> np.ndarray:

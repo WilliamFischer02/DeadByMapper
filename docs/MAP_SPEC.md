@@ -39,6 +39,15 @@ Synthetic test map: `data/maps/_test/test_arena.json`. Index: `data/maps/_index.
   `px_to_m` (pixel -> metre affine, `x_m = a*px + b*py + c`, `y_m = d*px + e*py + f`), `opacity`,
   `source` (attribution shown in the UI) and `calibrated` (false until an in-game check confirmed the
   registration - never set from pictures alone).
+- `structures[].label` (optional): the short text a reference prints on the structure (`M`, `S`, `WT`, `H/FB`).
+- `tile_grid` (optional, `TileGrid`): the map in 8 m tiles as text - `cell_m` (8), `origin_m` (top-left of row 0),
+  `rows` (top row first, one character per tile): `.` outside, `#` playable, `e` playable edge ring (the tile row
+  along the border wall), `M` main building, `S` killer shack, `m` / `L` the two grey landmark-tile shades of the
+  source (meaning inferred, UNVERIFIED). Plus `source` and `verified` (false until checked in game).
+- `callouts` (optional, `Callouts`): `clock` (`1`-`12`, Hens' convention: 12 = top middle of the sheet,
+  clockwise), `zones` (`1`-`9` on a 3x3 keypad, see below) and `words` (`MID`, `TOP MID`, `WT` ...), each a
+  `CalloutLabel(text, pos_m)`; plus `source` and `verified`. A callout names a place on a PICTURE: how the map
+  frame is turned against a trial is not known, so nothing positions the player from these.
 
 ## Tile type ids (for `tile_slots[].allowed`, extend as needed)
 `jungle_gym_lt` (L/T walls), `jungle_gym_long`, `jungle_gym_short`, `four_lane`, `shack`, `filler`,
@@ -65,15 +74,35 @@ a person). It reads `data/overlays/sources.json` (URLs + attribution + licence n
 `%LOCALAPPDATA%\DeadByMapper\overlays\<map_id>.<variant><ext>`. Generic User-Agent with nothing about
 the user, one request at a time, per-site minimum interval (>= 1 s; 5 s for hens333.com per its
 robots.txt), robots.txt honoured, 25 MB cap, magic-byte sniff + OpenCV decode before writing,
-atomic write. Flags: `--list`, `--only <map_id>`, `--variant <v>`, `--force`, `--dry-run`, `--no-record`.
+atomic write. Flags: `--list`, `--only <map_id>`, `--variant <v>`, `--force`, `--dry-run`, `--no-record`,
+`--datasets-only`, `--no-datasets`. Nothing already in the folder is renamed, and without `--force` nothing is
+overwritten.
 
-Variants in the manifest (Nov 2026):
+**Hashed names (Dec 2026).** hens333.com was rebuilt: images are `/_astro/<slug>.<8-char content hash>.webp` and
+the hash changes when the picture does. An entry with `"resolve": "page_img:<style>"` (`classic`, `dark`, `empty`)
+reads its URL at fetch time from `page_url` (`https://hens333.com/callouts/<slug>/`): the one `<img
+data-style=...>` WITHOUT a `srcset` whose file is `<slug>.<hash>.<ext>` on the page's own host - zero or several
+matches refuse the entry. One page request serves every style of a map; `url` records the last URL resolved.
+
+**Datasets.** The manifest's top-level `datasets` lists non-image data files (same rules, JSON check instead of
+the image decode), saved as `dataset.<name>.json`. Today one: `amel_callout_trace` = `tools/final.json` of
+ameljavaid/dbd-clock-overlay (MIT), pinned to commit `bb1b346e`; read by `tools/import_callouts.py`. A
+`NOTE ... changed upstream` line means re-run the importer's `--report`.
+
+Variants in the manifest (Dec 2026):
 | variant | site | what it is | use |
 |---|---|---|---|
 | `callouts` | hens333.com/callouts (images by Lethia) | stylised outline, clock callouts 1-12, lettered landmark boxes; 2000x2200 px; some drawn turned 90/180 deg, some show pre-rework layouts | preferred overlay when it matches the wiki shape |
+| `callouts_dark` | hens333.com (`page_img:dark`) | the same sheet, dark style | reference only |
+| `tiles` | hens333.com (`page_img:empty`, "No numbers") | flat raster: 20 px stroke, 20 px wall line, 100 px per 8 m tile; edge ring, main building, shack, two grey landmark shades | cell kinds for `tile_grid` (`tools/import_callouts.py`) |
+| `zones`, `zones_lower`, `zones_upper` | KaiserAleex (GitHub) | keypad 1-9 zone sheets, per floor where needed | reference for the zone convention |
+| `tiles_iconographic` | EagerFace (GitHub) | icon-per-tile atlas | reference only |
 | `outline` | DBD Wiki "Map Layout" (per map page) | rectilinear diagram on a 20 px/tile grid, edge lengths labelled in tiles/metres, tile area | source of the bounds; fallback overlay |
 | `official` | DBD Wiki (BHVR art from the Thai client) | official schematic with main building, shack, maze tiles, exit-gate bars; 22 maps; may predate reworks | read by `tools/extract_layout.py` (registered per run, not stored as an overlay) |
 | `outline_lower/_upper/_surface` | DBD Wiki | per-floor outlines of indoor maps | reference only (multi-floor not registered yet) |
+
+Isometric sets and wiki variant outlines are not in the manifest. `AltMapOutline_Sub_Street.png` (listed under
+Badham Preschool by the wiki) matches neither Badham's nor Lampkin Lane's shape: its entry is marked DOUBTFUL.
 
 `tools/register_overlays.py` (local images only, no network) then, per single-floor map:
 1. traces the wiki outline's border (centre line) into a polygon;
@@ -139,6 +168,51 @@ trial; whether the main building, the shack and the gates are in the same place 
 the diagram predates a rework) is unknown until checked in game. The pane draws non-solid structures as dashed
 outlines; nothing else consumes the layout yet.
 
+## Tile grid and callouts from the callout trace (Dec 2026)
+`tools/import_callouts.py` (local files only: `dataset.amel_callout_trace.json` and `<map_id>.tiles.webp` from the
+overlays folder) writes, for single-floor `partial` maps with bounds:
+- `tile_grid`: the trace's `grid` (the wiki shape, one character per 8 m tile) fitted to OUR cells (a cell is
+  inside when >= 50 % of it lies in `bounds_polygon_m`) under the 8 quarter-turns/mirrors. Accepted when EXACT, or
+  near-exact (<= 4 differing cells, all of them only partly covered, i.e. diagonal walls); plain turns are
+  preferred to mirrors. Cell kinds `e M S m L` come from Hens' `tiles` raster when it is read cleanly (palette
+  colours, the 100 px tile grid, at most 4 cells mixing colours), has the SAME shape, and its turn is settled -
+  by its shape alone, or among equal turns by the one whose M / S sit within 12 m of the trace's.
+- `callouts.clock` / `callouts.words`: the trace's labels. They get their OWN turn - the trace's grid follows the
+  wiki outline while its labels follow Hens' sheet, and on some maps the two are turned against each other
+  (Garden of Joy and Family Residence: grid 180 deg; The Temple of Purgation: labels 180 deg). Candidates are the
+  turns that keep the bbox size (plain first), filtered in order: on a frame registered to Hens' classic sheet,
+  "12" must be in the top third, near the middle; the trace's M / S must sit within 12 m of the independent
+  evidence (Hens' raster when its turn is settled, else the wiki diagram's `layout_*`); finally the grid's own
+  turn. No candidate left = DISAGREEMENT, nothing written.
+- `callouts.zones`: computed, not imported - the bbox cut in thirds, numbered like a keypad (7 8 9 / 4 5 6 /
+  1 2 3, as KaiserAleex's sheets do), each label at the centroid of the playable part of its third (a zone with
+  no playable part is omitted).
+- `structures[]` `callout_*` for the trace's boxes (`label` = the box text, clipped to the bbox, `solid: false`,
+  `fixed: false`). An M or S that the map already has as `layout_*` is compared (distance in the notes), not
+  added twice. Authored and `layout_*` entries are never touched.
+- `sources` entries and a `notes` paragraph after the marker `[callout import]` (SOURCED / DERIVED / UNVERIFIED,
+  every refusal and comparison). `register_overlays.py` and `extract_layout.py` keep it last and warn when the
+  bounds change.
+It never writes generators, gates or hatches, never changes `status`, skips verified / synthetic / stub maps, and
+is idempotent.
+
+    uv run python tools/import_callouts.py --report [--only <id>]    # dry run + coverage table
+    uv run python tools/import_callouts.py --write
+
+Coverage on 2026-12-14 (38 partial maps): tile grid on 36 (refused: Toba Landing - 8 cells differ; Lampkin Lane -
+no trace entry); cell kinds on 27 (raster of another shape: Wretched Shop, Grim Pantry, The Pale Rose, Shelter
+Woods, Dead Sands, Fallen Refuge; two turns not settled: Rotten Fields; not a clean raster: Nostromo Wreckage
+(diagonals), Treatment Theatre (wall plan)); clock and words on 35 (refused: Mother's Dwelling - the trace's M / S
+are 14 m / 58 m from Hens' raster under every allowed turn); zones on all 38. The M / S check is one-sided (every M / S
+of the evidence must have a trace box within 12 m): a trace box the evidence does not show is written but named
+"unconfirmed" in the notes (Greenville Square's second M). `tools/overlay_preview.py` draws
+the grid kinds (red cross = `.` cell inside the bounds, red dot = a non-`.` cell outside), zones (yellow), clock
+(white) and words (cyan); `--no-callouts` hides the labels.
+
+**What a picture cannot tell:** the grid's greys (`m`, `L`) are a reading of colours whose meaning nobody has
+confirmed; the boxes are ONE arrangement; a clock number says where it is on the SHEET, and the sheet's "up" is
+not known to match anything in game. Nothing here is verified or used by the localizer.
+
 ## Per-patch checklist
 - New chapter map? Add it to `tools/gen_map_stubs.py` MAPS and run the tool.
 - Map reworked (BHVR patch notes "map update")? Drop status to `partial`, re-verify.
@@ -151,3 +225,7 @@ outlines; nothing else consumes the layout yet.
 - Then `tools/extract_layout.py --only <id> --report --preview <dir>`, look at the preview, `--write`
   (a reworked map's old `layout_*` entries are replaced; a refusal leaves the old ones - delete them by hand
   if the map changed).
+- Then `tools/fetch_overlays.py --datasets-only` and `tools/import_callouts.py --only <id> --report`; look at
+  `tools/overlay_preview.py <id>`, then `--write` (a refusal leaves the old `callout_*`, `tile_grid` and
+  `callouts` in place - remove them by hand if the map changed). To move the trace to a newer commit, change the
+  pinned URL in `sources.json`, fetch with `--force`, and read the whole `--report` before writing.
