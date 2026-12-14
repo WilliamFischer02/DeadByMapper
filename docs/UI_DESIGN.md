@@ -33,7 +33,8 @@ there is only ever one live copy (`core/single_instance.py`, `bridge.dashboardFo
   - the terror band and the lit heartbeat-meter segments beat at the measured bpm (chase = solid);
   - powered exit-gate rings breathe (1.4 s) until the trial ends;
   - the gens-left number pops once (240 ms) when it drops;
-  - the status pip breathes while loading or locating.
+  - the status pip breathes while loading or locating;
+  - a switch of the shown placement cross-fades ONCE (400 ms; see "Position display" below).
   Nothing else moves. After the trial nothing moves at all.
 - **Honest states.** BREADCRUMB, NO FIX, ESTIMATE, LOCATING and LOCKED look different. A "locked-looking"
   dot that is wrong is the worst possible bug (the false-lock rate is benchmarked).
@@ -47,6 +48,18 @@ there is only ever one live copy (`core/single_instance.py`, `bridge.dashboardFo
   rings, and the hint says "Rough estimate - it corrects itself as you play". The dot does not hop: the
   shown placement is kept until another is clearly (1.5x) more likely. Before the first generator on an
   outline-only map the pane says NO FIX YET and draws no dot.
+- **Position display (round 4).** The localizer says what the pane may draw (`PoseEstimate.display`,
+  `bridge.player.display`): **dot** - the dot as above; **area** - soft regions only (`bridge.regions`, a
+  disc per region that fades to a dashed rim, radius = the region's metres clamped to 12 px .. 45 % of the
+  map view, presence by its mass against the heaviest), NO dot, NO heading cone, no trail, no killer band,
+  status ESTIMATE; **none** - nothing of the player, status NO FIX YET; **""** (not governed: old records)
+  - exactly the behaviour above, decided by the status. "area" and "none" never read LOCKED, whatever the
+  status says (the pip stays hollow and breathes). When little or nothing is drawn, the hint line is the
+  localizer's own reason (`player.reason`: "Two places look alike", "Waiting for a generator").
+  A new `player.switchSeq` (or a change of display) is a SWITCH of the placement: the dot jumps (the
+  40 ms glide is off for that one step - a glide across the map would draw a streak nobody walked), the
+  old placement fades out where it was while the new one fades in (400 ms), and a governed trail is cut
+  wherever two samples are more than 12 m apart - never a line across the map.
 - **Player-facing words, never ids.** Write "breaks the tightest 3-gen", not "g07 rank 1".
 
 ## Marker language (shape AND colour, so it works for colour-blind players)
@@ -68,6 +81,12 @@ there is only ever one live copy (`core/single_instance.py`, `bridge.dashboardFo
 | Trail | 1.5 px polyline, last ~40 s | `trail` | drawn only when CONVERGING/LOCKED |
 | Structures | filled polygons | `structFill`/`structStroke` | solid = blocks movement |
 | Grid | one square per 8 m border-wall segment | `grid` | the game's own distance unit |
+| Somewhere in here (AREA display) | soft disc fading to a dashed hairline rim, no dot, no cone | `regionFill` / `regionEdge` (`player` hue) | presence 35-100 % by mass; never on top of a dot |
+| Tile lattice | every second grid line (16 m), from the tile grid's origin | `lattice` | only under TILES |
+| Reference square / structure | dashed hairline outline, never filled; tiny letter M / S | `refStroke`, letter `textMute` | one published arrangement - only under TILES on the live pane |
+| Clock number 1-12 | 11 px DemiBold on a round dark badge, just inside the outline | `textDim` on `mapLabelBack` | MAP = Clock |
+| Zone number 1-9 (keypad) | 13 px DemiBold on a round badge + faint dividers clipped to the outline | `textDim`, `zoneLine` | MAP = Zones |
+| Callout word (MID, TOP MID) | 10 px on a quiet backing | `textMute` on `mapLabelBackQuiet` | MAP = Clock or Zones, while it fits |
 
 **Things you found** (`bridge.discovered`, from `MatchSnapshot.discovered`) are logged in the trial's
 route frame the moment they happen - working on a generator, touching or seeing an exit gate - and
@@ -84,6 +103,38 @@ moment the gates are powered it grows and gets the powered-gate ring, and the hi
 The palette is Okabe-Ito based. Keep the map layer desaturated (`mapFill`, `structFill`) so the
 semantic markers pop. Tokens live in `ui/theme.py` only, and QML never hard-codes a colour.
 
+## Map detail (round 4: "more detailed, with the numbered zones / tiles")
+Everything is drawn from NUMBERS in the map data (`MapData.callouts`, `MapData.tile_grid`, `Structure.label`)
+- never anybody's picture. Two settings, live on the dashboard's Minimap card and saved
+(`settings.ui.map_callouts`, `map_tiles`); they apply to the pane AND the dashboard maps (Routes, Maps):
+- **MAP Clock | Zones | Off.** Clock: 1-12 at their data positions just inside the outline (12 = top
+  middle of the community's sheet; `callouts.verified` false = the sheet's frame against a trial is not
+  checked in game). Zones: the 3 x 3 keypad numbers (7 8 9 / 4 5 6 / 1 2 3) with faint dividers placed
+  halfway between the zone labels' columns / rows (the thirds of the map box where a column has no
+  label) and clipped to the outline. Words (MID, TOP MID, BOT MID) with either.
+- **TILES On | Off.** The 16 m tile lattice a step brighter than the 8 m grid, the tile grid's reference
+  squares (M main building, S shack, m maze tile, L landmark) as the dashed outline of each connected
+  group of cells (one square around a 2 x 2 block, never four), and the `fixed: false` structures
+  (the layout diagrams' buildings) in the same reference styling, plus their letters. REFERENCE = one
+  published arrangement, not a claim about this trial: dashed, dim, never filled, and a legend
+  "reference layout" with the same dashed square - in the pane's footer, right of the hint (the 360 px
+  map has no free corner: every corner holds a clock number), inside the map on the dashboard. With
+  TILES off the live pane is exactly as before round 4 (no reference material at all).
+
+Sizes and decluttering (pane at 100 %, x `k` in window mode; 200 % DPI doubles device pixels, which the
+QA renders show stays crisp):
+- Text on the map sits on a dark backing (`mapLabelBack`, 70 % like the scale bar; quiet labels 55 %)
+  so it reads over any game scene behind the glass; numbers get a round badge at least as wide as it is
+  tall. Clock 11 px (the pane's minimum text size: 10 px digits ran together offscreen - "10" read as
+  "IO"), zones 13 px (nine area names, read from further away), words and letters 10 px (quiet).
+- Labels are UNDER every marker; a label within 12 px of a generator / gate, or 18 px of the drawn
+  player, drops to 20 % - the marker carries the meaning, the player is never covered.
+- A word is drawn only while a 16 m tile is >= 40 px (it must fit inside about one tile); letters on
+  reference squares while a tile is >= 24 px; a structure's letter only when the structure is >= 16 px
+  on its short side. Below 28 px a tile, only 12 / 3 / 6 / 9 of the clock remain (a huge map in a
+  small view). On the default pane all twelve numbers fit on every real map size (s >= ~2.3 px/m).
+- Hairlines (dividers, reference outlines) are 1 device-pixel strokes on pixel centres (`crisp()`).
+
 ## Trial timeline on the pane
 | State | Pane |
 |---|---|
@@ -96,7 +147,8 @@ semantic markers pop. Tokens live in `ui/theme.py` only, and QML never hard-code
 | Not in a trial, shown by hand (`pane_mode: on`) | header map name / "MAP UNKNOWN", word NOT IN A TRIAL, no counter, an empty map; hint "Shown by hand — the trial appears here by itself" |
 
 Hint priority (one line): loading > own outcome / post-match > chase > gates powered > map unknown >
-stub map > heartbeat tier >= 2 without a lock > locating guidance > next gen.
+stub map > heartbeat tier >= 2 without a lock > the localizer's reason (display area / none) > locating
+guidance > next gen.
 
 ## Pane layout (380 x 452 logical px, top-right by default, draggable)
 ```
@@ -110,7 +162,7 @@ stub map > heartbeat tier >= 2 without a lock > locating guidance > next gen.
 ││        ◎◆ (next)    ·             ││
 ││    ◆          ◉→  ((killer band))  ││
 │└────────────────────────────────────┘│
-│ Next gen ringed — breaks the tightest 3-gen │  ONE line of guidance (hint())
+│ Next gen ringed — breaks the tightest 3-gen │  ONE line of guidance (hint()); "⬚ reference layout" right of it under TILES
 └──────────────────────────────────────┘
 ```
 - **See-through glass, no blur.** The frame (header, footer, 8 px side rails) is `paneBase` at
@@ -186,8 +238,10 @@ Maps = a folded map, Minimap = the pane window (crossed out when hidden).
      never a percentage), the last digest's lines. Empty state: "Nothing learned yet / Play a trial
      in learn mode — nothing to do in game."
    - **Generator plan** during a trial, **Last trial** after it (outcome, gens left, lost, length).
-   - **Minimap pane**: SHOW Auto | On | Off, AS Overlay | Window, the opacity slider ("Solid" in
-     window mode), one line on what the form does, and the fallback keys worded as fallbacks.
+   - **Minimap pane**: SHOW Auto | On | Off, AS Overlay | Window, MAP Clock | Zones | Off, TILES On | Off,
+     OPACITY slider on one row ("Solid" in window mode), then the minimap key + the fallback keys (worded
+     as fallbacks), then one line on what the form does - the notes take only the lines that fit (the
+     form note gives way first on a short dashboard: 960 x 680 keeps every switch and the F7 line).
 3. Footer: the fair-play statement.
 
 Nothing on the dashboard tells the player to press Start trial, pick a map or use a hotkey as the
@@ -222,7 +276,9 @@ repairing) pins it down."). Beside it, optionally, "Use your own number" (counts
 per count, live conversion, typos refused) and "Use learned value"; then the fallback keys.
 
 ### Maps
-The live pool grouped by realm, with status badges.
+The live pool grouped by realm, with status badges, on the left; the selected map's diagram on the right
+(click a row; the current map first) with the same detail the pane draws (MAP / TILES), the reference
+legend inside the map. A map without a layout says so ("the pane shows your route as a breadcrumb").
 
 ### Common
 
@@ -287,7 +343,11 @@ uv run python -m deadbymapper.ui.qa_scenes --out qa/screens/1 [--frames <game sc
 Scenes: loading, nofix, locked (a generator worked on + an exit gate seen), gates (the remembered
 gate emphasised), post, learn_empty, learn, live (rail badges), routes_waiting / routes_suggested /
 routes_placed (fake placement backend), learning, calibrate / calibrate_learned / calibrate_typed,
-maps, underlay, window (the pane as a 570x678 window, k = 1.5), crumbs (breadcrumb + finds).
+maps, underlay, window (the pane as a 570x678 window, k = 1.5), crumbs (breadcrumb + finds),
+detail_clock / detail_zones / detail_off (map detail), dot / none / area1 / area2 / area3 (governed
+display), switch_mid (mid cross-fade) / switch_after, window_area (window, zones, two regions),
+routes_detail, maps_arena / maps_partial (Maps page diagram; a real outline-only map with reference
+buildings), live_min (the 960 x 680 dashboard).
 `scripts/qa_screens.ps1` runs both at 1 / 1.5 / 2. Composites over game frames are the player's
 private screen: qa/ only, never git. Look at them with your image tool, compare them against
 docs/design/*.png (the baseline), and list every pixel-level issue you see before you claim a UI

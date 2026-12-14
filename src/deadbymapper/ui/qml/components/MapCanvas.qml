@@ -3,13 +3,19 @@ import QtQuick.Shapes
 import QtQuick.Window
 
 // North-up map view in METRES. Layer order (bottom -> top):
-//   tap area, map fill, reference underlay (optional), 8 m grid, structures, scale bar, exit gates,
-//   generators, things you found (bridge.discovered), trail / route, terror ring, alternative
-//   hypotheses, player.
+//   tap area, map fill, reference underlay (optional), 8 m grid / 16 m tile lattice, zone dividers,
+//   reference squares, structures, detail labels (letters, words, zone and clock numbers), scale bar,
+//   exit gates, generators, things you found (bridge.discovered), trail / route, terror ring,
+//   alternative hypotheses, a fading copy of the previous placement (cross-fade), player / regions.
 // The player is ALWAYS last (never occluded). Fills are translucent (the pane is see-through);
 // markers are opaque with dark outlines so they read over bright game scenes.
-// `live: false` draws only the map (outline, underlay, grid, structures, scale bar): the Routes page
-// puts its own route on top. `k`: window-mode marker scale. `glass`: the pane's opacity (underlay).
+// `live: false` draws only the map (outline, underlay, grid, structures, detail, scale bar): the Routes
+// page puts its own route on top. `k`: window-mode marker scale. `glass`: the pane's opacity (underlay).
+// Map detail (docs/UI_DESIGN.md "Map detail"): `callouts` clock | zones | off and `tiles` (lattice,
+// reference squares, letters) follow the player's settings; everything is drawn from numbers.
+// Position display (PoseEstimate.display via bridge.player.display): "" = not governed (the status
+// decides, as before), "none" = nothing, "area" = soft regions (bridge.regions), "dot" = the dot. A new
+// player.switchSeq cross-fades (400 ms) instead of sliding the dot across the map.
 Item {
     id: cv
     clip: true
@@ -21,6 +27,11 @@ Item {
     property var under: bridge.underlay
     property var player: bridge.player
     property var terror: bridge.terror
+    property string callouts: bridge.mapCallouts || "clock"
+    property bool tiles: bridge.mapTiles !== false
+    // the "reference layout" legend: inside the map (dashboard), or the host draws it (the pane footer)
+    property bool legendInside: !live
+    property var regions: live ? (bridge.regions || []) : []
     readonly property var disc: live ? bridge.discovered : ({ frame: "none", items: [] })
     readonly property bool hasMap: (mapData.w || 0) > 0 && (mapData.h || 0) > 0
     readonly property real mapW: hasMap ? mapData.w : 96
@@ -34,6 +45,122 @@ Item {
     readonly property bool review: bridge.mode === "review"
     readonly property bool idle: live && bridge.mode === "idle"
     readonly property bool gatesPowered: bridge.hud.gatesPowered === true
+
+    // ---- map detail
+    readonly property var tg: mapData.tiles || ({})
+    readonly property bool hasTileGrid: (tg.cell || 0) > 0
+    readonly property bool showTiles: tiles && hasMap
+    // the 8 m grid and the 16 m lattice start at the tile grid's origin (the map's own lattice)
+    readonly property real gx0: showTiles && hasTileGrid ? ((tg.x0 % 8) + 8) % 8 : 0
+    readonly property real gy0: showTiles && hasTileGrid ? ((tg.y0 % 8) + 8) % 8 : 0
+    readonly property real lx0: showTiles && hasTileGrid ? ((tg.x0 % 16) + 16) % 16 : 0
+    readonly property real ly0: showTiles && hasTileGrid ? ((tg.y0 % 16) + 16) % 16 : 0
+    readonly property real tilePx: 16 * s  // one 16 m tile on screen: what the declutter rules measure
+    readonly property bool hasRefStructures: {
+        var st = mapData.structures || []
+        for (var i = 0; i < st.length; ++i)
+            if (st[i].fixed === false) return true
+        return false
+    }
+    // reference material is on screen: the legend explains the dashed squares
+    readonly property bool refShown: hasMap && ((showTiles && (tg.refs || []).length > 0)
+                                                || (hasRefStructures && (!live || tiles)))
+    function isLattice(v, origin) { return Math.abs((((v - origin) % 16) + 16) % 16) < 0.01 }
+
+    // ---- position display (governed by the localizer; "" = as before)
+    readonly property string disp: live ? (player.display || "") : ""
+    readonly property bool governed: disp !== ""
+    readonly property bool showDot: !governed || disp === "dot"
+    readonly property bool showArea: disp === "area"
+    readonly property real regionWMax: {
+        var m = 0
+        for (var i = 0; i < regions.length; ++i) m = Math.max(m, Number(regions[i].w || 0))
+        return m
+    }
+    function regionPx(rm) { return Math.max(12 * k, Math.min(Number(rm || 0) * s, 0.45 * Math.min(width, height))) }
+    // what the player marker is drawn at (metres): follows the pose, JUMPS on a switch (never slides)
+    property real shownMX: 0
+    property real shownMY: 0
+    property bool glide: true
+    property real fade: 1          // 0 -> 1 over 400 ms after a switch; the previous placement fades out
+    property int seenSeq: -1
+    property string seenDisp: ""
+    property var lastPose: ({})
+    property var ghost: ({ disp: "", x: 0, y: 0, heading: -1, sigma: 0, status: "", regions: [] })
+    property var regionsNow: []
+    property var regionsBefore: []
+    property real regionsAt: 0
+    onRegionsChanged: {
+        regionsBefore = regionsNow
+        regionsNow = regions
+        regionsAt = Date.now()
+    }
+    function follow() {
+        var p = player || {}
+        var seq = Number(p.switchSeq || 0)
+        var d = live ? (p.display || "") : ""
+        var nx = Number(p.x || 0), ny = Number(p.y || 0)
+        if (d !== "" && seenSeq >= 0 && (seq !== seenSeq || d !== seenDisp)) {
+            // A switch of the shown placement: the old one fades out where it was, the new one fades in
+            // where it is. A slide would draw a streak across the map that nobody walked.
+            if (seenDisp === "dot" || seenDisp === "area")
+                ghost = {
+                    disp: seenDisp, x: shownMX, y: shownMY,
+                    heading: Number(lastPose.heading === undefined ? -1 : lastPose.heading),
+                    sigma: Number(lastPose.sigma || 0), status: String(lastPose.status || ""),
+                    // the regions shown BEFORE the switch, whichever signal arrived first this tick
+                    regions: Date.now() - regionsAt < 20 ? regionsBefore : regionsNow
+                }
+            else
+                ghost = { disp: "", x: 0, y: 0, heading: -1, sigma: 0, status: "", regions: [] }
+            glide = false
+            shownMX = nx
+            shownMY = ny
+            glide = true
+            fade = 0
+            xfade.restart()
+        } else {
+            shownMX = nx
+            shownMY = ny
+        }
+        seenSeq = seq
+        seenDisp = d
+        lastPose = p
+    }
+    onPlayerChanged: follow()
+    Component.onCompleted: follow()
+    NumberAnimation { id: xfade; target: cv; property: "fade"; from: 0; to: 1; duration: 400; easing.type: Easing.InOutQuad }
+
+    // a map label close to the drawn player steps back (the player is never covered)
+    readonly property bool playerDrawn: live && !idle && !relative && !loading && showDot
+    readonly property real ppx: px(shownMX)
+    readonly property real ppy: py(shownMY)
+    function nearPlayer(x, y) {
+        if (!playerDrawn) return false
+        var dx = x - ppx, dy = y - ppy
+        return dx * dx + dy * dy < (18 * k) * (18 * k)
+    }
+    // ... and so does one under a generator or gate marker (markers carry the meaning; a label is a
+    // landmark). Canvas pixels of every objective drawn right now.
+    readonly property var markerPts: {
+        var out = []
+        if (!live || idle) return out
+        var g = bridge.gens || []
+        for (var i = 0; i < g.length; ++i)
+            if (g[i].state !== "not_spawned") out.push({ x: px(g[i].x), y: py(g[i].y) })
+        var e = bridge.gates || []
+        for (var j = 0; j < e.length; ++j) out.push({ x: px(e[j].x), y: py(e[j].y) })
+        return out
+    }
+    function covered(x, y) {
+        if (nearPlayer(x, y)) return true
+        var r2 = (12 * k) * (12 * k)
+        for (var i = 0; i < markerPts.length; ++i) {
+            var dx = x - markerPts[i].x, dy = y - markerPts[i].y
+            if (dx * dx + dy * dy < r2) return true
+        }
+        return false
+    }
 
     function px(xm) { return ox + xm * s }
     function py(ym) { return oy + ym * s }
@@ -52,6 +179,42 @@ Item {
         if (closed && pts.length > 0)
             out.push(Qt.point(crisp(px(pts[0].x)), crisp(py(pts[0].y))))
         return out
+    }
+    function segPaths(segs) {
+        var out = []
+        for (var i = 0; i < (segs || []).length; ++i)
+            out.push([Qt.point(crisp(px(segs[i].x1)), crisp(py(segs[i].y1))),
+                      Qt.point(crisp(px(segs[i].x2)), crisp(py(segs[i].y2)))])
+        return out
+    }
+    function refPaths(refs) {
+        var out = []
+        for (var i = 0; i < (refs || []).length; ++i)
+            out = out.concat(segPaths(refs[i].segs))
+        return out
+    }
+    // the trail as polylines; a governed trail is cut wherever it jumps (> 12 m between two samples 0.1 s
+    // apart is a change of placement, never a walk): no line across the map
+    function trailPaths(pts) {
+        if (!governed) return [line(pts)]
+        var out = [], cur = []
+        for (var i = 0; i < pts.length; ++i) {
+            if (i > 0 && Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y) > 12) {
+                if (cur.length > 1) out.push(cur)
+                cur = []
+            }
+            cur.push(Qt.point(px(pts[i].x), py(pts[i].y)))
+        }
+        if (cur.length > 1) out.push(cur)
+        return out
+    }
+    function bboxCentre(pts) {
+        var x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9
+        for (var i = 0; i < pts.length; ++i) {
+            x0 = Math.min(x0, pts[i].x); x1 = Math.max(x1, pts[i].x)
+            y0 = Math.min(y0, pts[i].y); y1 = Math.max(y1, pts[i].y)
+        }
+        return { x: (x0 + x1) / 2, y: (y0 + y1) / 2, w: x1 - x0, h: y1 - y0 }
     }
     function line(pts) {
         var out = []
@@ -106,21 +269,54 @@ Item {
         }
     }
 
-    // one faint square = one 8 m border-wall segment (the game's own distance unit)
+    // one faint square = one 8 m border-wall segment (the game's own distance unit); under the tiles
+    // switch every second line is the 16 m tile lattice, a step brighter
     Repeater {
-        model: cv.hasMap ? Math.floor(cv.mapW / 8) + 1 : 0
+        model: cv.hasMap ? Math.floor((cv.mapW - cv.gx0) / 8) + 1 : 0
         Rectangle {
-            x: cv.snap(cv.px(index * 8)); y: cv.oy
+            readonly property real at: cv.gx0 + index * 8
+            x: cv.snap(cv.px(at)); y: cv.oy
             width: cv.hair; height: Math.round(cv.mapH * cv.s)
-            color: index % 4 === 0 ? theme.gridMajor : theme.grid
+            color: cv.showTiles ? (cv.isLattice(at, cv.lx0) ? theme.lattice : theme.grid)
+                                : (index % 4 === 0 ? theme.gridMajor : theme.grid)
         }
     }
     Repeater {
-        model: cv.hasMap ? Math.floor(cv.mapH / 8) + 1 : 0
+        model: cv.hasMap ? Math.floor((cv.mapH - cv.gy0) / 8) + 1 : 0
         Rectangle {
-            x: cv.ox; y: cv.snap(cv.py(index * 8))
+            readonly property real at: cv.gy0 + index * 8
+            x: cv.ox; y: cv.snap(cv.py(at))
             width: Math.round(cv.mapW * cv.s); height: cv.hair
-            color: index % 4 === 0 ? theme.gridMajor : theme.grid
+            color: cv.showTiles ? (cv.isLattice(at, cv.ly0) ? theme.lattice : theme.grid)
+                                : (index % 4 === 0 ? theme.gridMajor : theme.grid)
+        }
+    }
+
+    // 3 x 3 keypad zones: faint dividers, clipped to the outline (bridge: zoneLines)
+    Shape {
+        anchors.fill: parent
+        visible: cv.hasMap && cv.callouts === "zones"
+        ShapePath {
+            fillColor: "transparent"
+            strokeColor: theme.zoneLine
+            strokeWidth: cv.hair
+            PathMultiline { paths: cv.segPaths(cv.mapData.zoneLines) }
+        }
+    }
+
+    // reference squares of the tile grid (main building M, shack S, maze tiles m, landmarks L): ONE
+    // published arrangement - dashed, dim, never filled, never a claim about this trial
+    Shape {
+        objectName: "tileRefs"
+        anchors.fill: parent
+        visible: cv.showTiles && (cv.tg.refs || []).length > 0
+        ShapePath {
+            fillColor: "transparent"
+            strokeColor: theme.refStroke
+            strokeWidth: cv.hair
+            strokeStyle: ShapePath.DashLine
+            dashPattern: [3, 3]
+            PathMultiline { paths: cv.refPaths(cv.tg.refs) }
         }
     }
 
@@ -128,20 +324,92 @@ Item {
         model: cv.mapData.structures || []
         Shape {
             anchors.fill: parent
-            // a structure that is not at the same spot every trial is reference material: not on the live pane
-            visible: !cv.live || modelData.fixed !== false
+            readonly property bool ref: modelData.fixed === false
+            // A structure that is not at the same spot every trial is reference material: on the live pane
+            // only under the tiles switch, and then only in reference styling (dashed, dim, no fill).
+            visible: !cv.live || modelData.fixed !== false || cv.tiles
             ShapePath {
-                fillColor: modelData.solid ? theme.structFillGlass : "transparent"
-                strokeColor: modelData.solid ? theme.structStroke : theme.tileStroke
+                fillColor: !parent.ref && modelData.solid ? theme.structFillGlass : "transparent"
+                strokeColor: parent.ref ? theme.refStroke : modelData.solid ? theme.structStroke : theme.tileStroke
                 strokeWidth: cv.hair
-                strokeStyle: modelData.solid ? ShapePath.SolidLine : ShapePath.DashLine
+                strokeStyle: !parent.ref && modelData.solid ? ShapePath.SolidLine : ShapePath.DashLine
                 dashPattern: [3, 3]
                 PathPolyline { path: cv.poly(modelData.points, true) }
             }
         }
     }
 
-    // scale bar on a small dark backing (the only text on the map; legible over any scene behind)
+    // ------------------------------------------------------------ detail labels (under every marker)
+    // letters on structures and reference squares: under the tiles switch, only where they fit
+    Repeater {
+        model: cv.hasMap && cv.tiles ? (cv.mapData.structures || []) : []
+        MapLabel {
+            readonly property var bb: cv.bboxCentre(modelData.points)
+            visible: (modelData.label || "") !== "" && (!cv.live || modelData.fixed !== false || cv.tiles)
+                     && Math.min(bb.w, bb.h) * cv.s >= 16 * cv.k
+            x: Math.round(cv.px(bb.x)); y: Math.round(cv.py(bb.y))
+            text: modelData.label || ""
+            px: Math.round(10 * cv.k)
+            bold: true
+            quiet: modelData.fixed === false
+            ink: modelData.fixed === false ? theme.textMute : theme.textDim
+            opacity: cv.covered(x, y) ? 0.2 : 1
+        }
+    }
+    Repeater {
+        model: cv.showTiles && cv.tilePx >= 24 * cv.k ? (cv.tg.refs || []) : []
+        MapLabel {
+            visible: modelData.letter !== ""
+            x: Math.round(cv.px(modelData.x)); y: Math.round(cv.py(modelData.y))
+            text: modelData.letter
+            px: Math.round(10 * cv.k)
+            bold: true
+            quiet: true
+            ink: theme.textMute
+            opacity: cv.covered(x, y) ? 0.2 : 1
+        }
+    }
+    // callout words (MID, TOP MID ...): dim, and only while a tile is wide enough to hold one
+    Repeater {
+        model: cv.hasMap && cv.callouts !== "off" && cv.tilePx >= 40 * cv.k ? (cv.mapData.words || []) : []
+        MapLabel {
+            x: Math.round(cv.px(modelData.x)); y: Math.round(cv.py(modelData.y))
+            text: modelData.t
+            px: Math.round(10 * cv.k)
+            tracking: 0.6 * cv.k
+            quiet: true
+            ink: theme.textMute
+            opacity: cv.covered(x, y) ? 0.2 : 1
+        }
+    }
+    Repeater {
+        model: cv.hasMap && cv.callouts === "zones" ? (cv.mapData.zones || []) : []
+        MapLabel {
+            x: Math.round(cv.px(modelData.x)); y: Math.round(cv.py(modelData.y))
+            text: modelData.t
+            px: Math.round(13 * cv.k)
+            bold: true
+            badge: true
+            ink: theme.textDim
+            opacity: cv.covered(x, y) ? 0.2 : 1
+        }
+    }
+    // clock numbers just inside the outline; on a map too small for twelve, only 12 / 3 / 6 / 9
+    Repeater {
+        model: cv.hasMap && cv.callouts === "clock" ? (cv.mapData.clock || []) : []
+        MapLabel {
+            visible: cv.tilePx >= 28 * cv.k || ["12", "3", "6", "9"].indexOf(modelData.t) >= 0
+            x: Math.round(cv.px(modelData.x)); y: Math.round(cv.py(modelData.y))
+            text: modelData.t
+            px: Math.round(11 * cv.k)
+            bold: true
+            badge: true
+            ink: theme.textDim
+            opacity: cv.covered(x, y) ? 0.2 : 1
+        }
+    }
+
+    // scale bar on a small dark backing (legible over any scene behind; map labels use the same backing)
     Item {
         visible: cv.hasMap
         x: cv.ox + 4
@@ -163,6 +431,17 @@ Item {
             font.family: theme.font
             font.pixelSize: Math.round(10 * cv.k)
         }
+    }
+
+    // "reference layout" legend (dashboard maps; the pane puts it in its footer, the map is too full)
+    Item {
+        objectName: "refLegend"
+        visible: cv.legendInside && cv.refShown
+        width: legendRow.width + 12; height: Math.round(18 * cv.k)
+        x: Math.round(cv.ox + cv.mapW * cv.s) - width - 4
+        y: Math.round(cv.oy + cv.mapH * cv.s) - Math.round(22 * cv.k)
+        Rectangle { anchors.fill: parent; radius: 4; color: theme.mapLabelBack }
+        RefLegend { id: legendRow; x: 6; anchors.verticalCenter: parent.verticalCenter; k: cv.k }
     }
 
     // ------------------------------------------------------------ objectives
@@ -212,7 +491,8 @@ Item {
     // ------------------------------------------------------------ trail (last ~40 s)
     Shape {
         anchors.fill: parent
-        visible: cv.live && !cv.relative && !cv.loading && bridge.trail.length > 1
+        visible: cv.live && !cv.relative && !cv.loading && bridge.trail.length > 1 && cv.showDot
+        opacity: cv.governed ? cv.fade : 1
         preferredRendererType: Shape.CurveRenderer
         ShapePath {
             strokeColor: cv.review ? theme.route : theme.trail
@@ -220,7 +500,7 @@ Item {
             fillColor: "transparent"
             capStyle: ShapePath.RoundCap
             joinStyle: ShapePath.RoundJoin
-            PathPolyline { path: cv.line(bridge.trail) }
+            PathMultiline { paths: cv.trailPaths(bridge.trail) }
         }
     }
 
@@ -228,8 +508,9 @@ Item {
     TerrorRing {
         // A ring in metres is only drawn for a distance-calibrated heartbeat model; "near" has no radius.
         visible: cv.live && !cv.relative && !cv.loading && !cv.review && cv.terror.active === true
-                 && cv.terror.calibrated !== false
-        x: cv.px(cv.player.x); y: cv.py(cv.player.y)
+                 && cv.terror.calibrated !== false && cv.showDot
+        opacity: cv.governed ? cv.fade : 1
+        x: cv.px(cv.shownMX); y: cv.py(cv.shownMY)
         innerPx: Number(cv.terror.inner || 0) * cv.s
         outerPx: Number(cv.terror.outer || 0) * cv.s
         bpm: Number(cv.terror.bpm || 0)
@@ -238,7 +519,7 @@ Item {
 
     // ------------------------------------------------------------ alternative hypotheses (tap to confirm)
     Repeater {
-        model: !cv.live || cv.relative || cv.loading || cv.review ? [] : bridge.hypotheses
+        model: !cv.live || cv.relative || cv.loading || cv.review || !cv.showDot ? [] : bridge.hypotheses
         Rectangle {
             width: 2 * Math.round(7 * cv.k); height: width; radius: width / 2
             x: Math.round(cv.px(modelData.x) - width / 2); y: Math.round(cv.py(modelData.y) - width / 2)
@@ -255,13 +536,52 @@ Item {
         }
     }
 
+    // ------------------------------------------------------------ the previous placement, fading out
+    Item {
+        anchors.fill: parent
+        visible: cv.governed && cv.fade < 1 && cv.ghost.disp !== "" && !cv.relative && !cv.loading && !cv.idle
+        opacity: 1 - cv.fade
+        Repeater {
+            model: cv.ghost.disp === "area" ? cv.ghost.regions : []
+            RegionMarker {
+                x: Math.round(cv.px(modelData.x)); y: Math.round(cv.py(modelData.y))
+                r: cv.regionPx(modelData.r)
+                strength: cv.regionWMax > 0 ? Number(modelData.w || 0) / cv.regionWMax : 1
+                hair: cv.hair
+            }
+        }
+        PlayerMarker {
+            visible: cv.ghost.disp === "dot"
+            x: cv.px(cv.ghost.x); y: cv.py(cv.ghost.y)
+            scale: cv.k
+            heading: cv.ghost.heading
+            sigmaPx: (cv.ghost.sigma > 0 ? cv.ghost.sigma : 0) * cv.s
+            poseStatus: cv.ghost.status
+        }
+    }
+
+    // ------------------------------------------------------------ you: somewhere in here (AREA display)
+    Repeater {
+        objectName: "regions"
+        model: cv.live && cv.showArea && !cv.idle && !cv.relative && !cv.loading ? cv.regions : []
+        RegionMarker {
+            x: Math.round(cv.px(modelData.x)); y: Math.round(cv.py(modelData.y))
+            r: cv.regionPx(modelData.r)
+            strength: cv.regionWMax > 0 ? Number(modelData.w || 0) / cv.regionWMax : 1
+            hair: cv.hair
+            opacity: cv.fade * (0.35 + 0.65 * Math.max(0, Math.min(1, strength)))
+        }
+    }
+
     // ------------------------------------------------------------ you
     PlayerMarker {
-        visible: cv.live && !cv.idle && !cv.relative && !cv.loading
-        x: cv.px(cv.player.x); y: cv.py(cv.player.y)
+        objectName: "playerMarker"
+        visible: cv.live && !cv.idle && !cv.relative && !cv.loading && cv.showDot
+        opacity: cv.governed ? cv.fade : 1
+        x: cv.px(cv.shownMX); y: cv.py(cv.shownMY)
         scale: cv.k
-        Behavior on x { NumberAnimation { duration: 40 } }
-        Behavior on y { NumberAnimation { duration: 40 } }
+        Behavior on x { enabled: cv.glide; NumberAnimation { duration: 40 } }
+        Behavior on y { enabled: cv.glide; NumberAnimation { duration: 40 } }
         heading: cv.player.heading
         sigmaPx: (cv.player.sigma > 0 ? cv.player.sigma : 0) * cv.s
         poseStatus: cv.player.status

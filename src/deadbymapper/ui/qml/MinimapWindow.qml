@@ -42,13 +42,18 @@ Window {
     readonly property var hud: bridge.hud
     readonly property var terror: bridge.terror
     readonly property string st: pl.status || "no_map"
+    // What the localizer lets the pane draw ("" = not governed: the status decides, as before). "area"
+    // and "none" never look or read like LOCKED, whatever the status says.
+    readonly property string disp: pl.display || ""
+    readonly property bool lockedShown: st === "locked" && (disp === "" || disp === "dot")
     readonly property bool loading: bridge.mode === "loading"
     readonly property bool review: bridge.mode === "review"
     readonly property bool idle: bridge.mode === "idle"
     readonly property string outcome: hud.outcome || ""
     readonly property bool over: review || outcome !== ""
     readonly property bool gates: hud.gatesPowered === true && !over
-    readonly property bool busy: loading || (!over && !idle && (st === "no_fix" || st === "searching" || st === "converging" || st === "lost"))
+    readonly property bool busy: loading || (!over && !idle && (st === "no_fix" || st === "searching" || st === "converging" || st === "lost"
+                                                               || disp === "area" || disp === "none"))
     // an exit gate the player saw or touched this trial, placed on what the pane draws
     readonly property bool rememberedGate: {
         var d = bridge.discovered
@@ -77,6 +82,8 @@ Window {
         if (outcome === "dead") return "DIED"
         if (review) return "TRIAL OVER"
         if (idle) return "NOT IN A TRIAL"
+        if (disp === "none" && st !== "no_map") return "NO FIX YET"
+        if (disp === "area") return "ESTIMATE"
         switch (st) {
         case "locked": return "LOCKED"
         case "converging": return "LOCATING"
@@ -102,7 +109,14 @@ Window {
         if (!bridge.map.id) return terror.active ? near : "Reading the map name — it shows as the trial starts"
         if (bridge.map.status === "stub")
             return terror.active && terror.tier >= 2 ? near : "No layout data for this map yet — breadcrumb only"
-        if (terror.active && (terror.tier >= 2 || terror.calibrated === false) && st !== "locked") return near
+        if (terror.active && (terror.tier >= 2 || terror.calibrated === false) && !lockedShown) return near
+        // Little or nothing drawn: the localizer's own one-line reason ("waiting for a generator").
+        if ((disp === "none" || disp === "area") && st !== "no_map") {
+            var why = pl.reason || ""
+            if (why !== "") return why.charAt(0).toUpperCase() + why.slice(1)
+            if (disp === "area") return "Rough area — it narrows down as you play"
+            if (disp === "none") return "No position yet — it appears once your route narrows it down"
+        }
         // Locating never asks for anything in game: the route itself narrows it down.
         if (st === "no_fix") return "No position yet — an estimate appears at your first generator"
         if (st === "searching") return "Rough estimate — it corrects itself as you play"
@@ -172,8 +186,8 @@ Window {
                 id: pip
                 x: 0; y: pane.u(26)
                 width: pane.u(8); height: width; radius: width / 2
-                color: (pane.st === "locked" && !pane.loading) || pane.outcome === "escaped" ? theme.player : "transparent"
-                border.color: (pane.st === "locked" && !pane.loading) || pane.outcome === "escaped" ? theme.player : theme.textDim
+                color: (pane.lockedShown && !pane.loading) || pane.outcome === "escaped" ? theme.player : "transparent"
+                border.color: (pane.lockedShown && !pane.loading) || pane.outcome === "escaped" ? theme.player : theme.textDim
                 border.width: 1.5 * pane.k
                 SequentialAnimation on opacity {
                     running: pane.busy
@@ -185,6 +199,7 @@ Window {
             }
             Text {
                 id: statusWord
+                objectName: "paneStatus"
                 x: pane.u(16); y: pane.u(22)
                 height: pane.u(16)
                 verticalAlignment: Text.AlignVCenter
@@ -248,10 +263,21 @@ Window {
             opacity: pane.loading ? 0.6 : 1.0
         }
 
+        // the map shows reference material (tiles switch): its legend sits at the end of the hint line,
+        // in the chrome - the 360 px map has no free corner for it
+        RefLegend {
+            id: legend
+            objectName: "paneRefLegend"
+            visible: canvas.refShown && !pane.loading
+            k: pane.k
+            anchors { right: parent.right; rightMargin: pane.u(16); verticalCenter: footer.verticalCenter }
+        }
+
         Text {
             id: footer
             objectName: "paneHint"
-            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; leftMargin: pane.u(16); rightMargin: pane.u(16); bottomMargin: pane.u(10) }
+            anchors { left: parent.left; right: legend.visible ? legend.left : parent.right; bottom: parent.bottom; leftMargin: pane.u(16)
+                      rightMargin: legend.visible ? pane.u(12) : pane.u(16); bottomMargin: pane.u(10) }
             height: pane.u(16)
             verticalAlignment: Text.AlignVCenter
             text: pane.hint()

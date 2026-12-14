@@ -37,6 +37,16 @@ OKABE_ITO = {
     "tileStroke": "#2A3542",
     "grid": "#09FFFFFF",
     "gridMajor": "#13FFFFFF",
+    # map detail (docs/UI_DESIGN.md "Map detail"): drawn from numbers, quieter than every marker
+    "lattice": "#1CFFFFFF",  # the 16 m tile lattice under the tiles switch, 11 % (gridMajor is 7.5 %)
+    "zoneLine": "#38FFFFFF",  # 3 x 3 zone dividers, 22 %, clipped to the outline
+    "refStroke": "#9EA7B0BC",  # reference squares / structures (one published arrangement), `textDim` 62 %
+    "mapLabelBack": "#B30B0E13",  # backing of a label on the map, `paneBase` 70 % (as the scale bar)
+    "mapLabelBackQuiet": "#8C0B0E13",  # backing of a quiet label (words, reference letters), 55 %
+    # AREA display: you are somewhere in here (soft disc, dashed rim) - `player` hue, never a dot
+    "regionFill": "#38F2F5F8",  # centre, 22 % (= playerHalo)
+    "regionFillEdge": "#1AF2F5F8",  # 70 % of the radius, 10 %
+    "regionEdge": "#B3F2F5F8",  # dashed rim, 70 %
     "trail": "#66F2F5F8",
     "route": "#B3F2F5F8",  # post-match route, 70 % (the whole trial, drawn bolder than the live trail)
     # semantic markers
