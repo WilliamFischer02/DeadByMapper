@@ -6,7 +6,7 @@ is precious). Use --force-stubs to refresh stub files only.
 Map list + community sizes: timesaver.gg "DBD Maps List 2026" (re-checked 2026-11-01, patch
 10.2.2a), which takes sizes from the DBD wiki (1 tile = 8x8 m = one border-wall segment).
 Haddonfield/Lampkin Lane left the map pool in January 2026 (kept as available=false so old
-recordings still resolve). Hartshorne Mall is PTB 10.3.0 content (expected 2026-11-24).
+recordings still resolve). Hartshorne Mall went live with 10.3.0 (2026-11-24).
 
     uv run python tools/gen_map_stubs.py
 """
@@ -158,9 +158,15 @@ MAPS: list[tuple[str, str, float | None, float | None, str, dict]] = [
         None,
         "indoor",
         {
-            "available": False,
             "floors": ["ground", "upper"],
-            "notes": "PTB 10.3.0 map (Terrifier Chapter, expected 2026-11-24). Two floors; hatch can spawn on either; drop-downs to the Gym and Fountain tiles (community PTB notes). Flip available=true when live.",
+            "notes": "Live since patch 10.3.0 (Terrifier Chapter, 2026-11-24; DBD Wiki patch notes: 'New Map: Hartshorne Mall'). Two floors; hatch can spawn on either; drop-downs to the Gym and Fountain tiles (community PTB notes, unverified on live). No wiki Map Layout outline yet (2026-12-14: the page's HartshorneMallOutline.png is a broken link) - stays a stub.",
+            "sources": [
+                {
+                    "title": "Dead by Daylight Wiki - Patch Notes 10.3.X (10.3.0 live, 2026-11-24)",
+                    "url": "https://deadbydaylight.wiki.gg/wiki/Patch_10.3.0",
+                    "accessed": "2026-12-14",
+                }
+            ],
         },
     ),
     (
@@ -204,7 +210,7 @@ def stub(name: str, realm: str, t1: float | None, t2: float | None, kind: str, e
         "generators": [],
         "exit_gates": [],
         "hatches": [],
-        "sources": [SRC_LIST, SRC_WIKI],
+        "sources": [SRC_LIST, SRC_WIKI, *extra.get("sources", [])],
         "notes": extra.get("notes"),
     }
     return MapData.model_validate(d).model_dump(mode="json")

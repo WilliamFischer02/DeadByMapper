@@ -4593,7 +4593,7 @@
           688,
           688
         ],
-        "note": "Official schematic incl. exit-gate marks; may predate later map reworks."
+        "note": "DOUBTFUL map assignment (2026-12-14): the wiki shows this file on the Badham Preschool page, but its outline (wider than tall, notches at two opposite corners) matches neither Badham Preschool's wiki shape (12 x 12, no notch) nor Lampkin Lane's (10 x 14, one notch), under any turn. Nothing committed is derived from it (badham_preschool.json has no [layout extraction]). Kept as fetched; do not use it until the owner or the wiki settles which map (or which older version of a map) it shows."
       },
       {
         "variant": "zones",
