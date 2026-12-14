@@ -375,6 +375,8 @@ def test_committed_callout_data_is_honest(registry):
     for m in registry.all():
         if m.callouts is None and m.tile_grid is None:
             continue
+        if m.status == "synthetic":
+            continue  # the Test Arena draws its own callouts for the UI scenes: test-only geometry
         assert m.status == "partial", m.id
         assert m.generators == [] and m.exit_gates == [] and m.hatches == [], m.id
         assert m.notes and "[callout import]" in m.notes, m.id
