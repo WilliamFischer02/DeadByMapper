@@ -19,20 +19,52 @@ Menu overlay (pause/TAB mid-trial): the Esc settings screen was seen live on 202
 ``menu`` here - the state machine treats a menu during a trial as an overlay (MENU_ENDS_TRIAL_NS). The
 flag itself is still NOT verified (TAB never opened in a recording) - ``menu_overlay``
 stays False.
+
+Aspect ratio: the classifier configures itself from the first frame's size. At 16:9 it reads exactly
+as before. At any other aspect ratio it holds the candidate HUD layouts (capture/regions.py) and a
+:class:`~.hud_layout.LayoutArbiter`: while the layout is undecided (and on the periodic audit) the
+loading bar and the perk diamonds are evaluated under EVERY candidate - a frame counts as loading /
+in-match if any candidate reads - and the text anchors OCR the union of the candidate boxes, then
+attribute a word found there to the candidates whose own box holds it. NOT verified on a real frame of
+another aspect ratio (none recorded yet).
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, replace
 
 import numpy as np
 
-from ..capture.regions import Region, load_regions
+from ..capture.regions import (
+    CalibrationStore,
+    HudLayout,
+    Region,
+    candidate_layouts,
+    load_regions,
+    union_region,
+)
 from ..core.events import ScreenObserved
-from .screen_features import FrameFeatures, analysis_gray, cheap_features, offering_backdrop, perk_cluster_score
+from .hud_layout import LayoutArbiter
+from .screen_features import (
+    FrameFeatures,
+    analysis_gray,
+    cheap_features,
+    loading_bar_score,
+    offering_backdrop,
+    perk_cluster_score,
+)
 from .screen_text import TextSpotter, UiStrings, load_ui_strings
 
+# (frame width, frame height) -> (the per-PC calibration store for this client, the client size)
+StoreFactory = Callable[[int, int], tuple[CalibrationStore | None, tuple[int, int] | None]]
+TEXT_REGIONS = ("match_result", "tally_buttons", "menu_button", "menu_back")
+_NO_UNION: dict[str, Region] = {}
+
 PERKS_IN_MATCH = 0.35  # reference session: max 0.22 outside trials, min 0.42 on the HUD (mean 0.70)
+# Layout votes from the perks: a candidate reads only if it is also within this of the best candidate on
+# the same frame (synthetic 16:10 scenes: the right model 0.94, a neighbouring one up to 0.36).
+PERK_VOTE_MARGIN = 0.2
 LOADING_BAR = 0.75
 LOADING_DARK = 0.85
 FADE_DARK = 0.97
@@ -57,6 +89,7 @@ class ScreenReading:
     features: FrameFeatures | None = None
     words: tuple[str, ...] = ()  # whitelisted UI words seen (from the last OCR anchor pass)
     reason: str = ""
+    layout: str = ""  # HUD layout model the frame was read with ("" before the first frame)
 
     def to_event(self) -> ScreenObserved:
         conf = self.confidence * (0.75 if self.label == "intro" else 1.0)
@@ -82,14 +115,66 @@ class ScreenClassifier:
         hud_scale: float = 1.0,
         ocr_period_s: float = 1.0,
         anchor_ttl_s: float = 2.5,
+        store_factory: StoreFactory | None = None,
     ) -> None:
-        self.regions = {k: v.scaled(hud_scale) for k, v in (regions or load_regions()).items()}
+        self.base = dict(regions or load_regions())
+        self.regions = {k: v.scaled(hud_scale) for k, v in self.base.items()}
         self.spotter = spotter or TextSpotter()
         self.strings = strings or load_ui_strings("en")
         self.hud_scale = hud_scale
         self.ocr_period_ns = int(ocr_period_s * 1e9)
         self.anchor_ttl_ns = int(anchor_ttl_s * 1e9)
+        self.store_factory = store_factory
         self._anchors = _Anchors()
+        # aspect-ratio handling (configured from the first frame; see the module docstring)
+        self.layout = HudLayout.for_aspect("stretch", 16 / 9, hud_scale)
+        self.arbiter: LayoutArbiter | None = None
+        self.layout_version = 0  # bumped whenever ``layout`` / ``regions`` / ``union_regions`` change
+        self.union_regions: dict[str, Region] = _NO_UNION  # empty unless undecided at another aspect ratio
+        self._shape: tuple[int, int] | None = None
+        self._cand_regions: dict[str, dict[str, Region]] = {}
+        self._layouts: dict[str, HudLayout] = {}
+        self._union_all: dict[str, Region] = {}
+        self._seen_changes = -1
+
+    # ------------------------------------------------------------------ layout
+    def configure(self, width: int, height: int) -> None:
+        """(Re)build the candidate layouts for frames of this size (called on the first frame and
+        whenever the size changes)."""
+        store, client = self.store_factory(width, height) if self.store_factory is not None else (None, None)
+        calibrated = store.regions() if store is not None else {}
+        base = {**self.base, **calibrated}
+        # the pixels decide the aspect; the client size only names the calibration file
+        cands = candidate_layouts(width, height, self.hud_scale)
+        self.arbiter = LayoutArbiter(cands, store=store, client_size=client)
+        self._layouts = {c.model: c for c in cands}
+        self._cand_regions = {c.model: c.regions(base) for c in cands}
+        self._union_all = (
+            {k: union_region([self._cand_regions[c.model][k] for c in cands]) for k in base} if len(cands) > 1 else {}
+        )
+        self._shape = (height, width)
+        self._seen_changes = -1
+        self._sync_layout(force=True)
+
+    def _sync_layout(self, *, force: bool = False) -> None:
+        a = self.arbiter
+        if a is None or (not force and a.changes == self._seen_changes):
+            return
+        self._seen_changes = a.changes
+        lay = a.layout
+        union = _NO_UNION if a.decided is not None or not self._union_all else self._union_all
+        if force or lay is not self.layout or union is not self.union_regions:
+            self.layout = lay
+            self.regions = self._cand_regions[lay.model]
+            self.union_regions = union
+            self.layout_version += 1
+
+    @property
+    def layout_decided(self) -> bool:
+        return self.arbiter is not None and self.arbiter.decided is not None
+
+    def layout_status(self) -> str:
+        return self.arbiter.status() if self.arbiter is not None else ""
 
     # ------------------------------------------------------------------ public
     def classify(self, image_bgr: np.ndarray, ts_ns: int) -> ScreenObserved:
@@ -101,8 +186,29 @@ class ScreenClassifier:
         return self._anchors.status
 
     def read(self, image_bgr: np.ndarray, ts_ns: int, *, gray: np.ndarray | None = None) -> ScreenReading:
+        h, w = image_bgr.shape[:2]
+        if self._shape != (h, w):
+            self.configure(w, h)
+        assert self.arbiter is not None
+        every = self.arbiter.evaluate_all(ts_ns)  # undecided at another aspect ratio, or an audit frame
+        if every:
+            self.arbiter.audited(ts_ns)
+        r = self._read(image_bgr, ts_ns, gray, every)
+        self._sync_layout()
+        return replace(r, layout=self.layout.model)
+
+    def _read(self, image_bgr: np.ndarray, ts_ns: int, gray: np.ndarray | None, every: bool) -> ScreenReading:
+        a = self.arbiter
+        assert a is not None
         g = gray if gray is not None else analysis_gray(image_bgr)
         f = cheap_features(g, self.regions, with_smooth=False)
+        if every and f.dark >= LOADING_DARK:
+            scores = {self.layout.model: f.loading_bar}
+            for m, regs in self._cand_regions.items():
+                if m not in scores:
+                    scores[m] = loading_bar_score(g, regs["loading_bar"])
+            a.observe(ts_ns, "loading", [m for m, v in scores.items() if v >= LOADING_BAR])
+            f = replace(f, loading_bar=max(scores.values()))
         if f.loading_bar >= LOADING_BAR and f.dark >= LOADING_DARK:
             self._anchors = _Anchors()
             return ScreenReading(ts_ns, "loading", 0.9, f, reason="loading bar")
@@ -110,7 +216,16 @@ class ScreenClassifier:
             self._anchors = _Anchors()
             return ScreenReading(ts_ns, "intro", 0.9, f, reason="letterbox")
         if f.dark < FADE_DARK:
-            perks = perk_cluster_score(image_bgr, self.hud_scale)
+            if every:
+                pscores = {m: perk_cluster_score(image_bgr, lay) for m, lay in self._layouts.items()}
+                perks = max(pscores.values())
+                a.observe(
+                    ts_ns,
+                    "perks",
+                    [m for m, v in pscores.items() if v >= PERKS_IN_MATCH and v >= perks - PERK_VOTE_MARGIN],
+                )
+            else:
+                perks = perk_cluster_score(image_bgr, self.layout)
             f = FrameFeatures(f.dark, f.letterbox, f.loading_bar, f.mean, f.smooth_bands, perks)
             if perks >= PERKS_IN_MATCH:
                 self._anchors = _Anchors()
@@ -120,10 +235,10 @@ class ScreenClassifier:
             return ScreenReading(ts_ns, "loading", 0.7, f, reason="offering reveal backdrop")
         if f.dark >= FADE_DARK:
             return ScreenReading(ts_ns, "unknown", 0.0, f, reason="fade")
-        a = self._text_anchors(image_bgr, ts_ns)
-        if a.label != "unknown":
-            return ScreenReading(ts_ns, a.label, 0.85, f, a.words, reason="text: " + " ".join(a.words))
-        return ScreenReading(ts_ns, "unknown", 0.0, f, a.words, reason="no anchor")
+        an = self._text_anchors(image_bgr, ts_ns)
+        if an.label != "unknown":
+            return ScreenReading(ts_ns, an.label, 0.85, f, an.words, reason="text: " + " ".join(an.words))
+        return ScreenReading(ts_ns, "unknown", 0.0, f, an.words, reason="no anchor")
 
     # ------------------------------------------------------------------ text anchors
     def _text_anchors(self, image_bgr: np.ndarray, ts_ns: int) -> _Anchors:
@@ -134,9 +249,13 @@ class ScreenClassifier:
             return _Anchors(ts_ns=ts_ns)
         words: list[str] = []
         label, status = "unknown", ""
+        # Undecided layout at another aspect ratio: read the union of the candidates' boxes (the word is
+        # found whichever model is right), then attribute it (one region per pass, see _attribute).
+        regions = self.union_regions or self.regions
+        attributed = False
         # match_result first: the outcome word is only on screen for ~3 s and must not be skipped
-        for region in ("match_result", "tally_buttons", "menu_button", "menu_back"):
-            r = self.regions.get(region)
+        for region in TEXT_REGIONS:
+            r = regions.get(region)
             if r is None:
                 continue
             found = self.spotter.phrases(image_bgr, r, self.strings.screen_vocab(region))
@@ -147,6 +266,9 @@ class ScreenClassifier:
                 # (fair-play review 7, NOTE 4). Verified: every result screen of the recordings shows
                 # the heading in the same read as the word (2026-11-10_155752, 2026-11-11_180136 ...).
                 found = ()
+            if found and self.union_regions and not attributed:
+                attributed = True
+                self._attribute(image_bgr, ts_ns, region, found)
             for w in found:
                 words.append(w)
                 _reg, screen, st = self.strings.screen[w]
@@ -163,3 +285,14 @@ class ScreenClassifier:
             return self._anchors
         self._anchors = _Anchors(ts_ns=ts_ns, label=label, words=tuple(words), status=status, seen_ns=ts_ns)
         return self._anchors
+
+    def _attribute(self, image_bgr: np.ndarray, ts_ns: int, region: str, found: tuple[str, ...]) -> None:
+        """A word read in the union box: which candidates' own box holds it? (at most one OCR call per
+        candidate, once per anchor pass, only while the layout is undecided)"""
+        assert self.arbiter is not None
+        want = RESULT_HEADING if region == "match_result" else found[0]
+        vocab = self.strings.screen_vocab(region)
+        hits = [
+            m for m, regs in self._cand_regions.items() if want in self.spotter.phrases(image_bgr, regs[region], vocab)
+        ]
+        self.arbiter.observe(ts_ns, "text", hits)

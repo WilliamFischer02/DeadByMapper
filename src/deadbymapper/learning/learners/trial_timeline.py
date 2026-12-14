@@ -68,6 +68,25 @@ def merge_with_manual(detected: list[dict[str, Any]], manual: list[dict[str, Any
     return out, stats
 
 
+def _recorded_calibration(gs: dict[str, str], hud: float):
+    """The live app's per-PC HUD calibration for the resolution the session was recorded at, READ-ONLY
+    (regions measured on this PC, the HUD layout decided at another aspect ratio). The worker never
+    writes it: offline the layout is decided again from the session's own frames when nothing is saved."""
+    from ...capture.regions import CalibrationStore, calibration_file
+    from ...config.paths import user_dir
+
+    try:
+        client = (int(gs["ResolutionSizeX"]), int(gs["ResolutionSizeY"]))
+    except (KeyError, TypeError, ValueError):
+        client = None
+
+    def factory(width: int, height: int):
+        size = client if client and abs(client[0] / client[1] - width / height) < 0.02 else (width, height)
+        return CalibrationStore(calibration_file(user_dir() / "calibration", *size, hud), readonly=True), size
+
+    return factory
+
+
 class TrialTimelineLearner:
     name = "trial_timeline"
     title = "Reading the game screen"
@@ -109,7 +128,9 @@ class TrialTimelineLearner:
             fov = float(gs.get("FieldOfView", "95") or 95)  # horizontal (measured by the localization lane)
         except ValueError:
             fov = 95.0
-        pipeline = PerceptionPipeline(MapRegistry.load(), ocr, hud_scale=hud, hfov_deg=fov)
+        pipeline = PerceptionPipeline(
+            MapRegistry.load(), ocr, hud_scale=hud, hfov_deg=fov, store_factory=_recorded_calibration(gs, hud)
+        )
         # Video decoding + OCR take minutes per trial: yield to a starting trial (DigestInterrupted).
         ctx.checkpoint()
         run = run_frames(
@@ -132,6 +153,9 @@ class TrialTimelineLearner:
                 "hud_scale": hud,
             }
         )
+        arb = pipeline.classifier.arbiter
+        if arb is not None and not arb.reference:  # another aspect ratio than 16:9: which HUD layout
+            stats["hud_layout"] = pipeline.layout_status
         merged.append(stats)
         merged.sort(key=lambda i: _span(i)[0] if i["kind"] in TIMELINE_KINDS else int(i.get("t_ns", 0) or 0))
         return merged

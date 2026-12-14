@@ -23,7 +23,7 @@ from pathlib import Path
 
 import numpy as np
 
-from ..capture.regions import Region
+from ..capture.regions import HudLayout, Region, as_layout
 from ..config.paths import data_dir
 from ..core.events import InteractionKind, InteractionObserved
 from .screen_text import TextSpotter, UiStrings, normalise
@@ -137,25 +137,37 @@ BAR_HAND = (0.404, 0.421, 0.790, 0.822)  # the white hand icon left of the bar
 BAR_VISIBLE = 0.6  # 2026-11-09_225642: median 0.98 inside read interactions, 0.01 far from any
 
 
-def progress_bar_score(image_bgr: np.ndarray, hud_scale: float = 1.0) -> float:
+def progress_bar_boxes(
+    width: int, height: int, hud_scale: float | HudLayout = 1.0
+) -> tuple[tuple[int, int, int, int], tuple[int, int, int, int]]:
+    """Pixel (x0, x1, y0, y1) of the bar track and of the hand icon (bottom-centre anchored)."""
+    lay = as_layout(hud_scale)
+    h, w = height, width
+
+    def ys(y: float) -> int:  # bottom-centre anchored: y scales towards the bottom edge
+        return int(round(lay.y(y, 1.0) * h))
+
+    def xs(x: float) -> int:  # centre anchored
+        return int(round(lay.x(x, 0.5) * w))
+
+    track = (xs(BAR_TRACK[0]), xs(BAR_TRACK[1]), ys(BAR_TRACK[2]), ys(BAR_TRACK[3]))
+    hand = (xs(BAR_HAND[0]), xs(BAR_HAND[1]), ys(BAR_HAND[2]), ys(BAR_HAND[3]))
+    return track, hand
+
+
+def progress_bar_score(image_bgr: np.ndarray, hud_scale: float | HudLayout = 1.0) -> float:
     """0..1: is the action progress bar on screen? (language-free; the label above it is not read)
 
     Measured on 2026-11-09_225642 (1920x1080 game, 1280x720 recording, HUD 100 %): the bar is a
     flat, unsaturated track a few pixels tall with a white hand icon on its left. Per column of the
     track: the three track rows are flat (vertical std < 7), unsaturated, and differ from the rows just
     above / below; the score is the fraction of such columns, gated by the hand icon being present.
+    ``hud_scale``: the HUD scale (16:9) or a :class:`HudLayout` (another aspect ratio).
     """
     import cv2
 
     h, w = image_bgr.shape[:2]
-
-    def ys(y: float) -> int:  # bottom-centre anchored: y scales towards the bottom edge
-        return int(round((1.0 - (1.0 - y) * hud_scale) * h))
-
-    def xs(x: float) -> int:  # centre anchored
-        return int(round((0.5 + (x - 0.5) * hud_scale) * w))
-
-    x0, x1, y0, y1 = xs(BAR_TRACK[0]), xs(BAR_TRACK[1]), ys(BAR_TRACK[2]), ys(BAR_TRACK[3])
+    (x0, x1, y0, y1), (hx0, hx1, hy0, hy1) = progress_bar_boxes(w, h, hud_scale)
     th = max(2, y1 - y0)
     if x1 - x0 < 10 or y0 - th < 0 or y1 + th > h:
         return 0.0
@@ -171,7 +183,6 @@ def progress_bar_score(image_bgr: np.ndarray, hud_scale: float = 1.0) -> float:
     # the filled part is lighter and textured: brighter than its surroundings, light, unsaturated
     fill = (tm > around + 15.0) & (tm > 110.0) & (hsv[th : th + (y1 - y0), :, 1].mean(axis=0) < 110)
     cols = float(np.mean((flat & unsat & edge) | fill))
-    hx0, hx1, hy0, hy1 = xs(BAR_HAND[0]), xs(BAR_HAND[1]), ys(BAR_HAND[2]), ys(BAR_HAND[3])
     hand = cv2.cvtColor(image_bgr[hy0:hy1, hx0:hx1], cv2.COLOR_BGR2HSV)
     if hand.size == 0:
         return 0.0
@@ -190,10 +201,16 @@ class ProgressReader:
     """Label OCR at <= ``hz`` -> (InteractionObserved events, own-status cue)."""
 
     def __init__(
-        self, region: Region, spotter: TextSpotter, strings: UiStrings, *, hz: float = 3.0, hud_scale: float = 1.0
+        self,
+        region: Region,
+        spotter: TextSpotter,
+        strings: UiStrings,
+        *,
+        hz: float = 3.0,
+        hud_scale: float | HudLayout = 1.0,
     ) -> None:
         self.region = region
-        self.hud_scale = hud_scale
+        self.layout = as_layout(hud_scale)
         self.bar_score = 0.0
         self.spotter = spotter
         self.strings = strings
@@ -221,7 +238,7 @@ class ProgressReader:
         detail = "being_healed" if cue == "being_healed" else ""
         bar = False
         if not phrases and self.interp.active is not None:
-            self.bar_score = progress_bar_score(image_bgr, self.hud_scale)
+            self.bar_score = progress_bar_score(image_bgr, self.layout)
             bar = self.bar_score >= BAR_VISIBLE
         events = self.interp.feed(
             list(phrases), ts_ns, progress_visible=bool(phrases), detail=detail, bar_visible=bar, status_cue=cue

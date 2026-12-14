@@ -718,3 +718,40 @@ def test_turn_rate_changes_wait_for_the_trial_to_end_including_loading(monkeypat
         assert app.snapshot().calibration.counts_per_turn == pytest.approx(4000.0)
     finally:
         app.stop()
+
+
+def test_stored_video_name_mask_follows_the_frame_aspect(tmp_path, monkeypatch):
+    """16:9 frames get today's rectangle; at 16:10 the mask covers the name column under EVERY candidate
+    HUD layout (the game's layout there is not known for certain) and is never smaller than needed."""
+    import numpy as np
+
+    from deadbymapper import app as app_mod
+    from deadbymapper.capture.regions import candidate_layouts, load_regions
+    from deadbymapper.recording.media import MediaRecorder
+
+    app = app_mod.App.__new__(app_mod.App)
+    mask_for = app_mod.App._stored_video_mask_for(app)
+    base = app_mod.App._stored_video_mask(app)
+    assert mask_for(1280, 720) == base and mask_for(1920, 1080) == base
+    wide = mask_for(1280, 800)
+    names = load_regions()["survivor_names"]
+    for layout in candidate_layouts(1280, 800, 1.0):
+        r = layout.region(names)
+        assert any(
+            x <= r.x + 1e-9 and y <= r.y + 1e-9 and x + w >= r.x + r.w - 1e-9 and y + h >= r.y + r.h - 1e-9
+            for x, y, w, h in wide
+        ), layout
+
+    # the recorder asks per frame size, once, and falls back to the fixed mask when the callable fails
+    calls = []
+
+    def failing(w, h):
+        calls.append((w, h))
+        raise RuntimeError("no regions")
+
+    rec = MediaRecorder.__new__(MediaRecorder)
+    rec.mask, rec.mask_for, rec._mask_by_size = base, failing, {}
+    assert rec._mask(1280, 800) == base and rec._mask(1280, 800) == base and calls == [(1280, 800)]
+    rec.mask_for, rec._mask_by_size = mask_for, {}
+    assert rec._mask(1280, 800) == wide
+    assert np.all(np.array([w > 0 and h > 0 for _, _, w, h in wide]))

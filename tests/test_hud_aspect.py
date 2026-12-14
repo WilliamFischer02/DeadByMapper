@@ -1,0 +1,478 @@
+"""HUD regions at other aspect ratios than 16:9 (capture/regions.py HudLayout, perception/hud_layout.py).
+
+Two kinds of checks:
+
+1. 16:9 is untouched: every region box, the portrait crops, the perk geometry and the progress-bar boxes
+   are BIT-IDENTICAL to the values / formulas before aspect handling (pinned below, at 1280x720 and
+   1920x1080, HUD 100 % and 85 %).
+2. The selection works on SYNTHETIC 1280x800 (16:10) scenes drawn in code under each candidate rule.
+   The scenes are placed with a first-principles pixel model (reference px of a 1920x1080 HUD scaled
+   by h / 1080 or w / 1920 about the element's anchor) - independent of the fraction algebra under
+   test. How the REAL game lays its HUD out at 16:10 is not known: no frame of it exists yet.
+"""
+
+from __future__ import annotations
+
+import json
+
+import numpy as np
+import pytest
+
+from deadbymapper.capture.regions import (
+    CalibrationStore,
+    HudLayout,
+    calibration_file,
+    candidate_layouts,
+    is_reference_aspect,
+    load_regions,
+    privacy_mask_rects,
+)
+from deadbymapper.core.bus import EventBus
+from deadbymapper.core.clock import ManualClock
+from deadbymapper.core.events import GenCounterObserved, ServiceHealth
+from deadbymapper.perception.hud_layout import AUDIT_REVERT, LayoutArbiter
+from deadbymapper.perception.hud_reader import SLOT_R_H, SLOT_X, SLOT_YS, slot_crop
+from deadbymapper.perception.ocr import OcrResult
+from deadbymapper.perception.pipeline import PerceptionPipeline
+from deadbymapper.perception.prompt_reader import BAR_HAND, BAR_TRACK, progress_bar_boxes
+from deadbymapper.perception.screen_features import (
+    PERK_CENTRES,
+    PERK_HALF_DIAG_H,
+    PERK_SCALE_H,
+    analysis_gray,
+    letterbox_score,
+    perk_cluster_score,
+    perk_geometry,
+)
+from deadbymapper.perception.screen_text import TextSpotter
+from deadbymapper.perception.service import PerceptionService
+from deadbymapper.perception.state_classifier import TEXT_REGIONS, ScreenClassifier
+
+cv2 = pytest.importorskip("cv2")
+
+S = 1_000_000_000
+
+# --------------------------------------------------------------------------- 1. 16:9 is bit-identical
+# Region.to_pixels of every default region BEFORE aspect handling (generated from commit 40d3ca9).
+PINNED = {
+    (1280, 720): {
+        "intro_map_title": (38, 576, 512, 72),
+        "match_details_hint": (1075, 36, 192, 32),
+        "menu_map_title": (64, 36, 576, 86),
+        "loading_bar": (397, 630, 486, 29),
+        "loading_screen": (0, 540, 1280, 180),
+        "menu_button": (934, 630, 192, 43),
+        "menu_back": (51, 652, 128, 36),
+        "tally_buttons": (870, 648, 384, 43),
+        "match_result": (26, 130, 384, 93),
+        "own_name_plate": (858, 0, 371, 86),
+        "survivor_status": (58, 274, 64, 230),
+        "survivor_names": (122, 274, 153, 230),
+        "gen_counter": (61, 531, 34, 41),
+        "gen_icon": (102, 539, 26, 27),
+        "gates_icon": (72, 535, 28, 30),
+        "collapse_bar": (256, 13, 768, 24),
+        "progress_label": (538, 551, 166, 26),
+        "progress_bar": (538, 572, 217, 16),
+        "interaction_prompt": (486, 619, 308, 29),
+        "skill_check": (538, 274, 204, 172),
+        "perks": (1062, 504, 192, 173),
+        "heart_search": (384, 216, 512, 432),
+        "character_chest": (589, 374, 102, 87),
+        "flow_mask_character": (486, 252, 308, 468),
+    },
+    (1920, 1080): {
+        "intro_map_title": (58, 864, 768, 108),
+        "match_details_hint": (1613, 54, 288, 49),
+        "menu_map_title": (96, 54, 864, 130),
+        "loading_bar": (595, 945, 730, 43),
+        "loading_screen": (0, 810, 1920, 270),
+        "menu_button": (1402, 945, 288, 65),
+        "menu_back": (77, 977, 192, 54),
+        "tally_buttons": (1306, 972, 576, 65),
+        "match_result": (38, 194, 576, 141),
+        "own_name_plate": (1286, 0, 557, 130),
+        "survivor_status": (86, 410, 96, 346),
+        "survivor_names": (182, 410, 231, 346),
+        "gen_counter": (92, 797, 50, 61),
+        "gen_icon": (154, 808, 38, 41),
+        "gates_icon": (108, 802, 42, 46),
+        "collapse_bar": (384, 19, 1152, 37),
+        "progress_label": (806, 826, 250, 39),
+        "progress_bar": (806, 859, 327, 23),
+        "interaction_prompt": (730, 929, 460, 43),
+        "skill_check": (806, 410, 308, 260),
+        "perks": (1594, 756, 288, 259),
+        "heart_search": (576, 324, 768, 648),
+        "character_chest": (883, 562, 154, 129),
+        "flow_mask_character": (730, 378, 460, 702),
+    },
+}
+MODELS = ("stretch", "height", "width", "box")
+
+
+@pytest.mark.parametrize("size", list(PINNED))
+@pytest.mark.parametrize("model", MODELS)
+def test_16x9_region_boxes_are_the_pinned_ones_under_every_model(size, model):
+    w, h = size
+    lay = HudLayout.for_frame(model, w, h, 1.0)
+    assert lay.reference
+    regs = load_regions()
+    assert set(regs) == set(PINNED[size])
+    for name, r in regs.items():
+        assert lay.region(r).to_pixels(w, h) == PINNED[size][name], name
+    assert [c.model for c in candidate_layouts(w, h)] == ["stretch"]  # one layout, nothing to decide
+
+
+def _legacy_scaled(r, hud):  # Region.scaled before aspect handling (the formula, copied)
+    anchors = {
+        "top_left": (0.0, 0.0),
+        "top_center": (0.5, 0.0),
+        "top_right": (1.0, 0.0),
+        "center": (0.5, 0.5),
+        "bottom_left": (0.0, 1.0),
+        "bottom_center": (0.5, 1.0),
+        "bottom_right": (1.0, 1.0),
+    }
+    if hud == 1.0:
+        return r.x, r.y, r.w, r.h
+    ax, ay = anchors[r.anchor]
+    return ax + (r.x - ax) * hud, ay + (r.y - ay) * hud, r.w * hud, r.h * hud
+
+
+@pytest.mark.parametrize("size", [(1280, 720), (1920, 1080), (1366, 768)])
+@pytest.mark.parametrize("hud", [1.0, 0.85, 0.7])
+@pytest.mark.parametrize("model", MODELS)
+def test_16x9_geometry_is_bit_identical_to_the_old_formulas(size, hud, model):
+    w, h = size
+    lay = HudLayout.for_frame(model, w, h, hud)
+    assert lay.reference and lay.unit_h == hud
+    for name, r in load_regions().items():
+        n = lay.region(r)
+        assert (n.x, n.y, n.w, n.h) == _legacy_scaled(r, hud), name
+    # portrait crops (old: cx = SLOT_X * hud * w, cy = (1 - (1 - y) * hud) * h, r = SLOT_R_H * hud * h)
+    img = np.arange(h * w * 3, dtype=np.uint32).reshape(h, w, 3).astype(np.uint8)
+    for slot, y in enumerate(SLOT_YS):
+        cx, cy, rr = SLOT_X * hud * w, (1.0 - (1.0 - y) * hud) * h, SLOT_R_H * hud * h
+        old = img[int(cy - rr) : int(cy + rr), int(cx - rr) : int(cx + rr)]
+        assert np.array_equal(slot_crop(img, slot, lay), old)
+        assert np.array_equal(slot_crop(img, slot, hud), old)
+    # perk geometry (old: x0 = int(w * (1 - 0.17 hud)), centres (1 + (f - 1) hud) ...)
+    x0, y0 = int(w * (1.0 - 0.17 * hud)), int(h * (1.0 - 0.30 * hud))
+    s = PERK_SCALE_H / h
+    old_c = [
+        (((1.0 + (fx - 1.0) * hud) * w - x0) * s, ((1.0 + (fy - 1.0) * hud) * h - y0) * s) for fx, fy in PERK_CENTRES
+    ]
+    assert perk_geometry(w, h, lay) == (x0, y0, s, PERK_HALF_DIAG_H * PERK_SCALE_H * hud, old_c)
+
+    # progress bar (old: ys = round((1 - (1 - y) hud) h), xs = round((0.5 + (x - 0.5) hud) w))
+    def ys(y):
+        return int(round((1.0 - (1.0 - y) * hud) * h))
+
+    def xs(x):
+        return int(round((0.5 + (x - 0.5) * hud) * w))
+
+    old_bar = (
+        (xs(BAR_TRACK[0]), xs(BAR_TRACK[1]), ys(BAR_TRACK[2]), ys(BAR_TRACK[3])),
+        (xs(BAR_HAND[0]), xs(BAR_HAND[1]), ys(BAR_HAND[2]), ys(BAR_HAND[3])),
+    )
+    assert progress_bar_boxes(w, h, lay) == old_bar == progress_bar_boxes(w, h, hud)
+
+
+def test_privacy_mask_at_16x9_is_todays_mask_and_at_16x10_covers_every_candidate():
+    regs = load_regions()
+    r = regs["survivor_names"].scaled(0.9)
+    assert privacy_mask_rects(("survivor_names",), 1920, 1080, 0.9) == ((r.x, r.y, r.w, r.h),)
+    ((mx, my, mw, mh),) = privacy_mask_rects(("survivor_names",), 2560, 1600, 1.0)
+    for lay in candidate_layouts(2560, 1600):
+        p = lay.region(regs["survivor_names"])
+        assert mx <= p.x + 1e-12 and my <= p.y + 1e-12
+        assert p.x + p.w <= mx + mw + 1e-12 and p.y + p.h <= my + mh + 1e-12
+
+
+# --------------------------------------------------------------------------- 2. the 16:10 path
+W, H = 1280, 800
+REF_W, REF_H = 1920, 1080
+ANCH = {"bottom_left": (0.0, 1.0), "bottom_right": (1.0, 1.0), "bottom_center": (0.5, 1.0), "top_left": (0.0, 0.0)}
+
+
+def _canvas(model: str) -> tuple[float, float, float, float, float]:
+    """(ox, oy, canvas w, canvas h, scale of reference px) of a 1920x1080-authored HUD at W x H."""
+    if model == "height":
+        return 0.0, 0.0, W, H, H / REF_H
+    if model == "width":
+        return 0.0, 0.0, W, H, W / REF_W
+    if model == "box":
+        s = W / REF_W
+        return 0.0, (H - REF_H * s) / 2.0, W, REF_H * s, s
+    raise ValueError(model)
+
+
+def place(model: str, fx: float, fy: float, anchor: str) -> tuple[float, float]:
+    """Pixel position of an authored 16:9 point (first principles: reference px about the anchor)."""
+    ox, oy, cw, ch, s = _canvas(model)
+    ax, ay = ANCH[anchor]
+    return ox + ax * cw + (fx - ax) * REF_W * s, oy + ay * ch + (fy - ay) * REF_H * s
+
+
+def box(model: str, name: str) -> tuple[int, int, int, int]:
+    r = load_regions()[name]
+    x0, y0 = place(model, r.x, r.y, r.anchor)
+    x1, y1 = place(model, r.x + r.w, r.y + r.h, r.anchor)
+    return round(x0), round(y0), round(x1 - x0), round(y1 - y0)
+
+
+def test_layout_algebra_matches_the_pixel_model_at_16x10():
+    regs = load_regions()
+    for model in ("height", "width", "box"):
+        lay = HudLayout.for_frame(model, W, H)
+        for name in ("gen_counter", "menu_button", "loading_bar", "perks", "intro_map_title", "match_result"):
+            got = lay.region(regs[name]).to_pixels(W, H)
+            want = box(model, name)
+            assert all(abs(a - b) <= 1 for a, b in zip(got, want, strict=True)), (model, name, got, want)
+    # the heart search area is part of the 3-D picture: the same fractions under every model
+    hs = {HudLayout.for_frame(m, W, H).region(regs["heart_search"]) for m in MODELS}
+    assert len(hs) == 1
+
+
+MARK_PLAY = (255, 0, 255)
+
+
+class FakeOcr:
+    """Reads PLAY when the crop holds the marker 'word' (``word_px`` marker pixels, 90 % of them at least:
+    a word cut by the crop edge is not read; without ``word_px``: marker covers 20 % of the crop); the
+    digit reader's black-on-white context line reads as 'LEFT 5'."""
+
+    name = "fake"
+
+    def __init__(self, word_px: int | None = None) -> None:
+        self.calls = 0
+        self.word_px = word_px
+
+    def read(self, image_bgr: np.ndarray) -> list[OcrResult]:
+        self.calls += 1
+        near = np.abs(image_bgr.astype(np.int16) - np.array(MARK_PLAY, np.int16)).max(axis=2) < 60
+        if (np.mean(near) >= 0.2) if self.word_px is None else (np.count_nonzero(near) >= 0.9 * self.word_px):
+            return [OcrResult("PLAY", 1.0)]
+        if image_bgr.mean() > 200 and image_bgr.shape[1] > 3 * image_bgr.shape[0]:
+            return [OcrResult("LEFT 5", 1.0)]
+        return []
+
+
+def _noise(seed: int, lo: int = 25, hi: int = 90) -> np.ndarray:
+    rng = np.random.default_rng(seed)
+    small = rng.integers(lo, hi, (H // 8, W // 8, 3), dtype=np.uint8)
+    return cv2.resize(small, (W, H), interpolation=cv2.INTER_NEAREST)
+
+
+def hud_scene(model: str, seed: int = 0, digit: int = 5) -> np.ndarray:
+    img = _noise(seed)
+    s = _canvas(model)[4]
+    half = round(PERK_HALF_DIAG_H * REF_H * s)
+    stroke = round(13.5 * s)
+    for fx, fy in PERK_CENTRES:
+        cx, cy = (round(v) for v in place(model, fx, fy, "bottom_right"))
+        for r, colour in ((half + stroke, (8, 8, 8)), (half, (150, 60, 140))):
+            pts = np.array([(cx, cy - r), (cx + r, cy), (cx, cy + r), (cx - r, cy)], np.int32)
+            cv2.fillPoly(img, [pts], colour)
+        cv2.line(img, (cx - 10, cy), (cx + 10, cy), (240, 240, 240), 3)
+    x, y, w, h = box(model, "gen_counter")
+    img[y - 4 : y + h + 4, x - 4 : x + w + 4] = 30
+    font = cv2.FONT_HERSHEY_SIMPLEX
+    cv2.putText(img, str(digit), (x + 3, y + h - 6), font, h / 43.0, (170, 170, 170), 2, cv2.LINE_AA)
+    for slot, sy in enumerate(SLOT_YS):
+        cx, cy = (round(v) for v in place(model, SLOT_X, sy, "bottom_left"))
+        cv2.circle(img, (cx, cy), round(39 * s), (20, 20, 20), -1)
+        cv2.circle(img, (cx, cy), round(27 * s), (120, 160, 210), -1)  # a face (skin tone)
+        if slot == 0:
+            cv2.circle(img, (cx - 5, cy - 4), 3, (40, 40, 40), -1)
+    return img
+
+
+def loading_scene(model: str) -> np.ndarray:
+    img = np.zeros((H, W, 3), np.uint8)
+    x, y, w, h = box(model, "loading_bar")
+    img[y + h // 2 - 3 : y + h // 2 + 3, x + 10 : x + w - 10] = 110
+    cv2.putText(img, "|||", (600, 300), cv2.FONT_HERSHEY_SIMPLEX, 3, (255, 255, 255), 8)
+    return img
+
+
+WORD_INSET = 0.2  # the 'word' fills the middle of the button box
+
+
+def menu_scene(model: str, seed: int = 0) -> np.ndarray:
+    img = _noise(seed, 40, 120)
+    x, y, w, h = box(model, "menu_button")
+    dx, dy = round(WORD_INSET * w), round(WORD_INSET * h)
+    img[y + dy : y + h - dy, x + dx : x + w - dx] = MARK_PLAY
+    return img
+
+
+def word_px(model: str) -> int:
+    img = menu_scene(model)
+    return int(np.count_nonzero(np.all(img == MARK_PLAY, axis=2)))
+
+
+@pytest.mark.parametrize("model", ["height", "width", "box"])
+def test_perk_diamonds_read_only_under_the_layout_they_were_drawn_with(model):
+    img = hud_scene(model)
+    scores = {c.model: perk_cluster_score(img, c) for c in candidate_layouts(W, H)}
+    assert scores[model] > 0.5, scores
+    assert all(v < 0.35 for m, v in scores.items() if m != model), scores
+
+
+@pytest.mark.parametrize("model", ["height", "width", "box"])
+def test_the_pipeline_picks_the_drawn_layout_and_the_readers_read_it(registry, model, tmp_path):
+    store = CalibrationStore(calibration_file(tmp_path, 2560, 1600, 1.0))
+    pipe = PerceptionPipeline(
+        registry,
+        FakeOcr(),
+        flow_enabled=False,
+        heart_enabled=False,
+        store_factory=lambda w, h: (store, (2560, 1600)),
+    )
+    t = 0
+    labels = []
+    for _k in range(4):  # a loading screen
+        labels.append(pipe.process(loading_scene(model), t).reading.label)
+        t += S // 4
+    assert labels == ["loading"] * 4  # read from the start, whichever model is right
+    gens: list[GenCounterObserved] = []
+    for k in range(40):  # 8 s of HUD at 5 fps
+        r = pipe.process(hud_scene(model, k % 3), t)
+        labels.append(r.reading.label)
+        gens += [e for e in r.events if isinstance(e, GenCounterObserved)]
+        t += S // 5
+    assert labels[4] == "in_match"  # the first HUD frame already counts: never "HUD absent" while undecided
+    assert set(labels[4:]) == {"in_match"}
+    assert pipe.classifier.arbiter.decided == model
+    assert pipe.layout.model == model
+    assert gens and gens[0].remaining == 5
+    assert pipe.portraits.states[0] == "healthy"
+    rec = json.loads(store.path.read_text(encoding="utf-8"))["layout"]
+    assert rec["model"] == model and rec["decided"] and "perk diamonds" in rec["how"]
+    assert rec["client"] == [2560, 1600] and rec["aspect"] == "16:10"
+    assert f"'{model}' decided" in pipe.layout_status
+
+
+def test_menu_words_vote_for_the_model_whose_box_holds_them(registry):
+    # 'box' puts the button 30 px higher than the full-screen models: only its own box holds the word
+    ocr = FakeOcr(word_px("box"))
+    clf = ScreenClassifier(spotter=TextSpotter(ocr))
+    for k in range(12):
+        r = clf.read(menu_scene("box", k % 2), k * S)
+        assert r.label == "menu"  # read through the union box from the first frame
+    assert clf.arbiter.decided == "box"
+    assert "menu / result words" in clf.arbiter.how
+    calls = ocr.calls
+    clf.read(menu_scene("box"), 20 * S)
+    assert ocr.calls - calls <= len(TEXT_REGIONS)  # decided: a plain anchor pass, no attribution reads
+
+
+def test_menu_words_that_every_full_screen_model_holds_decide_nothing(registry):
+    clf = ScreenClassifier(spotter=TextSpotter(FakeOcr(word_px("width"))))
+    for k in range(12):
+        assert clf.read(menu_scene("width", k % 2), k * S).label == "menu"
+    assert clf.arbiter.decided is None and clf.arbiter.votes["box"] == 0
+
+
+def test_a_saved_decision_is_used_at_once_and_reopened_when_the_frames_contradict_it(registry, tmp_path):
+    path = calibration_file(tmp_path, 2560, 1600, 1.0)
+    path.write_text(json.dumps({"layout": {"model": "box", "decided": True, "how": "test"}}), encoding="utf-8")
+    store = CalibrationStore(path)
+    clf = ScreenClassifier(spotter=TextSpotter(FakeOcr()), store_factory=lambda w, h: (store, (2560, 1600)))
+    clf.read(hud_scene("box"), 0)
+    assert clf.arbiter.source == "saved" and clf.layout.model == "box"
+    assert "decided on this PC" in clf.layout_status()
+    # the game actually lays out by height: audits (one every 5 s) contradict 'box' and re-open it
+    t = S
+    for k in range(AUDIT_REVERT * 5 * 2 + 40):
+        clf.read(hud_scene("height", k % 3), t)
+        t += S // 2
+    assert clf.arbiter.decided == "height"
+    assert json.loads(path.read_text(encoding="utf-8"))["layout"]["model"] == "height"
+
+
+def test_counted_votes_are_believable_and_spread_in_time():
+    cands = candidate_layouts(W, H)
+    a = LayoutArbiter(cands)
+    for k in range(50):  # one frame burst: one vote per kind per half second
+        a.observe(k * 1_000_000, "perks", ["height"])
+    assert a.votes["height"] == 1 and a.decided is None
+    for k in range(20):  # every candidate reads: says nothing
+        a.observe(S + k * S, "loading", [c.model for c in cands])
+    assert sum(a.votes.values()) == 1
+    for k in range(4):  # two models always agree: no decision between them
+        a.observe(30 * S + k * S, "perks", ["height", "width"])
+    assert a.decided is None
+
+
+def test_calibrated_regions_win_and_are_used_as_measured(tmp_path):
+    path = calibration_file(tmp_path, 2560, 1600, 1.0)
+    path.write_text(
+        json.dumps({"regions": {"gen_counter": {"x": 0.05, "y": 0.75, "w": 0.03, "h": 0.06}}}), encoding="utf-8"
+    )
+    store = CalibrationStore(path, readonly=True)
+    clf = ScreenClassifier(spotter=TextSpotter(None), store_factory=lambda w, h: (store, (2560, 1600)))
+    clf.read(_noise(0), 0)
+    r = clf.regions["gen_counter"]
+    assert (r.x, r.y, r.w, r.h) == (0.05, 0.75, 0.03, 0.06) and r.scope == "client"
+    assert store.save_layout({"model": "height"}) is False  # read-only stores never write
+
+
+def test_letterbox_with_taller_bars_at_16x10():
+    g = _noise(3, 40, 110)
+    for bar in (40, 80):  # a 2:1 picture gives 80 px bars at 1280x800
+        img = g.copy()
+        img[:bar] = 0
+        img[H - bar :] = 0
+        assert letterbox_score(analysis_gray(img)) == 1.0
+    lopsided = g.copy()
+    lopsided[:80] = 0
+    lopsided[H - 40 :] = 0
+    assert letterbox_score(analysis_gray(lopsided)) == 0.0
+    assert letterbox_score(analysis_gray(np.zeros((H, W, 3), np.uint8))) == 0.0
+    assert letterbox_score(analysis_gray(hud_scene("height"))) == 0.0
+    assert letterbox_score(analysis_gray(loading_scene("height"))) == 0.0
+
+
+def test_service_health_says_which_layout_and_whether_it_is_decided(registry, tmp_path):
+    bus = EventBus(synchronous=True)
+    clock = ManualClock()
+    seen: list[ServiceHealth] = []
+    bus.subscribe(ServiceHealth, seen.append)
+    svc = PerceptionService(
+        bus,
+        clock,
+        mailbox=None,  # type: ignore[arg-type] - step() is driven directly
+        registry=registry,
+        ocr_factory=FakeOcr,
+        heart_enabled=False,
+        flow_enabled=False,
+        calibration_dir=tmp_path,
+    )
+    svc.client_size = (2560, 1600)
+    for k in range(40):
+        clock.set_ns(k * S // 5)
+        svc.step(hud_scene("height", k % 3), k * S // 5)
+    details = [h.detail for h in seen if h.service == "perception"]
+    assert any("not known yet" in d or "undecided" in d for d in details)
+    assert "'height' decided" in details[-1]
+    assert (tmp_path / "hud_2560x1600_100.json").is_file()
+
+
+def test_reference_aspect_tolerance():
+    assert is_reference_aspect(1366, 768) and is_reference_aspect(1600, 900)
+    assert not is_reference_aspect(2560, 1600) and not is_reference_aspect(3440, 1440)
+    assert [c.model for c in candidate_layouts(3440, 1440)] == ["height", "box", "stretch"]
+
+
+def test_portraits_learned_through_another_crop_are_dropped_when_the_layout_changes():
+    from deadbymapper.perception.hud_reader import PortraitTracker
+
+    t = PortraitTracker()
+    t.refs[1] = np.ones(10, np.float32)
+    t.set_layout(HudLayout.for_frame("stretch", 1366, 768))  # still the 16:9 geometry: kept
+    assert t.refs[1] is not None
+    t.set_layout(HudLayout.for_frame("height", W, H))
+    assert t.refs == [None] * len(SLOT_YS) and t.layout.model == "height"

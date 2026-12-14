@@ -12,10 +12,12 @@ from __future__ import annotations
 import json
 import logging
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import __version__
+from .config.paths import user_dir
 from .config.settings import Settings
 from .core.bus import EventBus
 from .core.clock import MonotonicClock
@@ -519,6 +521,8 @@ class App:
                 heart_enabled=self.settings.audio.use_visual_heart,
                 hfov_deg=_fov(gs),
                 gate_models=self._gate_models,
+                # where the HUD layout decided at another aspect ratio is kept (per resolution and HUD scale)
+                calibration_dir=user_dir() / "calibration",
             )
             self.services.add(self.perception)
         pipeline = getattr(self.audio, "pipeline", None)
@@ -691,6 +695,7 @@ class App:
                 # (every app's audio), the recorder refuses the blocks (docs/FAIR_PLAY.md).
                 audio_allowed=lambda audio=self.audio: bool(getattr(audio, "game_only", False)),
                 mask=self._stored_video_mask(),
+                mask_for=self._stored_video_mask_for(),
             )
             pipeline = getattr(self.audio, "pipeline", None)
             if pipeline is not None:
@@ -753,6 +758,33 @@ class App:
         except Exception:
             log.exception("name regions unreadable - masking the default name column")
             return DEFAULT_NAME_MASK
+
+    def _stored_video_mask_for(self) -> Callable[[int, int], tuple[tuple[float, float, float, float], ...]]:
+        """The name mask per stored frame size. At 16:9 it is exactly ``_stored_video_mask()``; at another
+        aspect ratio, where the game's HUD layout is not known for certain, it is the union of the name
+        column under EVERY candidate layout, padded - too much black is harmless, a name is not."""
+        fallback = self._stored_video_mask()
+        hud = 1.0
+        try:
+            from .gamelink.game_config import read_perception_settings
+
+            hud = float(read_perception_settings().get("HudScaleFactor", "100") or 100) / 100.0
+        except Exception:
+            pass  # _stored_video_mask() has logged it
+
+        def rects(w: int, h: int) -> tuple[tuple[float, float, float, float], ...]:
+            if h <= 0 or abs(w / h - 16 / 9) <= 0.01 * (16 / 9):
+                return fallback
+            from .capture.regions import privacy_mask_rects
+
+            pad = 0.01
+            out = []
+            for x, y, rw, rh in privacy_mask_rects(STORED_VIDEO_MASK, w, h, hud):
+                x0, y0 = max(0.0, x - pad), max(0.0, y - pad)
+                out.append((x0, y0, min(1.0, x + rw + pad) - x0, min(1.0, y + rh + pad) - y0))
+            return tuple(out)
+
+        return rects
 
     def _stop_learn_capture(self) -> None:
         with self._learn_lock:

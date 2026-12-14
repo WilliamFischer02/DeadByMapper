@@ -12,6 +12,11 @@ frame, OCR / HUD readers scheduled by state inside the pipeline) and publishes i
     MotionObserved (optical flow, in trial)    -> Localizer (stuck gate, yaw rate)
     ObjectSighted(exit_gate)                   -> MatchModel (only once a gate appearance is learned)
 
+HUD layout: the per-PC calibration folder (``calibration_dir``, normally ``<user dir>/calibration``) holds
+``hud_<w>x<h>_<scale>.json`` for the game's client resolution: regions measured on this PC win over the
+defaults, and the HUD layout model decided at another aspect ratio than 16:9 is saved there. The
+health detail says which model is in use and whether it is decided or still assumed.
+
 Failure policy: no OCR backend -> "degraded" (state + HUD geometry still work, no map title / labels);
 an exception in one frame is logged and counted, the loop continues; never raises into the app.
 Measured cost on the reference recording (i5-13600K, 1280x720 frames): ~7 ms per analysed frame in
@@ -24,8 +29,10 @@ import logging
 import threading
 import time
 from collections.abc import Callable
+from pathlib import Path
 
 from ..capture.base import FrameMailbox
+from ..capture.regions import CalibrationStore, calibration_file
 from ..core.bus import EventBus
 from ..core.clock import Clock
 from ..core.lifecycle import Service
@@ -58,6 +65,7 @@ class PerceptionService(Service):
         hfov_deg: float = 95.0,
         flow_enabled: bool = True,
         gate_models: Callable[[], list] | None = None,
+        calibration_dir: Path | None = None,
     ) -> None:
         super().__init__(bus, clock)
         self.mailbox = mailbox
@@ -70,6 +78,12 @@ class PerceptionService(Service):
         self.flow_enabled = flow_enabled
         self.gate_models = gate_models or (lambda: [])  # learned exit-gate appearance (knowledge folder)
         self.ocr_factory = ocr_factory or (lambda: _default_ocr(language))
+        self.calibration_dir = calibration_dir  # None: no per-PC HUD calibration (tests, demo)
+        self.client_size: tuple[int, int] | None = None  # the game's client area (from the frame's scale)
+        self._health_base = ("down", "")
+        self._layout_text = ""
+        self._layout_key: tuple[str, bool] | None = None
+        self._layout_said_ns = 0
         self.pipeline: PerceptionPipeline | None = None
         self.frames = 0
         self.errors = 0
@@ -110,12 +124,39 @@ class PerceptionService(Service):
             flow_enabled=self.flow_enabled,
             hfov_deg=self.hfov_deg,
             gate_models=gates,
+            store_factory=self._calibration_store,
         )
         if isinstance(ocr, NullOcr):
-            self.set_health("degraded", "No text recognition: map title and action labels are off")
+            self._health_base = ("degraded", "No text recognition: map title and action labels are off")
         else:
-            self.set_health("ok", f"Watching the screen ({ocr.name} OCR)")
+            self._health_base = ("ok", f"Watching the screen ({ocr.name} OCR)")
+        self._layout_text = ""
+        self.set_health(*self._health_base)
         return p
+
+    def _calibration_store(self, width: int, height: int) -> tuple[CalibrationStore | None, tuple[int, int]]:
+        """Per-PC calibration of the game's client size (the frame is a downscaled copy of it)."""
+        client = self.client_size or (width, height)
+        if self.calibration_dir is None:
+            return None, client
+        return CalibrationStore(calibration_file(self.calibration_dir, *client, self.hud_scale)), client
+
+    def _report_layout(self) -> None:
+        """Health detail: the HUD layout in use. Said when the model or its decided state changes, and
+        otherwise (vote counts) at most every 5 s; never at 16:9 (nothing to say)."""
+        p = self.pipeline
+        a = p.classifier.arbiter if p is not None else None
+        if p is None or a is None or a.reference:
+            return
+        key = (a.layout.model, a.decided is not None)
+        now = self.clock.now_ns()
+        if key == self._layout_key and now - self._layout_said_ns < 5_000_000_000:
+            return
+        text = p.layout_status
+        if text != self._layout_text:
+            self._layout_text, self._layout_key, self._layout_said_ns = text, key, now
+            status, detail = self._health_base
+            self.set_health(status, f"{detail}; {text}")
 
     def _run(self) -> None:
         try:
@@ -134,6 +175,8 @@ class PerceptionService(Service):
             if frame is None:
                 continue
             seq = frame.seq
+            if frame.scale > 0:
+                self.client_size = (round(frame.width / frame.scale), round(frame.height / frame.scale))
             now = time.perf_counter()
             if now < next_t:
                 self._stop.wait(next_t - now)
@@ -167,6 +210,7 @@ class PerceptionService(Service):
             return
         self.frames += 1
         self.last_label = r.reading.label
+        self._report_layout()
         self.bus.publish(r.reading.to_event())
         for e in r.events:
             self.bus.publish(e)

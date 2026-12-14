@@ -1,13 +1,14 @@
 {
   "_doc": "Normalised regions of interest (x, y, w, h as fractions of the game CLIENT area) at 16:9. Regions marked calibrated=true were MEASURED on the user's own learn recording 2026-11-09_222643 (game: 1920x1080 windowed fullscreen, HudScaleFactor 100, MenuScaleFactor 100, language en; recording downscaled to 1280x720). Anything not marked calibrated is a placeholder. 'anchor' tells capture/regions.py how the element moves when HUD scale changes (HUD-scale behaviour itself is NOT verified yet - only 100 % was seen). Per-PC calibrations go to %LOCALAPPDATA%\\DeadByMapper\\calibration\\hud_<w>x<h>_<scale>.json and win over these. privacy=never_ocr regions hold other players' names: perception code never runs OCR on them and never stores them.",
   "aspect": "16:9",
+  "_aspect_doc": "Regions are authored at 16:9. At other aspect ratios capture/regions.py re-lays every region with scope 'hud' (the default) around its anchor under one of the HudLayout models (stretch / height / width / box); perception decides which one from what reads (perception/hud_layout.py, docs/MAP_DETECTION.md 'Other aspect ratios'). scope 'screen' = a part of the 3-D picture or the whole screen: same fractions under every model.",
   "verified_on": {"session": "2026-11-09_222643", "resolution": "1920x1080", "hud_scale": 100, "ui_scale": 100, "language": "en"},
   "regions": {
     "intro_map_title":   {"x": 0.030, "y": 0.800, "w": 0.400, "h": 0.100, "anchor": "bottom_left",   "calibrated": true,  "note": "map name (caps) + realm line under it, bottom-left of the intro camera; visible ~4-5 s (267.5-272 s in the reference session)"},
     "match_details_hint":{"x": 0.840, "y": 0.050, "w": 0.150, "h": 0.045, "anchor": "top_right",     "calibrated": true,  "note": "'[TAB] MATCH DETAILS' hint during the intro"},
     "menu_map_title":    {"x": 0.050, "y": 0.050, "w": 0.450, "h": 0.120, "anchor": "top_left",      "calibrated": false, "note": "pause / TAB menu map name - NOT SEEN in any recording yet"},
     "loading_bar":       {"x": 0.310, "y": 0.875, "w": 0.380, "h": 0.040, "anchor": "bottom_center", "calibrated": true,  "note": "thin grey progress bar of the loading screen (black background)"},
-    "loading_screen":    {"x": 0.000, "y": 0.750, "w": 1.000, "h": 0.250, "anchor": "bottom_center", "calibrated": false, "note": "legacy: tip + bar band"},
+    "loading_screen":    {"x": 0.000, "y": 0.750, "w": 1.000, "h": 0.250, "anchor": "bottom_center", "scope": "screen", "calibrated": false, "note": "legacy: tip + bar band"},
     "menu_button":       {"x": 0.730, "y": 0.875, "w": 0.150, "h": 0.060, "anchor": "bottom_right",  "calibrated": true,  "note": "big menu button: PLAY (main menu), READY / CANCEL (lobby, matchmaking)"},
     "menu_back":         {"x": 0.040, "y": 0.905, "w": 0.100, "h": 0.050, "anchor": "bottom_left",   "calibrated": true,  "note": "'BACK [ESC]' of the menus"},
     "tally_buttons":     {"x": 0.680, "y": 0.900, "w": 0.300, "h": 0.060, "anchor": "bottom_right",  "calibrated": true,  "note": "'SPECTATE' / 'CONTINUE' on the end-of-trial screens"},
@@ -24,8 +25,8 @@
     "interaction_prompt":{"x": 0.380, "y": 0.860, "w": 0.240, "h": 0.040, "anchor": "bottom_center", "calibrated": true,  "note": "context prompt ([SPACE] HIDE, mouse-icon SEAL PORTAL ...)"},
     "skill_check":       {"x": 0.420, "y": 0.380, "w": 0.160, "h": 0.240, "anchor": "center",        "calibrated": false},
     "perks":             {"x": 0.830, "y": 0.700, "w": 0.150, "h": 0.240, "anchor": "bottom_right",  "calibrated": true,  "note": "4 perk diamonds; slot centres (0.9023,0.7611) (0.8656,0.8292) (0.9398,0.8292) (0.9023,0.8958), fill half-diagonal 0.040 of the height"},
-    "heart_search":      {"x": 0.300, "y": 0.300, "w": 0.400, "h": 0.600, "anchor": "center",        "calibrated": true,  "note": "where the Visual Terror Radius heart (on the 3rd-person character) is searched"},
-    "character_chest":   {"x": 0.460, "y": 0.520, "w": 0.080, "h": 0.120, "anchor": "center",        "calibrated": false, "note": "legacy placeholder; the heart reader searches heart_search instead"},
-    "flow_mask_character": {"x": 0.380, "y": 0.350, "w": 0.240, "h": 0.650, "anchor": "center",      "calibrated": false, "note": "EXCLUDED from optical flow (own character)"}
+    "heart_search":      {"x": 0.300, "y": 0.300, "w": 0.400, "h": 0.600, "anchor": "center", "scope": "screen",        "calibrated": true,  "note": "where the Visual Terror Radius heart (on the 3rd-person character) is searched"},
+    "character_chest":   {"x": 0.460, "y": 0.520, "w": 0.080, "h": 0.120, "anchor": "center", "scope": "screen",        "calibrated": false, "note": "legacy placeholder; the heart reader searches heart_search instead"},
+    "flow_mask_character": {"x": 0.380, "y": 0.350, "w": 0.240, "h": 0.650, "anchor": "center", "scope": "screen",      "calibrated": false, "note": "EXCLUDED from optical flow (own character)"}
   }
 }

@@ -78,6 +78,7 @@ class MediaRecorder(Service):
         idle_keep_segments: int | None = 5,
         audio_allowed: Callable[[], bool] | None = None,
         mask: tuple[tuple[float, float, float, float], ...] = (),
+        mask_for: Callable[[int, int], tuple[tuple[float, float, float, float], ...]] | None = None,
         min_free_gb: float = 5.0,
     ) -> None:
         super().__init__(bus, clock)
@@ -85,6 +86,10 @@ class MediaRecorder(Service):
         self.mailbox = mailbox
         # Normalised (x, y, w, h) rectangles blacked out in every stored frame (name plates).
         self.mask = tuple(mask)
+        # The same, per stored frame size (the name column sits elsewhere at another aspect ratio).
+        # Asked once per size; if it fails, ``mask`` is used - a frame is never stored unmasked.
+        self.mask_for = mask_for
+        self._mask_by_size: dict[tuple[int, int], tuple[tuple[float, float, float, float], ...]] = {}
         self.min_free_gb = float(min_free_gb)
         self.disk_low = False
         self.free_gb = 0.0  # what the drive had left at the last check (the dashboard quotes it when paused)
@@ -219,6 +224,19 @@ class MediaRecorder(Service):
                 self.set_health("degraded", f"audio recording error: {type(exc).__name__}: {exc}")
 
     # ------------------------------------------------------------------ video
+    def _mask(self, w: int, h: int) -> tuple[tuple[float, float, float, float], ...]:
+        if self.mask_for is None:
+            return self.mask
+        got = self._mask_by_size.get((w, h))
+        if got is None:
+            try:
+                got = tuple(self.mask_for(w, h)) or self.mask
+            except Exception:
+                log.exception("name mask for %dx%d failed - using the default rectangles", w, h)
+                got = self.mask
+            self._mask_by_size[(w, h)] = got
+        return got
+
     def _write_frame(self, image: np.ndarray, ts_ns: int) -> None:
         import cv2
 
@@ -229,11 +247,12 @@ class MediaRecorder(Service):
         if (w2, h2) != (w, h):
             image = np.ascontiguousarray(image[:h2, :w2])
         size = (w2, h2)
-        if self.mask:
+        mask = self._mask(w2, h2)
+        if mask:
             # Other players' names are never needed by any learner: black them out before the frame is
             # stored. Copy first - the same array is being read by live perception.
             image = image.copy()
-            for mx, my, mw, mh in self.mask:
+            for mx, my, mw, mh in mask:
                 image[int(my * h2) : int((my + mh) * h2), int(mx * w2) : int((mx + mw) * w2)] = 0
         if self._writer is None or size != self._vsize or ts_ns - self._vseg_start_ns >= self.segment_ns:
             self._close_video()
