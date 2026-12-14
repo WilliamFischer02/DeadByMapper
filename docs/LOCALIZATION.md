@@ -113,6 +113,50 @@ the placeholder), `MAX_REL_SIGMA_FOR_USE = 0.08` ("settled"). A learned relative
 particles' yaw-scale prior (`Localizer(deg_per_count_rel_sigma=...)`: k ~ N(1, sigma), clipped to
 1 +- max(0.2, 3 sigma)).
 
+### Turn-rate prior: the value a trial starts with (round 4, `input/turn_prior.py`, 2026-12-14)
+Trigger: a new PC with no knowledge folder, the game at SurvivorMouseSensitivity 50, **FieldOfView 87**
+(every recording so far: 95), 2560x1600, 60 fps cap, no Input.ini. The learned rate is filed by settings,
+so nothing matched and the app fell back to the 0.04 placeholder (2.6x off). Now `App._apply_turn_rate`
+asks `select_prior(knowledge by_settings, game settings, shipped seed)`; a value typed on the calibration
+page still wins. The localizer gets the prior's PREDICTIVE sigma (turn-scale bank), unchanged code.
+
+| source (`CalibrationView.source`) | when | sigma |
+|---|---|---|
+| `learned` | an entry for these settings - also an OLD key (`SurvivorMouseSensitivity=50\|FieldOfView=87`) whose smoothing / frame cap were not recorded | the entry's predictive sigma, + half `CAP_CHANGE_REL` when the cap was unknown |
+| `carried` | an entry learned for other settings, transferred (models below) | entry sigma (+) transfer terms |
+| `seed` | `data/game/turn_rate_seed.json`: 0.10892 deg/count +- 7.4 % at slider 50, FOV 95 (the three own-camera closures above), `verified: false`, `calibrated: false` | 7.4 % (+) 4 % for another PC / patch (+) transfer terms |
+| `placeholder` | no config file (slider or FOV unknown), no seed, or nothing within 100 % | none - the UI says so |
+
+The tightest candidate wins inside a class; `learned` beats everything, `carried` and `seed` compete on
+sigma. Wider than 25 % -> handed out AT 25 % (`capped`, the honest one in `rel_sigma_raw`), as the
+learner does. `snapshot.calibrated` is true only for `settings` / `learned` (a seed steers, it is not a
+calibration of this setup). Transfer models, all UNVERIFIED against the game:
+- **FieldOfView**: three equally weighted hypotheses - the engine's FOV scaling is on AND the key is the
+  survivor camera's FOV (x FOV_new / FOV_old); scaling is off (x 1); the key is not the survivor's FOV at
+  all (x 1; the game's FOV slider, 7.5.0, 87-103, is described as a first-person killer option). In log:
+  mean shift log(r)/3, variance (1/3)(2/3) log(r)^2.
+- **Slider**: proportional (deg/count x s_new / s_old) - one independent open-source overlay says
+  "3344 counts per full turn at 50, the slider scales linearly" (0.10766 deg/count, 1.2 % below our seed;
+  `_independent_source` in the seed file) - plus 25 % x |log r| of sigma because nobody here checked it.
+- **Smoothing / frame cap** (`MouseSmoothing` = on / off / default (no Input.ini key) / ?, `FrameRateCap`):
+  a known change costs 12 % / 5 %, a change to or from unknown / default half, "?" vs "default" nothing.
+
+**This PC (slider 50, FOV 87, no Input.ini, cap 60, no knowledge): `seed`, 0.10577 deg/count +- 9.7 %**
+(FOV 95 -> 87 and frame cap ? -> 60). Both readings of the FOV key lie inside one sigma (0.0998 with
+scaling on, 0.1089 off / not the survivor's). With the owner's knowledge copied over it would be
+`carried`, 0.1058 +- 8.8 %.
+
+**Settings key** (mouse_yaw, `turn_prior.settings_key`): `SurvivorMouseSensitivity=50|FieldOfView=87|
+MouseSmoothing=default|FrameRateCap=60`. Evidence and knowledge under the old two-field key are not
+re-keyed or orphaned: the aggregate groups by the stored string as before, and every lookup
+(`find_learned_entry`, `learned_yaw`, `select_prior`) parses a missing field as "?". The learner version
+stays 5: re-extracting an old session would give the same "?" (its meta never held Input.ini).
+`extract` also drops stretches the raw-input listener reported as stalled (`input_stall_intervals`,
+"input stall N ms" in the `input.raw` health) - absent from older sessions, so their evidence is unchanged.
+The game's settings come from the `gamelink.settings` watcher (`GameSettingsObserved`, docs/CAPTURE.md);
+a change of a turn-rate key applies at once between trials, else from the next trial, and the latest
+event is written into every new session's context.
+
 ## Dead reckoning checked on the real trial (tools/route_from_recording.py)
 - **Camera-relative WASD verified on the picture** (mouse still, cylinder-band flow): W expands the
   view (+7.9 px/rad), S contracts it (-4.5), A moves the scene right (+8.4 px), D left (-6.5 px),

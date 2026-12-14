@@ -10,6 +10,7 @@ in GameUserSettings.ini and axis ``Scale=`` values in Input.ini).
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -93,7 +94,8 @@ def read_display_settings(config_dir: Path | None = None) -> DbdDisplaySettings:
 
 
 # Keys of GameUserSettings.ini that change what perception sees or hears. Read-only; nothing here
-# identifies the player (login tokens and the like are deliberately not on the list).
+# identifies the player (login tokens and the like are deliberately not on the list). Kept for callers
+# that want the short list; ``read_game_settings`` reads the full whitelist below.
 PERCEPTION_KEYS = (
     "FieldOfView",
     "SurvivorMouseSensitivity",
@@ -122,17 +124,224 @@ PERCEPTION_KEYS = (
 
 
 def read_perception_settings(config_dir: Path | None = None) -> dict[str, str]:
-    """The game's own display/HUD/audio options that perception depends on (FOV, HUD scale, ...)."""
-    dirs = [config_dir] if config_dir else dbd_config_dirs()
-    for d in dirs:
-        gus = d / "GameUserSettings.ini"
-        if not gus.exists():
+    """The game's own options that perception and the turn rate depend on (FOV, HUD scale, sensitivity,
+    frame cap, the Input.ini smoothing flags, ...): ``read_game_settings(...).values`` - whitelisted keys
+    only. Empty when no config folder is found."""
+    return read_game_settings(config_dir).values
+
+
+# --------------------------------------------------------------------------- the whitelist
+# Every key that can change the camera's yaw per mouse count or the HUD geometry, and nothing else.
+# STRICT: a key that is not listed here never leaves this module, whatever the files hold (the
+# game's GameUserSettings.ini also carries login / client ids - they are never read into a result).
+# Each key has a value kind; a value that does not parse as that kind is dropped too, so not even a
+# listed key can carry a token. Names are matched case-insensitively in any section (DBD moves keys
+# between sections across patches); the output uses the spelling below.
+_NUM, _INT, _BOOL, _LANG = "num", "int", "bool", "lang"
+
+GUS_KEYS: dict[str, str] = {
+    # mouse / camera (the slider values, 0-100)
+    "SurvivorMouseSensitivity": _NUM,
+    "KillerMouseSensitivity": _NUM,
+    "SurvivorCameraSensitivity": _NUM,
+    "KillerCameraSensitivity": _NUM,
+    "SurvivorControllerSensitivity": _NUM,
+    "KillerControllerSensitivity": _NUM,
+    "K44PillarMouseSensitivity": _NUM,
+    "K44PillarControllerSensitivity": _NUM,
+    "SurvivorInvertYAxisMouse": _BOOL,
+    "KillerInvertYAxisMouse": _BOOL,
+    "InvertY": _BOOL,
+    "AimAssist": _BOOL,
+    "ControlType": _INT,
+    "UseAtlantaSurvivorQuickTurn": _BOOL,
+    "UseAtlantaKillerQuickTurn": _BOOL,
+    # field of view (the meaning of this key for the SURVIVOR camera is unverified: the game's FOV
+    # slider, added in 7.5.0 with range 87-103, is described as a first-person killer option)
+    "FieldOfView": _NUM,
+    # frame rate
+    "FPSLimitMode": _INT,
+    "FrameRateLimit": _NUM,
+    "bUseVSync": _BOOL,
+    "bUseDynamicResolution": _BOOL,
+    # resolution / window
+    "ResolutionSizeX": _INT,
+    "ResolutionSizeY": _INT,
+    "DesiredScreenWidth": _INT,
+    "DesiredScreenHeight": _INT,
+    "FullscreenMode": _INT,
+    "PreferredFullscreenMode": _INT,
+    "LastConfirmedFullscreenMode": _INT,
+    "ScreenRenderSize": _NUM,
+    "sg.ResolutionQuality": _NUM,
+    # HUD geometry and what it shows
+    "HudScaleFactor": _NUM,
+    "MenuScaleFactor": _NUM,
+    "SkillCheckScaleFactor": _NUM,
+    "HUDConstrainedAspectRatio": _BOOL,
+    "LargeText": _BOOL,
+    "Language": _LANG,
+    "HUDPlayerNamesVisibility": _INT,
+    "Subtitles": _BOOL,
+    "ColorBlindMode": _INT,
+    "TerrorRadiusVisualFeedback": _BOOL,
+    # sound (what the loopback hears)
+    "MainVolume": _NUM,
+    "MainVolumeOn": _BOOL,
+    "UseHeadphones": _BOOL,
+    "MuteOnFocusLost": _BOOL,
+}
+# Input.ini, section [/Script/Engine.InputSettings] (absent on most PCs: then the game's shipped default
+# applies, whatever it is - unknown to us, never invented).
+INPUT_KEYS: dict[str, str] = {
+    "bEnableMouseSmoothing": _BOOL,
+    "bEnableFOVScaling": _BOOL,
+    "FOVScale": _NUM,
+    "bDisableMouseAcceleration": _BOOL,
+    "bViewAccelerationEnabled": _BOOL,
+}
+# Engine.ini, section [SystemSettings]: console-variable overrides of the frame cap / vsync.
+ENGINE_KEYS: dict[str, str] = {"t.MaxFPS": _NUM, "r.VSync": _BOOL}
+# Mouse axis entries of Input.ini (+AxisConfig=(AxisKeyName="MouseX",AxisProperties=(...))): the engine
+# multiplies every count by Sensitivity (default 0.07) and applies Exponent. Published as
+# "MouseX.Sensitivity" etc. - numbers only.
+_AXIS_RE = re.compile(r'AxisKeyName\s*=\s*"?(?P<axis>Mouse[XY])"?', re.IGNORECASE)
+_AXIS_PROPS = ("Sensitivity", "Exponent", "DeadZone", "bInvert")
+
+# Pseudo-keys (ours, not the game's): which file was found. "absent" = the game's default applies to
+# every key of that file (unknown to us); "unreadable" = it exists but could not be read just now.
+INI_STATE_KEYS = {"GameUserSettings.ini": "ini.GameUserSettings", "Input.ini": "ini.Input", "Engine.ini": "ini.Engine"}
+WATCHED_FILES = tuple(INI_STATE_KEYS)
+
+_NUM_RE = re.compile(r"^[+-]?(?:\d+(?:\.\d*)?|\.\d+)f?$")
+_LANG_RE = re.compile(r"^[A-Za-z]{2,3}(?:[-_][A-Za-z0-9]{2,8})?$")
+
+
+def clean_value(kind: str, raw: str) -> str | None:
+    """The value as published, or None when it does not look like ``kind`` (then it is dropped)."""
+    v = raw.strip().strip('"').strip()
+    if kind in (_NUM, _INT):
+        if not _NUM_RE.match(v):
+            return None
+        v = v.rstrip("fF")
+        if kind == _INT:
+            try:
+                return str(int(float(v)))
+            except ValueError:
+                return None
+        return v
+    if kind == _BOOL:
+        low = v.lower()
+        if low in ("true", "1", "yes", "on"):
+            return "True"
+        if low in ("false", "0", "no", "off"):
+            return "False"
+        return None
+    if kind == _LANG:
+        return v if _LANG_RE.match(v) else None
+    return None
+
+
+def pick_whitelisted(ini: IniFile, keys: dict[str, str], sections: tuple[str, ...] = ()) -> dict[str, str]:
+    """Whitelisted keys of one ini (last occurrence wins, as in UE). ``sections`` limits the search
+    (lower-case names); empty = any section."""
+    out: dict[str, str] = {}
+    lower = {k.lower(): (k, kind) for k, kind in keys.items()}
+    for sec, kv in ini.sections.items():
+        if sections and sec not in sections:
             continue
-        ini = read_ini(gus)
-        out: dict[str, str] = {}
-        for key in PERCEPTION_KEYS:
-            hits = ini.find(rf"^{re.escape(key)}$")
-            if hits:
-                out[key] = hits[-1][2]
-        return out
-    return {}
+        for k, vals in kv.items():
+            hit = lower.get(k)
+            if hit is None or not vals:
+                continue
+            got = clean_value(hit[1], vals[-1])
+            if got is not None:
+                out[hit[0]] = got
+    return out
+
+
+def mouse_axis_values(ini: IniFile) -> dict[str, str]:
+    """MouseX / MouseY axis properties from Input.ini's AxisConfig lines - numbers only."""
+    out: dict[str, str] = {}
+    for line in ini.sections.get("/script/engine.inputsettings", {}).get("axisconfig", []):
+        m = _AXIS_RE.search(line)
+        if not m:
+            continue
+        axis = "Mouse" + m.group("axis")[-1].upper()
+        for prop in _AXIS_PROPS:
+            pm = re.search(rf"\b{prop}\s*=\s*([^,()]+)", line, re.IGNORECASE)
+            if not pm:
+                continue
+            got = clean_value(_BOOL if prop.startswith("b") else _NUM, pm.group(1))
+            if got is not None:
+                out[f"{axis}.{prop}"] = got
+    return out
+
+
+@dataclass(frozen=True, slots=True)
+class GameSettingsRead:
+    """What the game's config files say right now. ``values``: whitelisted keys plus the ``ini.*`` file
+    states; ``source``: the files that were read (for ``GameSettingsObserved.source``); ``stamps``:
+    (mtime_ns, size) per watched file, None when absent; ``errors``: files that exist but failed."""
+
+    values: dict[str, str]
+    source: str
+    config_dir: Path | None
+    stamps: dict[str, tuple[int, int] | None]
+    errors: tuple[str, ...] = ()
+
+
+def file_stamp(path: Path) -> tuple[int, int] | None:
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    return (st.st_mtime_ns, st.st_size)
+
+
+def pick_config_dir(config_dir: Path | None = None) -> Path | None:
+    """The folder whose GameUserSettings.ini is the game's (UE5 WindowsClient, older WindowsNoEditor,
+    Game Pass WinGDK - the first that has the file)."""
+    if config_dir is not None:
+        return config_dir
+    for d in dbd_config_dirs():
+        if (d / "GameUserSettings.ini").exists():
+            return d
+    return None
+
+
+def read_game_settings(
+    config_dir: Path | None = None, *, reader: Callable[[Path], IniFile] = read_ini
+) -> GameSettingsRead:
+    """Read GameUserSettings.ini, Input.ini and Engine.ini of the game's config folder (shared read:
+    plain ``open`` for reading - the game's files are never written, locked or renamed). Never raises
+    for a missing / locked / undecodable file: it is reported in ``ini.*`` and ``errors``."""
+    d = pick_config_dir(config_dir)
+    values: dict[str, str] = {}
+    stamps: dict[str, tuple[int, int] | None] = dict.fromkeys(WATCHED_FILES)
+    if d is None:
+        return GameSettingsRead({}, "", None, stamps)
+    read_ok: list[str] = []
+    errors: list[str] = []
+    for name in WATCHED_FILES:
+        path = d / name
+        stamps[name] = file_stamp(path)
+        if stamps[name] is None:
+            values[INI_STATE_KEYS[name]] = "absent"
+            continue
+        try:
+            ini = reader(path)
+        except (OSError, UnicodeError, ValueError):
+            values[INI_STATE_KEYS[name]] = "unreadable"
+            errors.append(name)
+            continue
+        values[INI_STATE_KEYS[name]] = "present"
+        read_ok.append(name)
+        if name == "GameUserSettings.ini":
+            values.update(pick_whitelisted(ini, GUS_KEYS))
+        elif name == "Input.ini":
+            values.update(pick_whitelisted(ini, INPUT_KEYS, ("/script/engine.inputsettings",)))
+            values.update(mouse_axis_values(ini))
+        else:
+            values.update(pick_whitelisted(ini, ENGINE_KEYS, ("systemsettings",)))
+    return GameSettingsRead(values, ", ".join(read_ok), d, stamps, tuple(errors))

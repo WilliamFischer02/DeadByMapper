@@ -37,6 +37,7 @@ from . import _win32 as w
 from . import rawparse as rp
 from .hotkeys import hotkey_collisions
 from .keymap import KeyMap
+from .poll_stats import STALL_DEGRADED_S, MousePollStats, health_note
 from .privacy import InputGate
 
 log = logging.getLogger(__name__)
@@ -72,6 +73,7 @@ class RawInputProcessor:
         self.ignored_keys = 0  # VKey 0xFF / 0, E1 (Pause) prefix, unresolvable shift scan codes
         self.malformed = 0
         self.published = 0
+        self.poll = MousePollStats()  # report timing of published motion (poll rate, stalls)
 
     @property
     def messages(self) -> int:
@@ -90,7 +92,7 @@ class RawInputProcessor:
 
     def process_buffer(self, buf: Any, size: int, count: int, ts: int) -> None:
         off = 0
-        acc_x = acc_y = 0
+        acc_x = acc_y = acc_n = 0
         hdr = rp.HEADER.unpack_from
         mouse = rp.MOUSE.unpack_from
         hs = rp.HEADER_SIZE
@@ -111,15 +113,16 @@ class RawInputProcessor:
                     if allow_mouse():
                         acc_x += dx
                         acc_y += dy
+                        acc_n += 1
                     off = rp.next_block(off, dw_size)
                     continue
             if acc_x or acc_y:  # keep ordering: flush pending motion before a button/key/other event
-                self._publish(MouseDelta(ts_ns=ts, dx=acc_x, dy=acc_y))
-                acc_x = acc_y = 0
+                self._publish(MouseDelta(ts_ns=ts, dx=acc_x, dy=acc_y, reports=acc_n))
+                acc_x = acc_y = acc_n = 0
             self._one(buf, off, dw_type, dw_size, ts)
             off = rp.next_block(off, dw_size)
         if acc_x or acc_y:
-            self._publish(MouseDelta(ts_ns=ts, dx=acc_x, dy=acc_y))
+            self._publish(MouseDelta(ts_ns=ts, dx=acc_x, dy=acc_y, reports=acc_n))
 
     # ------------------------------------------------------------------ one RAWINPUT
     def _one(self, buf: Any, off: int, dw_type: int, dw_size: int, ts: int) -> None:
@@ -158,6 +161,8 @@ class RawInputProcessor:
 
     def _publish(self, e: MouseDelta | MouseButton | KeyEvent) -> None:
         self.published += 1
+        if type(e) is MouseDelta:
+            self.poll.add(e.ts_ns, e.reports)
         self.bus.publish(e)
 
 
@@ -448,11 +453,18 @@ class RawInputListener(Service):
         self.uipi_degraded = status == "degraded"
         if mouse_since and abs_since == mouse_since:
             parts.append("absolute pointer (RDP/tablet/VM) - no raw mouse counts")
+        poll = p.poll.take()
+        note = health_note(poll)
+        if note:
+            parts.append(note)
+        if status == "ok" and poll.worst_stall_s >= STALL_DEGRADED_S:
+            status = "degraded"  # for this interval: mouse counts arrived late (the learner skips it)
         parts.extend(self.hotkey_warnings)
-        self._publish_health(status, " - ".join(parts))
+        # A stall is reported even when the text repeats: the learner reads each report as one stall.
+        self._publish_health(status, " - ".join(parts), force=bool(poll.stalls))
 
-    def _publish_health(self, status: str, detail: str) -> None:
-        if (status, detail) != self._last_health:
+    def _publish_health(self, status: str, detail: str, *, force: bool = False) -> None:
+        if force or (status, detail) != self._last_health:
             self._last_health = (status, detail)
             self.set_health(status, detail)
 
