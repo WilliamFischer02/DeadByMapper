@@ -285,6 +285,16 @@
           "default": true,
           "title": "Show Hypotheses",
           "type": "boolean"
+        },
+        "map_callouts": {
+          "default": "clock",
+          "title": "Map Callouts",
+          "type": "string"
+        },
+        "map_tiles": {
+          "default": true,
+          "title": "Map Tiles",
+          "type": "boolean"
         }
       },
       "title": "UiSettings",

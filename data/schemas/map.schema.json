@@ -1,5 +1,88 @@
 {
   "$defs": {
+    "CalloutLabel": {
+      "additionalProperties": false,
+      "description": "One label of the community's callout system, placed in THIS map's frame.",
+      "properties": {
+        "text": {
+          "description": "\"1\"..\"12\", \"1\"..\"9\", \"MID\", \"TOP MID\", ...",
+          "maxLength": 12,
+          "minLength": 1,
+          "title": "Text",
+          "type": "string"
+        },
+        "pos_m": {
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Pos M",
+          "type": "array"
+        }
+      },
+      "required": [
+        "text",
+        "pos_m"
+      ],
+      "title": "CalloutLabel",
+      "type": "object"
+    },
+    "Callouts": {
+      "additionalProperties": false,
+      "description": "The clock callouts players use (\"killer at 4\"), as numbers - never anybody's picture.\n\nA callout is a statement about the artist's sheet: 12 is the top middle of the picture, which is this\nmap's frame when the overlay was registered. How that frame is turned against a trial is NOT known\nfrom pictures (``verified`` stays false until an in-game check).",
+      "properties": {
+        "clock": {
+          "description": "1-12 around the edge, 12 = top middle.",
+          "items": {
+            "$ref": "#/$defs/CalloutLabel"
+          },
+          "title": "Clock",
+          "type": "array"
+        },
+        "zones": {
+          "description": "3 x 3 keypad zones: 7 8 9 / 4 5 6 / 1 2 3.",
+          "items": {
+            "$ref": "#/$defs/CalloutLabel"
+          },
+          "title": "Zones",
+          "type": "array"
+        },
+        "words": {
+          "description": "MID, TOP MID, BOT MID, landmark words.",
+          "items": {
+            "$ref": "#/$defs/CalloutLabel"
+          },
+          "title": "Words",
+          "type": "array"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Where the positions come from (attribution).",
+          "title": "Source"
+        },
+        "verified": {
+          "default": false,
+          "title": "Verified",
+          "type": "boolean"
+        }
+      },
+      "title": "Callouts",
+      "type": "object"
+    },
     "ExitGateCandidate": {
       "additionalProperties": false,
       "properties": {
@@ -384,6 +467,20 @@
           "description": "Same position every trial (main buildings usually are).",
           "title": "Fixed",
           "type": "boolean"
+        },
+        "label": {
+          "anyOf": [
+            {
+              "maxLength": 8,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Callout letter drawn on it: \"M\", \"S\", \"WT\", ...",
+          "title": "Label"
         }
       },
       "required": [
@@ -392,6 +489,66 @@
         "polygon_m"
       ],
       "title": "Structure",
+      "type": "object"
+    },
+    "TileGrid": {
+      "additionalProperties": false,
+      "description": "The map as text: one character per square tile, row 0 at the top (y = origin + row * cell).\n\n'.' = outside the map; '#' = playable ground; 'e' = the one-tile ring along the wall; 'M' main\nbuilding; 'S' killer shack; 'm' a maze-tile square; 'L' another landmark square. Kinds other than\n'.' / '#' are ONE published arrangement (reference material), never a claim about every trial.",
+      "properties": {
+        "cell_m": {
+          "default": 8.0,
+          "exclusiveMinimum": 0,
+          "title": "Cell M",
+          "type": "number"
+        },
+        "origin_m": {
+          "default": [
+            0.0,
+            0.0
+          ],
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Origin M",
+          "type": "array"
+        },
+        "rows": {
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Rows",
+          "type": "array"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source"
+        },
+        "verified": {
+          "default": false,
+          "title": "Verified",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "rows"
+      ],
+      "title": "TileGrid",
       "type": "object"
     },
     "TileSlot": {
@@ -675,6 +832,28 @@
       "anyOf": [
         {
           "$ref": "#/$defs/Overlay"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "callouts": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Callouts"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "tile_grid": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/TileGrid"
         },
         {
           "type": "null"

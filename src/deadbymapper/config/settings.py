@@ -79,6 +79,12 @@ class UiSettings(_Base):
     palette: str = "okabe_ito"  # colour-blind-safe default
     show_trail_s: float = 25.0
     show_hypotheses: bool = True
+    # Map detail drawn from NUMBERS (never anybody's picture). Plain strings like pane_mode.
+    # Callouts: "clock" (1-12 around the edge, the community standard), "zones" (3 x 3 keypad), "off".
+    map_callouts: str = "clock"
+    # The 16 m tile lattice and the reference squares of the tile grid (main building M, shack S, maze
+    # tiles): one published arrangement, drawn as reference (dashed, dim) - never as a claim about the trial.
+    map_tiles: bool = True
 
 
 class LearnSettings(_Base):

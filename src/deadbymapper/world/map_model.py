@@ -72,6 +72,7 @@ class Structure(_Base):
     floor: str = "ground"
     solid: bool = Field(False, description="Impassable footprint used by the localizer's occupancy grid.")
     fixed: bool = Field(True, description="Same position every trial (main buildings usually are).")
+    label: str | None = Field(None, max_length=8, description='Callout letter drawn on it: "M", "S", "WT", ...')
 
 
 class TileSlot(_Base):
@@ -82,6 +83,50 @@ class TileSlot(_Base):
     size_m: Vec = (16.0, 16.0)
     allowed: list[str] = Field(default_factory=list, description="Tile type ids, see docs/MAP_SPEC.md#tiles")
     note: str | None = None
+
+
+class CalloutLabel(_Base):
+    """One label of the community's callout system, placed in THIS map's frame."""
+
+    text: str = Field(min_length=1, max_length=12, description='"1".."12", "1".."9", "MID", "TOP MID", ...')
+    pos_m: Vec
+
+
+class Callouts(_Base):
+    """The clock callouts players use ("killer at 4"), as numbers - never anybody's picture.
+
+    A callout is a statement about the artist's sheet: 12 is the top middle of the picture, which is this
+    map's frame when the overlay was registered. How that frame is turned against a trial is NOT known
+    from pictures (``verified`` stays false until an in-game check)."""
+
+    clock: list[CalloutLabel] = Field(default_factory=list, description="1-12 around the edge, 12 = top middle.")
+    zones: list[CalloutLabel] = Field(default_factory=list, description="3 x 3 keypad zones: 7 8 9 / 4 5 6 / 1 2 3.")
+    words: list[CalloutLabel] = Field(default_factory=list, description="MID, TOP MID, BOT MID, landmark words.")
+    source: str | None = Field(None, description="Where the positions come from (attribution).")
+    verified: bool = False
+
+
+class TileGrid(_Base):
+    """The map as text: one character per square tile, row 0 at the top (y = origin + row * cell).
+
+    '.' = outside the map; '#' = playable ground; 'e' = the one-tile ring along the wall; 'M' main
+    building; 'S' killer shack; 'm' a maze-tile square; 'L' another landmark square. Kinds other than
+    '.' / '#' are ONE published arrangement (reference material), never a claim about every trial."""
+
+    cell_m: float = Field(8.0, gt=0)
+    origin_m: Vec = (0.0, 0.0)
+    rows: list[str] = Field(min_length=1)
+    source: str | None = None
+    verified: bool = False
+
+    @model_validator(mode="after")
+    def _rect(self) -> TileGrid:
+        if len({len(r) for r in self.rows}) != 1:
+            raise ValueError("tile grid rows must all have the same length")
+        bad = set("".join(self.rows)) - set(".#eMSmL")
+        if bad:
+            raise ValueError(f"tile grid holds unknown characters {sorted(bad)!r}")
+        return self
 
 
 class Overlay(_Base):
@@ -130,6 +175,8 @@ class MapData(_Base):
     hatches: list[SpawnCandidate] = Field(default_factory=list)
     survivor_spawns: list[SpawnCandidate] = Field(default_factory=list)
     overlay: Overlay | None = None
+    callouts: Callouts | None = None
+    tile_grid: TileGrid | None = None
     sources: list[Source] = Field(default_factory=list)
     verified_patch: str | None = None
     notes: str | None = None
