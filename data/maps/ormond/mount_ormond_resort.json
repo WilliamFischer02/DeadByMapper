@@ -111,6 +111,33 @@
       "floor": "ground",
       "solid": false,
       "fixed": false
+    },
+    {
+      "id": "callout_h",
+      "type": "landmark",
+      "name": "Landmark 'H' (callout trace, unverified)",
+      "polygon_m": [
+        [
+          66.1,
+          21.7
+        ],
+        [
+          78.5,
+          21.7
+        ],
+        [
+          78.5,
+          34.0
+        ],
+        [
+          66.1,
+          34.0
+        ]
+      ],
+      "floor": "ground",
+      "solid": false,
+      "fixed": false,
+      "label": "H"
     }
   ],
   "tile_slots": [
@@ -210,10 +237,20 @@
       "title": "Mount Ormond Resort - official layout diagram (AltMapOutline_Kny_Cottage.png), BHVR art via the DBD Wiki",
       "url": "https://deadbydaylight.wiki.gg/wiki/Mount_Ormond_Resort",
       "accessed": "2026-11-09"
+    },
+    {
+      "title": "ameljavaid/dbd-clock-overlay - tools/final.json (callout trace)",
+      "url": "https://github.com/ameljavaid/dbd-clock-overlay/blob/main/tools/final.json",
+      "accessed": "2026-12-14"
+    },
+    {
+      "title": "Hens' Callouts - Mount Ormond Resort (empty) - 'No numbers' tile raster",
+      "url": "https://hens333.com/callouts/mount-ormond-resort/",
+      "accessed": "2026-12-14"
     }
   ],
   "verified_patch": null,
-  "notes": "[overlay registration] SOURCED: playable shape and tile area (156 sqT = 9984 m2) from the DBD Wiki Map Layout outline. DERIVED: bounds traced from that outline (rectilinear on a 4 m grid, area 156 sqT); bbox 112 x 112 m; overlay affine fitted to the callouts image by image processing (x/y scale diff 0.3%, IoU 0.994 against the wiki shape). The callouts image is drawn turned 90 deg clockwise relative to the wiki outline; the frame here follows the callouts image (wiki shape rotated to match). Orientation is the overlay image's as published - its relation to the in-game compass is UNVERIFIED. Not checked in game (overlay.calibrated=false). No generator/gate/hatch candidates (procedural; learned from play). Registered 2026-11-09 by tools/register_overlays.py. [layout extraction] SOURCED: the official layout diagram (BHVR art, shown on the DBD Wiki; ormond.mount_ormond_resort.official.png in the owner's overlays folder, never committed). DERIVED by tools/extract_layout.py on 2026-11-10 by image processing (confidence 0.70, medium): diagram registered to this frame by its outline (turned 180 deg, IoU 0.987, x/y scale diff 0.4%; the outline alone fits turned 180 deg (IoU 0.987), turned 0 deg (IoU 0.985) about equally; chosen by the callouts overlay's landmark boxes (fraction of the main building/shack covered - turned 180 deg: 0.99, turned 0 deg: 0.49)); 1 main building (brown tile), 1 killer shack (grey tile), 4 maze tiles (teal) as tile_slots; 16 m grid with lines at x = 8 + 16k m, y = 8 + 16k m (from the centres of 6 rectangles, largest residual 1.5 m, measured phase (8.1, 8.1) m taken as the outline's 4 m grid; snapped); 3 exit-gate bars as exit_gate_hints (east wall at (96,49), north wall at (32,0), west wall at (16,80)). UNVERIFIED: the diagram is ONE published arrangement and may predate a rework; maze-tile contents are random per trial; whether the main building, the shack and the gate positions are the same in every trial cannot be known from a picture (structures solid=false, fixed=false). Gate bars are hints only - they are NOT exit_gates candidates. Nothing here was checked in game.",
+  "notes": "[overlay registration] SOURCED: playable shape and tile area (156 sqT = 9984 m2) from the DBD Wiki Map Layout outline. DERIVED: bounds traced from that outline (rectilinear on a 4 m grid, area 156 sqT); bbox 112 x 112 m; overlay affine fitted to the callouts image by image processing (x/y scale diff 0.3%, IoU 0.994 against the wiki shape). The callouts image is drawn turned 90 deg clockwise relative to the wiki outline; the frame here follows the callouts image (wiki shape rotated to match). Orientation is the overlay image's as published - its relation to the in-game compass is UNVERIFIED. Not checked in game (overlay.calibrated=false). No generator/gate/hatch candidates (procedural; learned from play). Registered 2026-11-09 by tools/register_overlays.py. [layout extraction] SOURCED: the official layout diagram (BHVR art, shown on the DBD Wiki; ormond.mount_ormond_resort.official.png in the owner's overlays folder, never committed). DERIVED by tools/extract_layout.py on 2026-11-10 by image processing (confidence 0.70, medium): diagram registered to this frame by its outline (turned 180 deg, IoU 0.987, x/y scale diff 0.4%; the outline alone fits turned 180 deg (IoU 0.987), turned 0 deg (IoU 0.985) about equally; chosen by the callouts overlay's landmark boxes (fraction of the main building/shack covered - turned 180 deg: 0.99, turned 0 deg: 0.49)); 1 main building (brown tile), 1 killer shack (grey tile), 4 maze tiles (teal) as tile_slots; 16 m grid with lines at x = 8 + 16k m, y = 8 + 16k m (from the centres of 6 rectangles, largest residual 1.5 m, measured phase (8.1, 8.1) m taken as the outline's 4 m grid; snapped); 3 exit-gate bars as exit_gate_hints (east wall at (96,49), north wall at (32,0), west wall at (16,80)). UNVERIFIED: the diagram is ONE published arrangement and may predate a rework; maze-tile contents are random per trial; whether the main building, the shack and the gate positions are the same in every trial cannot be known from a picture (structures solid=false, fixed=false). Gate bars are hints only - they are NOT exit_gates candidates. Nothing here was checked in game. [callout import] SOURCED: tools/final.json of ameljavaid/dbd-clock-overlay (MIT; grid = the DBD Wiki's shape in 8 m tiles, clock / word positions following Hens' callout sheets) and, for cell kinds, Hens' 'No numbers' tile raster (owner's overlays folder, never committed). DERIVED by tools/import_callouts.py on 2026-12-14: tile grid from the trace 'Mount Ormond Resort' (exact, turned 0 deg counter-clockwise; 2 turns fit equally (symmetric shape - the grid is the same for all)); tile raster kinds used (turned 0 deg counter-clockwise: of 2 equal turns the one whose M / S sit on the trace's (placed above); exact shape); turn for labels / boxes: turned 0 deg counter-clockwise by '12' at the top middle (this frame follows Hens' classic sheet); M / S on the wiki diagram's; 12 clock numbers, 0 words, 1 boxes added; 9 keypad zones; compared: M: trace box vs wiki-diagram main_building 1 m apart (agree); not added; S: trace box vs wiki-diagram killer_shack 2 m apart (agree); not added. UNVERIFIED: a clock number is a statement about a picture (12 = top middle of the sheet) and how this frame is turned against a trial is NOT known; boxes and cell kinds are ONE published arrangement (structures solid=false, fixed=false); nothing here is a generator / gate / hatch candidate. Nothing was checked in game.",
   "exit_gate_hints": [
     {
       "id": "layout_gate_1",
@@ -257,5 +294,186 @@
       "facing_deg": 270.0,
       "edge": "west"
     }
-  ]
+  ],
+  "tile_grid": {
+    "cell_m": 8.0,
+    "origin_m": [
+      0.0,
+      0.0
+    ],
+    "rows": [
+      "eeeeeeeeeeee..",
+      "emm####mm##e..",
+      "emm####mm##e..",
+      "eee######LLe..",
+      "..e######LLe..",
+      "..e##MMMM##e..",
+      "..e##MMMM##e..",
+      "..eLLMMMM##e..",
+      "..eLLMMMM##e..",
+      "..e########e..",
+      "..e########eee",
+      "..emm##mm##SSe",
+      "..emm##mm##SSe",
+      "..eeeeeeeeeeee"
+    ],
+    "source": "'#' cells: tools/final.json of ameljavaid/dbd-clock-overlay (MIT, github.com/ameljavaid/dbd-clock-overlay), the DBD Wiki's shape, fitted to bounds_polygon_m (exact, turned 0 deg counter-clockwise; 2 turns fit equally (symmetric shape - the grid is the same for all)); cell kinds e / M / S / m / L: Hens' 'No numbers' raster (https://hens333.com/callouts/mount-ormond-resort/; Callout map images by Lethia and diesermerlin; callouts page for Hens) - 'm' = #262626 and 'L' = #404040 squares, their meaning (maze tile / other landmark tile) inferred, UNVERIFIED",
+    "verified": false
+  },
+  "callouts": {
+    "clock": [
+      {
+        "text": "1",
+        "pos_m": [
+          78.4,
+          9.0
+        ]
+      },
+      {
+        "text": "2",
+        "pos_m": [
+          88.5,
+          26.9
+        ]
+      },
+      {
+        "text": "3",
+        "pos_m": [
+          88.5,
+          51.5
+        ]
+      },
+      {
+        "text": "4",
+        "pos_m": [
+          89.6,
+          75.0
+        ]
+      },
+      {
+        "text": "5",
+        "pos_m": [
+          85.1,
+          101.9
+        ]
+      },
+      {
+        "text": "6",
+        "pos_m": [
+          62.7,
+          104.2
+        ]
+      },
+      {
+        "text": "7",
+        "pos_m": [
+          29.1,
+          104.2
+        ]
+      },
+      {
+        "text": "8",
+        "pos_m": [
+          22.4,
+          79.5
+        ]
+      },
+      {
+        "text": "9",
+        "pos_m": [
+          21.3,
+          51.5
+        ]
+      },
+      {
+        "text": "10",
+        "pos_m": [
+          21.3,
+          28.0
+        ]
+      },
+      {
+        "text": "11",
+        "pos_m": [
+          16.8,
+          6.7
+        ]
+      },
+      {
+        "text": "12",
+        "pos_m": [
+          53.8,
+          5.6
+        ]
+      }
+    ],
+    "zones": [
+      {
+        "text": "7",
+        "pos_m": [
+          19.4,
+          17.6
+        ]
+      },
+      {
+        "text": "8",
+        "pos_m": [
+          56.0,
+          18.7
+        ]
+      },
+      {
+        "text": "9",
+        "pos_m": [
+          85.3,
+          18.7
+        ]
+      },
+      {
+        "text": "4",
+        "pos_m": [
+          26.7,
+          56.0
+        ]
+      },
+      {
+        "text": "5",
+        "pos_m": [
+          56.0,
+          56.0
+        ]
+      },
+      {
+        "text": "6",
+        "pos_m": [
+          85.3,
+          56.0
+        ]
+      },
+      {
+        "text": "1",
+        "pos_m": [
+          26.7,
+          93.3
+        ]
+      },
+      {
+        "text": "2",
+        "pos_m": [
+          56.0,
+          93.3
+        ]
+      },
+      {
+        "text": "3",
+        "pos_m": [
+          92.6,
+          94.4
+        ]
+      }
+    ],
+    "words": [],
+    "source": "clock and words: tools/final.json of ameljavaid/dbd-clock-overlay (MIT, github.com/ameljavaid/dbd-clock-overlay), positions following Hens' callout sheets (clock system: 12 = top middle of the sheet, then clockwise; hens333.com/callouts); zones: computed by tools/import_callouts.py - this frame's bbox cut in thirds, keypad numbering 7 8 9 / 4 5 6 / 1 2 3 (as on KaiserAleex's numbered-zone maps), each at the centroid of its playable part",
+    "verified": false
+  }
 }

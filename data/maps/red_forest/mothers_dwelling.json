@@ -94,8 +94,112 @@
       "title": "Mother's Dwelling I - Map Layout outline (MothersDwellingOutline.png)",
       "url": "https://deadbydaylight.wiki.gg/wiki/Mother%27s_Dwelling",
       "accessed": "2026-11-09"
+    },
+    {
+      "title": "ameljavaid/dbd-clock-overlay - tools/final.json (callout trace)",
+      "url": "https://github.com/ameljavaid/dbd-clock-overlay/blob/main/tools/final.json",
+      "accessed": "2026-12-14"
+    },
+    {
+      "title": "Hens' Callouts - Mother's Dwelling (empty) - 'No numbers' tile raster",
+      "url": "https://hens333.com/callouts/mothers-dwelling/",
+      "accessed": "2026-12-14"
     }
   ],
   "verified_patch": null,
-  "notes": "[overlay registration] SOURCED: playable shape and tile area (152 sqT = 9728 m2) from the DBD Wiki Map Layout outline. DERIVED: bounds traced from that outline (rectilinear on a 4 m grid, area 152 sqT); bbox 112 x 96 m; overlay affine fitted to the outline image by image processing (the outline's own bbox). Callouts image rejected (best fit: rotated 180 deg, x/y scale diff 16.7%, IoU 0.78 vs the wiki shape - likely an older layout); the wiki outline is the overlay. Orientation is the overlay image's as published - its relation to the in-game compass is UNVERIFIED. Not checked in game (overlay.calibrated=false). No generator/gate/hatch candidates (procedural; learned from play). Registered 2026-11-09 by tools/register_overlays.py."
+  "notes": "[overlay registration] SOURCED: playable shape and tile area (152 sqT = 9728 m2) from the DBD Wiki Map Layout outline. DERIVED: bounds traced from that outline (rectilinear on a 4 m grid, area 152 sqT); bbox 112 x 96 m; overlay affine fitted to the outline image by image processing (the outline's own bbox). Callouts image rejected (best fit: rotated 180 deg, x/y scale diff 16.7%, IoU 0.78 vs the wiki shape - likely an older layout); the wiki outline is the overlay. Orientation is the overlay image's as published - its relation to the in-game compass is UNVERIFIED. Not checked in game (overlay.calibrated=false). No generator/gate/hatch candidates (procedural; learned from play). Registered 2026-11-09 by tools/register_overlays.py. [callout import] SOURCED: tools/final.json of ameljavaid/dbd-clock-overlay (MIT; grid = the DBD Wiki's shape in 8 m tiles, clock / word positions following Hens' callout sheets) and, for cell kinds, Hens' 'No numbers' tile raster (owner's overlays folder, never committed). DERIVED by tools/import_callouts.py on 2026-12-14: tile grid from the trace 'Mother's Dwelling' (exact, turned 0 deg counter-clockwise); tile raster kinds used (turned 90 deg counter-clockwise: its shape decides the turn; exact shape); 9 keypad zones; refused: clock / words / boxes refused: DISAGREEMENT: the trace's M / S do not sit on Hens' tile raster's under any allowed turn (turned 0 deg counter-clockwise: M 14 m, S 58 m; turned 180 deg counter-clockwise: M 22 m, S 55 m). UNVERIFIED: a clock number is a statement about a picture (12 = top middle of the sheet) and how this frame is turned against a trial is NOT known; boxes and cell kinds are ONE published arrangement (structures solid=false, fixed=false); nothing here is a generator / gate / hatch candidate. Nothing was checked in game.",
+  "tile_grid": {
+    "cell_m": 8.0,
+    "origin_m": [
+      0.0,
+      0.0
+    ],
+    "rows": [
+      "eeeeeeeeeeee..",
+      "e##mm####SSe..",
+      "e##mm####SSe..",
+      "e##MMMM####e..",
+      "e##MMMM####eee",
+      "e##MMMM####mme",
+      "e##MMMM####mme",
+      "emm######LL##e",
+      "emm######LL##e",
+      "eeeee######mme",
+      "....e######mme",
+      "....eeeeeeeeee"
+    ],
+    "source": "'#' cells: tools/final.json of ameljavaid/dbd-clock-overlay (MIT, github.com/ameljavaid/dbd-clock-overlay), the DBD Wiki's shape, fitted to bounds_polygon_m (exact, turned 0 deg counter-clockwise); cell kinds e / M / S / m / L: Hens' 'No numbers' raster (https://hens333.com/callouts/mothers-dwelling/; Callout map images by Lethia and diesermerlin; callouts page for Hens) - 'm' = #262626 and 'L' = #404040 squares, their meaning (maze tile / other landmark tile) inferred, UNVERIFIED",
+    "verified": false
+  },
+  "callouts": {
+    "clock": [],
+    "zones": [
+      {
+        "text": "7",
+        "pos_m": [
+          18.7,
+          16.0
+        ]
+      },
+      {
+        "text": "8",
+        "pos_m": [
+          56.0,
+          16.0
+        ]
+      },
+      {
+        "text": "9",
+        "pos_m": [
+          85.3,
+          16.0
+        ]
+      },
+      {
+        "text": "4",
+        "pos_m": [
+          18.7,
+          48.0
+        ]
+      },
+      {
+        "text": "5",
+        "pos_m": [
+          56.0,
+          48.0
+        ]
+      },
+      {
+        "text": "6",
+        "pos_m": [
+          93.3,
+          48.0
+        ]
+      },
+      {
+        "text": "1",
+        "pos_m": [
+          20.7,
+          74.0
+        ]
+      },
+      {
+        "text": "2",
+        "pos_m": [
+          56.0,
+          80.0
+        ]
+      },
+      {
+        "text": "3",
+        "pos_m": [
+          93.3,
+          80.0
+        ]
+      }
+    ],
+    "words": [],
+    "source": "zones: computed by tools/import_callouts.py - this frame's bbox cut in thirds, keypad numbering 7 8 9 / 4 5 6 / 1 2 3 (as on KaiserAleex's numbered-zone maps), each at the centroid of its playable part",
+    "verified": false
+  }
 }

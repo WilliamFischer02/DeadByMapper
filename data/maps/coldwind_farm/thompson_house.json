@@ -219,10 +219,20 @@
       "title": "The Thompson House - official layout diagram (AltMapOutline_Frm_Farmhouse.png), BHVR art via the DBD Wiki",
       "url": "https://deadbydaylight.wiki.gg/wiki/The_Thompson_House",
       "accessed": "2026-11-09"
+    },
+    {
+      "title": "ameljavaid/dbd-clock-overlay - tools/final.json (callout trace)",
+      "url": "https://github.com/ameljavaid/dbd-clock-overlay/blob/main/tools/final.json",
+      "accessed": "2026-12-14"
+    },
+    {
+      "title": "Hens' Callouts - The Thompson House (empty) - 'No numbers' tile raster",
+      "url": "https://hens333.com/callouts/the-thompson-house/",
+      "accessed": "2026-12-14"
     }
   ],
   "verified_patch": null,
-  "notes": "[overlay registration] SOURCED: playable shape and tile area (152 sqT = 9728 m2) from the DBD Wiki Map Layout outline. DERIVED: bounds traced from that outline (rectilinear on a 4 m grid, area 152 sqT); bbox 112 x 112 m; overlay affine fitted to the callouts image by image processing (x/y scale diff 0.1%, IoU 0.990 against the wiki shape). Orientation is the overlay image's as published - its relation to the in-game compass is UNVERIFIED. Not checked in game (overlay.calibrated=false). No generator/gate/hatch candidates (procedural; learned from play). Registered 2026-11-09 by tools/register_overlays.py. [layout extraction] SOURCED: the official layout diagram (BHVR art, shown on the DBD Wiki; coldwind_farm.thompson_house.official.png in the owner's overlays folder, never committed). DERIVED by tools/extract_layout.py on 2026-11-10 by image processing (confidence 0.82, medium): diagram registered to this frame by its outline (turned 0 deg, IoU 0.979, x/y scale diff 0.9%); 1 main building (brown tile), 1 killer shack (grey tile), 4 maze tiles (teal) as tile_slots; 16 m grid with lines at x = 8 + 16k m, y = 8 + 16k m (from the centres of 6 rectangles, largest residual 1.2 m, measured phase (8.4, 8.2) m taken as the outline's 4 m grid; snapped); 4 exit-gate bars as exit_gate_hints (east wall at (96,63), north wall at (64,0), south wall at (33,96), west wall at (0,32)). UNVERIFIED: the diagram is ONE published arrangement and may predate a rework; maze-tile contents are random per trial; whether the main building, the shack and the gate positions are the same in every trial cannot be known from a picture (structures solid=false, fixed=false). Gate bars are hints only - they are NOT exit_gates candidates. Nothing here was checked in game.",
+  "notes": "[overlay registration] SOURCED: playable shape and tile area (152 sqT = 9728 m2) from the DBD Wiki Map Layout outline. DERIVED: bounds traced from that outline (rectilinear on a 4 m grid, area 152 sqT); bbox 112 x 112 m; overlay affine fitted to the callouts image by image processing (x/y scale diff 0.1%, IoU 0.990 against the wiki shape). Orientation is the overlay image's as published - its relation to the in-game compass is UNVERIFIED. Not checked in game (overlay.calibrated=false). No generator/gate/hatch candidates (procedural; learned from play). Registered 2026-11-09 by tools/register_overlays.py. [layout extraction] SOURCED: the official layout diagram (BHVR art, shown on the DBD Wiki; coldwind_farm.thompson_house.official.png in the owner's overlays folder, never committed). DERIVED by tools/extract_layout.py on 2026-11-10 by image processing (confidence 0.82, medium): diagram registered to this frame by its outline (turned 0 deg, IoU 0.979, x/y scale diff 0.9%); 1 main building (brown tile), 1 killer shack (grey tile), 4 maze tiles (teal) as tile_slots; 16 m grid with lines at x = 8 + 16k m, y = 8 + 16k m (from the centres of 6 rectangles, largest residual 1.2 m, measured phase (8.4, 8.2) m taken as the outline's 4 m grid; snapped); 4 exit-gate bars as exit_gate_hints (east wall at (96,63), north wall at (64,0), south wall at (33,96), west wall at (0,32)). UNVERIFIED: the diagram is ONE published arrangement and may predate a rework; maze-tile contents are random per trial; whether the main building, the shack and the gate positions are the same in every trial cannot be known from a picture (structures solid=false, fixed=false). Gate bars are hints only - they are NOT exit_gates candidates. Nothing here was checked in game. [callout import] SOURCED: tools/final.json of ameljavaid/dbd-clock-overlay (MIT; grid = the DBD Wiki's shape in 8 m tiles, clock / word positions following Hens' callout sheets) and, for cell kinds, Hens' 'No numbers' tile raster (owner's overlays folder, never committed). DERIVED by tools/import_callouts.py on 2026-12-14: tile grid from the trace 'The Thompson House' (exact, turned 0 deg counter-clockwise); tile raster kinds used (turned 0 deg counter-clockwise: its shape decides the turn; exact shape); turn for labels / boxes: turned 0 deg counter-clockwise by '12' at the top middle (this frame follows Hens' classic sheet); M / S on Hens' tile raster's; 12 clock numbers, 1 words, 0 boxes added; 9 keypad zones; compared: Hens raster vs wiki diagram: M 0 m, S 0 m (agree); M: trace box vs wiki-diagram main_building 1 m apart (agree); not added; S: trace box vs wiki-diagram killer_shack 3 m apart (agree); not added; trace vs Hens' tile raster: M 1 m, S 3 m (agree). UNVERIFIED: a clock number is a statement about a picture (12 = top middle of the sheet) and how this frame is turned against a trial is NOT known; boxes and cell kinds are ONE published arrangement (structures solid=false, fixed=false); nothing here is a generator / gate / hatch candidate. Nothing was checked in game.",
   "exit_gate_hints": [
     {
       "id": "layout_gate_1",
@@ -280,5 +290,194 @@
       "facing_deg": 270.0,
       "edge": "west"
     }
-  ]
+  ],
+  "tile_grid": {
+    "cell_m": 8.0,
+    "origin_m": [
+      0.0,
+      0.0
+    ],
+    "rows": [
+      "eeeeeeeeeeeeee",
+      "emm##MMMM####e",
+      "emm##MMMM####e",
+      "e####MMMM##mme",
+      "e####MMMM##mme",
+      "eeemm######eee",
+      "..emm######e..",
+      "..e######mme..",
+      "..e######mme..",
+      "..e##LL####e..",
+      "..e##LL####e..",
+      "..eeeeeeeSSe..",
+      "........eSSe..",
+      "........eeee.."
+    ],
+    "source": "'#' cells: tools/final.json of ameljavaid/dbd-clock-overlay (MIT, github.com/ameljavaid/dbd-clock-overlay), the DBD Wiki's shape, fitted to bounds_polygon_m (exact, turned 0 deg counter-clockwise); cell kinds e / M / S / m / L: Hens' 'No numbers' raster (https://hens333.com/callouts/the-thompson-house/; Callout map images by Lethia and diesermerlin; callouts page for Hens) - 'm' = #262626 and 'L' = #404040 squares, their meaning (maze tile / other landmark tile) inferred, UNVERIFIED",
+    "verified": false
+  },
+  "callouts": {
+    "clock": [
+      {
+        "text": "1",
+        "pos_m": [
+          97.4,
+          10.1
+        ]
+      },
+      {
+        "text": "2",
+        "pos_m": [
+          103.0,
+          35.8
+        ]
+      },
+      {
+        "text": "3",
+        "pos_m": [
+          90.7,
+          52.6
+        ]
+      },
+      {
+        "text": "4",
+        "pos_m": [
+          90.7,
+          71.7
+        ]
+      },
+      {
+        "text": "5",
+        "pos_m": [
+          81.8,
+          85.1
+        ]
+      },
+      {
+        "text": "6",
+        "pos_m": [
+          58.2,
+          89.6
+        ]
+      },
+      {
+        "text": "7",
+        "pos_m": [
+          25.8,
+          89.6
+        ]
+      },
+      {
+        "text": "8",
+        "pos_m": [
+          22.4,
+          70.6
+        ]
+      },
+      {
+        "text": "9",
+        "pos_m": [
+          21.3,
+          50.4
+        ]
+      },
+      {
+        "text": "10",
+        "pos_m": [
+          7.8,
+          30.2
+        ]
+      },
+      {
+        "text": "11",
+        "pos_m": [
+          21.3,
+          6.7
+        ]
+      },
+      {
+        "text": "12",
+        "pos_m": [
+          56.0,
+          5.6
+        ]
+      }
+    ],
+    "zones": [
+      {
+        "text": "7",
+        "pos_m": [
+          18.7,
+          18.7
+        ]
+      },
+      {
+        "text": "8",
+        "pos_m": [
+          56.0,
+          18.7
+        ]
+      },
+      {
+        "text": "9",
+        "pos_m": [
+          93.3,
+          18.7
+        ]
+      },
+      {
+        "text": "4",
+        "pos_m": [
+          23.4,
+          53.6
+        ]
+      },
+      {
+        "text": "5",
+        "pos_m": [
+          56.0,
+          56.0
+        ]
+      },
+      {
+        "text": "6",
+        "pos_m": [
+          88.6,
+          53.6
+        ]
+      },
+      {
+        "text": "1",
+        "pos_m": [
+          26.7,
+          85.3
+        ]
+      },
+      {
+        "text": "2",
+        "pos_m": [
+          58.4,
+          88.6
+        ]
+      },
+      {
+        "text": "3",
+        "pos_m": [
+          85.3,
+          93.3
+        ]
+      }
+    ],
+    "words": [
+      {
+        "text": "C|H",
+        "pos_m": [
+          41.4,
+          81.8
+        ]
+      }
+    ],
+    "source": "clock and words: tools/final.json of ameljavaid/dbd-clock-overlay (MIT, github.com/ameljavaid/dbd-clock-overlay), positions following Hens' callout sheets (clock system: 12 = top middle of the sheet, then clockwise; hens333.com/callouts); zones: computed by tools/import_callouts.py - this frame's bbox cut in thirds, keypad numbering 7 8 9 / 4 5 6 / 1 2 3 (as on KaiserAleex's numbered-zone maps), each at the centroid of its playable part",
+    "verified": false
+  }
 }

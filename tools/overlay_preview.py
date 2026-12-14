@@ -2,7 +2,10 @@
 
 Draws, in the metric map frame (north-up, +y down): the personal overlay image warped through
 ``overlay.px_to_m``, the ``bounds_polygon_m`` outline, an 8 m grid (one border-wall segment),
-the bbox, structures/candidates if any, and a scale bar.
+the bbox, structures/candidates if any, the ``tile_grid`` kinds (tinted cells: edge ring, M, S, maze
+'m', landmark 'L'; a cross on '.' cells inside the bounds and a dot on '#' cells outside them), the
+``callouts`` (clock numbers white, keypad zones yellow, words cyan; ``--no-callouts`` hides them) and a
+scale bar.
 
 Output goes to ``qa/screens/overlays/`` (git-ignored) unless ``--out`` says otherwise. The PNG
 contains the third-party image: never commit it or paste it into docs.
@@ -40,6 +43,10 @@ TEXT_BGR = (240, 240, 240)
 TILE_BGR = (230, 230, 60)  # cyan: tile slots
 STRUCT_BGR = {"main_building": (40, 140, 255), "killer_shack": (255, 120, 255)}  # orange MB, pink shack
 GATE_HINT_BGR = (60, 255, 60)  # green: exit-gate hints (not candidates)
+CELL_BGR = {"e": (70, 70, 70), "M": (40, 40, 200), "S": (190, 50, 130), "m": (150, 150, 40), "L": (40, 150, 150)}
+CLOCK_BGR = (255, 255, 255)
+ZONE_BGR = (0, 230, 255)
+WORD_BGR = (255, 220, 120)
 
 
 def affine_px_to_m(px_to_m: tuple[float, float, float, float, float, float]) -> np.ndarray:
@@ -66,6 +73,7 @@ def render(
     scale: float = 6.0,
     margin: float = MARGIN_M,
     background: tuple[np.ndarray, tuple[float, ...]] | None = None,
+    callouts: bool = True,
 ) -> np.ndarray:
     """``background`` = (image, px_to_m) replaces the map's overlay (e.g. the wiki layout diagram with the
     registration tools/extract_layout.py fitted, to check an extraction against the picture it came from)."""
@@ -104,6 +112,9 @@ def render(
         col = GRID_MAJOR_BGR if j % 4 == 0 else GRID_BGR
         cv2.line(canvas, (int(margin * scale), y), (int((margin + m.width_m) * scale), y), col, 1)
 
+    if m.tile_grid is not None:
+        _draw_tile_grid(canvas, m, scale, margin)
+
     bbox = [(0.0, 0.0), (m.width_m, 0.0), (m.width_m, m.height_m), (0.0, m.height_m)]
     cv2.polylines(canvas, [m_to_canvas(bbox, scale, margin)], True, BBOX_BGR, 1, cv2.LINE_AA)
     cv2.polylines(canvas, [m_to_canvas(m.bounds_polygon_m, scale, margin)], True, BOUNDS_BGR, 2, cv2.LINE_AA)
@@ -115,7 +126,7 @@ def render(
         col = STRUCT_BGR.get(s.type, (200, 160, 60))
         cv2.polylines(canvas, [m_to_canvas(s.polygon_m, scale, margin)], True, col, 2, cv2.LINE_AA)
         p = m_to_canvas([s.polygon_m[0]], scale, margin)[0]
-        label = {"main_building": "MB", "killer_shack": "SHACK"}.get(s.type, s.type)
+        label = s.label or {"main_building": "MB", "killer_shack": "SHACK"}.get(s.type, s.type)
         cv2.putText(canvas, label, (int(p[0]) + 3, int(p[1]) + 14), cv2.FONT_HERSHEY_SIMPLEX, 0.45, col, 1)
     for g in m.exit_gate_hints:
         # a 8 m bar along the wall plus a tick along the outward normal
@@ -134,6 +145,12 @@ def render(
             p = m_to_canvas([c.pos_m], scale, margin)[0]
             cv2.circle(canvas, (int(p[0]), int(p[1])), max(3, int(c.sigma_m * scale)), col, 1, cv2.LINE_AA)
 
+    if callouts and m.callouts is not None:
+        for group, col, fs in ((m.callouts.zones, ZONE_BGR, 0.8), (m.callouts.clock, CLOCK_BGR, 0.6),
+                               (m.callouts.words, WORD_BGR, 0.45)):  # fmt: skip
+            for lab in group:
+                _centred_text(canvas, lab.text, m_to_canvas([lab.pos_m], scale, margin)[0], col, fs)
+
     # scale bar: 32 m
     y0 = h_px - 22
     x0 = int(margin * scale)
@@ -147,6 +164,37 @@ def render(
     cv2.putText(canvas, title, (6, 16), cv2.FONT_HERSHEY_SIMPLEX, 0.45, TEXT_BGR, 1, cv2.LINE_AA)
     cv2.putText(canvas, note, (x0 + bar + 60, y0 + 5), cv2.FONT_HERSHEY_SIMPLEX, 0.38, TEXT_BGR, 1, cv2.LINE_AA)
     return canvas
+
+
+def _centred_text(canvas: np.ndarray, text: str, p: np.ndarray, col: tuple[int, int, int], fs: float) -> None:
+    (tw, th), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, fs, 2)
+    org = (int(p[0]) - tw // 2, int(p[1]) + th // 2)
+    cv2.putText(canvas, text, org, cv2.FONT_HERSHEY_SIMPLEX, fs, (0, 0, 0), 4, cv2.LINE_AA)
+    cv2.putText(canvas, text, org, cv2.FONT_HERSHEY_SIMPLEX, fs, col, 1 if fs < 0.6 else 2, cv2.LINE_AA)
+
+
+def _draw_tile_grid(canvas: np.ndarray, m: MapData, scale: float, margin: float) -> None:
+    g = m.tile_grid
+    assert g is not None and m.bounds_polygon_m is not None
+    poly = np.asarray(m.bounds_polygon_m, np.float32).reshape(-1, 1, 2)
+    tint = canvas.copy()
+    for j, row in enumerate(g.rows):
+        for i, ch in enumerate(row):
+            x0, y0 = g.origin_m[0] + i * g.cell_m, g.origin_m[1] + j * g.cell_m
+            p0, p1 = (
+                tuple(int(v) for v in q) for q in m_to_canvas([(x0, y0), (x0 + g.cell_m, y0 + g.cell_m)], scale, margin)
+            )
+            centre = (x0 + g.cell_m / 2, y0 + g.cell_m / 2)
+            inside = cv2.pointPolygonTest(poly, centre, False) >= 0
+            if ch in CELL_BGR:
+                cv2.rectangle(tint, (p0[0] + 2, p0[1] + 2), (p1[0] - 2, p1[1] - 2), CELL_BGR[ch], -1)
+            if ch == "." and inside:  # the grid says outside, the bounds say inside
+                cv2.line(canvas, p0, p1, (0, 0, 255), 1)
+                cv2.line(canvas, (p0[0], p1[1]), (p1[0], p0[1]), (0, 0, 255), 1)
+            elif ch != "." and not inside:
+                c = m_to_canvas([centre], scale, margin)[0]
+                cv2.circle(canvas, (int(c[0]), int(c[1])), 3, (0, 0, 255), -1)
+    cv2.addWeighted(tint, 0.55, canvas, 0.45, 0, dst=canvas)
 
 
 def contact_sheet(images: list[np.ndarray], cell: int = 420, cols: int = 4) -> np.ndarray:
@@ -168,6 +216,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--overlays", help="overlay folder (default: the app's overlays folder)")
     ap.add_argument("--scale", type=float, default=6.0, help="canvas pixels per metre")
     ap.add_argument("--sheet", action="store_true", help="also write a contact sheet of all rendered maps")
+    ap.add_argument("--no-callouts", action="store_true", help="do not draw clock / zone / word labels")
     args = ap.parse_args(argv)
 
     if args.overlays:
@@ -190,7 +239,7 @@ def main(argv: list[str] | None = None) -> int:
     rendered = []
     for m in maps:
         try:
-            img = render(m, overlays, scale=args.scale)
+            img = render(m, overlays, scale=args.scale, callouts=not args.no_callouts)
         except ValueError as exc:
             print(f"skip {m.id}: {exc}")
             continue

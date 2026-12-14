@@ -42,7 +42,116 @@
       "z_m": null
     }
   ],
-  "structures": [],
+  "structures": [
+    {
+      "id": "callout_h_fb_1",
+      "type": "landmark",
+      "name": "Landmark 'H/FB' (callout trace, unverified)",
+      "polygon_m": [
+        [
+          9.5,
+          67.3
+        ],
+        [
+          51.0,
+          67.3
+        ],
+        [
+          51.0,
+          88.0
+        ],
+        [
+          9.5,
+          88.0
+        ]
+      ],
+      "floor": "ground",
+      "solid": false,
+      "fixed": false,
+      "label": "H/FB"
+    },
+    {
+      "id": "callout_main_building",
+      "type": "main_building",
+      "name": "Main building (callout trace, unverified)",
+      "polygon_m": [
+        [
+          9.5,
+          8.4
+        ],
+        [
+          51.7,
+          8.4
+        ],
+        [
+          51.7,
+          50.2
+        ],
+        [
+          9.5,
+          50.2
+        ]
+      ],
+      "floor": "ground",
+      "solid": false,
+      "fixed": false,
+      "label": "M"
+    },
+    {
+      "id": "callout_h_fb_2",
+      "type": "landmark",
+      "name": "Landmark 'H/FB' (callout trace, unverified)",
+      "polygon_m": [
+        [
+          67.4,
+          8.2
+        ],
+        [
+          89.8,
+          8.2
+        ],
+        [
+          89.8,
+          49.2
+        ],
+        [
+          67.4,
+          49.2
+        ]
+      ],
+      "floor": "ground",
+      "solid": false,
+      "fixed": false,
+      "label": "H/FB"
+    },
+    {
+      "id": "callout_killer_shack",
+      "type": "killer_shack",
+      "name": "Killer shack (callout trace, unverified)",
+      "polygon_m": [
+        [
+          75.1,
+          73.2
+        ],
+        [
+          86.5,
+          73.2
+        ],
+        [
+          86.5,
+          85.1
+        ],
+        [
+          75.1,
+          85.1
+        ]
+      ],
+      "floor": "ground",
+      "solid": false,
+      "fixed": false,
+      "label": "S"
+    }
+  ],
   "tile_slots": [],
   "generators": [],
   "exit_gates": [],
@@ -82,8 +191,197 @@
       "title": "Badham Preschool I - Map Layout outline (BadhamPreschoolOutline.png)",
       "url": "https://deadbydaylight.wiki.gg/wiki/Badham_Preschool",
       "accessed": "2026-11-09"
+    },
+    {
+      "title": "ameljavaid/dbd-clock-overlay - tools/final.json (callout trace)",
+      "url": "https://github.com/ameljavaid/dbd-clock-overlay/blob/main/tools/final.json",
+      "accessed": "2026-12-14"
+    },
+    {
+      "title": "Hens' Callouts - Badham Preschool (empty) - 'No numbers' tile raster",
+      "url": "https://hens333.com/callouts/badham-preschool-i/",
+      "accessed": "2026-12-14"
     }
   ],
   "verified_patch": null,
-  "notes": "[overlay registration] SOURCED: playable shape and tile area (144 sqT = 9216 m2) from the DBD Wiki Map Layout outline. DERIVED: bounds traced from that outline (rectilinear on a 4 m grid, area 144 sqT); bbox 96 x 96 m; overlay affine fitted to the callouts image by image processing (x/y scale diff 4.3%, IoU 0.996 against the wiki shape). Orientation is the overlay image's as published - its relation to the in-game compass is UNVERIFIED. Not checked in game (overlay.calibrated=false). No generator/gate/hatch candidates (procedural; learned from play). Registered 2026-11-09 by tools/register_overlays.py."
+  "notes": "[overlay registration] SOURCED: playable shape and tile area (144 sqT = 9216 m2) from the DBD Wiki Map Layout outline. DERIVED: bounds traced from that outline (rectilinear on a 4 m grid, area 144 sqT); bbox 96 x 96 m; overlay affine fitted to the callouts image by image processing (x/y scale diff 4.3%, IoU 0.996 against the wiki shape). Orientation is the overlay image's as published - its relation to the in-game compass is UNVERIFIED. Not checked in game (overlay.calibrated=false). No generator/gate/hatch candidates (procedural; learned from play). Registered 2026-11-09 by tools/register_overlays.py. [callout import] SOURCED: tools/final.json of ameljavaid/dbd-clock-overlay (MIT; grid = the DBD Wiki's shape in 8 m tiles, clock / word positions following Hens' callout sheets) and, for cell kinds, Hens' 'No numbers' tile raster (owner's overlays folder, never committed). DERIVED by tools/import_callouts.py on 2026-12-14: tile grid from the trace 'Badham Preschool I' (exact, turned 0 deg counter-clockwise; 4 turns fit equally (symmetric shape - the grid is the same for all)); tile raster kinds used (turned 0 deg counter-clockwise: of 4 equal turns the one whose M / S sit on the trace's (placed above); exact shape); turn for labels / boxes: turned 0 deg counter-clockwise by '12' at the top middle (this frame follows Hens' classic sheet); 12 clock numbers, 0 words, 4 boxes added; 9 keypad zones. UNVERIFIED: a clock number is a statement about a picture (12 = top middle of the sheet) and how this frame is turned against a trial is NOT known; boxes and cell kinds are ONE published arrangement (structures solid=false, fixed=false); nothing here is a generator / gate / hatch candidate. Nothing was checked in game.",
+  "tile_grid": {
+    "cell_m": 8.0,
+    "origin_m": [
+      0.0,
+      0.0
+    ],
+    "rows": [
+      "eeeeeeeeeeee",
+      "e##########e",
+      "e##########e",
+      "eMMMMMM##LLe",
+      "eMMMMMM##LLe",
+      "eMMMMMM##LLe",
+      "eMMMMMM##LLe",
+      "e##########e",
+      "e##########e",
+      "e##LLLL##SSe",
+      "e##LLLL##SSe",
+      "eeeeeeeeeeee"
+    ],
+    "source": "'#' cells: tools/final.json of ameljavaid/dbd-clock-overlay (MIT, github.com/ameljavaid/dbd-clock-overlay), the DBD Wiki's shape, fitted to bounds_polygon_m (exact, turned 0 deg counter-clockwise; 4 turns fit equally (symmetric shape - the grid is the same for all)); cell kinds e / M / S / m / L: Hens' 'No numbers' raster (https://hens333.com/callouts/badham-preschool-i/; Callout map images by Lethia and diesermerlin; callouts page for Hens) - 'm' = #262626 and 'L' = #404040 squares, their meaning (maze tile / other landmark tile) inferred, UNVERIFIED",
+    "verified": false
+  },
+  "callouts": {
+    "clock": [
+      {
+        "text": "1",
+        "pos_m": [
+          74.9,
+          3.8
+        ]
+      },
+      {
+        "text": "2",
+        "pos_m": [
+          93.1,
+          22.1
+        ]
+      },
+      {
+        "text": "3",
+        "pos_m": [
+          92.2,
+          49.9
+        ]
+      },
+      {
+        "text": "4",
+        "pos_m": [
+          92.2,
+          73.0
+        ]
+      },
+      {
+        "text": "5",
+        "pos_m": [
+          75.8,
+          91.2
+        ]
+      },
+      {
+        "text": "6",
+        "pos_m": [
+          49.9,
+          92.2
+        ]
+      },
+      {
+        "text": "7",
+        "pos_m": [
+          24.0,
+          92.2
+        ]
+      },
+      {
+        "text": "8",
+        "pos_m": [
+          3.8,
+          71.0
+        ]
+      },
+      {
+        "text": "9",
+        "pos_m": [
+          4.8,
+          48.0
+        ]
+      },
+      {
+        "text": "10",
+        "pos_m": [
+          4.8,
+          23.0
+        ]
+      },
+      {
+        "text": "11",
+        "pos_m": [
+          21.1,
+          3.8
+        ]
+      },
+      {
+        "text": "12",
+        "pos_m": [
+          49.9,
+          3.8
+        ]
+      }
+    ],
+    "zones": [
+      {
+        "text": "7",
+        "pos_m": [
+          16.0,
+          16.0
+        ]
+      },
+      {
+        "text": "8",
+        "pos_m": [
+          48.0,
+          16.0
+        ]
+      },
+      {
+        "text": "9",
+        "pos_m": [
+          80.0,
+          16.0
+        ]
+      },
+      {
+        "text": "4",
+        "pos_m": [
+          16.0,
+          48.0
+        ]
+      },
+      {
+        "text": "5",
+        "pos_m": [
+          48.0,
+          48.0
+        ]
+      },
+      {
+        "text": "6",
+        "pos_m": [
+          80.0,
+          48.0
+        ]
+      },
+      {
+        "text": "1",
+        "pos_m": [
+          16.0,
+          80.0
+        ]
+      },
+      {
+        "text": "2",
+        "pos_m": [
+          48.0,
+          80.0
+        ]
+      },
+      {
+        "text": "3",
+        "pos_m": [
+          80.0,
+          80.0
+        ]
+      }
+    ],
+    "words": [],
+    "source": "clock and words: tools/final.json of ameljavaid/dbd-clock-overlay (MIT, github.com/ameljavaid/dbd-clock-overlay), positions following Hens' callout sheets (clock system: 12 = top middle of the sheet, then clockwise; hens333.com/callouts); zones: computed by tools/import_callouts.py - this frame's bbox cut in thirds, keypad numbering 7 8 9 / 4 5 6 / 1 2 3 (as on KaiserAleex's numbered-zone maps), each at the centroid of its playable part",
+    "verified": false
+  }
 }
