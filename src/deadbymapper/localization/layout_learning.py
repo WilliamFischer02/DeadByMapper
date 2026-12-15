@@ -63,6 +63,27 @@ EXPECTED_GEN_SPOTS = 14  # ASSUMPTION (unverified), same as localizer.EXPECTED_G
 SUGGEST_SHAPE_CONF = 0.0  # the batch turn scale (its MAP estimate incl. the calibration prior) shapes the route
 POST_Q = 6.0  # start posteriors are stored as uint8: 1/6 nat steps, 0..42 nats below the best
 BATCH_VERSION = 1
+# Round 6 (lane m11/placement): AUTOMATIC PLACEMENT of a finished trial by a strict rule - built, OFF. A trial
+# places itself only when its start-pose FAMILY (modes within AUTO_FAMILY_M / AUTO_FAMILY_DEG pooled) holds
+# >= AUTO_MIN_MASS and leads the runner-up family >= AUTO_MIN_RATIO : 1 under BOTH the learned turn-rate prior
+# (the trial's own k_sigma) and a wide one (AUTO_WIDE_K_SIGMA), both pick the same family, and the placed
+# generator stops agree with the generator pairs: no two of them closer than AUTO_GEN_GAP_M unless they are one
+# generator (<= AUTO_SAME_M), plus any explicit same / different pairs (e.g. read from the recorded picture). With
+# the switch ON the old self-placement (batch conf >= ALIGN_MIN_CONF) is replaced by this rule; spots that only
+# auto-placed trials made are APPROXIMATE: their weight is AUTO_SPOT_WEIGHT, their sigma at least
+# AUTO_SPOT_SIGMA_M, and they reach the map (merge_learned) only once a second trial agrees, whatever min_trials
+# the caller asks for. tools/bench_placement.py has the false-placement row (> 10 m or > 30 deg).
+AUTO_PLACE = False
+AUTO_MIN_MASS = 0.8
+AUTO_MIN_RATIO = 5.0
+AUTO_WIDE_K_SIGMA = 0.25  # a turn rate carried between setups was 20-25 % off (Thompson House, round 5)
+AUTO_FAMILY_M = 10.0
+AUTO_FAMILY_DEG = 30.0
+AUTO_SAME_M = 6.0  # two repairs of one generator from different sides (turn_scale.STANDOFF_GAP_M, generous)
+AUTO_GEN_GAP_M = 12.0  # ASSUMPTION: distinct generators stand further apart (turn_scale.DIFF_MIN_GAP_M)
+AUTO_SPOT_WEIGHT = 0.5
+AUTO_SPOT_SIGMA_M = 3.0
+AUTO_VERSION = 1
 # A stored batch alignment is only as good as the turn rate known when it was made: one further than this from
 # today's rate (in sigmas of it, at least STALE_DPC_MIN_REL) was shaped by a rate since disproved. The laptop's
 # first Thompson House trial was aligned at 0.045 deg/count (the placeholder) and drawn 358 x 271 m on a
@@ -177,6 +198,7 @@ class Candidate:
     trials: int
     weight: float
     members: list[str] = field(default_factory=list)
+    approx: bool = False  # made only by automatically placed trials (AUTO_PLACE): never alone on the map
 
 
 @dataclass
@@ -456,7 +478,156 @@ def batch_trial(
         "spots_used": len(spot_list),
         "grid": [POS_STEP_M, PSI_STEP_DEG],
     }
+    if AUTO_PLACE and not spot_list:  # (a trial placed with other trials' spots is not its own evidence)
+        item["auto"] = auto_place(occ, td, checkpoint=checkpoint).to_json()
     return item, al.start_logp
+
+
+# =========================================================================== automatic placement (AUTO_PLACE)
+@dataclass
+class Family:
+    x: float
+    y: float
+    psi: float
+    mass: float
+
+
+@dataclass
+class AutoVerdict:
+    placed: bool
+    reason: str
+    x0: float = 0.0
+    y0: float = 0.0
+    psi: float = 0.0
+    dpc: float = 0.0
+    mass: float = 0.0  # the top family's mass under the LEARNED prior (the lower of the two is in `families`)
+    families: dict[str, list[list[float]]] = field(default_factory=dict)  # prior -> [[x, y, psi, mass], ...]
+    learned: list[float] | None = None  # the learned prior's best start pose [x0, y0, psi, conf] (= batch_trial's)
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "version": AUTO_VERSION,
+            "placed": self.placed,
+            "reason": self.reason,
+            "x0": round(self.x0, 2),
+            "y0": round(self.y0, 2),
+            "psi": round(self.psi, 2),
+            "dpc": self.dpc,
+            "mass": round(self.mass, 4),
+            "families": self.families,
+            "learned": self.learned,
+        }
+
+
+def _angle(a: float, b: float) -> float:
+    return abs((a - b + 180.0) % 360.0 - 180.0)
+
+
+def start_families(modes: list[Any], scale: float = 1.0) -> list[Family]:
+    """Start-pose modes pooled into families (AUTO_FAMILY_M / AUTO_FAMILY_DEG around the heaviest), heaviest
+    first; ``scale`` multiplies the masses (the turn-scale share behind the modes)."""
+    left = sorted(modes, key=lambda md: -md.mass)
+    out: list[Family] = []
+    while left:
+        top = left[0]
+        same = [
+            md
+            for md in left
+            if math.hypot(md.x - top.x, md.y - top.y) <= AUTO_FAMILY_M
+            and _angle(md.psi_deg, top.psi_deg) <= AUTO_FAMILY_DEG
+        ]
+        out.append(Family(top.x, top.y, top.psi_deg, scale * sum(md.mass for md in same)))
+        left = [md for md in left if md not in same]
+    return sorted(out, key=lambda f: -f.mass)
+
+
+def family_verdict(fams: list[Family]) -> tuple[bool, str]:
+    """The strict rule for ONE prior: the heaviest family holds >= AUTO_MIN_MASS, >= AUTO_MIN_RATIO x the next."""
+    if not fams:
+        return False, "no placement"
+    top = fams[0].mass
+    nxt = fams[1].mass if len(fams) > 1 else 0.0
+    if top < AUTO_MIN_MASS:
+        return False, f"top family {top:.2f} < {AUTO_MIN_MASS}"
+    if nxt > 0.0 and top < AUTO_MIN_RATIO * nxt:
+        return False, f"top / runner-up {top / nxt:.1f} < {AUTO_MIN_RATIO}"
+    return True, "ok"
+
+
+def pairs_verdict(
+    fixes: list[Any],
+    t_of: dict[int, float],
+    same_pairs: list[tuple[float, float]] = (),  # type: ignore[assignment]
+    diff_pairs: list[tuple[float, float]] = (),  # type: ignore[assignment]
+) -> tuple[bool, str]:
+    """Placed generator stops vs. what generators are: two stops are ONE generator (<= AUTO_SAME_M) or two
+    (>= AUTO_GEN_GAP_M), never in between; explicit pairs (stop start times, s) must hold."""
+    gens = [(t_of.get(f.index, -1.0), f.x, f.y) for f in fixes if f.kind == "generator"]
+    for i, (ta, xa, ya) in enumerate(gens):
+        for tb, xb, yb in gens[i + 1 :]:
+            d = math.hypot(xa - xb, ya - yb)
+            if AUTO_SAME_M < d < AUTO_GEN_GAP_M:
+                return False, f"generator stops at {ta:.0f} / {tb:.0f} s are {d:.1f} m apart"
+
+    def dist(a: float, b: float) -> float | None:
+        fa = min(gens, key=lambda g: abs(g[0] - a), default=None)
+        fb = min(gens, key=lambda g: abs(g[0] - b), default=None)
+        if fa is None or fb is None or abs(fa[0] - a) > 2.0 or abs(fb[0] - b) > 2.0:
+            return None
+        return math.hypot(fa[1] - fb[1], fa[2] - fb[2])
+
+    for a, b in same_pairs:
+        d = dist(a, b)
+        if d is not None and d > AUTO_SAME_M:
+            return False, f"same generator {a:.0f} / {b:.0f} s placed {d:.1f} m apart"
+    for a, b in diff_pairs:
+        d = dist(a, b)
+        if d is not None and d <= AUTO_SAME_M:
+            return False, f"different generators {a:.0f} / {b:.0f} s placed {d:.1f} m apart"
+    return True, "ok"
+
+
+def auto_place(
+    occ: Occupancy,
+    td: TrialData,
+    *,
+    same_pairs: list[tuple[float, float]] = (),  # type: ignore[assignment]
+    diff_pairs: list[tuple[float, float]] = (),  # type: ignore[assignment]
+    checkpoint: Callable[[], None] | None = None,
+) -> AutoVerdict:
+    """The strict automatic placement of one finished trial (see AUTO_PLACE). Seconds per trial: the batch
+    alignment runs once per prior."""
+    base = td.route()
+    if len(base.length) < 2 or base.length[-1] < 10.0:
+        return AutoVerdict(False, "route too short")
+    stops = td.learn_stops(base)
+    t_of = {i: t for i, _k, _c, t in stops}
+    verdicts = {}
+    fams_json: dict[str, list[list[float]]] = {}
+    learned: list[float] | None = None
+    for name, sig in (("learned", td.k_sigma), ("wide", max(td.k_sigma, AUTO_WIDE_K_SIGMA))):
+        al = align_trial(
+            occ, None, lambda k: td.route(td.dpc * k), [(i, kind) for i, kind, _c, _t in stops],
+            k_prior_sigma=sig, checkpoint=checkpoint,
+        )  # fmt: skip
+        if al is None or not al.modes:
+            return AutoVerdict(False, f"{name} prior: no placement", families=fams_json, learned=learned)
+        if name == "learned":
+            learned = [round(al.x0, 2), round(al.y0, 2), round(al.psi, 2), round(al.conf, 4)]
+        near = al.conf / al.modes[0].mass if al.modes[0].mass > 0 else 0.0  # the k share behind the modes
+        fams = start_families(al.modes, near)
+        fams_json[name] = [[round(f.x, 2), round(f.y, 2), round(f.psi, 1), round(f.mass, 4)] for f in fams[:4]]
+        ok, why = family_verdict(fams)
+        if not ok:
+            return AutoVerdict(False, f"{name} prior: {why}", families=fams_json, learned=learned)
+        verdicts[name] = (al, fams[0])
+    (al, top), (_alw, topw) = verdicts["learned"], verdicts["wide"]
+    if math.hypot(top.x - topw.x, top.y - topw.y) > AUTO_FAMILY_M or _angle(top.psi, topw.psi) > AUTO_FAMILY_DEG:
+        return AutoVerdict(False, "the two priors pick different families", families=fams_json, learned=learned)
+    ok, why = pairs_verdict(al.stops, t_of, same_pairs, diff_pairs)
+    if not ok:
+        return AutoVerdict(False, why, families=fams_json, learned=learned)
+    return AutoVerdict(True, "ok", al.x0, al.y0, al.psi, td.dpc * al.k, top.mass, fams_json, learned)
 
 
 # =========================================================================== learning a map
@@ -567,6 +738,7 @@ def learn_map(m: MapData, trials: list[TrialData], *, iterations: int = 2) -> La
     points: dict[str, list[tuple[str, float, float, float, str]]] = {}
     opinions: dict[str, Alignment] = {}  # also low-confidence ones (placement suggestions)
     confirming: dict[str, list[tuple[str, float, float, float, str]]] = {}
+    auto_keys: set[str] = set()
     for td in trials:
         if td.manual is not None:
             x0, y0, psi, dpc = td.manual
@@ -579,7 +751,18 @@ def learn_map(m: MapData, trials: list[TrialData], *, iterations: int = 2) -> La
                 float(b["x0"]), float(b["y0"]), float(b["psi"]), float(b["conf"]), "outline", float(b["dpc"])
             )
             opinions[td.key] = al
-            if al.conf >= ALIGN_MIN_CONF:
+            auto = b.get("auto") if isinstance(b.get("auto"), dict) else None
+            if AUTO_PLACE:
+                # the strict rule replaces the self-placement at ALIGN_MIN_CONF (round 6, tools/bench_placement.py)
+                if auto is not None and auto.get("placed"):
+                    al = Alignment(
+                        float(auto["x0"]), float(auto["y0"]), float(auto["psi"]), float(auto["mass"]), "auto",
+                        float(auto["dpc"]),
+                    )  # fmt: skip
+                    opinions[td.key] = aligns[td.key] = al
+                    points[td.key] = [(k, x, y, w * AUTO_SPOT_WEIGHT, key) for k, x, y, w, key in _batch_points(td)]
+                    auto_keys.add(td.key)
+            elif al.conf >= ALIGN_MIN_CONF:
                 aligns[td.key] = al
                 points[td.key] = _batch_points(td)
     for _ in range(iterations):
@@ -634,6 +817,10 @@ def learn_map(m: MapData, trials: list[TrialData], *, iterations: int = 2) -> La
         if not changed:
             break
     cands = cluster_stops([p for ps in [*points.values(), *confirming.values()] for p in ps])
+    for c in cands:
+        c.approx = bool(c.members) and all(k in auto_keys for k in c.members)
+        if c.approx:
+            c.sigma = max(c.sigma, AUTO_SPOT_SIGMA_M)
     out = dict(opinions)
     out.update(aligns)
     return LayoutResult(cands, out)
@@ -670,6 +857,7 @@ def candidates_to_json(cands: list[Candidate]) -> list[dict[str, object]]:
             "trials": c.trials,
             "weight": round(c.weight, 3),
             "members": c.members,
+            **({"approx": True} if c.approx else {}),
         }
         for c in cands
     ]
@@ -689,6 +877,7 @@ def candidates_from_json(items: list[dict[str, Any]]) -> list[Candidate]:
                     int(c.get("trials", 1)),
                     float(c.get("weight", 1.0)),
                     list(c.get("members", [])),
+                    bool(c.get("approx", False)),
                 )
             )
         except (KeyError, TypeError, ValueError):
@@ -706,14 +895,17 @@ def merge_learned(
     gens = list(m.generators)
     gates = list(m.exit_gates)
     for i, c in enumerate(learned):
-        if int(c.get("trials", 0)) < min_trials:  # type: ignore[call-overload]
+        approx = bool(c.get("approx", False))
+        # an approximate spot (only automatically placed trials made it) needs a second trial, always
+        need = max(min_trials, 2) if approx else min_trials
+        if int(c.get("trials", 0)) < need:  # type: ignore[call-overload]
             continue
         x, y = float(c["x"]), float(c["y"])  # type: ignore[arg-type]
-        sigma = max(float(c.get("sigma", 3.0)), MIN_SIGMA_M)  # type: ignore[arg-type]
+        sigma = max(float(c.get("sigma", 3.0)), AUTO_SPOT_SIGMA_M if approx else MIN_SIGMA_M)  # type: ignore[arg-type]
         existing = gens if c.get("kind") == "generator" else gates
         if any(math.hypot(e.pos_m[0] - x, e.pos_m[1] - y) < min_separation_m for e in existing):
             continue
-        note = f"learned from {c.get('trials')} trials ({c.get('visits')} visits)"
+        note = f"{'approx: ' if approx else ''}learned from {c.get('trials')} trials ({c.get('visits')} visits)"
         if c.get("kind") == "generator":
             gens.append(SpawnCandidate(id=f"learned_g{i}", pos_m=(x, y), sigma_m=sigma, note=note))
         elif c.get("kind") == "exit_gate":

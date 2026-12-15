@@ -164,6 +164,38 @@ MARK_CONFIDENCE = 0.9  # a hotkey mark's weight (as before round 5); the gate / 
 MARK_GATE_WEIGHT = 0.5
 GATE_SAME_M = 10.0  # gate evidence within this much breadcrumb distance of an earlier one = the same gate visit
 GEN_SAME_M = 5.0  # generator evidence this close to an earlier one = the same generator (turn_scale.SAME_VISIT_M)
+# Round 6 (lane m11/placement): TENURE before LOCKED - a heading-consistency veto. Both known false LOCKEDs under
+# full realism (bench_global seed 3002 on the square outline: 72 m wrong, heading 88 deg off; bench_localization
+# seed 1010 on the authored arena: 41 m wrong, heading 157 deg off) are the same story: unmodelled heading jumps
+# (+ a speed burst) killed the true hypotheses, then ONE cut (a wall, a generator fix) concentrated the mass on a
+# rotated twin, and LOCKED followed 8-20 s / 15-30 m later with no new evidence in between (after a hand-over the
+# filter's mass is the grid's mass it was seeded with - not a second opinion). LOCKED now needs the placement it
+# reports to have stayed the same placement - its position following the breadcrumb within LOCK_TENURE_SAME_M per
+# step and its rotation (psi) within LOCK_TENURE_SAME_DEG - with at least LOCK_TENURE_MASS for LOCK_TENURE_M of
+# walking, OR it survived NEW evidence about where (a fix against known generator / gate spots, an outline gate
+# reading - not an F9 on an outline map, which only feeds the turn-scale closures) that arrived at least
+# LOCK_CONFIRM_MIN_M of walking after it began to be held (the authored bench's trials end at their 4th fix: metres
+# alone cost 28 of 29 locks; the evidence that made the placement heavy does not confirm it). A carry or a change
+# of placement / rotation restarts the count. Only the STATUS changes (the pose, the accuracy and CONVERGING are
+# untouched). docs/LOCALIZATION.md "Round 6" has the bench.
+LOCK_TENURE_M = 40.0  # one re-anchor stretch of new route (global_match.REANCHOR_M)
+LOCK_CONFIRM_MIN_M = 10.0  # evidence this soon after the hold began is the evidence that made it (seed 3002: the F10)
+LOCK_TENURE_MASS = 0.4  # the CONVERGING mass: below it the placement is not "held"
+LOCK_TENURE_SAME_M = 5.0  # GRID_CONFIRM_RADIUS_M
+LOCK_TENURE_SAME_DEG = 20.0  # EST_SAME_DEG
+# ... OR it is a PREDICTION a fix against known spots tested: the placement the filter reports right after the
+# fix was already one of its clusters BEFORE the fix (>= LOCK_PRIOR_MASS, carried forward along the breadcrumb by
+# its own psi) AND the fix by itself left it at the LOCKED mass (LOCK_PRIOR_MIN_MASS, judged on the first pose
+# after the fix: mass that creeps up later without evidence is not the fix's). A placement the fix CREATED (the
+# matcher re-seeds near the spots it fits) is a postdiction; seed 1010's rotated twin existed before its fix but
+# was left at 0.73 and reached 0.75 8 s later with nothing new. Both must still survive more evidence or
+# LOCK_TENURE_M. Most authored trials hold their placement only from the 4th fix on (mass < LOCK_TENURE_MASS
+# before it), so "held before the fix" alone kept 8 of their 29 locks. Measured and rejected: the fix's own
+# likelihood ratio between the held cluster and its best rival (correct confirmations 0.04-8 nats, wrong ones
+# under --realism up to 5.5) and how well the cluster predicted the fix (wrong ones up to -0.5 nats of the best).
+LOCK_PRIOR_MASS = 0.05  # a cluster this light is still a hypothesis (estimate() drops below 0.02)
+LOCK_PRIOR_HYPS = 6  # clusters looked at before a fix
+LOCK_PRIOR_MIN_MASS = 0.75  # ... and the fix by itself left it this heavy (the LOCKED mass)
 
 
 class Localizer:
@@ -251,6 +283,15 @@ class Localizer:
         self._was_locked = False
         self._pending_psi: tuple[float, float] | None = None
         self._last_xy: tuple[float, float] | None = None
+        # LOCK_TENURE: (x, y, psi, rel x, rel y, route length when this placement started being held)
+        self._tenure: tuple[float, float, float, float, float, float] | None = None
+        self._evidence_len = -1e9  # route length at the last evidence about where (LOCK_CONFIRM_MIN_M)
+        # LOCK_PRIOR: the clusters (x, y, psi) and the breadcrumb (rel x, rel y) just before the last fix against
+        # known spots, until the next _hold call judges the placement the fix left; whether the held one passed
+        self._tested: tuple[float, float, list[tuple[float, float, float]]] | None = None
+        self._tenure_tested = False
+        self.diag_lock: dict[str, int] = {"tenure_vetoes": 0, "tenure_restarts": 0, "tested_confirms": 0}
+        self.diag_tested: list[float] = []  # LOCK_PRIOR: mass right after the fix of each tested placement
         self._last_landmark_ns: dict[InteractionKind, int] = {}
         self.display = DisplayGovernor()
         self._gov_in: tuple | None = None  # what _pose saw for the governor: ("grid", modes) / ("pf", clusters, k)
@@ -738,6 +779,11 @@ class Localizer:
         self.rel_path: list[tuple[float, float, float]] = [(0.0, 0.0, 0.0)]
         self.past_events: list[PastEvent] = []
         self._last_xy = None
+        self._tenure = None
+        self._evidence_len = -1e9
+        self._tested = None
+        self._tenure_tested = False
+        self.diag_tested = []
         self._last_landmark_ns = {}
         self._steps = []
         self._step_t: list[float] = []  # trial time (s) of each step in _steps (route_points)
@@ -766,6 +812,8 @@ class Localizer:
             if self.pf is not None and grid_feed.CARRY_LOSES_HEADING:
                 self.pf.lose_heading()  # the killer's walk turned the camera by an unknown amount
             self.turn.add_break(radius)
+            self._tenure = None  # moved by the killer: whatever was held must be earned again
+            self._tested, self._tenure_tested = None, False
             self._carries.append((self.rel_len, radius))
             self._gate_at, self._gen_at = [], []  # the breadcrumb frame broke: "same place" is unknown now
             self._gate_w = []
@@ -865,6 +913,7 @@ class Localizer:
             self._gate_at.append((self.rel_x, self.rel_y))
             self._gate_w.append(w)
             self.diag_marks["gate_applied"] += 1
+        self._evidence_len = self.rel_len  # LOCK_TENURE: evidence about WHERE (an F9 on an outline map is not)
         yaw_deg = self.input.snapshot().yaw_counts * self.dpc
         if self.feed is not None:
             self.feed.field(self.outline.gate_here_grid, w, yaw_deg)
@@ -886,6 +935,7 @@ class Localizer:
             return
         self._gen_at.append((self.rel_x, self.rel_y))
         self.diag_marks["gen_applied"] += 1
+        self._evidence_len = self.rel_len
         w = max(0.2, min(1.0, confidence))
         yaw_deg = self.input.snapshot().yaw_counts * self.dpc
         if self.feed is not None:
@@ -964,6 +1014,7 @@ class Localizer:
         if last is not None and abs(ts_ns - last) < s_to_ns(LANDMARK_DEDUPE_S):
             return
         self._last_landmark_ns[kind] = ts_ns
+        self._evidence_len = self.rel_len  # LOCK_TENURE: a fix against known spots tests the placement
         if self.grid is not None:
             self._grid_landmark(lm, confidence)
         else:
@@ -990,6 +1041,17 @@ class Localizer:
             )
             self.pf.update(w * ll)
             self.pf.maybe_resample()
+
+    def _tested_hypotheses(self) -> tuple[float, float, list[tuple[float, float, float]]]:
+        """LOCK_PRIOR: the filter's clusters (>= LOCK_PRIOR_MASS) just before a fix, each as (x, y, psi), with the
+        breadcrumb point they were seen at."""
+        assert self.pf is not None
+        yaw = self.input.snapshot().yaw_counts
+        before = self.pf.estimate(yaw, max_hypotheses=LOCK_PRIOR_HYPS)
+        hyps = [
+            (c.x, c.y, wrap_deg(c.heading_deg - yaw * self.dpc)) for c in before.clusters if c.mass >= LOCK_PRIOR_MASS
+        ]
+        return (self.rel_x, self.rel_y, hyps)
 
     def _psi_prior(self) -> tuple[float, float] | None:
         if self._pending_psi is not None:
@@ -1026,6 +1088,7 @@ class Localizer:
             pf = self.pf
             ll = near_candidates_loglik(pf.x, pf.y, lm.centers, lm.sigmas, standoff_m=lm.standoff_m)
             ll *= max(0.2, min(1.0, confidence))
+            self._tested = self._tested_hypotheses()  # LOCK_PRIOR: what this fix tests, before it acts
             peak = float(
                 np.max(
                     near_candidates_loglik(
@@ -1315,6 +1378,54 @@ class Localizer:
             out.append((round(x, 2), round(y, 2)))
         return out
 
+    _tenure_vetoed = False
+
+    def _hold(self, x: float, y: float, psi: float, mass: float) -> float:
+        """LOCK_TENURE: metres of route walked while the reported placement stayed the same one (position
+        follows the breadcrumb rotated by its psi, psi steady) with at least LOCK_TENURE_MASS."""
+        tested, self._tested = self._tested, None  # judged on the first call after the fix only
+        if mass < LOCK_TENURE_MASS:
+            self._tenure = None
+            self._tenure_tested = False
+            return 0.0
+        start = self.rel_len
+        t = self._tenure
+        if t is not None:
+            px, py, ppsi, rx, ry, since = t
+            if self._carried_same(px, py, ppsi, rx, ry, x, y, psi):
+                start = since
+            else:
+                self.diag_lock["tenure_restarts"] += 1
+                self._tenure_tested = False
+        else:
+            self._tenure_tested = False
+        if tested is not None and any(
+            self._carried_same(cx, cy, cpsi, tested[0], tested[1], x, y, psi) for cx, cy, cpsi in tested[2]
+        ):
+            self.diag_tested.append(round(mass, 2))
+            if mass >= LOCK_PRIOR_MIN_MASS:  # the fix ALONE made it lock-heavy: mass that creeps up later is not it
+                if not self._tenure_tested:
+                    self.diag_lock["tested_confirms"] += 1
+                self._tenure_tested = True  # a hypothesis from before the fix, chosen by it: a prediction that passed
+        self._tenure = (x, y, psi, self.rel_x, self.rel_y, start)
+        if self._tenure_tested or self._evidence_len >= start + LOCK_CONFIRM_MIN_M:
+            return max(self.rel_len - start, LOCK_TENURE_M)  # survived new evidence: confirmed
+        return self.rel_len - start
+
+    def _carried_same(
+        self, px: float, py: float, ppsi: float, rx: float, ry: float, x: float, y: float, psi: float
+    ) -> bool:
+        """LOCK_TENURE: does placement (px, py, ppsi), seen when the breadcrumb was at (rx, ry), carried forward
+        along the breadcrumb by its own psi, land within LOCK_TENURE_SAME_M / _DEG of (x, y, psi) now?"""
+        r = math.radians(ppsi)
+        dx, dy = self.rel_x - rx, self.rel_y - ry
+        qx = px + math.cos(r) * dx - math.sin(r) * dy
+        qy = py + math.sin(r) * dx + math.cos(r) * dy
+        return (
+            math.hypot(qx - x, qy - y) <= LOCK_TENURE_SAME_M
+            and abs(wrap_deg(psi - ppsi + 180.0) - 180.0) <= LOCK_TENURE_SAME_DEG
+        )
+
     def _pose(self, ts: int) -> PoseEstimate:
         snap = self.input.snapshot()
         if self.grid is not None and not self._grid_confirmed:
@@ -1344,7 +1455,15 @@ class Localizer:
         heading = chosen.heading_deg if chosen else est.heading_deg
         hsig = chosen.heading_sigma_deg if chosen else est.heading_sigma_deg
         self._last_xy = (x, y)
+        held_m = self._hold(x, y, wrap_deg(heading - snap.yaw_counts * self.dpc), mass)
         locked = mass >= 0.75 and sigma <= 3.0
+        if locked and held_m < LOCK_TENURE_M:
+            locked = False  # the placement has not held long enough (heading-consistency veto, round 6)
+            if not self._tenure_vetoed:  # count episodes, not ticks
+                self.diag_lock["tenure_vetoes"] += 1
+            self._tenure_vetoed = True
+        else:
+            self._tenure_vetoed = False
         if locked and self.feed is not None and self._grid_agreement(ts, x, y) < GRID_CONFIRM_MASS:
             # Outline path: the filter alone may have collapsed onto a pose the outline still finds
             # only one of several plausible ones (e.g. after an unsettled turn rate bent the route).

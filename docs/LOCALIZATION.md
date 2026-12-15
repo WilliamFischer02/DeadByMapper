@@ -81,6 +81,10 @@ Since round 4 every published pose also says how it may be DRAWN (`display`: non
 `localization/display.py`): SEARCHING / LOST is an AREA (soft regions) unless one placement has earned a dot
 (mass >= 0.4, twice the next, for 3 s, a limited jump budget); LOCKED / CONVERGING are dots. Details in
 "Round 4" below.
+Since round 6 LOCKED also needs the placement to be CONFIRMED (`Localizer._hold`): held as the same
+placement for 40 m of walking, or confirmed by a fix - a placement a fix against known spots chose among the
+filter's hypotheses from before it and left at the LOCKED mass by itself, or one that survived new evidence
+about where 10 m or more into its hold. Otherwise the pose stays CONVERGING. Details in "Round 6" below.
 
 ## Calibration (deg per count) - learned from normal play, no ritual
 `learning/learners/mouse_yaw.py` + `localization/yaw_calibration.py`, measured on learn-mode recordings:
@@ -784,6 +788,147 @@ display: area for the whole trial, no dot, jumps 0 both. ms/tick 0.29 both.
 **Not verified:** the outline error (2 m is an assumption), whether the F10 frame shows a gate, carries in
 trial 2 (the HUD was unread: a carry turns the camera without counts and would bend the route), anything on
 the real pane.
+
+## Round 6 (2026-12-14, lane `m11/placement`): heading breaks, LOCKED tenure, false marks, strict auto placement
+Everything below is simulator or offline work on the owner's recorded evidence (read-only); nothing ran on the
+live pane. Benches ran at below-normal priority, one job at a time, while the owner played (ms/tick columns move
+with that load).
+
+**1. Heading breaks in the batch alignment** (`track.py` `HeadingBreak` / `heading_breaks`, `integrate(...,
+foreign=...)`; `batch_align.py`). The camera is not the player's while downed / carried / hooked and in the intro
+(`mouse_yaw.foreign_camera_intervals`); across such an interval the route may be rotated by any amount. A break
+is an anchor pair (i0, i1) like a carry: the transition is the position diffusion of the route walked inside the
+interval, then `lose_heading(keep = BREAK_PSI_KEEP, sigma = BREAK_PSI_SIGMA_DEG)`; the stop follower may cross a
+break with any rotation. An interval that covers the route's start is dropped (the start heading is free anyway).
+`smoothed_anchors()` exposes the per-anchor smoothed posteriors (scratch tools, the pair checks below). Without
+`foreign` nothing changes (test). `TrialData.route()` (the learner) does NOT pass foreign intervals yet: that is an
+`extract` change (learner version bump) and waits for the trial-2 evidence to say the break helps (see 5).
+| constant | value | why |
+|---|---|---|
+| `BREAK_PSI_KEEP` | 0.0 | a free rotation: the killer's walk turned the camera +139 / +165 deg on Azarov |
+| `BREAK_PSI_SIGMA_DEG` | 30 | (unused while KEEP = 0; the blur of a partial keep) |
+
+**2. LOCKED needs a confirmed placement - the heading-consistency veto** (`localizer.py` `_hold`,
+`_tested_hypotheses`, `LOCK_TENURE_*`, `LOCK_CONFIRM_MIN_M`, `LOCK_PRIOR_*`). Both known false LOCKEDs under full
+realism were the same story. bench_global seed 3002 (square outline, marks only): heading jumps of +17 / +9 / +10
+deg in the first minute left the true-rotation placement 17 m off; at 124 -> 126 s one wall cut moved the grid
+from 0.16 to 0.71 onto the 90-deg twin; the grid handed over at 128 s and the filter - seeded from that grid, so
+its mass is the grid's mass, not a second opinion - claimed LOCKED at 148.6 s, 72 m wrong, after ~25 m with no
+new evidence about where. bench_localization `--realism` seed 1010 (authored arena): a 24-deg heading jump during
+a speed burst at 21 s killed the true hypotheses; the third generator fix (34.5 s) left 0.73 on a twin rotated by
+157 deg; LOCKED at 42.7 s, 41 m wrong, no fix in between. Neither the round-4 heavy-tail heading model
+(`grid_feed.HEADING_JUMPS`: the twin still reached 0.68) nor a rotated-twin ratio test separates them; what does
+is that nothing CONFIRMED the placement after it became heavy. LOCKED (mass >= 0.75, sigma <= 3 m, and on the
+outline path the grid's agreement) now also needs the reported placement to be confirmed in one of three ways:
+- **held**: the same placement - its position following the breadcrumb rotated by its own psi within
+  `LOCK_TENURE_SAME_M`, its psi within `LOCK_TENURE_SAME_DEG` - with at least `LOCK_TENURE_MASS` for
+  `LOCK_TENURE_M` of walking;
+- **tested by a fix** (`LOCK_PRIOR_*`): a fix against known generator / gate spots, where the placement the
+  filter reports on the first pose after the fix was already one of its clusters (>= `LOCK_PRIOR_MASS`, up to
+  `LOCK_PRIOR_HYPS`) before it AND the fix by itself left it at `LOCK_PRIOR_MIN_MASS`. The fix chose it among
+  hypotheses that existed: a prediction that passed. A placement the fix created (the matcher re-seeds near the
+  spots it fits) is a postdiction, and mass that creeps up after the fix with nothing new (seed 1010: 0.73 at
+  the fix, 0.75 8 s later) is not the fix's;
+- **survived new evidence**: evidence about where (a fix against known spots, an outline gate reading; an F9 on
+  an outline map only feeds closures and does not count) that came `LOCK_CONFIRM_MIN_M` or more after the hold
+  began.
+
+A carry, another cluster or another rotation restarts the count (`diag_lock`: vetoes, restarts, tested
+confirmations; `diag_tested`: the post-fix mass of each tested placement). Only the status changes - pose,
+accuracy, CONVERGING and the governor are untouched.
+
+How it got there (authored arena, 50 seeds, `bench_localization`):
+| variant | runs locked | first LOCKED median | FALSE-LOCKED | `--realism` FALSE-LOCKED |
+|---|---|---|---|---|
+| no veto (round 5 code) | 29/50 | 51 s | 0.00 % | **1.02 %** (seed 1010), 12/50 locked |
+| metres only (40 m held) | 1/50 | - | 0.00 % | - |
+| + evidence 10 m into the hold | 8/50 | 49 s | 0.00 % | - |
+| + tested by a fix, any post-fix mass | 29/50 | 51 s | 0.00 % | seed 1010 locks again (41 m wrong) |
+| **+ tested by a fix, post-fix mass >= 0.75 (shipped)** | **29/50** | **52 s** | **0.00 %** | **0.00 %**, 11/50 locked, median 50 s |
+
+Why the metres alone failed: the bench's trials end at their 4th fix, and in 20 of the 29 locking seeds the
+placement first reaches the CONVERGING mass AT that fix (no hold before it); 7 hold from the 3rd fix (9-35 m),
+2 lock 12 m after the 3rd fix without a new one. Measured and rejected as the "tested" criterion (`diag_margin.py`, 50 authored +
+50 `--realism` seeds): the fix's own likelihood ratio between the held cluster and its best rival (correct
+confirmations 0.04-8 nats, wrong ones under `--realism` up to 5.5) and how well the cluster predicted the fix
+(wrong ones up to -0.5 nats from the best particle). The post-fix mass separates them: every wrong tested
+placement under `--realism` was left at <= 0.73 (seed 1010 the highest), the authored locks at 0.75-0.97.
+That margin is thin - 1010 is 0.02 below - and it is the honest limit of this rule: a fix that by itself
+leaves a WRONG placement at >= 0.75 still locks. The `--realism` row says it did not happen in 50 seeds.
+| constant | value | why |
+|---|---|---|
+| `LOCK_TENURE_M` | 40 m | one re-anchor stretch (`REANCHOR_M`); both false locks came 15-30 m after the mass jumped |
+| `LOCK_CONFIRM_MIN_M` | 10 m | evidence at the start of the hold is what made it heavy (seed 3002: the F10 0.4 s after the hand-over) |
+| `LOCK_TENURE_MASS` | 0.4 | the CONVERGING mass |
+| `LOCK_TENURE_SAME_M` / `_DEG` | 5 m / 20 deg | `GRID_CONFIRM_RADIUS_M` / `EST_SAME_DEG` |
+| `LOCK_PRIOR_MASS` | 0.05 | a cluster this light is still a hypothesis (`estimate()` stops at 0.02) |
+| `LOCK_PRIOR_HYPS` | 6 | clusters looked at before a fix (once per fix: no per-tick cost) |
+| `LOCK_PRIOR_MIN_MASS` | 0.75 | the LOCKED mass: the fix alone must make it lock-worthy |
+
+**3. False marks** (`TrialPlan.wrong_gen_mark_at_s`: one F9 8-12 m from an earlier repair spot and >= 8 m
+from every generator - closer than "different generators", so it reads as a return with a slightly wrong turn
+rate; `WRONG_GEN_MARK_FROM_VISIT_M` 10, `WRONG_GEN_MARK_CLEAR_M` 8). bench_global: `--wrong-gen-mark-at S` and
+`--paired` (every seed replayed WITHOUT the false mark too - the same trial, the false marks draw no random
+numbers - plus a third table: dots > 20 m wrong / false LOCKED after the false mark, with vs without, and the
+trials with such a dot only because of the mark).
+
+Outline rows on the final code (`bench_global --scenario trial --realism --marks --no-perceive --gate-at 100
+--carry-at 160 --gate --duration 240 --paired`, 20 seeds per map; before = round 6 without the veto, same
+command):
+| row | square arena: LOCKED / FALSE-LOCKED samples | first within 5 m (square / Azarov / Azarov + structures) | trials with a > 20 m dot ONLY because of the false mark | false LOCKED after the mark (with / without) |
+|---|---|---|---|---|
+| false F10 at 60 s, gate weight 0.5, before | 1/20 / **84** | 12 / 8 / 11 | 0 / 0 / 0 | 84 / 83 |
+| false F10 at 60 s, gate weight 0.5, after | 0/20 / **0** | 12 / 8 / 11 | 0 / 0 / 0 | 0 / 0 |
+| false F10 at 60 s, gate weight 0.9, before | 1/20 / **163** | 12 / 11 / 11 | 0 / 0 / 0 | 163 / 91 |
+| false F10 at 60 s, gate weight 0.9, after | 0/20 / 0 | 12 / 11 / 11 | 0 / 0 / 0 | 0 / 0 |
+| false F9 at 60 s, after | 0/20 / 0 | 11 / 7 / 11 | 0 / 0 / 0 | 0 / 0 |
+A false F9 costs nothing measurable: closures gate on ASSOC_GATE / DIFF_MIN_GAP, and an 8-12 m miss is
+absorbed as one more noisy closure. `MARK_GATE_WEIGHT` stays **0.5**: 0.9 doubled the false-LOCKED samples
+with a false F10 before the veto (163 vs 91) and its only gain is on Azarov with the false mark itself in the
+trial (11 vs 8 runs within 5 m; without the mark 7 vs 6) - and a mark never weighs more than what the HUD saw.
+Still open on the square arena: 3 of 20 runs show a CONVERGING dot that is > 20 m wrong (1400 samples, the same
+before and after - the veto changes only LOCKED; that is the display governor's dot rule, round 4).
+
+**4. Strict automatic placement - built, OFF** (`layout_learning.py` `AUTO_PLACE`, `auto_place`,
+`start_families`, `family_verdict`, `pairs_verdict`; `tools/bench_placement.py`). The rule of round 5: the top
+start-pose family (modes within `AUTO_FAMILY_M` / `AUTO_FAMILY_DEG`, times the turn-scale share behind them)
+holds >= `AUTO_MIN_MASS` and >= `AUTO_MIN_RATIO` x the runner-up under the trial's own (learned) turn-rate prior
+AND a wide one (`AUTO_WIDE_K_SIGMA`), both priors pick the same family, and the placed generator stops are one
+generator (<= `AUTO_SAME_M`) or two (>= `AUTO_GEN_GAP_M`), never in between, plus optional explicit same /
+different pairs (e.g. read from the picture). ON, it replaces the old self-placement (batch conf >=
+`ALIGN_MIN_CONF`) in `learn_map`, computed in `batch_trial` only while ON (no extraction cost and no `extract`
+change while OFF; flipping it needs a `map_layout` version bump). Spots made only by auto-placed trials are
+`approx`: weight x `AUTO_SPOT_WEIGHT`, sigma >= `AUTO_SPOT_SIGMA_M`, and `merge_learned` never lets one onto the
+map before a second trial agrees, whatever `min_trials` says. Pinned OFF by a test.
+| constant | value | why |
+|---|---|---|
+| `AUTO_MIN_MASS` / `AUTO_MIN_RATIO` | 0.8 / 5 | round 5's proposal |
+| `AUTO_WIDE_K_SIGMA` | 0.25 | a turn rate carried between setups was 20-25 % off (Thompson House) |
+| `AUTO_FAMILY_M` / `AUTO_FAMILY_DEG` | 10 m / 30 deg | the false-placement threshold of the bench |
+| `AUTO_SAME_M` / `AUTO_GEN_GAP_M` | 6 / 12 m | two sides of one generator / `turn_scale.DIFF_MIN_GAP_M` (ASSUMPTION) |
+| `AUTO_SPOT_WEIGHT` / `AUTO_SPOT_SIGMA_M` | 0.5 / 3 m | an automatic placement is a guess until a second trial agrees |
+
+`tools/bench_placement.py` (3 maps x 20 seeds, 300 s, realism on, a carry at 120 s, a gate, the trial's turn rate
+told as N(0, 7 %); FALSE = start pose > 10 m or > 30 deg off):
+| map | old rule (batch conf >= 0.75): placed / FALSE | strict rule: placed / FALSE | strict: why not |
+|---|---|---|---|
+| square arena | 0/20 / 0 | 0/20 / 0 | top family below 0.8 under the learned prior (20) |
+| azarov_like | 0/20 / 0 | 0/20 / 0 | top family below 0.8 (20) |
+| azarov_like + structures | 0/20 / 0 | 0/20 / 0 | top family below 0.8 (19), no lead (1) |
+Neither rule places a single simulated trial, so the bench cannot tell them apart yet; what it does say is that
+the strict rule placed nothing false. It stays OFF until a real trial or a harder bench makes it fire.
+
+**5. Trial 2 (Thompson House, marks) offline**: four outer-wall families remain, the top one at 0.28 - not
+unique, no placement. The carries are what split the route (heading breaks across them are needed); not
+changed further this round.
+
+**Benches on the final code** (below-normal priority while the owner played: ms/tick is inflated by that load
+and is not comparable with earlier rounds; the veto adds one `estimate()` per fix, nothing per tick):
+| bench | before (round 5 code) | after |
+|---|---|---|
+| `bench_localization` (authored, 50 seeds) | 10/22/72/96 % within 3 m after fix 1-4, median 1.13 m, p90 1.69 m, 29/50 locked at 51 s, FALSE-LOCKED 0.00 %, 1.96 ms/tick | identical accuracy, 29/50 locked at 52 s, FALSE-LOCKED 0.00 %, 3.12 ms/tick under load; 1.61 ms/tick re-run after merging main (quieter machine) |
+| `bench_localization --realism` | 10/22/46/66 %, median 1.70 m, p90 58.35 m, 12/50 locked at 45 s, **FALSE-LOCKED 1.02 %**, 2.72 ms/tick | identical accuracy, 11/50 locked at 50 s, **FALSE-LOCKED 0.00 %**, 2.74 ms/tick |
+| bench_global square arena, false F10 | 1/20 LOCKED, 100 % false (84 samples) | 0/20 LOCKED |
 
 ## Simulator benchmarks (2026-11-10, round 2; before = round-1 code 4f5c871 with the same simulator and bench)
 Outline columns: runs (of 20) whose dot was ever within 5 m of the truth, median [p25-p75] time when

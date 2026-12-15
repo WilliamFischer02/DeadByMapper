@@ -606,9 +606,16 @@ class TrialPlan:
     # a FALSE F10 (pressed by mistake) at the first moment after this time when the player is >= 15 m inside
     # the outline - the evidence path's own false-LOCKED row
     wrong_gate_mark_at_s: float | None = None
+    # Round 6: a FALSE F9 (the owner presses it next to a chest / totem / a teammate's generator by mistake) at
+    # the first moment after this time when the player is WRONG_GEN_MARK_FROM_VISIT_M (+-2 m) from an earlier
+    # repair spot and >= WRONG_GEN_MARK_CLEAR_M from every generator: the worst case for the loop closures
+    # (closer than "different generators stand apart", so it reads as a return with a slightly wrong turn rate)
+    wrong_gen_mark_at_s: float | None = None
 
 
 WRONG_MARK_MIN_IN_M = 15.0
+WRONG_GEN_MARK_FROM_VISIT_M = 10.0
+WRONG_GEN_MARK_CLEAR_M = 8.0
 
 
 def nearest_on_outline(m: MapData, x: float, y: float) -> tuple[Point, float, float]:
@@ -784,6 +791,7 @@ def run_trial_scenario(
         sim.walk_to(st, target, arrive_m=0.35, timeout_s=60.0)
         times.append(sim.t)
         visited.append(gid)
+        repair_spots.append((st.x, st.y))
         sim.repair(st, seconds, perceive=plan.perceive, mark=plan.marks)
 
     def at_gate(opened: bool) -> None:
@@ -801,14 +809,27 @@ def run_trial_scenario(
             sim.emit(InteractionObserved(ts_ns=sim._ts(), kind=InteractionKind.EXIT_GATE, active=False))
 
     wrong_due = plan.wrong_gate_mark_at_s
+    wrong_gen_due = plan.wrong_gen_mark_at_s
+    repair_spots: list[Point] = []
+    gen_xy = [g.pos_m for g in m.generators]
 
-    # walk_to drives _step; sightings (and a false F10) hook into it through this wrapper
+    # walk_to drives _step; sightings (and a false F10 / F9) hook into it through this wrapper. Neither false
+    # mark draws from the simulator's random stream: with and without it the trial is the same (paired benches)
     orig_step = sim._step
 
     def step_and_sight(s: TruthState, moving: bool, speed: float, *, blocked: bool = False) -> None:
-        nonlocal wrong_due
+        nonlocal wrong_due, wrong_gen_due
         orig_step(s, moving, speed, blocked=blocked)
         sight()
+        if wrong_gen_due is not None and sim.t >= wrong_gen_due and repair_spots:
+            near_visit = any(
+                abs(math.hypot(s.x - x, s.y - y) - WRONG_GEN_MARK_FROM_VISIT_M) <= 2.0 for x, y in repair_spots
+            )
+            clear = all(math.hypot(s.x - gx, s.y - gy) >= WRONG_GEN_MARK_CLEAR_M for gx, gy in gen_xy)
+            if near_visit and clear and sim.occ.is_walkable_pt(s.x, s.y):
+                sim.emit(UserMark(ts_ns=sim._ts(), kind="generator"))
+                sim.realism_log.append(("wrong_gen_mark", sim.t, s.x, s.y))
+                wrong_gen_due = None
         if wrong_due is not None and sim.t >= wrong_due:
             q = nearest_on_outline(m, s.x, s.y)
             inside = sim.occ.is_walkable_pt(s.x, s.y)
