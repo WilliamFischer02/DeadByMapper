@@ -133,8 +133,9 @@ English (write down anything you changed). Only one DeadByMapper running.
 8. Tell us the folder name, the resolution, HUD / UI scale, the FOV you play at, and
    `HUDConstrainedAspectRatio` from `GameUserSettings.ini`.
 
-What we run on it (outputs go outside the repo; the PNGs contain game frames, other players' names are
-blacked out under every candidate layout):
+What we run on it (outputs go outside the repo; the PNGs contain game frames. The in-trial name column is
+blacked out under every candidate layout, but lobby and tally screens show names in places no region
+covers - hence bots only, and the PNGs stay on this PC):
 ```
 uv run python tools/hud_probe.py <session> --out <dir>              # one PNG per screen kind, one panel per model
 uv run python tools/hud_probe.py <session> --out <dir> --at 41,95   # chosen seconds

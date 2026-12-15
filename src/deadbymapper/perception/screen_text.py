@@ -5,6 +5,9 @@ scoreboard). docs/FAIR_PLAY.md: names are never stored. So the only way percepti
 through :class:`TextSpotter`, which
 
 * refuses regions marked ``privacy: never_ocr`` in hud_regions.json,
+* blacks out, inside every crop it reads, whatever part of the survivor name column falls into it
+  (``NAME_REGIONS``) - under every HUD layout still possible for the frame (review 8b: at 4:3 / 5:4 the
+  title box of one layout candidate lies over the name column of another),
 * matches the OCR lines against a vocabulary of known UI phrases and returns just those phrases,
 * drops the raw OCR text before returning (it is never logged, cached or attached to an event).
 
@@ -22,7 +25,7 @@ from pathlib import Path
 
 import numpy as np
 
-from ..capture.regions import Region
+from ..capture.regions import Region, candidate_layouts, load_regions
 from ..config.paths import data_dir
 from .ocr import NullOcr, OcrBackend
 
@@ -93,10 +96,54 @@ class OcrStats:
         return self.total_ms / self.calls if self.calls else 0.0
 
 
+# Name regions blacked out inside every OCR crop. ``own_name_plate`` (menus / tally, top right) is not
+# here: in a trial that corner shows the MATCH DETAILS hint, which is read there as a whitelisted phrase.
+NAME_REGIONS = ("survivor_names",)
+
+
 class TextSpotter:
     def __init__(self, ocr: OcrBackend | None = None) -> None:
         self.ocr: OcrBackend = ocr or NullOcr()
         self.stats = OcrStats()
+        # Where the name column may be. None: nobody said - every candidate layout of the frame's size,
+        # from the shipped regions (the safe default for tools and tests). The screen classifier narrows
+        # it to the decided layout (``forbid``) so a decided title is not cut by another model's column.
+        self._forbidden: tuple[Region, ...] | None = None
+        self._default_px: dict[tuple[int, int], tuple[tuple[int, int, int, int], ...]] = {}
+
+    def forbid(self, regions: tuple[Region, ...] | None) -> None:
+        """The placements of the name regions that are possible right now (None: back to all candidates)."""
+        self._forbidden = None if regions is None else tuple(regions)
+
+    def _name_rects(self, width: int, height: int) -> tuple[tuple[int, int, int, int], ...]:
+        if self._forbidden is not None:
+            return tuple(r.to_pixels(width, height) for r in self._forbidden)
+        got = self._default_px.get((width, height))
+        if got is None:
+            base = load_regions()
+            got = tuple(
+                c.region(base[n]).to_pixels(width, height)
+                for n in NAME_REGIONS
+                if n in base
+                for c in candidate_layouts(width, height)
+            )
+            self._default_px[(width, height)] = got
+        return got
+
+    def _crop(self, image_bgr: np.ndarray, region: Region) -> np.ndarray:
+        """The region's pixels with every possible place of a player name blacked out (on a copy)."""
+        h, w = image_bgr.shape[:2]
+        x, y, cw, ch = region.to_pixels(w, h)
+        crop = image_bgr[y : y + ch, x : x + cw]
+        copied = False
+        for nx, ny, nw, nh in self._name_rects(w, h):
+            x0, y0 = max(x, nx), max(y, ny)
+            x1, y1 = min(x + cw, nx + nw), min(y + ch, ny + nh)
+            if x1 > x0 and y1 > y0:
+                if not copied:
+                    crop, copied = crop.copy(), True
+                crop[y0 - y : y1 - y, x0 - x : x1 - x] = 0
+        return crop
 
     @property
     def available(self) -> bool:
@@ -105,8 +152,10 @@ class TextSpotter:
     def _read(self, image_bgr: np.ndarray, region: Region, *, binarize: bool = False) -> list[str]:
         if region.never_ocr:
             raise PermissionError(f"region {region.name!r} holds player names and is never OCR'd")
-        crop = region.crop(image_bgr)
-        if crop.size == 0 or not self.available:
+        if not self.available:
+            return []
+        crop = self._crop(image_bgr, region)
+        if crop.size == 0:
             return []
         if binarize:
             crop = light_text_binarize(crop)

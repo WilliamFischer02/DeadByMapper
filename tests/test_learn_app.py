@@ -727,7 +727,7 @@ def test_stored_video_name_mask_follows_the_frame_aspect(tmp_path, monkeypatch):
 
     from deadbymapper import app as app_mod
     from deadbymapper.capture.regions import candidate_layouts, load_regions
-    from deadbymapper.recording.media import MediaRecorder
+    from deadbymapper.recording.media import OFF_ASPECT_NAME_STRIP, MediaRecorder
 
     app = app_mod.App.__new__(app_mod.App)
     mask_for = app_mod.App._stored_video_mask_for(app)
@@ -751,7 +751,36 @@ def test_stored_video_name_mask_follows_the_frame_aspect(tmp_path, monkeypatch):
 
     rec = MediaRecorder.__new__(MediaRecorder)
     rec.mask, rec.mask_for, rec._mask_by_size = base, failing, {}
-    assert rec._mask(1280, 800) == base and rec._mask(1280, 800) == base and calls == [(1280, 800)]
+    safe = (*base, OFF_ASPECT_NAME_STRIP)  # off 16:9 the fixed rectangle alone may miss the column
+    assert rec._mask(1280, 800) == safe and rec._mask(1280, 800) == safe and calls == [(1280, 800)]
     rec.mask_for, rec._mask_by_size = mask_for, {}
     assert rec._mask(1280, 800) == wide
     assert np.all(np.array([w > 0 and h > 0 for _, _, w, h in wide]))
+
+
+def test_the_name_mask_never_opens(monkeypatch):
+    """Review 8b: a HUD scale of 0 in the game's file gave a mask of zero area; a failing lookup at 21:9
+    fell back to the 16:9 rectangle, which misses the column there."""
+    from deadbymapper import app as app_mod
+    from deadbymapper.gamelink import game_config
+    from deadbymapper.recording import media
+    from deadbymapper.recording.media import MediaRecorder
+
+    app = app_mod.App.__new__(app_mod.App)
+    for raw in ("0", "-50", "nan", "100000", "junk"):
+        monkeypatch.setattr(game_config, "read_perception_settings", lambda raw=raw: {"HudScaleFactor": raw})
+        assert 0.5 <= app_mod.App._mask_hud_scale() <= 1.5
+        mask = app_mod.App._stored_video_mask(app)
+        assert mask and all(w > 0.01 and h > 0.01 for _x, _y, w, h in mask), raw
+        wide = app_mod.App._stored_video_mask_for(app)(1280, 800)
+        assert wide and all(w > 0.01 and h > 0.01 for _x, _y, w, h in wide), raw
+
+    def failing(w, h):
+        raise RuntimeError("no regions")
+
+    rec = MediaRecorder.__new__(MediaRecorder)
+    rec.mask, rec.mask_for, rec._mask_by_size = app_mod.DEFAULT_NAME_MASK, failing, {}
+    assert rec._mask(1280, 720) == app_mod.DEFAULT_NAME_MASK  # 16:9: the measured rectangle is right
+    assert rec._mask(1280, 536) == (*app_mod.DEFAULT_NAME_MASK, media.OFF_ASPECT_NAME_STRIP)
+    rec.mask_for, rec._mask_by_size = (lambda w, h: ((0.1, 0.4, 0.0, 0.0),)), {}
+    assert rec._mask(1280, 800) == (*app_mod.DEFAULT_NAME_MASK, media.OFF_ASPECT_NAME_STRIP)  # empty = failed

@@ -288,7 +288,8 @@ def test_old_and_new_key_trials_are_combined_not_split():
     from deadbymapper.learning.learners import mouse_yaw as my
 
     new_key = tp.settings_key(THIS_PC)
-    assert new_key != OLD_KEY_87 and my._pools_into(OLD_KEY_87, new_key) and my._pools_into(new_key, OLD_KEY_87)
+    assert new_key != OLD_KEY_87 and my._pools_into(OLD_KEY_87, new_key)
+    assert not my._pools_into(new_key, OLD_KEY_87)  # one way: the old key never collects known regimes
     assert not my._pools_into(OLD_KEY_95, new_key)  # a known difference (FOV) is carried, never pooled
 
     def item(key: str, v: float, i: int) -> dict:
@@ -300,7 +301,7 @@ def test_old_and_new_key_trials_are_combined_not_split():
     both = my.aggregate_yaw(old + new)["by_settings"]
     alone = my.aggregate_yaw(new)["by_settings"]
     assert set(both) == {OLD_KEY_87, new_key}
-    assert both[new_key]["trials"] == 4 and alone[new_key]["trials"] == 2
+    assert both[new_key]["trials"] == 4 and alone[new_key]["trials"] == 2 and both[OLD_KEY_87]["trials"] == 2
     assert both[new_key]["deg_per_count"] == pytest.approx(0.1055, rel=0.01)
     assert both[new_key]["rel_sigma"] <= alone[new_key]["rel_sigma"]
     # another frame cap is a KNOWN difference between two new keys: not pooled
@@ -315,3 +316,25 @@ def test_the_learned_entry_is_the_tightest_not_merely_the_exact_one():
     assert key == OLD_KEY_87 and entry["trials"] == 3
     by[new_key] = _entry(0.106, 0.02, trials=5)
     assert tp.find_learned_entry(by, THIS_PC)[0] == new_key
+
+
+def test_two_known_regimes_never_meet_through_an_old_key():
+    """Review 8b: frame cap 60 (A, two scattered trials) and 120 (B, six tight trials near another value)
+    plus one old two-field trial. The old key must not pool both and then be handed out for A."""
+    from deadbymapper.learning.learners import mouse_yaw as my
+
+    key_a = tp.settings_key(THIS_PC)
+    key_b = tp.settings_key({**THIS_PC, "FPSLimitMode": "120", "FrameRateLimit": "120.000000"})
+    assert key_a != key_b
+
+    def item(key: str, v: float, i: int) -> dict:
+        return {"kind": "yaw_estimate", "settings": key, "closure_deg_per_count": v, "closure_sigma": 0.001,
+                "camera_owner_known": True, "deg_per_count": v, "_session": f"s{i}", "trial": 0}  # fmt: skip
+
+    ev = [item(key_a, 0.103, 0), item(key_a, 0.113, 1), item(OLD_KEY_87, 0.108, 2)]
+    ev += [item(key_b, 0.104 + 0.0002 * i, 10 + i) for i in range(6)]
+    by = my.aggregate_yaw(ev)["by_settings"]
+    assert by[OLD_KEY_87]["trials"] == 1 and by[key_a]["trials"] == 3 and by[key_b]["trials"] == 7
+    found = tp.find_learned_entry(by, THIS_PC)
+    assert found is not None and found[0] in (key_a, OLD_KEY_87)
+    assert 0.106 < found[1]["deg_per_count"] < 0.110  # A's own trials (and the old one), not B's 0.104

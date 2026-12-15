@@ -84,8 +84,14 @@ def read_bytes_shared(path: Path) -> bytes:
     handle = create(str(path), generic_read, share_all, None, open_existing, 0, None)
     if handle is None or handle == wintypes.HANDLE(-1).value:
         err = ctypes.get_last_error()
-        raise OSError(err, ctypes.FormatError(err).strip(), str(path))
-    fd = msvcrt.open_osfhandle(handle, os.O_RDONLY | getattr(os, "O_BINARY", 0))  # the fd owns the handle
+        raise OSError(None, ctypes.FormatError(err).strip(), str(path), err)  # winerror -> the right subclass
+    try:
+        fd = msvcrt.open_osfhandle(handle, os.O_RDONLY | getattr(os, "O_BINARY", 0))  # the fd owns the handle
+    except Exception:
+        close = ctypes.WinDLL("kernel32").CloseHandle
+        close.argtypes = [wintypes.HANDLE]
+        close(handle)  # never leave a handle on the game's file behind
+        raise
     with os.fdopen(fd, "rb") as f:
         return f.read(MAX_INI_BYTES)
 
@@ -348,7 +354,7 @@ def read_game_settings(
     config_dir: Path | None = None, *, reader: Callable[[Path], IniFile] = read_ini
 ) -> GameSettingsRead:
     """Read GameUserSettings.ini, Input.ini and Engine.ini of the game's config folder (shared read:
-    plain ``open`` for reading - the game's files are never written, locked or renamed). Never raises
+    ``read_bytes_shared``, held only for the read - the game's files are never written, locked or renamed). Never raises
     for a missing / locked / undecodable file: it is reported in ``ini.*`` and ``errors``."""
     d = pick_config_dir(config_dir)
     values: dict[str, str] = {}

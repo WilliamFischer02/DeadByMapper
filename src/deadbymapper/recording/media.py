@@ -45,6 +45,10 @@ from ..core.lifecycle import Service
 
 log = logging.getLogger(__name__)
 
+# (x, y, w, h) client fractions: where the survivor name column can be under any HUD layout at any aspect
+# ratio. Blacked out in stored frames when the exact mask for a non-16:9 frame cannot be computed.
+OFF_ASPECT_NAME_STRIP = (0.0, 0.30, 0.40, 0.55)
+
 FRAMES_IDX = "frames.idx"
 AUDIO_IDX = "audio.idx"
 
@@ -229,11 +233,16 @@ class MediaRecorder(Service):
             return self.mask
         got = self._mask_by_size.get((w, h))
         if got is None:
+            # what is used when the lookup fails: the fixed rectangles, and - at any other shape than
+            # 16:9, where they may miss the column (21:9: names up to x 0.28) - a wide strip as well
+            safe = (
+                self.mask if h <= 0 or abs(w / h - 16 / 9) <= 0.01 * (16 / 9) else (*self.mask, OFF_ASPECT_NAME_STRIP)
+            )
             try:
-                got = tuple(self.mask_for(w, h)) or self.mask
+                got = tuple(r for r in self.mask_for(w, h) if r[2] > 0 and r[3] > 0) or safe
             except Exception:
                 log.exception("name mask for %dx%d failed - using the default rectangles", w, h)
-                got = self.mask
+                got = safe
             self._mask_by_size[(w, h)] = got
         return got
 

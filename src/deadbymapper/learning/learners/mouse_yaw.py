@@ -226,14 +226,17 @@ def starved_intervals(session: SessionData, start_ns: int, end_ns: int) -> tuple
 
 def _pools_into(src_key: str, dst_key: str) -> bool:
     """True when a measurement filed under ``src_key`` counts for ``dst_key`` as it is: the same key, or
-    one that differs only in fields unknown on one side (no known difference, no shift)."""
+    a key that says LESS - equal in every field it records, "?" in the others. One way only: an old
+    two-field key must not collect the trials of two known, different regimes (frame cap 60 and 120)
+    and then be handed out as the tightest entry for either (review 8b)."""
     if src_key == dst_key:
         return True
     src, dst = tp.parse_key(src_key), tp.parse_key(dst_key)
     if src is None or dst is None:
         return False
-    t = tp.transfer(src, dst)
-    return t is not None and t.only_unknown and t.log_shift == 0.0
+    if any(src.get(k, tp.UNKNOWN) != dst.get(k, tp.UNKNOWN) for k in tp.PRIMARY_KEYS):
+        return False
+    return all(src.get(k, tp.UNKNOWN) in (dst.get(k, tp.UNKNOWN), tp.UNKNOWN) for k in tp.REGIME_KEYS)
 
 
 def settings_key(game_settings: dict[str, str]) -> str:
@@ -713,7 +716,11 @@ class MouseYawLearner:
     def evaluate(self, evidence: list[dict[str, Any]], knowledge: dict[str, Any]) -> dict[str, float]:
         out: dict[str, float] = {}
         for key, k in knowledge.get("by_settings", {}).items():
-            vals = [float(e["deg_per_count"]) for e in evidence if e.get("settings") == key and e.get("deg_per_count")]
+            vals = [
+                float(e["deg_per_count"])
+                for e in evidence
+                if e.get("deg_per_count") and _pools_into(str(e.get("settings", "")), key)
+            ]
             if len(vals) >= 2 and k.get("deg_per_count"):
                 out[f"{key}:rel_spread"] = float(np.std(vals) / k["deg_per_count"])
             if k.get("deg_per_count") and k.get("sigma"):
@@ -905,9 +912,10 @@ def aggregate_yaw(
     keys = sorted({str(e.get("settings", "")) for e in evidence if e.get("kind") == "yaw_estimate"})
     for key in keys:
         # A key pools every measurement made under the same settings as far as anybody knows: its own,
-        # and those whose key differs only in fields one side did not record ("?": smoothing / frame cap
-        # of the sessions before round 4). Otherwise old and new trials would never be combined and the
-        # rate would stop improving across them (review 8). The between-trial scatter of
+        # and those filed under a key that records less ("?": smoothing / frame cap of the sessions
+        # before round 4) - never the other way round (``_pools_into``). Otherwise old and new trials
+        # would never be combined and the rate would stop improving across them (review 8). The
+        # between-trial scatter of
         # ``combine_trials`` carries what an unrecorded regime may have changed.
         items = [
             e for e in evidence if e.get("kind") == "yaw_estimate" and _pools_into(str(e.get("settings", "")), key)
@@ -949,7 +957,7 @@ def aggregate_yaw(
         routes = [
             r
             for r in route_estimates or []
-            if r.get("settings") == key
+            if _pools_into(str(r.get("settings", "")), key)
             and plausible_dpc(r.get("dpc"))
             and f"{r.get('session')}#{r.get('trial')}" not in starved
         ]

@@ -243,8 +243,13 @@ quit, tell me the folder name." Recordings land in `%LOCALAPPDATA%\DeadByMapper\
   must go through `capture/regions.py` layouts; a privacy mask at an unknown layout is the UNION of all
   candidates. A session re-digested on the other PC keeps ITS OWN game settings (session meta), never
   this PC's ini.
-- A settings key that gains a field splits the knowledge unless aggregation pools keys that differ only
-  in unrecorded fields (`mouse_yaw._pools_into`); the reader takes the tightest usable entry.
+- A settings key that gains a field splits the knowledge unless aggregation pools keys - ONE WAY: a key
+  that records less feeds the fuller key, never the reverse (`mouse_yaw._pools_into`; both ways, an old
+  key collected two known regimes and was handed out as the tightest entry). The reader takes the
+  tightest usable entry.
+- While a HUD layout is undecided, a region is the UNION of its candidates - and one candidate's text box
+  can lie over another candidate's name column (4:3, 5:4). `TextSpotter` blacks out every possible place
+  of `NAME_REGIONS` inside each crop; a new reader must go through it, never crop and OCR by itself.
 - Windows refuses to REPLACE a file that anybody holds open, whatever the reader shares: read the game's
   files with `game_config.read_bytes_shared` (shares read / write / delete), hold the handle for the read
   only, and never keep one open.

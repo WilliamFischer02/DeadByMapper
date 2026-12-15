@@ -54,7 +54,7 @@ from .screen_features import (
     offering_backdrop,
     perk_cluster_score,
 )
-from .screen_text import TextSpotter, UiStrings, load_ui_strings
+from .screen_text import NAME_REGIONS, TextSpotter, UiStrings, load_ui_strings
 
 # (frame width, frame height) -> (the per-PC calibration store for this client, the client size)
 StoreFactory = Callable[[int, int], tuple[CalibrationStore | None, tuple[int, int] | None]]
@@ -168,6 +168,12 @@ class ScreenClassifier:
             self.regions = self._cand_regions[lay.model]
             self.union_regions = union
             self.layout_version += 1
+        # OCR never reads a place where a player's name may be: the name column of the decided layout,
+        # or of EVERY candidate while the layout is open (review 8b)
+        models = [lay.model] if union is _NO_UNION else list(self._cand_regions)
+        self.spotter.forbid(
+            tuple(self._cand_regions[m][n] for m in models for n in NAME_REGIONS if n in self._cand_regions[m])
+        )
 
     @property
     def layout_decided(self) -> bool:

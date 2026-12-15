@@ -46,7 +46,13 @@ docs/RESEARCH.md section 9):
   `input/turn_prior.py` + shipped seed; this laptop starts at 0.106 +- 9.7 % instead of 0.04.
 - **Vision (`m10/hud-aspect`):** four candidate HUD layouts off 16:9, decided by what reads, saved per
   resolution; `tools/hud_probe.py`. Lead: `App` passes the calibration folder; the stored-video name mask
-  follows the frame's aspect (union of all candidates, never open).
+  follows the frame's aspect (union of all candidates; when the lookup fails off 16:9, a wide strip).
+- **Review 8b (follow-up on the 16:10 merge and the fixes; PASS WITH FIXES, applied):** OCR blacks out
+  every possible place of the survivor name column inside each crop (at 4:3 / 5:4 one candidate's title box
+  lay over another's name column - in memory only, never stored); turn-rate pooling is one-way (a key that
+  records less feeds the fuller key, never the reverse); HUD scale held to 0.5-1.5 for the mask; notices
+  corrected. NOT done: `trial_timeline` version not bumped (its output changes only off 16:9, and no such
+  session exists; a bump would re-extract all 22 sessions) - bump it with the first 16:10 fix.
 - **Review 8 (PASS WITH FIXES, all applied):** finds are no longer pinned or drawn through a placement the
   governor hides; old- and new-key turn-rate trials are pooled and the tightest entry wins; seed / carried
   values are amber with their own wording; legend "reference, may differ"; the game's ini files are read
@@ -81,7 +87,12 @@ built / installed on the laptop.
   are in git; the owner should know.
 - The governor's reason strings (`display.py` REASON_*) are shown on the pane: wording not reviewed by the
   owner. (`layout_learning.trial_data_from_track` looks its
-  turn rate up by the trial's exact key: fine, every evidence key has its own pooled entry.)
+  turn rate up by the trial's exact key, which holds that key's trials plus those filed under a key
+  that records less - pooling is one-way, review 8b.)
+- Stored learn video masks the IN-TRIAL name column only; lobby plates and the tally scoreboard are
+  stored as they are (pre-existing; menus leave a 5-minute tail). Decide whether those screens need a mask.
+- `match_details_hint` shares its corner with `own_name_plate` at 16:9 and is read as whitelisted phrases
+  (pre-existing; the name plate shows in menus / tally, the hint in a trial).
 - Lane worktrees and branches (`m10/*`, `.claude/worktrees/`) are still there; remove when the owner agrees.
 
 ---

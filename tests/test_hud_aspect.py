@@ -476,3 +476,79 @@ def test_portraits_learned_through_another_crop_are_dropped_when_the_layout_chan
     assert t.refs[1] is not None
     t.set_layout(HudLayout.for_frame("height", W, H))
     assert t.refs == [None] * len(SLOT_YS) and t.layout.model == "height"
+
+
+# --------------------------------------------------------------------------- review 8b: names and OCR
+class _SeesAll:
+    """An OCR stand-in that reports whether any lit pixel reached it."""
+
+    def __init__(self) -> None:
+        self.crops: list[np.ndarray] = []
+
+    def read(self, crop):
+        from deadbymapper.perception.ocr import OcrResult
+
+        self.crops.append(crop.copy())
+        return [OcrResult("LIT" if crop.any() else "DARK", 1.0)]
+
+
+def test_ocr_never_sees_a_place_where_a_name_may_be():
+    """At 4:3 the title box of one layout candidate lies over the name column of another. While the
+    layout is open, every possible place of the name column is black in every crop OCR gets; once the
+    layout is decided only that layout's column is. At 16:9 nothing changes."""
+    from deadbymapper.capture.regions import candidate_layouts, load_regions, union_region
+    from deadbymapper.perception.screen_text import NAME_REGIONS, TextSpotter
+
+    base = load_regions()
+    w, h = 1280, 960
+    cands = candidate_layouts(w, h)
+    title = union_region([c.region(base["intro_map_title"]) for c in cands])
+    names = [c.region(base[n]) for c in cands for n in NAME_REGIONS]
+    # the premise: at this size the union title box does overlap a possible name column
+    tx, ty, tw, th = title.to_pixels(w, h)
+    assert any(
+        min(tx + tw, x + cw) > max(tx, x) and min(ty + th, y + ch) > max(ty, y)
+        for x, y, cw, ch in (r.to_pixels(w, h) for r in names)
+    )
+    # a frame that is lit ONLY where a name may be
+    frame = np.zeros((h, w, 3), np.uint8)
+    for r in names:
+        x, y, cw, ch = r.to_pixels(w, h)
+        frame[y : y + ch, x : x + cw] = 255
+    ocr = _SeesAll()
+    spotter = TextSpotter(ocr)
+    assert spotter.lines(frame, title) == ["DARK"]  # default: every candidate's column is black
+    assert frame[ty : ty + th, tx : tx + tw].any()  # the frame itself is untouched (blacked out on a copy)
+    # decided layout: only its own column is black - light elsewhere in the crop is read again
+    decided = cands[-1]
+    spotter.forbid(tuple(decided.region(base[n]) for n in NAME_REGIONS))
+    own = decided.region(base["intro_map_title"])
+    seen = spotter.lines(frame, own)
+    ox, oy, ow, oh = own.to_pixels(w, h)
+    nx, ny, nw, nh = decided.region(base[NAME_REGIONS[0]]).to_pixels(w, h)
+    crop = ocr.crops[-1]
+    assert seen in (["DARK"], ["LIT"])
+    x0, y0, x1, y1 = max(ox, nx), max(oy, ny), min(ox + ow, nx + nw), min(oy + oh, ny + nh)
+    if x1 > x0 and y1 > y0:
+        assert not crop[y0 - oy : y1 - oy, x0 - ox : x1 - ox].any()
+    # 16:9: no text region overlaps the name column, so a crop reaches OCR exactly as it is
+    w9, h9 = 1280, 720
+    frame9 = np.full((h9, w9, 3), 200, np.uint8)
+    spot9 = TextSpotter(_SeesAll())
+    for name in ("intro_map_title", "progress_label", "match_details_hint", "menu_back"):
+        if name in base and not base[name].never_ocr:
+            spot9._read(frame9, base[name])
+            assert spot9.ocr.crops[-1].min() == 200, name
+
+
+def test_the_screen_classifier_tells_ocr_which_name_columns_are_possible():
+    from deadbymapper.capture.regions import load_regions
+    from deadbymapper.perception.screen_text import NAME_REGIONS, TextSpotter
+    from deadbymapper.perception.state_classifier import ScreenClassifier
+
+    spotter = TextSpotter()
+    clf = ScreenClassifier(load_regions(), spotter)
+    clf.configure(1280, 960)
+    assert spotter._forbidden is not None and len(spotter._forbidden) == len(clf._cand_regions) * len(NAME_REGIONS)
+    clf.configure(1280, 720)
+    assert len(spotter._forbidden) == len(NAME_REGIONS)  # one layout at 16:9

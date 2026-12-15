@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -734,18 +735,25 @@ class App:
         for e in context:
             recorder.write(e)
 
-    def _stored_video_mask(self) -> tuple[tuple[float, float, float, float], ...]:
-        """Rectangles blacked out in stored learn video: the in-trial column of other players' names.
-        No detector reads it (it is a ``never_ocr`` region), so nothing is lost by not keeping it.
-        Never fails open: if the regions or the HUD scale cannot be read, the measured default
-        rectangle (HUD scale 100 %) is used - video is not stored unmasked."""
-        hud = 1.0
+    @staticmethod
+    def _mask_hud_scale() -> float:
+        """The HUD scale the name mask is placed with: the game's setting, held to a sane range (a value
+        of 0 in the file gave a mask of zero area - review 8b); 1.0 when it cannot be read."""
         try:
             from .gamelink.game_config import read_perception_settings
 
             hud = float(read_perception_settings().get("HudScaleFactor", "100") or 100) / 100.0
         except Exception:
             log.warning("HUD scale unreadable - masking names at the default HUD scale", exc_info=True)
+            return 1.0
+        return min(max(hud, 0.5), 1.5) if math.isfinite(hud) else 1.0
+
+    def _stored_video_mask(self) -> tuple[tuple[float, float, float, float], ...]:
+        """Rectangles blacked out in stored learn video: the in-trial column of other players' names.
+        No detector reads it (it is a ``never_ocr`` region), so nothing is lost by not keeping it.
+        Never fails open: if the regions or the HUD scale cannot be read, the measured default
+        rectangle (HUD scale 100 %) is used - video is not stored unmasked."""
+        hud = self._mask_hud_scale()
         try:
             from .capture.regions import load_regions
 
@@ -753,6 +761,8 @@ class App:
             out = []
             for name in STORED_VIDEO_MASK:
                 r = regions[name].scaled(hud)
+                if not (r.w > 0.01 and r.h > 0.01):
+                    raise ValueError(f"{name}: empty mask at HUD scale {hud}")
                 out.append((r.x, r.y, r.w, r.h))
             return tuple(out)
         except Exception:
@@ -764,13 +774,7 @@ class App:
         aspect ratio, where the game's HUD layout is not known for certain, it is the union of the name
         column under EVERY candidate layout, padded - too much black is harmless, a name is not."""
         fallback = self._stored_video_mask()
-        hud = 1.0
-        try:
-            from .gamelink.game_config import read_perception_settings
-
-            hud = float(read_perception_settings().get("HudScaleFactor", "100") or 100) / 100.0
-        except Exception:
-            pass  # _stored_video_mask() has logged it
+        hud = self._mask_hud_scale()
 
         def rects(w: int, h: int) -> tuple[tuple[float, float, float, float], ...]:
             if h <= 0 or abs(w / h - 16 / 9) <= 0.01 * (16 / 9):

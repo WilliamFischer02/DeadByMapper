@@ -17,6 +17,9 @@ Privacy (docs/FAIR_PLAY.md): regions marked ``never_ocr`` (other players' names,
 BLACKED OUT in every panel under every candidate layout before anything is drawn; nothing is OCR'd
 there. Raw OCR text is never printed - only whitelisted words, a matched map's own name, digits. The
 PNGs contain game frames: they go only to the ``--out`` folder you give, which must be outside the repo.
+They are NOT name-safe: lobby and tally screens show other players' names in places no region covers
+(plates, the scoreboard). Record the probe session in a Custom Game with bots, look at the PNGs on this
+PC only, and never share or commit them.
 """
 
 from __future__ import annotations
