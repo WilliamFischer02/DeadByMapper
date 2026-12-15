@@ -227,8 +227,41 @@ the grid kinds (red cross = `.` cell inside the bounds, red dot = a non-`.` cell
 confirmed; the boxes are ONE arrangement; a clock number says where it is on the SHEET, and the sheet's "up" is
 not known to match anything in game. Nothing here is verified or used by the localizer.
 
+## Multi-floor maps from the wiki's per-floor drawings (Dec 2026)
+`tools/import_floors.py` (local files only: `<map_id>.outline_lower.png` / `.outline_upper.png` from the overlays
+folder) writes, for each map in its `SPECS` table (today Midwich Elementary School and The Game):
+- `floors[i].bounds_polygon_m` (wall centre line), `holes_m` (background-coloured areas inside a floor - Midwich's
+  courtyard seen from upstairs), `size_tiles_reported`, `source`, `verified: false`;
+- the FOOTPRINT as the map-level bounds (union of the floors, origin at its bbox top-left);
+- `connectors[]` `floorplan_*`: a staircase only where a stair symbol (green, or a black stripe hatch) is drawn on
+  BOTH floors at the same place after registration; red "hole / drop" marks as one-way `drop`s (landing straight
+  below, sigma 3 m); unmatched symbols are reported, never used;
+- `exit_gate_hints[]` `floorplan_gate_*` from yellow bars, with their floor and the outward normal;
+- `overlay` = the lowest floor's drawing (`calibrated: false`) and the manifest's `primary` flag for it, `sources`
+  (incl. the wiki's `Module:Datatable` for the per-floor sizes), `status: partial`, and a notes paragraph after
+  `[floor import]`.
+Scale: from the lowest floor's published area; every floor is then checked against its own published area (5 %
+default; a per-floor exception needs its reason in the spec's note - Midwich's "Upper Floors"). Registration:
+`same_canvas` (outer wall at the same pixels + at least one staircase drawn at the same place) or `overlap` (the
+integer shift that maximises the floors' overlap, clearly better than any shift > 8 px away, then >= 3 stair
+symbols within 2.5 m). Anything else REFUSES the map. Entries without the `floorplan_` prefix, verified floors,
+verified / synthetic maps and calibrated overlays are never touched; idempotent. `register_overlays.py`,
+`extract_layout.py` and `import_callouts.py` skip multi-floor maps.
+
+    uv run python tools/import_floors.py --report [--only <id>] --preview <scratch dir>   # dry run + PNG per floor
+    uv run python tools/import_floors.py --write
+
+Not imported (no honest scale or no registered second floor - see `docs/research/2026-12-14/6_floors.md`): the three
+RPD maps and The Underground Complex (no usable published area), Forgotten Ruins (dungeon not registered),
+Trickster's Delusion and Hartshorne Mall (no wiki drawing). **What a picture cannot tell**: whether the wiki-area
+scale is right (the owner's Midwich trial dead-reckons wider than 64 m - check in game), where a drop really lands,
+and whether the stairs drawn are all the stairs.
+
 ## Per-patch checklist
 - New chapter map? Add it to `tools/gen_map_stubs.py` MAPS and run the tool.
+- Multi-floor map reworked or newly drawn per floor on the wiki? Check `Module:Datatable` for the per-floor sizes,
+  fetch the drawings, add / update its `SPECS` entry in `tools/import_floors.py`, `--report --preview`, look at every
+  floor, `--write`.
 - Map reworked (BHVR patch notes "map update")? Drop status to `partial`, re-verify.
 - Map removed from the pool? `available: false` (keep the file for old recordings).
 - Renamed map or intro text changes? Update `aliases`.
