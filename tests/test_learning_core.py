@@ -222,21 +222,26 @@ def test_a_video_in_use_is_kept_and_the_ledger_says_only_what_is_gone(tmp_path, 
     b = make_session(root, "b")
     for d in (a, b):
         dg.digest_session(d, store, [ln])
-    real = Path.unlink
+    before = sorted(p.name for p in a.iterdir())
+    real = Path.rename
+    held = sorted(a.glob("*.mp4"))[-1]  # the segment the player has open (a rename needs delete access too)
 
-    def unlink(self, missing_ok=False):
-        if self.parent.name == "a" and self.suffix == ".mp4":
+    def rename(self, target):
+        if self == held:
             raise PermissionError(13, "in use", str(self))
-        return real(self, missing_ok=missing_ok)
+        return real(self, target)
 
-    monkeypatch.setattr(Path, "unlink", unlink)
+    monkeypatch.setattr(Path, "rename", rename)
     assert dg.prune_media(store, keep_gb=0.0, learners=[ln], root=root) == ["b"]
-    assert list(a.glob("*.mp4")) and not list(b.glob("*.mp4"))
+    # ALL of a's media is still there under its own names (never a session of one segment and no sound)
+    assert sorted(p.name for p in a.iterdir()) == before and not list(b.glob("*.mp4"))
     sessions = store.ledger()["sessions"]
     assert sessions["a"].get("media") is not False and sessions["b"]["media"] is False
-    monkeypatch.setattr(Path, "unlink", real)
+    monkeypatch.setattr(Path, "rename", real)
+    (a / ("frames_009.mp4" + dg.PRUNING_SUFFIX)).write_bytes(b"x")  # left by a prune that was killed
     assert dg.prune_media(store, keep_gb=0.0, learners=[ln], root=root) == ["a"]
     assert store.ledger()["sessions"]["a"]["media"] is False
+    assert not list(a.glob("*.mp4")) and not list(a.glob("*" + dg.PRUNING_SUFFIX))
 
 
 def test_prune_never_touches_undigested_or_protected_sessions(tmp_path):

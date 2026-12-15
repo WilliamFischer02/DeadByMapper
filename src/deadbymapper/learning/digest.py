@@ -34,6 +34,7 @@ from .store import KnowledgeStore
 log = logging.getLogger(__name__)
 
 MEDIA_SUFFIXES = (".mp4", ".wav")
+PRUNING_SUFFIX = ".pruning"  # a media file renamed aside by the pruner, about to be deleted
 HARD_CEILING_FACTOR = 2.0  # above this multiple of the media budget even undigested sessions are pruned
 KEEP_MARKER = "keep"  # a file with this name in a session folder: never prune or discard this session
 # Timeline items that do not mean a trial was played (see labels.py); every other kind does.
@@ -458,24 +459,43 @@ def prune_media(
     ledger = store.ledger()
 
     def drop(d: Path) -> int:
-        """Delete a session's media. A file somebody holds open (the Routes page playing it back: the
-        decoder does not share delete) stays; the session then counts as NOT pruned - the ledger never
-        claims more than the disk holds - and the next digest tries again."""
-        freed = 0
-        left = False
-        for p in d.glob("*"):
-            if p.suffix in MEDIA_SUFFIXES:
+        """Delete a session's media - ALL of it or none. A file somebody holds open (the Routes page
+        playing it back: the decoder does not share delete) cannot go, and a session left with one
+        segment and no sound would look like media to a later re-extraction (a full timeline replaced
+        by a fragment's - review 10b). So every file is first RENAMED aside (a rename needs the same
+        access as a delete and can be undone); only when all of them moved are they deleted. A session
+        that stays is not marked; the next digest tries again."""
+        for stale in d.glob("*" + PRUNING_SUFFIX):  # a prune that was killed between the two steps
+            try:
+                stale.unlink(missing_ok=True)
+            except OSError:
+                log.info("left-over %s is still in use", stale.name)
+        files = [p for p in d.glob("*") if p.suffix in MEDIA_SUFFIXES]
+        moved: list[tuple[Path, Path]] = []
+        try:
+            for p in files:
+                aside = p.with_name(p.name + PRUNING_SUFFIX)
+                p.rename(aside)
+                moved.append((p, aside))
+        except OSError:
+            log.info("media of %s is in use - kept for now", d.name)
+            for p, aside in reversed(moved):
                 try:
-                    size = p.stat().st_size
-                    p.unlink(missing_ok=True)
-                    freed += size
+                    aside.rename(p)
                 except OSError:
-                    left = True
-                    log.info("media of %s is in use - kept for now (%s)", d.name, p.name)
-        if not left:
-            pruned.append(d.name)
-            if d.name in ledger["sessions"]:
-                ledger["sessions"][d.name]["media"] = False
+                    log.warning("could not put %s back", p.name, exc_info=True)
+            return 0
+        freed = 0
+        for _p, aside in moved:
+            try:
+                size = aside.stat().st_size
+                aside.unlink(missing_ok=True)
+                freed += size
+            except OSError:  # (it carries the prune suffix: no learner takes it for media; swept next time)
+                log.info("could not delete %s yet", aside.name)
+        pruned.append(d.name)
+        if d.name in ledger["sessions"]:
+            ledger["sessions"][d.name]["media"] = False  # informational: readers ask the disk (_has_media)
         return freed
 
     try:

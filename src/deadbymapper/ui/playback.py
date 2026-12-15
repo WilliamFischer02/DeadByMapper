@@ -54,6 +54,10 @@ TRIAL_PICTURE_STATES = ("in_match", "intro")
 OWN_TRIAL_OVER = ("dead", "escaped")  # after these the screen is the result screen / other players
 EDGE_BEFORE_S = 3.0  # cut this long before the first reading of a non-trial screen (fade-in, the 2nd reading)
 EDGE_AFTER_S = 1.0  # and open this long after the trial picture is back
+END_SLACK_S = 15.0  # the end screen's first reading may come this long after the span's end (a trial ended
+#                     by the Esc-menu rule or a dark fade): still the evidence that the picture stopped
+REOPEN_AFTER = ("menu",)  # the only non-trial state after which the trial picture may be shown again
+MASK_HUD_SCALES = tuple(round(0.5 + 0.05 * n, 2) for n in range(21))  # 0.5 .. 1.5, what app._mask_hud_scale allows
 GATE_AT_WALL_M = 4.0  # an exit-gate mark within this of the outer wall "sits at the wall"
 OUTSIDE_TOL_M = 1.0  # a route point less than this outside the outline counts as inside (wall hugging)
 STEP_PAST_S = 0.6  # "previous event" skips one that is just behind the playhead (else it sticks there)
@@ -145,50 +149,69 @@ def safe_video_windows(timeline: list[dict[str, Any]] | None, start_ns: int, end
     """The parts of a trial span whose frames may be SHOWN: the player's own trial picture only.
 
     The stored video blacks out the HUD's name column and nothing else, so playback must never reach a
-    screen that prints names elsewhere (review 10):
+    screen that prints names elsewhere (reviews 10 and 10b). Every rule fails CLOSED:
 
-    * the trial span's END is not the end of the trial picture - the pipeline needs two end readings, so
-      ``end_ns`` is the time of a frame already read as tally / lobby (the scoreboard). Every timeline
-      ``state`` that is not the trial (``post_match``, ``lobby``, ``loading``, ``menu``) closes the
-      window ``EDGE_BEFORE_S`` before its first reading; only a later ``in_match`` opens it again
-      (the Esc menu, or an end screen misread as the menu);
-    * after the player's own death or escape the game shows the result screen and then OTHER players
-      (spectating): the window ends ``EDGE_BEFORE_S`` before the first ``dead`` / ``escaped`` status
-      and never opens again;
-    * no timeline (the evidence is gone or was never made) = no window. Fail closed."""
+    * the span must have BEGUN ON SCREEN: its first trial picture is the intro, or follows a loading
+      screen directly. A "trial" that begins right after a scoreboard is the SPECTATE view (other
+      players' cameras, their names) or a trial resumed after a misread - neither is shown, and neither
+      is a span that began with nothing known before it (the app started mid-trial);
+    * the span's END is not the end of the trial picture - the pipeline needs two end readings, so
+      ``end_ns`` is the time of a frame already read as the scoreboard. A non-trial ``state`` closes the
+      window ``EDGE_BEFORE_S`` before its first reading. Only the Esc ``menu`` may open it again (when
+      ``in_match`` returns); after ``post_match`` / ``lobby`` / ``loading`` nothing is shown any more;
+    * a window that is still open when the span ends has NO evidence of where the trial picture stopped
+      (no screen text was read: OCR missing, the app closed mid-trial): it is not shown. The same goes
+      for a timeline made without OCR (its ``stats`` item says so) and for no timeline at all;
+    * the player's own ``dead`` / ``escaped`` ends everything ``EDGE_BEFORE_S`` before it (it is read
+      from the result screen, so in practice the state rule cuts first)."""
     if not timeline:
         return []
+    items = [i for i in timeline if isinstance(i, dict)]
+    if any(i.get("kind") == "eval" and i.get("ocr") is False for i in items):
+        return []  # the timeline's own run report: no screen text was read, so no end screen was either
     states = sorted(
         (int(i["t_ns"]), str(i.get("state", "")))
-        for i in timeline
-        if isinstance(i, dict) and i.get("kind") == "state" and i.get("t_ns") is not None
+        for i in items
+        if i.get("kind") == "state" and i.get("t_ns") is not None
     )
-    hard_end = end_ns - int(EDGE_BEFORE_S * 1e9)  # even when no end state was written
-    for i in timeline:
-        if isinstance(i, dict) and i.get("kind") == "status" and i.get("status") in OWN_TRIAL_OVER:
+    edge = int(EDGE_BEFORE_S * 1e9)
+    hard_end = end_ns - edge
+    for i in items:
+        if i.get("kind") == "status" and i.get("status") in OWN_TRIAL_OVER:
             ts = int(i.get("t_ns", -1) or -1)
             if start_ns <= ts <= end_ns:
-                hard_end = min(hard_end, ts - int(EDGE_BEFORE_S * 1e9))
-    # the state when the span begins: the last state written up to shortly after it (the trial's first
-    # in_match reading IS its start); unknown = closed until an in_match state says otherwise
+                hard_end = min(hard_end, ts - edge)
+    # How the span began: the states up to shortly after its start (the trial's first in_match reading IS
+    # its start). The run of trial-picture states at the end of them is the opening.
     slack = int(2e9)
-    before = [st for ts, st in states if ts <= start_ns + slack]
-    is_open = bool(before) and before[-1] in TRIAL_PICTURE_STATES
-    t_open = start_ns
+    before = [(ts, st) for ts, st in states if ts <= start_ns + slack]
+    k = len(before)
+    while k > 0 and before[k - 1][1] in TRIAL_PICTURE_STATES:
+        k -= 1
+    opening = before[k:]
+    if not opening:
+        return []  # the span does not begin with a trial picture anybody read
+    began_on_screen = any(st == "intro" for _ts, st in opening) or (k > 0 and before[k - 1][1] == "loading")
+    if not began_on_screen:
+        return []
+    t_open = max(start_ns, opening[0][0])  # never a frame from before the opening state's own first reading
+    is_open, may_reopen = True, True
     out: list[tuple[int, int]] = []
     for ts, st in states:
         if ts <= start_ns + slack:
             continue
-        if ts > end_ns + slack:
+        if ts > end_ns + int(END_SLACK_S * 1e9):
             break
         trial_picture = st in TRIAL_PICTURE_STATES
         if is_open and not trial_picture:
-            out.append((t_open, ts - int(EDGE_BEFORE_S * 1e9)))
+            out.append((t_open, ts - edge))
             is_open = False
-        elif not is_open and trial_picture:
+            may_reopen = st in REOPEN_AFTER  # the Esc menu; a scoreboard, lobby or loading screen ends it
+        elif not is_open and trial_picture and may_reopen:
             is_open, t_open = True, ts + int(EDGE_AFTER_S * 1e9)
-    if is_open:
-        out.append((t_open, end_ns))
+        elif not is_open and not trial_picture:
+            may_reopen = may_reopen and st in REOPEN_AFTER
+    # (still open here = nothing read after the trial picture: not shown, see above)
     return [(a, min(b, hard_end)) for a, b in out if min(b, hard_end) > a]
 
 
@@ -198,19 +221,28 @@ def frames_in_windows(index: list[tuple[int, int, int]], windows: list[tuple[int
 
 
 def name_mask_rects(width: int, height: int) -> tuple[tuple[float, float, float, float], ...]:
-    """Where other players' names can stand in a trial frame of this size, as client fractions: the name
-    column under EVERY candidate HUD layout, at the largest HUD scale, padded. Blacked out again on every
-    frame shown (the stored file should already be black there - an older build's may not be)."""
+    """Where other players' names can stand in a trial frame of this size, as client fractions: per name
+    region the BOUNDING BOX of its place under every candidate HUD layout at every HUD scale the recorder
+    can have used (0.5 - 1.5: the column moves with the scale, so two scales do not cover the ones
+    between - review 10b), padded. Blacked out again on every frame shown (the stored file should
+    already be black there - an older build's may not be). Too much black is harmless, a name is not."""
     try:
         from ..capture.regions import privacy_mask_rects
         from ..perception.screen_text import NAME_REGIONS
 
         pad = 0.01
+        boxes: list[list[float]] = []
+        for hud in MASK_HUD_SCALES:
+            for n, (x, y, w, h) in enumerate(privacy_mask_rects(NAME_REGIONS, width, height, hud)):
+                if n == len(boxes):
+                    boxes.append([x, y, x + w, y + h])
+                else:
+                    b = boxes[n]
+                    b[0], b[1], b[2], b[3] = min(b[0], x), min(b[1], y), max(b[2], x + w), max(b[3], y + h)
         out = []
-        for hud in (1.0, 1.5):  # app._mask_hud_scale allows up to 1.5
-            for x, y, w, h in privacy_mask_rects(NAME_REGIONS, width, height, hud):
-                x0, y0 = max(0.0, x - pad), max(0.0, y - pad)
-                out.append((x0, y0, min(1.0, x + w + pad) - x0, min(1.0, y + h + pad) - y0))
+        for bx0, by0, bx1, by1 in boxes:
+            x0, y0 = max(0.0, bx0 - pad), max(0.0, by0 - pad)
+            out.append((x0, y0, min(1.0, bx1 + pad) - x0, min(1.0, by1 + pad) - y0))
         if not out or any(r[2] <= 0.01 or r[3] <= 0.01 for r in out):
             raise ValueError("empty name mask")
         return tuple(out)
@@ -741,12 +773,16 @@ class TrialPlayer:
         next_i = -1
         cache: OrderedDict[int, Any] = OrderedDict()
         last_pub = 0.0
+        bad_k = -1  # a frame that could not be decoded: not tried again until another one is asked for
         try:
             while True:
                 with self._cv:
                     if self._stop or gen != self._gen:
                         return
                     k = self.frame_for(self._pos_locked())
+                    if k == bad_k:
+                        self._cv.wait(1.0)  # paused on a broken frame: no seek-and-fail five times a second
+                        continue
                     if k == self.store.k or k < 0:
                         if self._playing and k + 1 < len(self._ts):
                             due = (self._ts[k + 1] - self._start_ns) / 1e9 - self._pos_locked()
@@ -781,10 +817,11 @@ class TrialPlayer:
                             ok, bgr = cap.read()
                     next_i = i + 1 if ok else 10**9  # after a failure the next frame seeks afresh
                     if not ok or bgr is None:
-                        self.failed = True
+                        bad_k = k
                         with self._cv:  # nothing to show for this frame: wait for the clock to move on
-                            if self.frame_for(self._pos_locked()) == k and not self._stop and gen == self._gen:
-                                self._cv.wait(0.2)
+                            if self._stop or gen != self._gen:
+                                return  # (a decoder of a trial that was closed reports nothing)
+                            self.failed = True
                         continue
                     img = _qimage(blacken(bgr, mask))
                     cache[k] = img
@@ -799,7 +836,9 @@ class TrialPlayer:
                 last_pub = time.monotonic()
         except Exception:
             log.exception("trial playback stopped")
-            self.failed = True
+            with self._cv:
+                if gen == self._gen:
+                    self.failed = True
         finally:
             if cap is not None:
                 cap.release()  # the file is free again (the media pruner can delete it)

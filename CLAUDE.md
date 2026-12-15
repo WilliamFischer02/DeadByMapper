@@ -380,6 +380,10 @@ quit, tell me the folder name." Recordings land in `%LOCALAPPDATA%\DeadByMapper\
   `playback.safe_video_windows` (not the end of the span, not an Esc menu, nothing after the own death /
   escape, nothing without a timeline) and blacks the name column out again (`name_mask_rects`). "Inside the
   trial span" is not "the trial picture" (review 10).
+- A "trial" is not always the player's trial: SPECTATE on the scoreboard gives `post_match` -> `in_match`,
+  and the pipeline starts a second trial there (other players' cameras). Showing frames needs a span that
+  BEGAN ON SCREEN (intro, or right after loading) and evidence of where its picture ended; a privacy rule
+  with no evidence on one side is closed on that side, never open (review 10b). Learners still get that span.
 - A map with more than one floor is ONE outline to the localizer: an area at most, never a dot or LOCKED,
   no automatic alignment (`MULTI_FLOOR_AREA_ONLY`, pinned by `tests/test_map_floors.py`). Making a map
   `partial` switches the whole 2-D runtime on for it - check what that reaches before flipping a status.

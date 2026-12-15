@@ -66,6 +66,26 @@ checked seeks, plausible closures). Open: 13 (the perceived gate within 3 s of a
 names the upper-floor drawing only in `floors[].source`; `--preview` may write into the repo; The Game's
 underlay is the lower floor while its gates are upstairs).
 
+**Review 10b (of the fixes, after the build): PASS WITH FIXES**, no fair-play violation, the two-floor guard
+and the decoder's generation logic hold. Two holes were left in `safe_video_windows` and are closed in the
+commit after `17b3da9` (NOT in the installed `3a92e34`): (1) pressing SPECTATE on the scoreboard starts a
+second "trial" that begins with `in_match` right after `post_match` - other players' cameras, played back;
+now a span must have BEGUN ON SCREEN (intro, or directly after a loading screen) and only an Esc `menu` may
+reopen a window. (2) With no closing state (no OCR, the app closed mid-trial) the window stayed open to the
+span's end; now a window with no evidence of its end is not shown. Also: the display mask is the bounding box
+over HUD scales 0.5 - 1.5 (two scales did not cover the ones between), a broken frame is not retried five
+times a second, the pruner moves a session's media aside before deleting (all or nothing), `map_layout` v3.
+On the 16 digested trials: 15 keep their video (last frame shown 3 s before the span's end, more after a
+late menu); only `2026-11-10_155752` (opened on a menu, no loading screen before it) loses it. The own `dead` / `escaped` never cut anything on real data (it is read from the result screen, at the
+span's end). Open from 10b: the 3 s margin is not measured against real scoreboards (`perception_probe`: last
+`in_match` reading vs first `tally`); a spectate "trial" still reaches `mouse_yaw` / `trial_tracks` (the
+pipeline starts it); the match model's `_nearest_gen` / `_associate_gate` accept CONVERGING without asking
+the display (moot until a two-floor map has spots); a playback load already running when a trial starts is
+not cancelled; `RoutesPage.onScreen` has no test.
+
+**F6 = "I am changing floor here"** (`UserMark` `floor_change`, the owner's OK: "find a different f key"):
+a label, answered on the pane, on the Routes timeline; nothing else uses it yet. Not in `3a92e34`.
+
 **The owner's seven new trials** (`2026-12-14_194422` ... `_205553`, installed `a93c120`, 30 fps throughout):
 map titles 6 of 7 at >= 0.93; generator counter read in all (two trials to 0, gates powered and opened read);
 own status incl. downed / carried / hooked in all; 14 generator marks, no gate mark; display "area" on the four

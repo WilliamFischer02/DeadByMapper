@@ -227,26 +227,66 @@ def test_spectating_an_esc_menu_and_a_missing_timeline_are_never_shown():
     from deadbymapper.ui.playback import safe_video_windows
 
     s = 1_000_000_000
-    base = [{"kind": "state", "t_ns": START_NS, "state": "in_match"}]
-    # no end state was written (the app closed mid-trial): still not the very end
-    assert safe_video_windows(base, START_NS, END_NS) == [(START_NS, END_NS - 3 * s)]
-    # own death: the result screen, then other players - nothing after it, although the span runs on
+    end = {"kind": "state", "t_ns": END_NS - s, "state": "post_match"}
+    begin = [
+        {"kind": "state", "t_ns": START_NS - 30 * s, "state": "loading"},
+        {"kind": "state", "t_ns": START_NS, "state": "in_match"},
+    ]
+    base = [*begin, end]
+    assert safe_video_windows(base, START_NS, END_NS) == [(START_NS, END_NS - 4 * s)]
+    # the end screen's first reading may come a little AFTER the span's end: still the evidence
+    late = [*begin, {"kind": "state", "t_ns": END_NS + 2 * s + 1, "state": "post_match"}]
+    assert safe_video_windows(late, START_NS, END_NS) == [(START_NS, END_NS - 3 * s)]
+    # NOTHING was read after the trial picture (no OCR, the app closed mid-trial): where the picture
+    # stopped is not known, so nothing is shown - the scoreboard and the lobby would be inside (10b)
+    assert safe_video_windows(begin, START_NS, END_NS) == []
+    assert safe_video_windows([*base, {"kind": "eval", "ocr": False}], START_NS, END_NS) == []
+    assert safe_video_windows([*base, {"kind": "eval", "ocr": True}], START_NS, END_NS) != []
+    # a "trial" that begins right after a scoreboard is the SPECTATE view (or a trial resumed after a
+    # misread): never shown. Nor one with nothing known before it, nor one out of a lobby or a menu.
+    for prev in ("post_match", "lobby", "menu", None):
+        pre = [] if prev is None else [{"kind": "state", "t_ns": START_NS - 9 * s, "state": prev}]
+        spect = [*pre, {"kind": "state", "t_ns": START_NS, "state": "in_match"}, end]
+        assert safe_video_windows(spect, START_NS, END_NS) == [], prev
+    # ... while the intro itself is a beginning on screen, whatever was read before it
+    intro = [
+        {"kind": "state", "t_ns": START_NS - 40 * s, "state": "lobby"},
+        {"kind": "state", "t_ns": START_NS, "state": "intro"},
+        {"kind": "state", "t_ns": START_NS + 7 * s, "state": "in_match"},
+        end,
+    ]
+    assert safe_video_windows(intro, START_NS, END_NS) == [(START_NS, END_NS - 4 * s)]
+    # the opening state's own first reading, not the span's start, opens the window
+    lag = [begin[0], {"kind": "state", "t_ns": START_NS + s, "state": "in_match"}, end]
+    assert safe_video_windows(lag, START_NS, END_NS) == [(START_NS + s, END_NS - 4 * s)]
+    # own death / escape: nothing from 3 s before it on, although the span runs on
     dead = [*base, {"kind": "status", "t_ns": START_NS + 30 * s, "status": "dead"}]
     assert safe_video_windows(dead, START_NS, END_NS) == [(START_NS, START_NS + 27 * s)]
     esc = [*base, {"kind": "status", "t_ns": START_NS + 50 * s, "status": "escaped"}]
     assert safe_video_windows(esc, START_NS, END_NS) == [(START_NS, START_NS + 47 * s)]
-    # the Esc menu (or an end screen misread as the menu): closed until the trial picture is back
+    # the Esc menu: closed until the trial picture is back
     menu = [
-        *base,
+        *begin,
         {"kind": "state", "t_ns": START_NS + 20 * s, "state": "menu"},
         {"kind": "state", "t_ns": START_NS + 26 * s, "state": "in_match"},
+        end,
     ]
     assert safe_video_windows(menu, START_NS, END_NS) == [
         (START_NS, START_NS + 17 * s),
-        (START_NS + 27 * s, END_NS - 3 * s),
+        (START_NS + 27 * s, END_NS - 4 * s),
     ]
-    never_back = [*base, {"kind": "state", "t_ns": START_NS + 20 * s, "state": "menu"}]
+    never_back = [*begin, {"kind": "state", "t_ns": START_NS + 20 * s, "state": "menu"}]
     assert safe_video_windows(never_back, START_NS, END_NS) == [(START_NS, START_NS + 17 * s)]
+    # a scoreboard, then "in_match" again inside ONE span (a label drawn across both): SPECTATING - the
+    # window does not open again, not even through a menu after it
+    again = [
+        *begin,
+        {"kind": "state", "t_ns": START_NS + 20 * s, "state": "post_match"},
+        {"kind": "state", "t_ns": START_NS + 24 * s, "state": "menu"},
+        {"kind": "state", "t_ns": START_NS + 26 * s, "state": "in_match"},
+        end,
+    ]
+    assert safe_video_windows(again, START_NS, END_NS) == [(START_NS, START_NS + 17 * s)]
     # fail closed: no timeline, or one that never says the trial picture was on
     assert safe_video_windows([], START_NS, END_NS) == []
     assert safe_video_windows(None, START_NS, END_NS) == []
@@ -254,6 +294,8 @@ def test_spectating_an_esc_menu_and_a_missing_timeline_are_never_shown():
 
 
 def test_the_name_column_is_blacked_out_again_on_every_frame_shown():
+    from deadbymapper.capture.regions import privacy_mask_rects
+    from deadbymapper.perception.screen_text import NAME_REGIONS
     from deadbymapper.ui.playback import blacken, name_mask_rects
 
     for w, h in ((1280, 720), (1280, 800), (1024, 768)):
@@ -262,7 +304,14 @@ def test_the_name_column_is_blacked_out_again_on_every_frame_shown():
         img = blacken(np.full((h, w, 3), 200, np.uint8), rects)
         for x, y, rw, rh in rects:
             assert not img[int(y * h) : int((y + rh) * h), int(x * w) : int((x + rw) * w)].any()
-        assert 0.02 < float((img == 0).all(axis=2).mean()) < 0.5  # a column, not the picture
+        assert 0.02 < float((img == 0).all(axis=2).mean()) < 0.6  # a column, not the picture
+        # at least what the recorder masked, at EVERY HUD scale it can have used (10b: the column moves
+        # with the scale; the masks for 100 % and 150 % do not cover 70 %, 80 % or 125 %)
+        for hud in (0.5, 0.7, 0.8, 1.0, 1.25, 1.5):
+            for x, y, rw, rh in privacy_mask_rects(NAME_REGIONS, w, h, hud):
+                x0, y0 = max(0, int(x * w)), max(0, int(y * h))
+                x1, y1 = min(w, int(np.ceil((x + rw) * w))), min(h, int(np.ceil((y + rh) * h)))
+                assert not img[y0:y1, x0:x1].any(), (w, h, hud)
 
 
 def test_a_pruned_video_still_opens_from_the_events(store, tmp_path):

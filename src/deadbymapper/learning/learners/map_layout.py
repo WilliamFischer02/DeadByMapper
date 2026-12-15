@@ -44,7 +44,9 @@ MIN_TRIALS_FOR_USE = 2
 
 class MapLayoutLearner:
     name = NAME
-    version = 2  # 2: whole-trial batch alignment per trial (+ start-posterior sidecars)
+    # 2: whole-trial batch alignment per trial (+ start-posterior sidecars)
+    # 3: nothing is aligned or learned by itself on a map with more than one floor
+    version = 3
     requires: tuple[str, ...] = ("trial_tracks",)
     needs_media = False
     title = "Generator spots"
