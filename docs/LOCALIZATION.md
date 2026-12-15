@@ -926,7 +926,7 @@ changed further this round.
 and is not comparable with earlier rounds; the veto adds one `estimate()` per fix, nothing per tick):
 | bench | before (round 5 code) | after |
 |---|---|---|
-| `bench_localization` (authored, 50 seeds) | 10/22/72/96 % within 3 m after fix 1-4, median 1.13 m, p90 1.69 m, 29/50 locked at 51 s, FALSE-LOCKED 0.00 %, 1.96 ms/tick | identical accuracy, 29/50 locked at 52 s, FALSE-LOCKED 0.00 %, 3.12 ms/tick (load) |
+| `bench_localization` (authored, 50 seeds) | 10/22/72/96 % within 3 m after fix 1-4, median 1.13 m, p90 1.69 m, 29/50 locked at 51 s, FALSE-LOCKED 0.00 %, 1.96 ms/tick | identical accuracy, 29/50 locked at 52 s, FALSE-LOCKED 0.00 %, 3.12 ms/tick under load; 1.61 ms/tick re-run after merging main (quieter machine) |
 | `bench_localization --realism` | 10/22/46/66 %, median 1.70 m, p90 58.35 m, 12/50 locked at 45 s, **FALSE-LOCKED 1.02 %**, 2.72 ms/tick | identical accuracy, 11/50 locked at 50 s, **FALSE-LOCKED 0.00 %**, 2.74 ms/tick |
 | bench_global square arena, false F10 | 1/20 LOCKED, 100 % false (84 samples) | 0/20 LOCKED |
 
