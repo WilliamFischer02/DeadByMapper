@@ -32,6 +32,8 @@ from ..core.events import (
     Role,
     TerrorRadiusObserved,
     Tick,
+    TrialCue,
+    TrialCueObserved,
     TrSource,
     UserMark,
 )
@@ -178,7 +180,11 @@ class Realism:
     * ``obstacle_every_s``: while walking, something the map does not have (a tree, a teammate) stops the
       player for 0.6-1.5 s; the keys still push, optical flow says "still".
     * ``speed_burst_every_s``: haste for ``speed_burst_s`` at ``speed_burst_factor`` x speed (perks after an
-      unhook, Sprint Burst). The localizer is not told."""
+      unhook, Sprint Burst). The localizer is not told.
+    * ``measured_camera`` (round 7, lane m12/camera, docs/research/2026-12-15/1_camera_and_falls.md A1-A3): the
+      carried camera is the killer's (``carry_turn``), the HOOKED camera is clamped - the player's look-around
+      still sends counts, the camera does not follow - and after the unhook the heading is UNIFORM (unknown
+      across carry + hook + unhook). Opt-in: not part of "all switches" (the realism rows stay comparable)."""
 
     heading_jump_every_s: float = 0.0
     heading_jump_sigma_deg: float = 15.0
@@ -191,6 +197,7 @@ class Realism:
     speed_burst_every_s: float = 0.0
     speed_burst_factor: float = 1.5
     speed_burst_s: float = 3.0
+    measured_camera: bool = False
 
     @property
     def any(self) -> bool:
@@ -199,7 +206,7 @@ class Realism:
     @classmethod
     def from_names(cls, names: list[str] | tuple[str, ...]) -> Realism:
         """The bench's ``--realism`` switches: no names = all of them."""
-        chosen = set(names) if names else set(REALISM_SWITCHES)
+        chosen = set(names) if names else set(REALISM_SWITCHES) - REALISM_OPT_IN
         unknown = chosen - set(REALISM_SWITCHES)
         if unknown:
             raise ValueError(f"unknown realism switch(es): {sorted(unknown)}")
@@ -216,7 +223,9 @@ REALISM_SWITCHES: dict[str, dict[str, object]] = {
     "count-bursts": {"burst_frac": 0.05},
     "obstacles": {"obstacle_every_s": 60.0},
     "speed-bursts": {"speed_burst_every_s": 60.0},
+    "measured-camera": {"measured_camera": True, "carry_turn": True},
 }
+REALISM_OPT_IN = frozenset({"measured-camera"})  # only when named (round 7)
 
 
 @dataclass
@@ -285,6 +294,8 @@ class SurvivorSim:
         self._held_t0 = 0.0
         self._blocked_until = -1.0
         self._haste_until = -1.0
+        self._ghost = False  # the truth walks through walls (an escape through the exit gate's passage)
+        self._clamped = False  # the camera ignores the counts (hooked, realism measured_camera)
 
     # ------------------------------------------------------------------ primitives
     def _ts(self) -> int:
@@ -306,7 +317,8 @@ class SurvivorSim:
         self._count_residual = counts_f - counts
         if counts:
             self._send_counts(counts)
-            st.cam_heading = wrap_deg(st.cam_heading + counts * self.dpc_true)
+            if not self._clamped:  # realism measured_camera: the hooked camera does not follow the counts
+                st.cam_heading = wrap_deg(st.cam_heading + counts * self.dpc_true)
 
     def _send_counts(self, counts: int) -> None:
         """Mouse counts to the localizer - or held back for a late burst (realism ``burst_frac``)."""
@@ -364,7 +376,7 @@ class SurvivorSim:
             h = math.radians(st.cam_heading)  # W held -> intent 0 -> move along camera
             dx, dy = math.sin(h) * speed * dt, -math.cos(h) * speed * dt
             nx, ny = st.x + dx, st.y + dy
-            if self.occ.is_walkable_pt(nx, ny):
+            if self._ghost or self.occ.is_walkable_pt(nx, ny):
                 st.x, st.y = nx, ny
                 self._moved_frac = 1.0
             elif self.occ.is_walkable_pt(st.x + dx, st.y) and abs(dx) >= abs(dy):
@@ -611,6 +623,15 @@ class TrialPlan:
     # repair spot and >= WRONG_GEN_MARK_CLEAR_M from every generator: the worst case for the loop closures
     # (closer than "different generators stand apart", so it reads as a return with a slightly wrong turn rate)
     wrong_gen_mark_at_s: float | None = None
+    # Round 7 - the exit tail. ``power_cue``: TrialCueObserved(EXIT_GATES_POWERED) when the last generator is
+    # done (what the HUD counter at 0 tells); ``power_at_s``: at this time instead (the FALSE case: the gates have
+    # power long before the end, so every placement may "leave" the map); ``escape_m``: after opening the gate
+    # at the end (``end_at_gate``), walk this far OUT through the outer wall, then PlayerStatus.ESCAPED. None of
+    # them draws from the random stream.
+    power_cue: bool = False
+    power_at_s: float | None = None
+    escape_m: float | None = None
+    escape_back: bool = False  # ... and then walk back in the same way (stepped out, came back: no escape)
 
 
 WRONG_MARK_MIN_IN_M = 15.0
@@ -772,7 +793,13 @@ def run_trial_scenario(
         if rz.carry_turn:
             sim.realism_log.append(("carry", t0, sim.t, angle_diff_deg(st.cam_heading, cam0)))
         status(PlayerStatus.HOOKED)
+        sim._clamped = rz.measured_camera
         sim.idle(st, plan.hooked_s, look_around=True)
+        sim._clamped = False
+        if rz.measured_camera:  # the unhook: a new view, the heading across carry + hook + unhook unknown
+            before = st.cam_heading
+            st.cam_heading = float(rzr.uniform(0.0, 360.0))
+            sim.realism_log.append(("unhook_heading", sim.t, angle_diff_deg(st.cam_heading, before)))
         status(PlayerStatus.INJURED)
 
     def flee(seconds: float) -> None:
@@ -817,10 +844,20 @@ def run_trial_scenario(
     # mark draws from the simulator's random stream: with and without it the trial is the same (paired benches)
     orig_step = sim._step
 
+    power_due = plan.power_at_s
+
+    def power() -> None:
+        nonlocal power_due
+        power_due = None
+        sim.emit(TrialCueObserved(ts_ns=sim._ts(), cue=TrialCue.EXIT_GATES_POWERED, source="sim"))
+        sim.realism_log.append(("gates_powered", sim.t, st.x, st.y))
+
     def step_and_sight(s: TruthState, moving: bool, speed: float, *, blocked: bool = False) -> None:
         nonlocal wrong_due, wrong_gen_due
         orig_step(s, moving, speed, blocked=blocked)
         sight()
+        if power_due is not None and sim.t >= power_due:
+            power()
         if wrong_gen_due is not None and sim.t >= wrong_gen_due and repair_spots:
             near_visit = any(
                 abs(math.hypot(s.x - x, s.y - y) - WRONG_GEN_MARK_FROM_VISIT_M) <= 2.0 for x, y in repair_spots
@@ -870,6 +907,8 @@ def run_trial_scenario(
                 pending_return = gid
         else:
             repair_at(gid, float(rng.uniform(*plan.repair_s)))
+    if plan.power_cue and plan.power_at_s is None:
+        power()
     if plan.end_at_gate and gates:
         if not plan.marks and plan.perceive:  # the round-2..4 event stream, kept bit-for-bit
             g = min(gates, key=lambda c: math.hypot(c.pos_m[0] - st.x, c.pos_m[1] - st.y))
@@ -879,8 +918,47 @@ def run_trial_scenario(
             sim.emit(InteractionObserved(ts_ns=sim._ts(), kind=InteractionKind.EXIT_GATE, active=False))
         else:
             at_gate(opened=True)
+        if plan.escape_m:
+            _escape(sim, st, plan.escape_m, back=plan.escape_back)
     sim._step = orig_step  # type: ignore[method-assign]
     return _result(sim, ids[:7], visited, times)
+
+
+def _escape(sim: SurvivorSim, st: TruthState, dist_m: float, *, back: bool = False) -> None:
+    """Out through the exit gate: face the nearest point of the outer wall and run ``dist_m`` past it (the
+    truth goes through the wall), then the player has escaped - or, ``back``, turns round and walks back in
+    the same way (no escape)."""
+    from ..core.events import PlayerStatus, PlayerStatusObserved
+    from ..localization.motion_model import SurvivorSpeeds
+
+    _p, heading, d_wall = nearest_on_outline(sim.map, st.x, st.y)
+    sim.face(st, heading)
+    sim._ghost = True
+    sim._set_keys({VK["W"], VK["LSHIFT"]})
+    goal = d_wall + dist_m
+    x0, y0 = st.x, st.y
+    for _ in range(int(4 * goal / max(sim.cfg.run_speed, 0.5) * sim.cfg.tick_hz) + 1):
+        if math.hypot(st.x - x0, st.y - y0) >= goal:
+            break
+        sim._step(st, True, sim.cfg.run_speed)
+    sim._set_keys(set())
+    if back:
+        sim.realism_log.append(("stepped_out", sim.t, st.x, st.y))
+        sim.face(st, heading + 180.0)
+        sim._set_keys({VK["W"]})
+        x1, y1 = st.x, st.y
+        for _ in range(int(4 * goal / 1.0 * sim.cfg.tick_hz) + 1):
+            if math.hypot(st.x - x1, st.y - y1) >= goal:
+                break
+            sim._step(st, True, SurvivorSpeeds().walk)
+        sim._set_keys(set())
+        sim._ghost = False
+        sim.idle(st, 3.0)
+        sim.realism_log.append(("back_in", sim.t, st.x, st.y))
+        return
+    sim._ghost = False
+    sim.realism_log.append(("escaped", sim.t, st.x, st.y))
+    sim.emit(PlayerStatusObserved(ts_ns=sim._ts(), status=PlayerStatus.ESCAPED))
 
 
 def killer_tr_events(

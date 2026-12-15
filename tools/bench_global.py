@@ -313,7 +313,8 @@ def summarize(name: str, runs: list[RunMetrics], seeds: int) -> list[str]:
         gcol = f" gate+5..60 s: estimate within 10 m {within:.0%}, median {gmed:.0f} m |"
     return [
         f"| {name} | {len(t5)}/{seeds}: {med(t5)} s / {med(d5)} m | {len(ts)}/{seeds}: {med(ts)} s "
-        f"| {len(tl)}/{seeds}: {med(tl)} s / {med(dl)} m | {false / max(locked, 1):.2%} ({false}/{locked}) "
+        f"| {len(tl)}/{seeds}: {med(tl)} s / {med(dl)} m | {false / max(locked, 1):.2%} ({false}/{locked}; runs "
+        f"{sum(1 for r in runs if r.false_locked)}/{sum(1 for r in runs if r.locked_samples)}) "
         f"| {fin}/{seeds} | {kcol} | {offmap} | {cost} |{gcol}"
     ]
 
@@ -344,7 +345,8 @@ def summarize_display(name: str, runs: list[RunMetrics], seeds: int) -> str:
     pubs = f"{pub.mean():.3f} / {np.percentile(pub, 99):.2f} ms" if pub is not None and pub.size else "-"
     return (
         f"| {name} | {np.mean(jumps) if jumps else 0:.1f} ({max(jumps) if jumps else 0}) "
-        f"| {100 * wrong / max(dot_n, 1):.1f} % ({wrong}/{dot_n}) "
+        f"| {100 * wrong / max(dot_n, 1):.1f} % ({wrong}/{dot_n}; runs {sum(1 for d in ds if d.dot_wrong20)}/"
+        f"{sum(1 for d in ds if d.dot_n)}) "
         f"| {f'{100 * cover / area_n:.0f} %, r {r_mean:.0f} m' if area_n else '-'} ({area_n}) "
         f"| {when('t_area')} | {when('t_dot')} | {when('t_locked')} "
         f"| {when('t_estimate')} ({'+' if lead and np.median(lead) >= 0 else ''}{_med(lead)} s vs. 1st gen) "

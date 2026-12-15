@@ -18,7 +18,7 @@ from typing import Any
 
 import numpy as np
 
-from ...core.events import MotionObserved
+from ...core.events import MotionObserved, TrialCue, UserMark
 from ...input.turn_prior import load_seed, select_prior
 from ...localization.input_trace import InputTrace
 from ...localization.track import TRACK_HZ, find_stops, integrate, sample_trace
@@ -109,12 +109,35 @@ def _flow_column(session: SessionData, start_ns: int, end_ns: int, t_ms: np.ndar
     return np.round(np.clip(out, 0.0, 1.0) * 100).astype(np.uint8)
 
 
+_CUE_KIND = {TrialCue.EXIT_GATES_POWERED.value: "gates_powered", TrialCue.EXIT_GATE_OPENED.value: "gate_opened"}
+
+
+def exit_cues(timeline: list[dict[str, Any]], events: list[Any], start: int, end: int) -> list[dict[str, Any]]:
+    """The moments from which an escape may begin (``localization/exit_tail.EXIT_TICK_KINDS``) inside one trial
+    window, in trial seconds: the HUD's gate cues, the generator counter at 0, the owner's F10."""
+    out: list[tuple[float, str]] = []
+    for it in timeline:
+        t = int(it.get("t_ns", -1))
+        if not start <= t <= end:
+            continue
+        if it.get("kind") == "cue" and str(it.get("cue")) in _CUE_KIND:
+            out.append(((t - start) / 1e9, _CUE_KIND[str(it.get("cue"))]))
+        elif it.get("kind") == "gen_counter" and it.get("remaining") == 0:
+            out.append(((t - start) / 1e9, "gates_powered"))
+    for e in events:
+        if isinstance(e, UserMark) and e.kind == "exit_gate" and start <= e.ts_ns <= end:
+            out.append(((e.ts_ns - start) / 1e9, "mark_exit_gate"))
+    return [{"t_s": round(t, 2), "kind": k} for t, k in sorted(out)]
+
+
 class TrialTracksLearner:
     name = NAME
     # 3: timeline windows only (no match-state fallback when it exists), trials >= MIN_TRIAL_S
     # 4: the session's own turn rate first (mouse_yaw runs before this learner; closures before flow), then
     #    the turn-rate prior, never the placeholder while anything is known
-    version = 4
+    # 5: round 7 - the exit moments per trial ("cues": gates powered / a gate opened / F10, for the exit tail of
+    #    the batch alignment) and route_m without the counts made while hooked (localization/camera_owner.py)
+    version = 5
     requires: tuple[str, ...] = ("trial_timeline",)
     uses: tuple[str, ...] = ("mouse_yaw",)  # its fresh evidence of THIS session is this learner's turn rate
     needs_media = False
@@ -166,6 +189,7 @@ class TrialTracksLearner:
                     }
                 )
             statuses = [{"t_s": t_s, "status": st} for t_s, st in statuses_ts]
+            cues = exit_cues(timeline, session.events, start, end)
             tl = tl_trials.get(index, {})
             map_id = tl.get("map_id") or (trials[index].map_id if index in trials else None)
             items.append(
@@ -180,6 +204,7 @@ class TrialTracksLearner:
                     "samples": samples.to_json(),
                     "stops": stops,
                     "statuses": statuses,
+                    "cues": cues,
                     "settings": settings_key(session.game_settings),
                     "dpc_used": dpc,
                     "dpc_source": dpc_src,

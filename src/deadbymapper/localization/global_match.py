@@ -51,10 +51,12 @@ PAD_M = 20.0  # outline lookups beyond the map: the cost saturates OUTSIDE_COST_
 HEADING_JUMP_P = 0.15  # chance of a heading jump per REANCHOR_M of route (ASSUMPTION: 4-28 jumps per audited trial)
 HEADING_JUMP_SIGMA_DEG = 15.0  # its size, N(0, 15 deg) (ASSUMPTION: the audit's 6-25 deg jumps)
 # ... and at the end of a carry (the killer's walk turns the camera while the counts are zero) psi is mostly
-# LOST: KEEP x N(0, CARRY_PSI_SIGMA_DEG) + (1 - KEEP) x uniform. ASSUMPTION: the size of one carry's turn was
-# never measured (Azarov: +139 / +165 deg); a carry without a turn costs a slower re-lock, never a wrong one.
-CARRY_PSI_KEEP = 0.3
-CARRY_PSI_SIGMA_DEG = 30.0
+# LOST: KEEP x N(0, CARRY_PSI_SIGMA_DEG) + (1 - KEEP) x uniform. Round 7, MEASURED (lane m12/camera,
+# docs/research/2026-12-15/1_camera_and_falls.md A1-A3): the picture turns without counts in 10.8 % of carried
+# frames, 47 deg median absolute over a carry (a lower bound), and the heading across carry + hook + unhook could
+# not be measured once - it is UNKNOWN: keep 0 of it (round 4's 0.3 / 30 deg had no measurement behind it).
+CARRY_PSI_KEEP = 0.0
+CARRY_PSI_SIGMA_DEG = 30.0  # used only when a keep > 0 is passed (the disturbance hook)
 
 
 @dataclass(frozen=True, slots=True)
@@ -282,9 +284,21 @@ class StartPoseGrid:
         return flat_field.take(iy)
 
     def add_point(
-        self, rel: tuple[float, float], path_len_m: float, weight: float = 1.0, *, tol_m: float | None = None
+        self,
+        rel: tuple[float, float],
+        path_len_m: float,
+        weight: float = 1.0,
+        *,
+        tol_m: float | None = None,
+        exit_ok: bool = False,
     ) -> None:
-        d = self.outside_of(rel)
+        """``exit_ok``: this point may lie past the OUTER wall by up to ``exit_tail.EXIT_TAIL_M`` (an escape)."""
+        if exit_ok:
+            from .exit_tail import exit_outside_field
+
+            d = self.field_at(rel, exit_outside_field(self.occ, self._pad, self._out_flat))
+        else:
+            d = self.outside_of(rel)
         if tol_m is not None:
             tol = tol_m
         else:

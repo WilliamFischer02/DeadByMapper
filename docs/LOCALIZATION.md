@@ -844,7 +844,14 @@ How it got there (authored arena, 50 seeds, `bench_localization`):
 | metres only (40 m held) | 1/50 | - | 0.00 % | - |
 | + evidence 10 m into the hold | 8/50 | 49 s | 0.00 % | - |
 | + tested by a fix, any post-fix mass | 29/50 | 51 s | 0.00 % | seed 1010 locks again (41 m wrong) |
-| **+ tested by a fix, post-fix mass >= 0.75 (shipped)** | **29/50** | **52 s** | **0.00 %** | **0.00 %**, 11/50 locked, median 50 s |
+| **+ tested by a fix, post-fix mass >= 0.75 (shipped)** | **29/50** | **52 s** | **0.00 %** | **0.00 %**, 11/50 locked, median 50 s (seeds 1000-1049: the seeds 0.75 was CHOSEN on) |
+| same rule, FRESH seeds 5000-5099 (lead's check, round 7) | authored 5000-5049: 27/50 | 49 s | 0.00 % | **4.07 %** of LOCKED samples = **1 wrong run of 26 locked** (3.8 %, 95 % interval ~0.1-20 %); without the rule 4.66 %, 28/100 locked |
+
+**Correction (round 7): the veto is NOT proven.** The realism 0.00 % row was scored on the seeds its 0.75 was
+chosen on (just above seed 1010's 0.73). On 100 fresh seeds the rule let one rotated twin through its "tested by a
+fix" route and it stayed wrong from its first LOCKED sample to the end; at about one wrong run in 25 locked
+runs, 50-100 seeds cannot tell "with the rule" from "without it". Round 7 re-examines the routes on 200 choosing
+seeds and scores once on 200 others, counting RUNS (see "Round 7").
 
 Why the metres alone failed: the bench's trials end at their 4th fix, and in 20 of the 29 locking seeds the
 placement first reaches the CONVERGING mass AT that fix (no hold before it); 7 hold from the 3rd fix (9-35 m),
@@ -927,7 +934,7 @@ and is not comparable with earlier rounds; the veto adds one `estimate()` per fi
 | bench | before (round 5 code) | after |
 |---|---|---|
 | `bench_localization` (authored, 50 seeds) | 10/22/72/96 % within 3 m after fix 1-4, median 1.13 m, p90 1.69 m, 29/50 locked at 51 s, FALSE-LOCKED 0.00 %, 1.96 ms/tick | identical accuracy, 29/50 locked at 52 s, FALSE-LOCKED 0.00 %, 3.12 ms/tick under load; 1.61 ms/tick re-run after merging main (quieter machine) |
-| `bench_localization --realism` | 10/22/46/66 %, median 1.70 m, p90 58.35 m, 12/50 locked at 45 s, **FALSE-LOCKED 1.02 %**, 2.72 ms/tick | identical accuracy, 11/50 locked at 50 s, **FALSE-LOCKED 0.00 %**, 2.74 ms/tick |
+| `bench_localization --realism` | 10/22/46/66 %, median 1.70 m, p90 58.35 m, 12/50 locked at 45 s, **FALSE-LOCKED 1.02 %**, 2.72 ms/tick | identical accuracy, 11/50 locked at 50 s, **FALSE-LOCKED 0.00 %** on the tuning seeds, 2.74 ms/tick; fresh seeds 5000-5099: 4.07 % (1 wrong run of 26 locked) |
 | bench_global square arena, false F10 | 1/20 LOCKED, 100 % false (84 samples) | 0/20 LOCKED |
 
 ## Simulator benchmarks (2026-11-10, round 2; before = round-1 code 4f5c871 with the same simulator and bench)
@@ -1103,8 +1110,13 @@ status is cut - it is the game's camera, and "losses" of 30-40 deg there rested 
   returns that straddle a carry, are the only ~150-deg losses; every carry-free return loses 3-20 deg.
   No pair can span a carry (the player is elsewhere afterwards), so the size per carry is NOT measured;
   `heading_drift.lost_heading_intervals` marks carried + 2 s as heading-lost.
-- **H1 (camera locked while we count): killed for the states seen.** Lag-1 counted/picture ratio while
-  hooked 0.944 (Azarov, 50 pairs) / 0.893 (Chapel, 62), at generators 0.885 / 1.001, healing 0.956 /
+- **H1 (camera locked while we count): killed for the states seen - CONTRADICTED for hooks (round 7).** Lane
+  m12/camera (docs/research/2026-12-15/1_camera_and_falls.md A1, 24 sessions, 685 hooked pairs) measured the
+  hooked picture/count ratio at **0.10** median (IQR 0.00-0.71, bimodal; healthy 0.84), with 100-400 deg counted
+  during single hooks and 1-100 deg of picture turn - the hooked camera is clamped, and since round 7 the counts
+  made while hooked are dropped (`localization/camera_owner.py`). The 50 / 62 pairs here were too few and probably
+  the struggle-free stretches where the camera follows within its small range. Original text: lag-1
+  counted/picture ratio while hooked 0.944 (Azarov, 50 pairs) / 0.893 (Chapel, 62), at generators 0.885 / 1.001, healing 0.956 /
   0.738 - the camera follows the mouse. While carried the player hardly moves the mouse, so H1 for carries
   is untestable and irrelevant (the counts are ~0).
 - **H3 (speed-dependent gain): not supported.** Observed drift change per category (all six trials):
