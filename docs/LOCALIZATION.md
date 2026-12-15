@@ -167,8 +167,9 @@ laptop afterwards, three ways that agree: two picture closures in trial 2 (`mous
 sigma 0.0023), two returns to a marked generator (round 5: k = 1.237 +- 0.046 -> 0.131), and the
 outline-only fit of trial 1 (k >= 1.25). The carried value was **25 % low: 2.7 of its own sigmas, in the
 direction none of the three FOV hypotheses allows**. What differs between the two setups is unknown
-(Windows pointer speed here is 8 / 20 with pointer precision off - the app reads raw counts anyway; the
-optical-flow gain is the same on both PCs, 0.68 and 0.72). Consequences:
+(Windows pointer speed: 8 / 20 here, 10 / 20 on the desktop, pointer precision off - a game following the
+cursor would turn LESS per raw count on the laptop, so that is not it; the mice differ, 1100 dpi on the
+desktop, which raw counts do not care about; the optical-flow gain is the same on both PCs, 0.68 and 0.72). Consequences:
 - `OTHER_SETUP_REL = 0.20` is added (in quadrature) to anything carried across a FOV difference, the
   only sign of "another setup" in the key: carried / seed at another FOV is now +- 22 %, and the laptop's
   truth is 1.0 sigma from the value it would have started with, not 2.7.

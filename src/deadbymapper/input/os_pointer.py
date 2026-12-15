@@ -5,8 +5,11 @@ EVIDENCE ONLY: the value goes into a session's meta (``os_pointer``) and is used
 recorded: the turn rate learned on the owner's laptop (0.132 deg/count) is 22 % above the desktop's
 (0.109) at the same in-game slider, and nobody knows why. The app counts RAW mouse counts, which the
 pointer speed does not touch - but if the game turned by the cursor's movement instead, deg per raw count
-would follow this setting (8 / 20 = x0.75 on the laptop). With the number in every session of both PCs
-the question answers itself; until then no code may scale anything by it.
+would follow this setting.
+ANSWERED the same evening by the owner: the desktop is at 10 / 20 (x1.0), the laptop at 8 / 20 (x0.75).
+A game following the cursor would turn LESS per raw count on the laptop; it turns 22 % more. So the
+pointer speed is not the cause (and the mice differ: 1100 dpi on the desktop - which raw counts do not
+care about either). The value stays in the meta as a cheap record; no code may scale anything by it.
 """
 
 from __future__ import annotations
