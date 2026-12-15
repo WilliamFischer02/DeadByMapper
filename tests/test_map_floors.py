@@ -201,3 +201,75 @@ def test_committed_floor_areas_match_the_published_ones(registry):
         if len(outlined) == len(m.floors):
             assert m.size_tiles_reported == pytest.approx(sum(f.size_tiles_reported for f in outlined))
             assert _area(m.bounds_polygon_m) >= max(_area(f.bounds_polygon_m) for f in outlined) - 1.0
+
+
+# ------------------------------------------------------------------ runtime guard (review 10)
+class _TwoFloorRegistry:
+    """The test arena as if it had a second floor: same outline, same spots, two entries in ``floors``."""
+
+    def __init__(self, registry, map_id: str) -> None:
+        self._reg, self._id = registry, map_id
+        m = registry.get(map_id)
+        self._map = m.model_copy(update={"floors": [*m.floors, Floor(id="upper", name="Upper")]})
+
+    def __contains__(self, map_id: str) -> bool:
+        return map_id in self._reg
+
+    def get(self, map_id: str):
+        return self._map if map_id == self._id else self._reg.get(map_id)
+
+    def __getattr__(self, name: str):
+        return getattr(self._reg, name)
+
+
+def _poses(registry, arena, seed: int):
+    from deadbymapper.core.bus import EventBus
+    from deadbymapper.core.clock import ManualClock
+    from deadbymapper.core.events import PoseEstimate
+    from deadbymapper.localization.localizer import Localizer
+    from deadbymapper.sim.simulator import run_gen_scenario
+
+    dpc = 0.05
+    res = run_gen_scenario(arena, n_visits=4, seed=seed, deg_per_count_true=dpc)
+    clock = ManualClock()
+    bus = EventBus(synchronous=True)
+    loc = Localizer(clock, registry, deg_per_count=dpc * 1.015, n_particles=3000, seed=seed)
+    loc.attach(bus)
+    poses: list = []
+    bus.subscribe(PoseEstimate, poses.append)
+    for e in res.events:
+        clock.set_ns(max(clock.now_ns(), e.ts_ns))
+        bus.publish(e)
+    return poses
+
+
+def test_a_two_floor_map_gets_an_area_at_most_never_a_dot_or_locked(registry, arena):
+    """One outline for two floors, a scale nobody has checked, no false-LOCKED bench row: until the
+    localizer knows floors such a map is never LOCKED and never drawn as a dot - on a run that locks
+    and shows a dot on the same map with one floor."""
+    from deadbymapper.core.events import PoseStatus
+    from deadbymapper.localization import localizer as lz
+    from deadbymapper.localization.display import REASON_FLOORS
+
+    assert lz.MULTI_FLOOR_AREA_ONLY is True  # the switch is ON; turning it off needs the bench row
+    flat = _poses(registry, arena, 101)
+    assert any(p.status == PoseStatus.LOCKED for p in flat) and any(p.display == "dot" for p in flat)
+    two = _poses(_TwoFloorRegistry(registry, arena.id), arena, 101)
+    assert two and not any(p.status == PoseStatus.LOCKED for p in two)
+    assert not any(p.display == "dot" for p in two)
+    capped = [p for p in two if p.reason == REASON_FLOORS]
+    assert capped and all(p.display == "area" and p.regions for p in capped)
+
+
+def test_two_floor_maps_are_not_aligned_or_learned_by_themselves(registry):
+    import inspect
+
+    from deadbymapper.learning.learners import map_layout
+
+    for map_id in ("silent_hill.midwich_elementary_school", "gideon_meat_plant.game"):
+        m = registry.get(map_id)
+        assert m.is_multi_floor and m.has_geometry
+    src = inspect.getsource(map_layout.MapLayoutLearner)
+    assert src.count("is_multi_floor") == 2  # extract (no alignment) and aggregate ("waiting_for": "floors")
+    notes = registry.get("silent_hill.midwich_elementary_school").notes or ""
+    assert "SCALE IN DOUBT" in notes and "77 x 76 m" in notes

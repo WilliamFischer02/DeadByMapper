@@ -209,6 +209,36 @@ def test_a_better_learner_version_relearns_only_while_the_media_exists(tmp_path)
     assert dg.rebuild(store, [ln]) == {"bright": {"bright": 27.0}}  # rebuilt from evidence alone
 
 
+def test_a_video_in_use_is_kept_and_the_ledger_says_only_what_is_gone(tmp_path, monkeypatch):
+    """Review 10: the Routes page plays a session's video back while the pruner runs; Windows refuses
+    to delete the open file. The session then is NOT pruned (the ledger never claims more than the disk
+    holds), the sessions after it still are, and the next prune takes it."""
+    from pathlib import Path
+
+    root = tmp_path / "rec"
+    store = KnowledgeStore(tmp_path / "know")
+    ln = CountingLearner()
+    a = make_session(root, "a")
+    b = make_session(root, "b")
+    for d in (a, b):
+        dg.digest_session(d, store, [ln])
+    real = Path.unlink
+
+    def unlink(self, missing_ok=False):
+        if self.parent.name == "a" and self.suffix == ".mp4":
+            raise PermissionError(13, "in use", str(self))
+        return real(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+    assert dg.prune_media(store, keep_gb=0.0, learners=[ln], root=root) == ["b"]
+    assert list(a.glob("*.mp4")) and not list(b.glob("*.mp4"))
+    sessions = store.ledger()["sessions"]
+    assert sessions["a"].get("media") is not False and sessions["b"]["media"] is False
+    monkeypatch.setattr(Path, "unlink", real)
+    assert dg.prune_media(store, keep_gb=0.0, learners=[ln], root=root) == ["a"]
+    assert store.ledger()["sessions"]["a"]["media"] is False
+
+
 def test_prune_never_touches_undigested_or_protected_sessions(tmp_path):
     root = tmp_path / "rec"
     store = KnowledgeStore(tmp_path / "know")

@@ -61,6 +61,7 @@ from .display import (
     DISPLAY_DOT,
     DISPLAY_NONE,
     REASON_CATCHING_UP,
+    REASON_FLOORS,
     REASON_NOFIT,
     REASON_WAIT_GEN,
     DisplayGovernor,
@@ -114,6 +115,11 @@ TURN_APPLY_S = 1.0  # cadence of applying new turn-scale evidence to the particl
 FIT_WINDOW_M = 160.0
 FIT_MIN_M = 60.0  # no verdict on less route than this
 FIT_BAD_NATS = 8.0  # the route does not fit: NO_FIX, no hand-over, the filter is dropped, the bank refits
+# A map with more than one floor is ONE outline (the footprint of all floors) to everything here: the same
+# (x, y) is two places, the published scale of the first such map is in doubt (Midwich: the recorded route
+# spans 77 m on a 64 m footprint) and no bench has a false-LOCKED row for them. Until a floor state and
+# that row exist, such a map gets an AREA at most: never a dot, never LOCKED (review 10).
+MULTI_FLOOR_AREA_ONLY = True
 FIT_OK_NATS = 3.0  # fits (real trials at the learned rate: <= 1.4); the most hand-over / LOCKED / CONVERGING allow
 FIT_CLEAR_M = 80.0  # after "does not fit", it must fit again for this much route before anything is shown
 # Turn-scale self-recovery: "the route must fit the map" is evidence about k. When nothing fits, a NEW,
@@ -1177,7 +1183,20 @@ class Localizer:
             return (id(best), best.k), best.rel, best.k
         return "pf", (self.rel_x, self.rel_y), 1.0
 
+    def _floors_unknown(self) -> bool:
+        return MULTI_FLOOR_AREA_ONLY and self.map is not None and self.map.is_multi_floor
+
     def _govern(self, pose: PoseEstimate, ts: int, yaw_counts: int) -> PoseEstimate:
+        out = self._govern_flat(pose, ts, yaw_counts)
+        if out.display == DISPLAY_DOT and self._floors_unknown():
+            r = min(max(2.0 * out.sigma_m if math.isfinite(out.sigma_m) else 40.0, 12.0), 40.0)
+            regions = self.display.regions() or (
+                (round(out.x, 2), round(out.y, 2), round(r, 1), round(out.confidence, 4)),
+            )
+            return dataclasses.replace(out, display="area", regions=regions, reason=REASON_FLOORS)
+        return out
+
+    def _govern_flat(self, pose: PoseEstimate, ts: int, yaw_counts: int) -> PoseEstimate:
         t = ts / 1e9
         yaw_deg = yaw_counts * self.dpc
         gi = self._gov_in
@@ -1332,6 +1351,8 @@ class Localizer:
             # LOCKED needs both to agree; a wrong LOCKED is the worst output we can give.
             locked = False
         fits = self._fit_ok()  # outline path: the route must fit the map for anything better than SEARCHING
+        if locked and fits and self._floors_unknown():
+            locked = False  # one outline for two floors: CONVERGING at most (MULTI_FLOOR_AREA_ONLY)
         if locked and fits:
             status = PoseStatus.LOCKED
         elif self._was_locked and sigma > 12.0:

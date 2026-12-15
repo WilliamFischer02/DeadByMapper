@@ -23,6 +23,9 @@ DUR_S = 60.0
 END_NS = START_NS + int(DUR_S * 1e9)
 FPS = 15.0
 PAD_S = 5.0  # video recorded before and after the trial (lobby / scoreboard): must never be played
+TALLY_S = 1.0  # the trial span ENDS on the second reading of the scoreboard: its last second shows it
+TALLY_NS = END_NS - int(TALLY_S * 1e9)  # first scoreboard reading (the timeline's post_match state)
+SHOW_END_NS = TALLY_NS - 3_000_000_000  # playback.EDGE_BEFORE_S before it: the last frame that may be shown
 IN_SPAN_BGR = (40, 160, 40)  # what a trial frame looks like in the synthetic video
 OUT_SPAN_BGR = (0, 0, 220)  # ... and a lobby / scoreboard frame
 DPC = 0.1
@@ -71,6 +74,9 @@ def _write_knowledge(store) -> None:
         SID,
         3,
         [
+            {"kind": "state", "t_ns": START_NS - 20_000_000_000, "state": "loading", "conf": 0.9},
+            {"kind": "state", "t_ns": START_NS, "state": "in_match", "conf": 0.9},
+            {"kind": "state", "t_ns": TALLY_NS, "state": "post_match", "conf": 0.9},
             {"kind": "gen_counter", "t_ns": START_NS + 2_000_000_000, "remaining": 5, "conf": 0.9},
             {"kind": "gen_counter", "t_ns": START_NS + 21_000_000_000, "remaining": 4, "conf": 0.9},
             {"kind": "cue", "t_ns": START_NS + 50_000_000_000, "cue": "exit_gates_powered", "conf": 0.7},
@@ -106,7 +112,7 @@ def _write_session(root, *, video: bool = True):
         for i in range(n):
             ts = START_NS - int(PAD_S * 1e9) + int(i * 1e9 / FPS)
             img = np.zeros((h, w, 3), np.uint8)
-            img[:] = IN_SPAN_BGR if START_NS <= ts <= END_NS else OUT_SPAN_BGR
+            img[:] = IN_SPAN_BGR if START_NS <= ts < TALLY_NS else OUT_SPAN_BGR
             writer.write(img)
             lines.append(f"0,{i},{ts}")
         writer.release()
@@ -175,9 +181,88 @@ def test_only_frames_inside_the_trial_span_are_ever_offered(store, tmp_path):
     everything = read_frames_index(d)
     data = load_playback(store, tmp_path / "rec", SID, 0)
     assert len(everything) > len(data.frames) > 0
-    assert all(START_NS <= f[2] <= END_NS for f in data.frames)
-    assert in_span_frames(everything, START_NS, END_NS) == data.frames
+    # the span's own last second is the scoreboard (two end readings): the picture ends well before it
+    assert all(START_NS <= f[2] <= SHOW_END_NS for f in data.frames)
+    assert in_span_frames(everything, START_NS, SHOW_END_NS) == data.frames
     assert (data.frame_w, data.frame_h) == (64, 40) and data.video_note == ""
+    assert data.name_mask  # and the name column is blacked out again on every frame shown
+
+
+def test_the_trial_picture_ends_before_the_scoreboard_the_builder_saw(tmp_path):
+    """Review 10: the pipeline ends a trial on the SECOND end reading, so the trial span's end is a
+    frame already read as the scoreboard, and the unreadable frames between the two readings (the
+    fade) are inside the span too. Built with the real TimelineBuilder, none of them may be shown."""
+    from types import SimpleNamespace
+
+    from deadbymapper.perception.pipeline import FrameResult
+    from deadbymapper.perception.state_classifier import ScreenReading
+    from deadbymapper.perception.timeline import TimelineBuilder
+    from deadbymapper.ui.playback import frames_in_windows, safe_video_windows
+
+    step = 500_000_000
+    seq = [("loading", False)] * 4 + [("in_match", True)] * 200
+    seq += [("tally", True), ("unknown", True), ("unknown", True), ("tally", False)] + [("tally", False)] * 4
+    pipe = SimpleNamespace(trial_start_ns=None, title=SimpleNamespace(reads=[]), heart=None)
+    tb = TimelineBuilder()
+    stamped = []
+    for n, (label, in_trial) in enumerate(seq):
+        ts = START_NS + n * step
+        stamped.append((ts, label))
+        tb.feed(
+            FrameResult(reading=ScreenReading(ts_ns=ts, label=label, confidence=0.9), events=[], in_trial=in_trial),
+            pipe,
+        )
+    items = tb.finish()
+    trial = next(i for i in items if i["kind"] == "trial")
+    first_tally = next(ts for ts, label in stamped if label == "tally")
+    assert trial["end_ns"] >= first_tally  # the span itself DOES reach into the scoreboard
+    windows = safe_video_windows(items, trial["start_ns"], trial["end_ns"])
+    shown = {f[2] for f in frames_in_windows([(0, n, ts) for n, (ts, _l) in enumerate(stamped)], windows)}
+    assert shown and all(label == "in_match" for ts, label in stamped if ts in shown)
+    assert max(shown) <= first_tally - 3_000_000_000
+    assert len(shown) > 180  # ... and the trial itself is all there
+
+
+def test_spectating_an_esc_menu_and_a_missing_timeline_are_never_shown():
+    from deadbymapper.ui.playback import safe_video_windows
+
+    s = 1_000_000_000
+    base = [{"kind": "state", "t_ns": START_NS, "state": "in_match"}]
+    # no end state was written (the app closed mid-trial): still not the very end
+    assert safe_video_windows(base, START_NS, END_NS) == [(START_NS, END_NS - 3 * s)]
+    # own death: the result screen, then other players - nothing after it, although the span runs on
+    dead = [*base, {"kind": "status", "t_ns": START_NS + 30 * s, "status": "dead"}]
+    assert safe_video_windows(dead, START_NS, END_NS) == [(START_NS, START_NS + 27 * s)]
+    esc = [*base, {"kind": "status", "t_ns": START_NS + 50 * s, "status": "escaped"}]
+    assert safe_video_windows(esc, START_NS, END_NS) == [(START_NS, START_NS + 47 * s)]
+    # the Esc menu (or an end screen misread as the menu): closed until the trial picture is back
+    menu = [
+        *base,
+        {"kind": "state", "t_ns": START_NS + 20 * s, "state": "menu"},
+        {"kind": "state", "t_ns": START_NS + 26 * s, "state": "in_match"},
+    ]
+    assert safe_video_windows(menu, START_NS, END_NS) == [
+        (START_NS, START_NS + 17 * s),
+        (START_NS + 27 * s, END_NS - 3 * s),
+    ]
+    never_back = [*base, {"kind": "state", "t_ns": START_NS + 20 * s, "state": "menu"}]
+    assert safe_video_windows(never_back, START_NS, END_NS) == [(START_NS, START_NS + 17 * s)]
+    # fail closed: no timeline, or one that never says the trial picture was on
+    assert safe_video_windows([], START_NS, END_NS) == []
+    assert safe_video_windows(None, START_NS, END_NS) == []
+    assert safe_video_windows([{"kind": "gen_counter", "t_ns": START_NS + s, "remaining": 5}], START_NS, END_NS) == []
+
+
+def test_the_name_column_is_blacked_out_again_on_every_frame_shown():
+    from deadbymapper.ui.playback import blacken, name_mask_rects
+
+    for w, h in ((1280, 720), (1280, 800), (1024, 768)):
+        rects = name_mask_rects(w, h)
+        assert rects
+        img = blacken(np.full((h, w, 3), 200, np.uint8), rects)
+        for x, y, rw, rh in rects:
+            assert not img[int(y * h) : int((y + rh) * h), int(x * w) : int((x + rw) * w)].any()
+        assert 0.02 < float((img == 0).all(axis=2).mean()) < 0.5  # a column, not the picture
 
 
 def test_a_pruned_video_still_opens_from_the_events(store, tmp_path):
@@ -403,6 +488,15 @@ def test_playback_stops_while_a_trial_runs_and_when_the_page_is_hidden(qt, live,
         bridge.seekPlayback(10.0)  # ignored: nothing to seek
         bridge._poll_playback("idle")
         assert bridge.playAllowed and bridge._trial_player.is_open
+        # choosing another trial while a trial runs loads nothing (the dashboard stays open in a trial
+        # now): the request is kept and answered when the trial is over
+        bridge._poll_playback("match")
+        calls = []
+        monkeypatch.setattr(bridge._pb_loader, "run", lambda *a: calls.append(a))
+        bridge.openPlayback("2026-12-02_090000", 1)
+        assert calls == [] and bridge._pb_key == f"{SID}#0"  # (no pump: the fixture's own mode is idle)
+        bridge._poll_playback("idle")
+        assert _wait(qt, bridge, lambda: len(calls) == 1) and calls[0][1:3] == ("2026-12-02_090000", 1)
     finally:
         bridge.flush()
 

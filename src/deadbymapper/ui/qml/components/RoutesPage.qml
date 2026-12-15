@@ -43,11 +43,13 @@ Item {
         checkTimer.restart()
     }
     onSelChanged: sync()
-    onVisibleChanged: {
-        if (visible) bridge.refreshRoutes()
-        bridge.setPlaybackActive(visible)
-    }
-    Component.onCompleted: bridge.setPlaybackActive(visible)
+    // "on screen" = this page is the one shown AND its window is not minimised or hidden: nothing is
+    // decoded for a dashboard nobody can see
+    readonly property bool onScreen: visible && Window.visibility !== Window.Hidden
+                                     && Window.visibility !== Window.Minimized
+    onVisibleChanged: if (visible) bridge.refreshRoutes()
+    onOnScreenChanged: bridge.setPlaybackActive(onScreen)
+    Component.onCompleted: bridge.setPlaybackActive(onScreen)
     onPbSelChanged: checkTimer.restart()  // the timed route (and the marks) arrived: re-check
 
     function angleDiff(a, b) { var d = Math.abs(((a - b) % 360 + 540) % 360 - 180); return d }

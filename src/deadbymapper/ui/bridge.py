@@ -927,6 +927,7 @@ class AppBridge(QObject):
         self._play_speed = 1.0
         self._play_frame = 0
         self._play_allowed = True
+        self._pb_wanted: tuple[str, int] | None = None  # a trial asked for while watching back was not allowed
         self._frame_provider = False
         self._check_geo: dict[str, Any] = {}
         self._keep_media = _f(app.settings.learn.keep_media_gb, 10.0)
@@ -1684,6 +1685,12 @@ class AppBridge(QObject):
         if not session:
             return
         key = f"{session}#{int(trial)}"
+        if not self._play_allowed:
+            # a trial is loading or running (the dashboard stays open by default now): reading a
+            # session's events and routes in this interpreter waits until it is over (review 10)
+            self._pb_wanted = (session, int(trial))
+            return
+        self._pb_wanted = None
         if key == self._pb_key and self._s["playback"].get("state") != "unavailable":
             return  # loaded or loading (an unavailable one is tried again: it may be learned by now)
         from ..config.paths import recordings_dir
@@ -1812,6 +1819,8 @@ class AppBridge(QObject):
             self._play_allowed = allowed
             self.playStateChanged.emit()
             self._sync_player()
+            if allowed and self._pb_wanted is not None:
+                self.openPlayback(*self._pb_wanted)  # what the page asked for while the trial ran
         elif self._trial_player.is_open:
             self._poll_player()
 

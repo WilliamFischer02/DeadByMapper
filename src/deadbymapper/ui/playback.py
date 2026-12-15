@@ -10,10 +10,15 @@ What it shows, all on the trial's own clock (seconds since the trial started):
       stops (``trial_tracks``), own status spans, generators done and gates powered (``trial_timeline``);
     * the stored learn video of the TRIAL SPAN only.
 
-PRIVACY (hard rule): frames outside [start_ns, end_ns] of the trial are never decoded. Lobby and
-scoreboard frames show the other players' names unmasked; inside a trial the recorder blacked out the
-name column before the frame was stored. Nothing here reads text from a frame, and frames never leave
-the process (an image provider hands them to the scene graph).
+PRIVACY (hard rule): only the player's own trial picture is ever SHOWN (``safe_video_windows``): not
+the lobby, the loading screen, the scoreboard at the end of the span (the span ends on its second
+reading), the Esc menu, nor anything after the player's own death or escape (the result screen, then
+other players). Those screens print the other players' names where the recorder's mask is not. Inside
+the trial the recorder blacked out the name column before the frame was stored, and playback blacks it
+out again on every frame it shows (``name_mask_rects``: every candidate layout, the largest HUD scale).
+A seek may decode a few frames ahead of the one asked for; none of them is shown. Nothing here reads
+text from a frame, and frames never leave the process (an image provider hands them to the scene
+graph).
 
 Threads: ``PlaybackLoader`` and ``TrialPlayer`` are PLAIN objects. A worker thread must never hold a
 QObject (CLAUDE.md: the last reference dropped on a worker destroys the bridge and its timers there).
@@ -44,6 +49,11 @@ FRAME_CACHE = 8  # decoded frames kept (about 3 MB each at 1280x800): scrubbing 
 GRAB_MAX = 15  # a forward jump up to this many frames decodes through; a longer one seeks (GOP ~12)
 MIN_FRAME_S = 1.0 / 30.0  # never publish frames faster than the dashboard refreshes
 SPEEDS = (1.0, 2.0, 4.0, 8.0)
+# Which frames of a trial span may be shown (safe_video_windows):
+TRIAL_PICTURE_STATES = ("in_match", "intro")
+OWN_TRIAL_OVER = ("dead", "escaped")  # after these the screen is the result screen / other players
+EDGE_BEFORE_S = 3.0  # cut this long before the first reading of a non-trial screen (fade-in, the 2nd reading)
+EDGE_AFTER_S = 1.0  # and open this long after the trial picture is back
 GATE_AT_WALL_M = 4.0  # an exit-gate mark within this of the outer wall "sits at the wall"
 OUTSIDE_TOL_M = 1.0  # a route point less than this outside the outline counts as inside (wall hugging)
 STEP_PAST_S = 0.6  # "previous event" skips one that is just behind the playhead (else it sticks there)
@@ -95,7 +105,8 @@ class PlaybackData:
     spans: list[dict[str, Any]] = field(default_factory=list)
     suggestions: list[dict[str, Any]] = field(default_factory=list)
     session_dir: Path | None = None
-    frames: list[tuple[int, int, int]] = field(default_factory=list)  # in-span (segment, index, ts_ns)
+    frames: list[tuple[int, int, int]] = field(default_factory=list)  # showable (segment, index, ts_ns)
+    name_mask: tuple[tuple[float, float, float, float], ...] = ()  # blacked out on every frame shown
     video_note: str = ""  # why there is no (or not all) video, in words; "" = all there
     frame_w: int = 0
     frame_h: int = 0
@@ -121,8 +132,93 @@ def status_at(statuses: list[tuple[float, str]], t: float) -> str:
 
 
 def in_span_frames(index: list[tuple[int, int, int]], start_ns: int, end_ns: int) -> list[tuple[int, int, int]]:
-    """The recorded frames inside the trial span - the ONLY frames playback may ever decode."""
+    """The recorded frames inside a time span."""
     return [f for f in index if start_ns <= f[2] <= end_ns]
+
+
+def safe_video_windows(timeline: list[dict[str, Any]] | None, start_ns: int, end_ns: int) -> list[tuple[int, int]]:
+    """The parts of a trial span whose frames may be SHOWN: the player's own trial picture only.
+
+    The stored video blacks out the HUD's name column and nothing else, so playback must never reach a
+    screen that prints names elsewhere (review 10):
+
+    * the trial span's END is not the end of the trial picture - the pipeline needs two end readings, so
+      ``end_ns`` is the time of a frame already read as tally / lobby (the scoreboard). Every timeline
+      ``state`` that is not the trial (``post_match``, ``lobby``, ``loading``, ``menu``) closes the
+      window ``EDGE_BEFORE_S`` before its first reading; only a later ``in_match`` opens it again
+      (the Esc menu, or an end screen misread as the menu);
+    * after the player's own death or escape the game shows the result screen and then OTHER players
+      (spectating): the window ends ``EDGE_BEFORE_S`` before the first ``dead`` / ``escaped`` status
+      and never opens again;
+    * no timeline (the evidence is gone or was never made) = no window. Fail closed."""
+    if not timeline:
+        return []
+    states = sorted(
+        (int(i["t_ns"]), str(i.get("state", "")))
+        for i in timeline
+        if isinstance(i, dict) and i.get("kind") == "state" and i.get("t_ns") is not None
+    )
+    hard_end = end_ns - int(EDGE_BEFORE_S * 1e9)  # even when no end state was written
+    for i in timeline:
+        if isinstance(i, dict) and i.get("kind") == "status" and i.get("status") in OWN_TRIAL_OVER:
+            ts = int(i.get("t_ns", -1) or -1)
+            if start_ns <= ts <= end_ns:
+                hard_end = min(hard_end, ts - int(EDGE_BEFORE_S * 1e9))
+    # the state when the span begins: the last state written up to shortly after it (the trial's first
+    # in_match reading IS its start); unknown = closed until an in_match state says otherwise
+    slack = int(2e9)
+    before = [st for ts, st in states if ts <= start_ns + slack]
+    is_open = bool(before) and before[-1] in TRIAL_PICTURE_STATES
+    t_open = start_ns
+    out: list[tuple[int, int]] = []
+    for ts, st in states:
+        if ts <= start_ns + slack:
+            continue
+        if ts > end_ns + slack:
+            break
+        trial_picture = st in TRIAL_PICTURE_STATES
+        if is_open and not trial_picture:
+            out.append((t_open, ts - int(EDGE_BEFORE_S * 1e9)))
+            is_open = False
+        elif not is_open and trial_picture:
+            is_open, t_open = True, ts + int(EDGE_AFTER_S * 1e9)
+    if is_open:
+        out.append((t_open, end_ns))
+    return [(a, min(b, hard_end)) for a, b in out if min(b, hard_end) > a]
+
+
+def frames_in_windows(index: list[tuple[int, int, int]], windows: list[tuple[int, int]]) -> list[tuple[int, int, int]]:
+    """The recorded frames inside the safe windows - the ONLY frames playback may ever show."""
+    return [f for f in index if any(a <= f[2] <= b for a, b in windows)]
+
+
+def name_mask_rects(width: int, height: int) -> tuple[tuple[float, float, float, float], ...]:
+    """Where other players' names can stand in a trial frame of this size, as client fractions: the name
+    column under EVERY candidate HUD layout, at the largest HUD scale, padded. Blacked out again on every
+    frame shown (the stored file should already be black there - an older build's may not be)."""
+    try:
+        from ..capture.regions import privacy_mask_rects
+        from ..perception.screen_text import NAME_REGIONS
+
+        pad = 0.01
+        out = []
+        for hud in (1.0, 1.5):  # app._mask_hud_scale allows up to 1.5
+            for x, y, w, h in privacy_mask_rects(NAME_REGIONS, width, height, hud):
+                x0, y0 = max(0.0, x - pad), max(0.0, y - pad)
+                out.append((x0, y0, min(1.0, x + w + pad) - x0, min(1.0, y + h + pad) - y0))
+        if not out or any(r[2] <= 0.01 or r[3] <= 0.01 for r in out):
+            raise ValueError("empty name mask")
+        return tuple(out)
+    except Exception:
+        log.exception("name regions unreadable - no trial video is shown")
+        return ()
+
+
+def blacken(bgr: np.ndarray, rects: tuple[tuple[float, float, float, float], ...]) -> np.ndarray:
+    h, w = bgr.shape[:2]
+    for x, y, rw, rh in rects:
+        bgr[int(y * h) : int(math.ceil((y + rh) * h)), int(x * w) : int(math.ceil((x + rw) * w))] = 0
+    return bgr
 
 
 def thin_timed(
@@ -213,8 +309,11 @@ def _read_marks(session_dir: Path, start_ns: int, end_ns: int) -> list[tuple[int
     return out
 
 
-def _video(session_dir: Path | None, start_ns: int, end_ns: int) -> tuple[list[tuple[int, int, int]], str, int, int]:
-    """In-span frames whose segment file is still on disk, a note in words, and the frame size."""
+def _video(
+    session_dir: Path | None, start_ns: int, end_ns: int, windows: list[tuple[int, int]]
+) -> tuple[list[tuple[int, int, int]], str, int, int]:
+    """Showable frames (inside ``windows``) whose segment file is still on disk, a note in words, and the
+    frame size."""
     if session_dir is None or not session_dir.is_dir():
         return [], "The recording of this trial is gone — only what was learned from it is kept.", 0, 0
     from ..recording.media import read_frames_index
@@ -223,9 +322,12 @@ def _video(session_dir: Path | None, start_ns: int, end_ns: int) -> tuple[list[t
         index = read_frames_index(session_dir)
     except (OSError, ValueError):
         index = []
-    frames = in_span_frames(index, start_ns, end_ns)
-    if not frames:  # pruning deletes the .mp4 files and keeps frames.idx: no index lines = never recorded
+    if not in_span_frames(index, start_ns, end_ns):
+        # pruning deletes the .mp4 files and keeps frames.idx: no index lines = never recorded
         return [], "No video was recorded for this trial.", 0, 0
+    frames = frames_in_windows(index, windows)
+    if not frames:
+        return [], "The video of this trial cannot be shown: where the trial's own picture ends is not known.", 0, 0
     segs = {f[0] for f in frames}
     present = {s for s in segs if (session_dir / f"frames_{s:03d}.mp4").exists()}
     kept = [f for f in frames if f[0] in present]
@@ -373,7 +475,11 @@ def load_playback(store: Any, recordings_root: Path, session: str, trial: int) -
                 {"x0": round(mx, 2), "y0": round(my, 2), "psi": round(mpsi % 360.0, 1), "mass": round(mass, 3)}
             )
 
-    frames, note, fw, fh = _video(session_dir, start_ns, end_ns)
+    windows = safe_video_windows([i for i in tl.get("items", []) if isinstance(i, dict)], start_ns, end_ns)
+    frames, note, fw, fh = _video(session_dir, start_ns, end_ns, windows)
+    mask = name_mask_rects(fw, fh) if frames else ()
+    if frames and not mask:
+        frames, note = [], "The video of this trial cannot be shown on this PC."
     return PlaybackData(
         key=key,
         session=session,
@@ -394,6 +500,7 @@ def load_playback(store: Any, recordings_root: Path, session: str, trial: int) -
         suggestions=suggestions,
         session_dir=session_dir if frames else None,
         frames=frames,
+        name_mask=mask,
         video_note=note,
         frame_w=fw,
         frame_h=fh,
@@ -493,8 +600,8 @@ class TrialPlayer:
     """The playback clock of one trial and, when it has video, the thread that decodes it.
 
     The clock runs with or without video (scrubbing along the route works from the events alone).
-    Paused = the decoder sleeps on a condition (no CPU). Only frames of the trial span are in
-    ``frames``; nothing else can be decoded. Plain object - holds no QObject."""
+    Paused = the decoder sleeps on a condition (no CPU). Only showable frames are in ``frames``
+    (``PlaybackData.frames``); nothing else can reach the screen. Plain object - holds no QObject."""
 
     def __init__(self, store: FrameStore) -> None:
         self.store = store
@@ -512,6 +619,9 @@ class TrialPlayer:
         self._playing = False
         self._speed = 1.0
         self._want = -1  # frame index the clock asks for (decoder input)
+        self._gen = 0  # one per open(): a decoder of an earlier trial that is still inside a slow read
+        #                must neither read this trial's frame list nor publish (review 10)
+        self._mask: tuple[tuple[float, float, float, float], ...] = ()
         self.failed = False  # a frame could not be decoded (file gone mid-way)
 
     # ---------------------------------------------------------------- clock (any thread)
@@ -524,6 +634,8 @@ class TrialPlayer:
         with self._cv:
             self._open = True
             self._stop = False
+            self._gen += 1
+            self._mask = tuple(data.name_mask)
             self.failed = False
             self.duration = data.duration
             self._frames = list(data.frames)
@@ -533,13 +645,15 @@ class TrialPlayer:
             self._pos0 = min(max(at, 0.0), self.duration)
             self._wall0 = time.monotonic()
             self._playing = False
-        if self._frames and self._dir is not None:
-            self._thread = threading.Thread(target=self._loop, name="ui.playback", daemon=True)
+        if self._frames and self._dir is not None and self._mask:  # no mask = no picture
+            args = (self._gen, list(self._frames), self._dir, self._mask)
+            self._thread = threading.Thread(target=self._loop, args=args, name="ui.playback", daemon=True)
             self._thread.start()
 
     def close(self) -> None:
         with self._cv:
             self._stop = True
+            self._gen += 1  # whatever is still decoding belongs to nobody now
             self._open = False
             self._playing = False
             self._cv.notify_all()
@@ -593,7 +707,27 @@ class TrialPlayer:
         return min(max(k, 0), len(self._ts) - 1)
 
     # ---------------------------------------------------------------- decoder (its own thread)
-    def _loop(self) -> None:
+    @staticmethod
+    def _open_capture(path: Path) -> Any:
+        """One decoder thread: at 8x FFmpeg would otherwise use every core next to the game."""
+        import cv2
+
+        try:
+            cap = cv2.VideoCapture(str(path), cv2.CAP_FFMPEG, [cv2.CAP_PROP_N_THREADS, 1])
+            if cap.isOpened():
+                return cap
+            cap.release()
+        except Exception:
+            log.debug("capped decoder not available", exc_info=True)
+        return cv2.VideoCapture(str(path))
+
+    def _loop(
+        self,
+        gen: int,
+        frames: list[tuple[int, int, int]],
+        folder: Path,
+        mask: tuple[tuple[float, float, float, float], ...],
+    ) -> None:
         import cv2
 
         cv2.setNumThreads(1)  # the owner may be playing: one core at most, usually far less
@@ -605,7 +739,7 @@ class TrialPlayer:
         try:
             while True:
                 with self._cv:
-                    if self._stop:
+                    if self._stop or gen != self._gen:
                         return
                     k = self.frame_for(self._pos_locked())
                     if k == self.store.k or k < 0:
@@ -622,33 +756,41 @@ class TrialPlayer:
                     continue
                 img = cache.get(k)
                 if img is None:
-                    seg, i, _ts = self._frames[k]
+                    seg, i, _ts = frames[k]
                     if seg != cap_seg:
                         if cap is not None:
                             cap.release()
-                        assert self._dir is not None
-                        cap = cv2.VideoCapture(str(self._dir / f"frames_{seg:03d}.mp4"))
+                        cap = self._open_capture(folder / f"frames_{seg:03d}.mp4")
                         cap_seg, next_i = seg, 0
                     if i < next_i or i - next_i > GRAB_MAX:
                         cap.set(cv2.CAP_PROP_POS_FRAMES, i)
-                        next_i = i
-                    while next_i < i and cap.grab():
-                        next_i += 1
-                    ok, bgr = cap.read()
-                    next_i = i + 1
+                        # a seek may land on another frame than asked for: trust the decoder's own
+                        # position, walk forward from it, and show nothing when it is past the frame
+                        got = int(round(cap.get(cv2.CAP_PROP_POS_FRAMES)))
+                        next_i = got if 0 <= got <= i else i + 1
+                    ok, bgr = False, None
+                    if next_i <= i:
+                        while next_i < i and cap.grab():
+                            next_i += 1
+                        if next_i == i:
+                            ok, bgr = cap.read()
+                    next_i = i + 1 if ok else 10**9  # after a failure the next frame seeks afresh
                     if not ok or bgr is None:
                         self.failed = True
                         with self._cv:  # nothing to show for this frame: wait for the clock to move on
-                            if self.frame_for(self._pos_locked()) == k and not self._stop:
+                            if self.frame_for(self._pos_locked()) == k and not self._stop and gen == self._gen:
                                 self._cv.wait(0.2)
                         continue
-                    img = _qimage(bgr)
+                    img = _qimage(blacken(bgr, mask))
                     cache[k] = img
                     while len(cache) > FRAME_CACHE:
                         cache.popitem(last=False)
                 else:
                     cache.move_to_end(k)
-                self.store.publish(img, k)
+                with self._cv:  # never a frame of a trial that was closed while it was being decoded
+                    if self._stop or gen != self._gen:
+                        return
+                    self.store.publish(img, k)
                 last_pub = time.monotonic()
         except Exception:
             log.exception("trial playback stopped")

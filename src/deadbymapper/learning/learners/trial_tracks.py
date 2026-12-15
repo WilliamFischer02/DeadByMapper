@@ -24,7 +24,7 @@ from ...localization.input_trace import InputTrace
 from ...localization.track import TRACK_HZ, find_stops, integrate, sample_trace
 from ..learner import LearnerContext
 from ..session import SessionData
-from .mouse_yaw import MIN_TRIAL_S, learned_yaw, settings_key, trial_windows
+from .mouse_yaw import MIN_TRIAL_S, learned_yaw, plausible_dpc, settings_key, trial_windows
 
 NAME = "trial_tracks"
 PLACEHOLDER_DPC = 0.04  # localizer.UNCALIBRATED_DEG_PER_COUNT; positions are re-integrated later anyway
@@ -48,11 +48,12 @@ def _session_dpc(session: SessionData, ctx: LearnerContext) -> tuple[float, str]
     if got is not None:
         return got[0], "learned"
     own = [e for e in ctx.store.evidence("mouse_yaw") if e.get("_session") == session.id and e.get("deg_per_count")]
-    closed = [float(e["closure_deg_per_count"]) for e in own if e.get("closure_deg_per_count")]
+    closed = [float(e["closure_deg_per_count"]) for e in own if plausible_dpc(e.get("closure_deg_per_count"))]
     if closed:
         return float(np.median(closed)), "this_session"
-    if own:
-        return float(np.median([float(e["deg_per_count"]) for e in own])), "this_session"
+    flow = [float(e["deg_per_count"]) for e in own if plausible_dpc(e.get("deg_per_count"))]
+    if flow:  # (a rate no real setup can have is no measurement: review 10)
+        return float(np.median(flow)), "this_session"
     by_settings = ctx.store.section("mouse_yaw").get("by_settings", {})
     prior = select_prior(by_settings, session.game_settings, load_seed())
     if prior.deg_per_count is not None:

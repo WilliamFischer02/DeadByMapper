@@ -335,8 +335,9 @@ an indicator of the player's position along the route based on the timecode of t
 The Learning card at full height beside "How it learns" (what it keeps, when it learns, what gets
 better, the optional Routes step). Under it, FOOTAGE KEPT: 10 / 20 / 30 / 50 GB
 (`settings.learn.keep_media_gb` through `bridge.setKeepMediaGb`, saved by the app, handed to the
-running learn service's pruner), with the honest line "Older trials keep what was learned; their
-video is deleted. Using 6.2 GB of 20 GB now." A value set by hand that is not one of the four shows
+running learn service's pruner), with the honest line "Above this, the oldest trials' video is
+deleted for good after your next trial — also of trials you have not watched or placed yet. What was
+learned from them stays. Using 6.2 GB of 20 GB now." A value set by hand that is not one of the four shows
 no selected segment.
 
 ### Calibrate (no wizard, no in-game step)

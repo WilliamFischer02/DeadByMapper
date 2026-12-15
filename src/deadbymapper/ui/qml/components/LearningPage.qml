@@ -61,8 +61,10 @@ Item {
                 Text {
                     width: parent.width
                     wrapMode: Text.WordWrap
-                    text: "Older trials keep what was learned; their video is deleted. Using "
-                          + parent.gb(page.lv.mediaGb || 0) + " of " + parent.gb(bridge.keepMediaGb) + " now."
+                    text: "Above this, the oldest trials' video is deleted for good after your next trial"
+                          + " — also of trials you have not watched or placed yet. What was learned from"
+                          + " them stays. Using " + parent.gb(page.lv.mediaGb || 0) + " of "
+                          + parent.gb(bridge.keepMediaGb) + " now."
                     color: theme.textDim
                     font.family: theme.font
                     font.pixelSize: 13

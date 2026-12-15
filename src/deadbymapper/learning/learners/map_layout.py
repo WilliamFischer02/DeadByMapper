@@ -71,7 +71,7 @@ class MapLayoutLearner:
             if not map_id or map_id not in registry:
                 continue
             m = registry.get(map_id)
-            if not m.has_geometry:
+            if not m.has_geometry or m.is_multi_floor:  # no automatic alignment on a footprint of two floors
                 continue
             if map_id not in occs:
                 occs[map_id] = Occupancy.from_map(m)
@@ -113,6 +113,11 @@ class MapLayoutLearner:
             if not m.has_geometry:
                 by_map[map_id] = {"trials": n, "waiting_for": "map outline", "generators": [], "exit_gates": []}
                 continue
+            if m.is_multi_floor:
+                # the outline is the footprint of all floors, its scale unchecked: nothing is aligned or
+                # learned by itself there yet (review 10; the owner can still place a route by hand)
+                by_map[map_id] = {"trials": n, "waiting_for": "floors", "generators": [], "exit_gates": []}
+                continue
             try:
                 by_map[map_id] = layout_entry(m, map_trials(ctx.store, map_id, learner=NAME))
             except Exception:
@@ -133,6 +138,9 @@ class MapLayoutLearner:
         lines = []
         for map_id, k in knowledge.get("by_map", {}).items():
             name = map_id.split(".", 1)[-1].replace("_", " ").title()
+            if k.get("waiting_for") == "floors":
+                lines.append(f"{name}: {k['trials']} trial(s) kept - two floors, nothing is placed by itself yet")
+                continue
             if k.get("waiting_for"):
                 lines.append(f"{name}: {k['trials']} trial(s) kept until the map outline is known")
                 continue
