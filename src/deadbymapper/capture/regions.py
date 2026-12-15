@@ -365,11 +365,14 @@ class CalibrationStore:
 
     @staticmethod
     def _legacy_applies(rec: dict[str, Any], group: str) -> bool:
-        """An old single-layout record (before layout scope groups): it speaks for a group when it was
-        decided with that group's kind of evidence (or says nothing about its evidence)."""
+        """An old single-layout record (before layout scope groups): it speaks for a group only when ALL
+        its evidence is that group's kind. Mixed evidence came from the one arbiter that blended both
+        scopes (the thing that never decided at 16:10), and a record without evidence proves nothing:
+        such a group stays open, which is the safe state (every candidate's name column is blacked out
+        for OCR) and costs a few seconds of voting (review 9)."""
         ev = rec.get("evidence")
         kinds = set(ev.get(rec.get("model"), ()) or ()) if isinstance(ev, dict) else set()
-        return not kinds or bool(kinds & GROUP_EVIDENCE[group])
+        return bool(kinds) and kinds <= GROUP_EVIDENCE[group]
 
     def _layouts(self, doc: dict[str, Any]) -> dict[str, dict[str, Any]]:
         """{group: record} - the per-group records, or the old single record for the groups it covers."""

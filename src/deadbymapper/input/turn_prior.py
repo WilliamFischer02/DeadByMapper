@@ -21,6 +21,13 @@ Transfer models (docs/LOCALIZATION.md "Turn-rate prior"; none of them is verifie
   slider, 7.5.0, range 87-103, is described as a first-person killer option) -> unchanged. In
   log(deg/count) that is a two-point mixture with weight 1/3 on the scaled value: mean shift
   log(r) / 3, extra variance (1/3)(2/3) log(r)^2.
+  FIRST REAL TEST (2026-12-14): the owner's knowledge at FOV 95 (0.1087, desktop) carried to FOV 87 (the
+  laptop) as 0.1056 +- 8 %; the laptop then measured 0.132 (two picture closures, and independently two
+  returns to a marked generator) - 25 % ABOVE the carried value, 2.7 of its sigmas, and in the direction
+  none of the three hypotheses allows. Something else differs between two setups than this module knows
+  (nobody knows what; Windows pointer speed and the mouse were not it as far as could be checked). So a
+  value carried across a FOV difference - the only sign of "another setup" in the key - is widened by
+  OTHER_SETUP_REL, the size of that one measured miss.
 * Slider (SurvivorMouseSensitivity). No formula from the game's makers. One independent open-source
   overlay (isJeffu/dbd-clock-overlay, GPL-3.0; only the comment of its scripts/Compass.ps1 was read,
   no code taken) states "3344 mouse counts per full turn at survivor mouse sensitivity 50, and the
@@ -64,6 +71,7 @@ DPC_PLAUSIBLE = (0.002, 1.0)
 MAX_REL_SIGMA_USABLE = 0.25
 MAX_REL_SIGMA_CAPPABLE = 1.0
 
+OTHER_SETUP_REL = 0.20  # one measured miss of a value carried across setups (see "FIRST REAL TEST")
 FOV_SCALING_WEIGHT = 1.0 / 3.0  # weight of "deg/count follows the FOV key" among three hypotheses
 SLIDER_SHIFT = 1.0  # deg/count proportional to the slider (one unverified outside source, see above)
 SLIDER_SPREAD = 0.25  # extra sd per |log ratio| because that claim is unverified: 4.6 % for 50 -> 60
@@ -174,8 +182,8 @@ def transfer(src: dict[str, str], dst: dict[str, str]) -> Transfer | None:
         if k == FOV:
             w = FOV_SCALING_WEIGHT
             shift += w * lr
-            var += w * (1.0 - w) * lr * lr
-            notes.append(f"FOV {a} -> {b} (whether the turn rate follows this key is unknown)")
+            var += w * (1.0 - w) * lr * lr + OTHER_SETUP_REL**2
+            notes.append(f"FOV {a} -> {b} (whether the turn rate follows this key is unknown; widened)")
         else:
             shift += SLIDER_SHIFT * lr
             var += (SLIDER_SPREAD * lr) ** 2

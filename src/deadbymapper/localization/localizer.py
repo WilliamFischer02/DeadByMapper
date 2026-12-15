@@ -151,6 +151,11 @@ MARK_GEN_CLOSURE = True
 # (outline.gen_inside_*). Weak; see docs/LOCALIZATION.md round 5 for the bench that decides the switch.
 GEN_INSIDE_FIELD = False
 MARK_CONFIDENCE = 0.9  # a hotkey mark's weight (as before round 5); the gate / inside likelihoods are mixtures anyway
+# An F10 says "exit gate" by the player's word alone - and the first real one (Thompson House, 2026-12-14)
+# sits 16 m inside the wall under the only placement the picture supports: pressed from a distance, or not
+# at a gate. So a gate MARK counts half (one reading then moves the odds by at most ~1.6 nats, a factor of
+# 5); a gate the HUD saw being opened counts in full, and tops up a mark made at the same place (review 9).
+MARK_GATE_WEIGHT = 0.5
 GATE_SAME_M = 10.0  # gate evidence within this much breadcrumb distance of an earlier one = the same gate visit
 GEN_SAME_M = 5.0  # generator evidence this close to an earlier one = the same generator (turn_scale.SAME_VISIT_M)
 
@@ -734,8 +739,11 @@ class Localizer:
         self._last_repair_ns: int | None = None
         self._carries: list[tuple[float, float]] = []  # (route length, radius) of each carry this trial
         self._gate_at: list[tuple[float, float]] = []  # breadcrumb points where gate evidence was applied
+        self._gate_w: list[float] = []  # ... and with which weight (a mark: half; a perceived gate: its own)
         self._gen_at: list[tuple[float, float]] = []  # ... and generator-inside evidence
-        self.diag_marks: dict[str, int] = dict.fromkeys(("gate_applied", "gate_same", "gen_applied", "gen_same"), 0)
+        self.diag_marks: dict[str, int] = dict.fromkeys(
+            ("gate_applied", "gate_same", "gate_topped_up", "gen_applied", "gen_same"), 0
+        )
 
     def _on_status(self, e: PlayerStatusObserved) -> None:
         if e.status == PlayerStatus.CARRIED and self.player_status != PlayerStatus.CARRIED:
@@ -754,6 +762,7 @@ class Localizer:
             self.turn.add_break(radius)
             self._carries.append((self.rel_len, radius))
             self._gate_at, self._gen_at = [], []  # the breadcrumb frame broke: "same place" is unknown now
+            self._gate_w = []
             if self.feed is not None:
                 self.feed.carry(radius)
                 self._grid_readout_t = -1e9
@@ -804,7 +813,7 @@ class Localizer:
             and self.in_match
             and (not mark or MARK_GATE_ON_OUTLINE)
         ):
-            self._outline_gate(ts_ns, confidence)
+            self._outline_gate(ts_ns, confidence * MARK_GATE_WEIGHT if mark else confidence)
         self._landmark(kind, ts_ns, confidence)
 
     def _anchor_estimate(self) -> None:
@@ -830,14 +839,26 @@ class Localizer:
         if last is not None and abs(ts_ns - last) < s_to_ns(LANDMARK_DEDUPE_S):
             return
         self._last_landmark_ns[InteractionKind.EXIT_GATE] = ts_ns
-        if self._seen_here(self._gate_at, GATE_SAME_M):
-            # the same gate again (five F10 presses, a resumed opening, a second visit): one object is one
-            # observation - counting it twice would let a single (possibly wrong) gate reading dominate
-            self.diag_marks["gate_same"] += 1
-            return
-        self._gate_at.append((self.rel_x, self.rel_y))
-        self.diag_marks["gate_applied"] += 1
         w = max(0.2, min(1.0, confidence))
+        near = [
+            i for i, (x, y) in enumerate(self._gate_at) if math.hypot(self.rel_x - x, self.rel_y - y) <= GATE_SAME_M
+        ]
+        if near:
+            # the same gate again (five F10 presses, a resumed opening, a second visit): one object is one
+            # observation - counting it twice would let a single (possibly wrong) gate reading dominate.
+            # Only a STRONGER reading of it (the HUD sees the gate a mark only claimed) adds the difference.
+            had = max(self._gate_w[i] for i in near)
+            if w <= had + 1e-9:
+                self.diag_marks["gate_same"] += 1
+                return
+            for i in near:
+                self._gate_w[i] = w
+            self.diag_marks["gate_topped_up"] += 1
+            w -= had
+        else:
+            self._gate_at.append((self.rel_x, self.rel_y))
+            self._gate_w.append(w)
+            self.diag_marks["gate_applied"] += 1
         yaw_deg = self.input.snapshot().yaw_counts * self.dpc
         if self.feed is not None:
             self.feed.field(self.outline.gate_here_grid, w, yaw_deg)

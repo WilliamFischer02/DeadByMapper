@@ -132,6 +132,37 @@ def test_the_mark_switch_restores_the_old_behaviour(monkeypatch):
     assert loc.diag_marks["gate_applied"] == 0 and _gate_fields(loc) == 0
 
 
+def test_the_switches_are_where_the_bench_left_them():
+    """A flip of one of these must show up in review, with its bench row (docs/LOCALIZATION.md round 5)."""
+    assert localizer_mod.GEN_INSIDE_FIELD is False  # brings the first fix forward but shows more wrong dots
+    assert localizer_mod.MARK_GATE_ON_OUTLINE is True and localizer_mod.MARK_GEN_CLOSURE is True
+    assert localizer_mod.MARK_GATE_WEIGHT == 0.5  # the player's word alone: half a perceived gate
+
+
+def test_a_gate_mark_counts_half_and_the_perceived_gate_tops_it_up():
+    """The first real F10 sat 16 m inside the wall under the only placement the picture supports. A mark
+    is half a reading; the HUD seeing that gate being opened adds the other half, never more than one."""
+    from deadbymapper.core.events import InteractionKind, InteractionObserved
+
+    app = strip_landmarks(azarov_like())
+    ev = [*_preamble(app)]
+    t = 0.0
+    for _ in range(120):
+        t += 1 / 60
+        ev.append(Tick(ts_ns=int(t * 1e9)))
+    ev.append(UserMark(ts_ns=int(t * 1e9), kind="exit_gate"))
+    loc, _ = _run(app, ev)
+    assert loc.diag_marks["gate_applied"] == 1 and loc._gate_w == [pytest.approx(0.45)]  # 0.9 x 0.5
+    seen = InteractionObserved(ts_ns=int((t + 20.0) * 1e9), kind=InteractionKind.EXIT_GATE, active=True, confidence=0.9)
+    again = InteractionObserved(
+        ts_ns=int((t + 40.0) * 1e9), kind=InteractionKind.EXIT_GATE, active=True, confidence=0.9
+    )
+    loc, _ = _run(app, [*ev, seen, again])
+    assert loc.diag_marks["gate_applied"] == 1 and loc.diag_marks["gate_topped_up"] == 1
+    assert loc.diag_marks["gate_same"] == 1 and loc._gate_w == [pytest.approx(0.9)]
+    assert _gate_fields(loc) == 2  # the half, then the other half - together one full reading
+
+
 def test_five_presses_and_a_second_visit_of_one_gate_count_once():
     app = strip_landmarks(azarov_like())
     ev = [*_preamble(app)]

@@ -382,7 +382,8 @@ def test_menu_words_that_every_full_screen_model_holds_decide_nothing(registry):
 
 def test_a_saved_decision_is_used_at_once_and_reopened_when_the_frames_contradict_it(registry, tmp_path):
     path = calibration_file(tmp_path, 2560, 1600, 1.0)
-    path.write_text(json.dumps({"layout": {"model": "box", "decided": True, "how": "test"}}), encoding="utf-8")
+    rec = {"model": "box", "decided": True, "how": "test"}
+    path.write_text(json.dumps({"layouts": {"trial": rec, "menu": rec}}), encoding="utf-8")
     store = CalibrationStore(path)
     clf = ScreenClassifier(spotter=TextSpotter(FakeOcr()), store_factory=lambda w, h: (store, (2560, 1600)))
     clf.read(hud_scene("box"), 0)
@@ -396,7 +397,7 @@ def test_a_saved_decision_is_used_at_once_and_reopened_when_the_frames_contradic
     assert clf.arbiter.decided == "height"
     doc = json.loads(path.read_text(encoding="utf-8"))
     assert doc["layouts"]["trial"]["model"] == "height" and "layout" not in doc
-    assert doc["layouts"]["menu"]["model"] == "box"  # the old record spoke for both groups; menus untouched
+    assert doc["layouts"]["menu"]["model"] == "box"  # the menus' own record is untouched
 
 
 def test_counted_votes_are_believable_and_spread_in_time():
@@ -586,8 +587,12 @@ def test_old_single_layout_records_load_for_the_groups_their_evidence_speaks_for
     words = {"model": "height", "decided": True, "evidence": {"height": ["loading", "text"]}}
     s = store_with(words)
     assert s.layout("trial") is None and s.layout("menu")["model"] == "height"
-    s = store_with({"model": "width", "decided": True})  # says nothing about its evidence: both
-    assert s.layout("trial")["model"] == "width" and s.layout("menu")["model"] == "width"
+    # no evidence, or evidence of both kinds (the one blended arbiter): it speaks for neither group -
+    # an open group is the safe state (OCR keeps every candidate's name column blacked out)
+    s = store_with({"model": "width", "decided": True})
+    assert s.layout("trial") is None and s.layout("menu") is None
+    s = store_with({"model": "height", "decided": True, "evidence": {"height": ["loading", "perks"]}})
+    assert s.layout("trial") is None and s.layout("menu") is None
     # the next save writes per-group records, carrying the old one over where it applied
     s = store_with(perks)
     assert s.save_layout({"model": "height", "decided": True}, "menu")
@@ -672,6 +677,22 @@ def test_the_name_columns_ocr_may_not_see_follow_the_trial_hud_group():
     want = HudLayout.for_frame("box", W, H).region(load_regions()["survivor_names"])
     assert spotter._forbidden == (want,)
     assert clf.union_regions == {}  # both groups decided: no union boxes left
+
+
+def test_a_trial_hud_decided_among_equivalent_models_keeps_all_their_name_columns_dark():
+    """Review 9: "box" decided but never told apart from "height" - the names may be where either puts
+    the column (they differ at 16:10), so OCR must not see either place."""
+    spotter = TextSpotter()
+    clf = ScreenClassifier(load_regions(), spotter)
+    clf.configure(W, H)
+    for k in range(8):
+        clf.arbiters["trial"].observe(k * S, "perks", ["box", "height"])
+    clf._sync_layout()
+    trial = clf.arbiters["trial"]
+    assert trial.decided == "box" and set(trial.equivalent) == {"box", "height"}
+    names = load_regions()["survivor_names"]
+    want = {HudLayout.for_frame(m, W, H).region(names) for m in ("box", "height")}
+    assert len(want) == 2 and set(spotter._forbidden) == want
 
 
 def boxed(img: np.ndarray) -> np.ndarray:

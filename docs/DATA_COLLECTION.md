@@ -189,6 +189,35 @@ the generators you repaired sit where you remember them -> save. Ten minutes of 
 positioning than any amount of tuning: each placed trial becomes learned generator spots, and every later
 trial on that map locks onto them.
 
+**S9 - A public match that teaches the map (no Custom Game needed; any map the game gives you)**
+
+Why: S6-S8 ask for a Custom Game, and the owner could not start one (2026-12-14). Everything below works
+in a normal public match. You cannot choose the map there, so it takes more matches until one map has
+been seen twice - but every marked trial counts, and the marks are what the localizer and the offline
+placement feed on (docs/LOCALIZATION.md "Round 5").
+
+Before: **Learn mode on** (dashboard -> Learning -> On; saved, so once is enough - with the installed exe
+nothing is recorded or learned while it is off). DBD in Windowed Fullscreen. Only one DeadByMapper running.
+
+In the trial:
+1. **F9 at every generator you touch**, pressed while you stand at it (best: while the REPAIR label is
+   up). Press F9 **again whenever you come back to the same generator**: two presses at one generator
+   close a loop, and a closed loop is what measures the mouse turn rate and pulls the route straight
+   (two such returns measured the laptop at 0.131 deg/count when the carried value said 0.106).
+2. **F10 only while you stand at an exit-gate switch** (at the lever, powered or not) - never from a
+   distance. The app reads an F10 as "I am at the outer wall, here". If you get to both gates, mark both:
+   two wall points fix rotation and position together.
+3. **F8** whenever the pane is visibly wrong (an area on the wrong side, a dot in the wrong place).
+4. Each press answers with a pill over the map for 2 s ("Generator noted" / "Exit gate noted" / "Moment
+   noted") and a tally in the pane's footer. No pill = the press was not seen; tell us.
+5. After the match stay 10 s on the result screen. Tell us the map(s) and, for each F10, whether you stood
+   at the switch.
+
+What it yields today: the marks are finds on the pane and evidence for the localizer in that trial; the
+digest measures the turn rate from the returns. What it does NOT yield yet: a placed route by itself -
+one marked trial on Thompson House still fits four ways (top family 0.24). Placing a route by hand (S8,
+dashboard -> Routes) or a second marked trial on the same map is what makes it unique.
+
 ## What agents do with a session
 1. Run `recording_info.py`. Check durations, states, marks and maps.
 2. Replay through the pipeline:

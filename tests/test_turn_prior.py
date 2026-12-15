@@ -122,7 +122,11 @@ def test_a_fov_change_is_carried_with_both_hypotheses_inside_the_sigma(seed):
     assert p.deg_per_count == pytest.approx(0.109 * (87 / 95) ** (1 / 3))  # weight 1/3 on "scales"
     for v in (scaled, unscaled):
         assert abs(math.log(v / p.deg_per_count)) < p.rel_sigma  # both inside one sigma
-    assert 0.08 < p.rel_sigma < 0.10 and "FOV 95 -> 87" in p.detail
+    assert 0.21 < p.rel_sigma < 0.23 and "FOV 95 -> 87" in p.detail
+    # the first real test of this transfer: the laptop measured 0.132 where 0.1056 +- 8 % was carried
+    # (2.7 sigma). With the measured miss in the sigma the truth is about one sigma away, not three.
+    assert abs(math.log(0.1324 / p.deg_per_count)) < 1.1 * p.rel_sigma
+    assert p.rel_sigma < tp.MAX_REL_SIGMA_USABLE and not p.capped  # still a value the localizer gets
     # carried beats the seed here (same numbers, the seed adds its own transfer sigma)
     assert tp.select_prior(by, THIS_PC, seed).source == "carried"
 
@@ -131,7 +135,7 @@ def test_this_pc_with_no_knowledge_starts_from_the_seed_not_the_placeholder(seed
     p = tp.select_prior({}, THIS_PC, seed)
     assert p.source == "seed" and p.deg_per_count is not None
     assert p.deg_per_count == pytest.approx(0.1058, abs=0.0005)
-    assert 0.09 <= p.rel_sigma <= 0.10, p.rel_sigma  # about 9-10 %
+    assert 0.21 <= p.rel_sigma <= 0.23, p.rel_sigma  # the model's 9-10 % and the one measured miss (20 %)
     assert abs(math.log(0.0998 / p.deg_per_count)) < p.rel_sigma  # "FOV scaling on" covered
     assert abs(math.log(0.109 / p.deg_per_count)) < p.rel_sigma  # "off / not the survivor's key" covered
     assert not p.settled and p.trials == 0 and not p.capped
@@ -147,8 +151,10 @@ def test_nothing_known_is_the_placeholder(seed):
     assert tp.select_prior({}, THIS_PC, None) == tp.PLACEHOLDER  # no seed shipped
     assert tp.select_prior({}, {**THIS_PC, "FieldOfView": "?"}, seed).source == "placeholder"  # FOV unread
     assert tp.select_prior({}, {**THIS_PC, "SurvivorMouseSensitivity": "0"}, seed).source == "placeholder"
-    far = tp.select_prior({}, {**THIS_PC, "SurvivorMouseSensitivity": "1"}, seed)
-    assert far.source == "seed" and far.capped and far.rel_sigma_raw > 0.9  # 50x away: a wide value at the cap
+    far = tp.select_prior({}, {**THIS_PC, "SurvivorMouseSensitivity": "2"}, seed)
+    assert far.source == "seed" and far.capped and far.rel_sigma_raw > 0.8  # 25x away: a wide value at the cap
+    # 50x away is past what may be handed out at all (MAX_REL_SIGMA_CAPPABLE)
+    assert tp.select_prior({}, {**THIS_PC, "SurvivorMouseSensitivity": "1"}, seed).source == "placeholder"
     assert tp.PLACEHOLDER.deg_per_count is None and tp.PLACEHOLDER.source == "placeholder"
 
 
@@ -183,10 +189,15 @@ def test_smoothing_and_frame_cap_changes_cost_sigma():
 
 
 def test_the_tightest_transfer_wins_between_carried_and_seed(seed):
-    # a learned value at slider 80 is far from this PC's 50; the seed (slider 50) is closer
-    by = {"SurvivorMouseSensitivity=80|FieldOfView=87|MouseSmoothing=default|FrameRateCap=60": _entry(0.17, 0.05)}
+    # a learned value at slider 5 is far from this PC's 50; the seed (slider 50, another setup) is closer
+    by = {"SurvivorMouseSensitivity=5|FieldOfView=87|MouseSmoothing=default|FrameRateCap=60": _entry(0.0106, 0.05)}
     p = tp.select_prior(by, THIS_PC, seed)
     assert p.source == "seed"
+    # the player's own measurement on THIS setup at slider 80 beats a seed from another setup (since the
+    # first real carry between setups missed by 25 %: OTHER_SETUP_REL)
+    by = {"SurvivorMouseSensitivity=80|FieldOfView=87|MouseSmoothing=default|FrameRateCap=60": _entry(0.17, 0.05)}
+    p = tp.select_prior(by, THIS_PC, seed)
+    assert p.source == "carried" and p.deg_per_count == pytest.approx(0.17 * 50 / 80)
     # an unusable or implausible entry is never a candidate
     bad = {tp.settings_key(THIS_PC): {**_entry(0.11, 0.05), "usable": False},
            "SurvivorMouseSensitivity=50|FieldOfView=87": {**_entry(-0.01, 0.05)}}  # fmt: skip
@@ -231,7 +242,7 @@ def test_the_app_starts_this_pc_from_the_seed_and_follows_a_settings_change(monk
     monkeypatch.setattr(app_mod.App, "_build_live", lambda self: None)
     app = App("live", Settings())
     cal = app.snapshot().calibration
-    assert cal.source == "seed" and cal.rel_sigma is not None and 0.09 <= cal.rel_sigma <= 0.10
+    assert cal.source == "seed" and cal.rel_sigma is not None and 0.21 <= cal.rel_sigma <= 0.23
     assert app.localizer.dpc == pytest.approx(0.1058, abs=0.0005)
     assert cal.game_fov == "87" and cal.game_smoothing == "default" and cal.game_frame_cap == "60"
     assert "FOV 95 -> 87" in cal.detail and cal.from_key.startswith("SurvivorMouseSensitivity=50|FieldOfView=95")

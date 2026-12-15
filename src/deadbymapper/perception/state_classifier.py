@@ -215,7 +215,13 @@ class ScreenClassifier:
         # OCR never reads a place where a player's name may be: the name column of the decided TRIAL HUD
         # layout, or of EVERY candidate while that layout is open (review 8b)
         trial = self.arbiters["trial"]
-        models = [trial.layout.model] if trial.decided is not None or not self._union_all else list(self._cand_regions)
+        # Decided among EQUIVALENT models (nothing read tells them apart): the names may be where any of
+        # them puts the column, so all of those stay blacked out (review 9).
+        models = (
+            list(dict.fromkeys((trial.layout.model, *trial.equivalent)))
+            if trial.decided is not None or not self._union_all
+            else list(self._cand_regions)
+        )
         self.spotter.forbid(
             tuple(self._cand_regions[m][n] for m in models for n in NAME_REGIONS if n in self._cand_regions[m])
         )

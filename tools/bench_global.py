@@ -461,7 +461,21 @@ def main() -> int:
         help="override display-governor constants (localization/display.py), e.g. DOT_MIN_MASS=0.4; "
         "OFF switches the governor off (localizer.DISPLAY_GOVERNOR)",
     )
+    ap.add_argument(
+        "--no-mark-evidence",
+        action="store_true",
+        help="the 'before' column of round 5: marks are dropped on outline maps (MARK_GATE_ON_OUTLINE, "
+        "MARK_GEN_CLOSURE off)",
+    )
+    ap.add_argument("--gen-inside", action="store_true", help="switch GEN_INSIDE_FIELD on (built, off by default)")
     args = ap.parse_args()
+    if args.no_mark_evidence or args.gen_inside:
+        from deadbymapper.localization import localizer as localizer_mod
+
+        if args.no_mark_evidence:
+            localizer_mod.MARK_GATE_ON_OUTLINE = localizer_mod.MARK_GEN_CLOSURE = False
+        if args.gen_inside:
+            localizer_mod.GEN_INSIDE_FIELD = True
     realism = Realism.from_names(args.realism) if args.realism is not None else None
     apply_gov_overrides(args.gov)
     maps = sim_maps()

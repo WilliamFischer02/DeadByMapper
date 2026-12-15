@@ -161,6 +161,23 @@ The game's settings come from the `gamelink.settings` watcher (`GameSettingsObse
 a change of a turn-rate key applies at once between trials, else from the next trial, and the latest
 event is written into every new session's context.
 
+**First real test of a carried value (2026-12-14, the owner's first two laptop trials).** The trials
+started from `carried`, 0.1056 +- 8.2 % (the desktop's 0.1087 at FOV 95, moved to FOV 87). Measured on the
+laptop afterwards, three ways that agree: two picture closures in trial 2 (`mouse_yaw`: 0.1324, closure
+sigma 0.0023), two returns to a marked generator (round 5: k = 1.237 +- 0.046 -> 0.131), and the
+outline-only fit of trial 1 (k >= 1.25). The carried value was **25 % low: 2.7 of its own sigmas, in the
+direction none of the three FOV hypotheses allows**. What differs between the two setups is unknown
+(Windows pointer speed here is 8 / 20 with pointer precision off - the app reads raw counts anyway; the
+optical-flow gain is the same on both PCs, 0.68 and 0.72). Consequences:
+- `OTHER_SETUP_REL = 0.20` is added (in quadrature) to anything carried across a FOV difference, the
+  only sign of "another setup" in the key: carried / seed at another FOV is now +- 22 %, and the laptop's
+  truth is 1.0 sigma from the value it would have started with, not 2.7.
+- The laptop has its own learned entry now (`...FieldOfView=87|MouseSmoothing=default|FrameRateCap=60`:
+  0.1324 +- 11 %, 2 trials, not settled), so its next trial starts `learned`.
+- Open: the settings key holds no resolution, no pointing device and no PC. If the 22 % belongs to one of
+  them, a learned entry is silently wrong after such a change. S7 (docs/DATA_COLLECTION.md) on the laptop,
+  and the same mouse on both PCs, would tell.
+
 ## Dead reckoning checked on the real trial (tools/route_from_recording.py)
 - **Camera-relative WASD verified on the picture** (mouse still, cylinder-band flow): W expands the
   view (+7.9 px/rad), S contracts it (-4.5), A moves the scene right (+8.4 px), D left (-6.5 px),
@@ -696,7 +713,13 @@ Marks and perceived interactions now share `_work_at`:
 | `MARK_CONFIDENCE` | 0.9 | a key press is deliberate but can be a mistake (the band's uniform carries the rest) |
 | `GEN_INSIDE_CLEAR_M` / `GEN_INSIDE_FLOOR` | 0.9 m / 0.1 | a generator's footprint keeps the player off the wall; never a veto |
 
-### Round 5 benches (paired: "before" = this code with `MARK_GATE_ON_OUTLINE=0 MARK_GEN_CLOSURE=0`, same seeds)
+### Round 5 benches (paired: "before" = this code with `MARK_GATE_ON_OUTLINE` and `MARK_GEN_CLOSURE` off, same seeds)
+The lane switched the two module constants off in a scratch script; since review 9 the bench has the
+flags for it: `--no-mark-evidence` (the "before" column) and `--gen-inside` (the `GEN_INSIDE_FIELD` rows).
+The numbers below were measured with a gate MARK at full weight (0.9). After review 9 a mark counts half
+(`MARK_GATE_WEIGHT = 0.5`; a perceived gate tops it up), so the gain of an F10 alone is smaller than
+these rows say - not re-benched yet.
+
 `bench_global --scenario trial --realism --marks --no-perceive --gate-at 100 --carry-at 160 --gate --duration
 240` (20 seeds; the app gets marks only, like trial 2):
 | row | map | first within 5 m | FALSE-LOCKED | turn-scale error at end | estimate within 10 m, 5-60 s after the gate (median) | dot shown > 20 m wrong |

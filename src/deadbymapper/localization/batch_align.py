@@ -306,7 +306,7 @@ def align_trial(
     """Align one finished trial. ``route_at(k)`` integrates the route with deg/count x k; ``stops``
     are (sample index, kind) whose map positions are wanted; ``landmarks_at(route)`` optionally adds
     "this stop was at one of these spots" terms (learned spots of OTHER trials)."""
-    ks = k_candidates(k_prior_sigma)
+    ks = [float(k) for k in k_values] if k_values else k_candidates(k_prior_sigma)
     sig = max(k_prior_sigma, K_PRIOR_FLOOR)
     ev: list[tuple[float, float]] = []
     n_points = 0
