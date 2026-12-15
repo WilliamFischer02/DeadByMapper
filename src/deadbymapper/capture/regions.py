@@ -58,6 +58,13 @@ _ANCHORS = {
 ASPECT_REF = 16 / 9  # the aspect ratio the default regions were authored (and verified) at
 ASPECT_TOL = 0.01  # within 1 % of 16:9 (1366x768, 1600x900 ...) the layout IS the authored one
 LAYOUT_MODELS = ("stretch", "height", "width", "box")
+# Layout SCOPE groups: the game lays out its trial HUD and its menu screens by different rules off 16:9
+# (2560x1600, 2026-12-14: the trial HUD sits in a centred 16:9 box, the menus do not). Each group has its
+# own layout decision (perception/hud_layout.py); a region names its group in hud_regions.default.json.
+LAYOUT_GROUPS = ("trial", "menu")
+# The evidence that decides each group (the screen classifier's vote kinds; old saved records are
+# attributed to a group by the kinds they were decided with).
+GROUP_EVIDENCE = {"trial": frozenset({"perks"}), "menu": frozenset({"loading", "text"})}
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,6 +78,7 @@ class Region:
     calibrated: bool = False
     privacy: str = ""  # "never_ocr": other players' names live here - never OCR, crop or store it
     scope: str = "hud"  # "hud" (moves with the HUD layout) | "screen" (3-D scene) | "client" (per-PC calibration)
+    group: str = "trial"  # layout scope group ("trial" HUD | "menu" screens): whose layout decision places it
 
     @property
     def never_ocr(self) -> bool:
@@ -92,6 +100,7 @@ class Region:
             self.calibrated,
             self.privacy,
             self.scope,
+            self.group,
         )
 
     def to_pixels(self, width: int, height: int) -> tuple[int, int, int, int]:
@@ -286,6 +295,9 @@ def privacy_mask_rects(
 
 
 def _region_from_json(name: str, r: dict[str, Any], scope: str | None = None) -> Region:
+    group = str(r.get("group", "trial"))
+    if group not in LAYOUT_GROUPS:
+        raise ValueError(f"region {name!r}: unknown layout group {group!r} (known: {', '.join(LAYOUT_GROUPS)})")
     return Region(
         name,
         float(r["x"]),
@@ -296,6 +308,7 @@ def _region_from_json(name: str, r: dict[str, Any], scope: str | None = None) ->
         bool(r.get("calibrated")),
         str(r.get("privacy", "")),
         scope or str(r.get("scope", "hud")),
+        group,
     )
 
 
@@ -317,7 +330,11 @@ class CalibrationStore:
     File format (all keys optional)::
 
         {"regions": {"gen_counter": {"x": .., "y": .., "w": .., "h": .., "privacy": ..}, ...},
-         "layout": {"model": "height", "decided": true, "how": "...", "votes": {...}, "aspect": "16:10"}}
+         "layouts": {"trial": {"model": "box", "decided": true, "how": "...", "votes": {...}, "aspect": "16:10"},
+                     "menu": {"model": "height", "decided": true, "equivalent": ["height", "width"], ...}}}
+
+    Files written before layout scope groups hold one ``"layout": {...}`` record instead; it is read
+    for the groups whose evidence decided it and replaced by ``layouts`` at the next save.
 
     ``readonly`` stores never write (offline learners, probes): the per-PC folder belongs to the live app.
     """
@@ -346,19 +363,44 @@ class CalibrationStore:
                 log.warning("HUD calibration %s: region %r unusable - default kept", self.path, name)
         return out
 
-    def layout(self) -> dict[str, Any] | None:
-        lay = self._read().get("layout")
-        if isinstance(lay, dict) and lay.get("model") in LAYOUT_MODELS:
-            return lay
-        return None
+    @staticmethod
+    def _legacy_applies(rec: dict[str, Any], group: str) -> bool:
+        """An old single-layout record (before layout scope groups): it speaks for a group when it was
+        decided with that group's kind of evidence (or says nothing about its evidence)."""
+        ev = rec.get("evidence")
+        kinds = set(ev.get(rec.get("model"), ()) or ()) if isinstance(ev, dict) else set()
+        return not kinds or bool(kinds & GROUP_EVIDENCE[group])
 
-    def save_layout(self, record: dict[str, Any]) -> bool:
-        """Write the layout record, keeping everything else in the file (replaced as a whole)."""
+    def _layouts(self, doc: dict[str, Any]) -> dict[str, dict[str, Any]]:
+        """{group: record} - the per-group records, or the old single record for the groups it covers."""
+        out: dict[str, dict[str, Any]] = {}
+        groups = doc.get("layouts")
+        if isinstance(groups, dict):
+            for g, rec in groups.items():
+                if g in LAYOUT_GROUPS and isinstance(rec, dict) and rec.get("model") in LAYOUT_MODELS:
+                    out[g] = rec
+            return out
+        old = doc.get("layout")
+        if isinstance(old, dict) and old.get("model") in LAYOUT_MODELS:
+            out = {g: old for g in LAYOUT_GROUPS if self._legacy_applies(old, g)}
+        return out
+
+    def layout(self, group: str = "trial") -> dict[str, Any] | None:
+        """The saved layout record of one scope group (``layouts.<group>``; an old file's single
+        ``layout`` record counts for the groups whose evidence it was decided with)."""
+        return self._layouts(self._read()).get(group)
+
+    def save_layout(self, record: dict[str, Any], group: str = "trial") -> bool:
+        """Write one group's layout record, keeping everything else in the file (replaced as a whole).
+        An old single ``layout`` record is carried over into the groups it covers, then dropped."""
         if self.readonly:
             return False
         try:
             doc = self._read()
-            doc["layout"] = record
+            groups = self._layouts(doc)
+            groups[group] = record
+            doc.pop("layout", None)
+            doc["layouts"] = {g: groups[g] for g in LAYOUT_GROUPS if g in groups}
             self.path.parent.mkdir(parents=True, exist_ok=True)
             tmp = self.path.with_suffix(".json.tmp")
             tmp.write_text(json.dumps(doc, indent=1), encoding="utf-8")

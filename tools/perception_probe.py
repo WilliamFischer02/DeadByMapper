@@ -73,8 +73,17 @@ def main() -> int:
 
     crop_dir: Path | None = args.crops
     last_crop = [-(10**18)]
+    decided: dict[str, tuple[int, str]] = {}  # layout group -> (when, model) it was decided (off 16:9)
+    trial_starts: list[int] = []
+    was_in_trial = [False]
 
     def dump(ts: int, r) -> None:  # debug crops (never the names: regions are whitelisted above)
+        if r.in_trial and not was_in_trial[0]:
+            trial_starts.append(ts)
+        was_in_trial[0] = r.in_trial
+        for g, a in pipeline.classifier.arbiters.items():
+            if not a.reference and a.decided is not None and decided.get(g, (0, ""))[1] != a.decided:
+                decided[g] = (ts, a.decided)
         if crop_dir is None or ts - last_crop[0] < args.crop_every * 1e9:
             return
         img = session.frame_at(ts)
@@ -166,6 +175,10 @@ def main() -> int:
 
     if pipeline.layout_status:
         print(f"\n== {pipeline.layout_status}")
+        for g, (ts, model) in decided.items():
+            since = [x for x in trial_starts if x <= ts]
+            rel = f", {(ts - since[-1]) / 1e9:.1f} s after the start of trial #{len(since) - 1}" if since else ""
+            print(f"  {g} layout '{model}' decided at {_fmt(ts, t0)}{rel}")
 
     print("\n== recorded human marks (NOT detector output)")
     for e in session.events_of(UserTrialControl):

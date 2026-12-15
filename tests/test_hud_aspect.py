@@ -349,7 +349,7 @@ def test_the_pipeline_picks_the_drawn_layout_and_the_readers_read_it(registry, m
     assert pipe.layout.model == model
     assert gens and gens[0].remaining == 5
     assert pipe.portraits.states[0] == "healthy"
-    rec = json.loads(store.path.read_text(encoding="utf-8"))["layout"]
+    rec = json.loads(store.path.read_text(encoding="utf-8"))["layouts"]["trial"]
     assert rec["model"] == model and rec["decided"] and "perk diamonds" in rec["how"]
     assert rec["client"] == [2560, 1600] and rec["aspect"] == "16:10"
     assert f"'{model}' decided" in pipe.layout_status
@@ -362,8 +362,9 @@ def test_menu_words_vote_for_the_model_whose_box_holds_them(registry):
     for k in range(12):
         r = clf.read(menu_scene("box", k % 2), k * S)
         assert r.label == "menu"  # read through the union box from the first frame
-    assert clf.arbiter.decided == "box"
-    assert "menu / result words" in clf.arbiter.how
+    assert clf.arbiters["menu"].decided == "box"
+    assert "menu / result words" in clf.arbiters["menu"].how
+    assert clf.arbiter.decided is None  # menu words say nothing about the trial HUD
     calls = ocr.calls
     clf.read(menu_scene("box"), 20 * S)
     assert ocr.calls - calls <= len(TEXT_REGIONS)  # decided: a plain anchor pass, no attribution reads
@@ -373,7 +374,10 @@ def test_menu_words_that_every_full_screen_model_holds_decide_nothing(registry):
     clf = ScreenClassifier(spotter=TextSpotter(FakeOcr(word_px("width"))))
     for k in range(12):
         assert clf.read(menu_scene("width", k % 2), k * S).label == "menu"
-    assert clf.arbiter.decided is None and clf.arbiter.votes["box"] == 0
+    menu = clf.arbiters["menu"]
+    assert menu.votes["box"] == 0 and menu.votes["width"] > 0
+    # ... but the three full-screen models that read alike are EQUIVALENT for everything read: decided
+    assert menu.decided in ("height", "width", "stretch") and set(menu.equivalent) == {"height", "width", "stretch"}
 
 
 def test_a_saved_decision_is_used_at_once_and_reopened_when_the_frames_contradict_it(registry, tmp_path):
@@ -390,7 +394,9 @@ def test_a_saved_decision_is_used_at_once_and_reopened_when_the_frames_contradic
         clf.read(hud_scene("height", k % 3), t)
         t += S // 2
     assert clf.arbiter.decided == "height"
-    assert json.loads(path.read_text(encoding="utf-8"))["layout"]["model"] == "height"
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    assert doc["layouts"]["trial"]["model"] == "height" and "layout" not in doc
+    assert doc["layouts"]["menu"]["model"] == "box"  # the old record spoke for both groups; menus untouched
 
 
 def test_counted_votes_are_believable_and_spread_in_time():
@@ -422,11 +428,13 @@ def test_calibrated_regions_win_and_are_used_as_measured(tmp_path):
 
 def test_letterbox_with_taller_bars_at_16x10():
     g = _noise(3, 40, 110)
-    for bar in (40, 80):  # a 2:1 picture gives 80 px bars at 1280x800
+    # at 1280x800 the game draws its picture in a 16:9 box (40 px bands on every trial frame) and the
+    # intro's bars come on top of them (80 px, 2026-12-14_164517): only the latter is the intro
+    for bar, want in ((40, 0.0), (44, 0.0), (80, 1.0), (72, 1.0)):
         img = g.copy()
         img[:bar] = 0
         img[H - bar :] = 0
-        assert letterbox_score(analysis_gray(img)) == 1.0
+        assert letterbox_score(analysis_gray(img)) == want, bar
     lopsided = g.copy()
     lopsided[:80] = 0
     lopsided[H - 40 :] = 0
@@ -552,3 +560,146 @@ def test_the_screen_classifier_tells_ocr_which_name_columns_are_possible():
     assert spotter._forbidden is not None and len(spotter._forbidden) == len(clf._cand_regions) * len(NAME_REGIONS)
     clf.configure(1280, 720)
     assert len(spotter._forbidden) == len(NAME_REGIONS)  # one layout at 16:9
+
+
+# --------------------------------------------------------------------------- layout scope groups (16:10, 2026-12-14)
+def test_regions_name_their_layout_group():
+    regs = load_regions()
+    menu = {k for k, r in regs.items() if r.group == "menu"}
+    assert {"loading_bar", "menu_button", "menu_back", "tally_buttons", "match_result", "own_name_plate"} <= menu
+    trial = {k for k, r in regs.items() if r.group == "trial"}
+    assert {"gen_counter", "survivor_status", "survivor_names", "perks", "progress_label", "progress_bar"} <= trial
+    assert regs["intro_map_title"].group == "trial"  # read live through the trial HUD's box (16:10 recording)
+    assert regs["gen_counter"].scaled(0.8).group == "trial" and regs["menu_back"].scaled(0.8).group == "menu"
+
+
+def test_old_single_layout_records_load_for_the_groups_their_evidence_speaks_for(tmp_path):
+    path = calibration_file(tmp_path, 2560, 1600, 1.0)
+
+    def store_with(rec):
+        path.write_text(json.dumps({"regions": {}, "layout": rec}), encoding="utf-8")
+        return CalibrationStore(path)
+
+    perks = {"model": "box", "decided": True, "evidence": {"box": ["perks"]}}
+    s = store_with(perks)
+    assert s.layout("trial")["model"] == "box" and s.layout("menu") is None
+    words = {"model": "height", "decided": True, "evidence": {"height": ["loading", "text"]}}
+    s = store_with(words)
+    assert s.layout("trial") is None and s.layout("menu")["model"] == "height"
+    s = store_with({"model": "width", "decided": True})  # says nothing about its evidence: both
+    assert s.layout("trial")["model"] == "width" and s.layout("menu")["model"] == "width"
+    # the next save writes per-group records, carrying the old one over where it applied
+    s = store_with(perks)
+    assert s.save_layout({"model": "height", "decided": True}, "menu")
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    assert "layout" not in doc and doc["regions"] == {}
+    assert doc["layouts"]["trial"]["model"] == "box" and doc["layouts"]["menu"]["model"] == "height"
+    assert CalibrationStore(path).layout("trial")["model"] == "box"
+
+
+def test_models_that_always_read_together_are_equivalent_and_decide():
+    cands = candidate_layouts(W, H)
+    a = LayoutArbiter(cands, group="menu", prefer=("width",))
+    for k in range(8):
+        a.observe(k * S, "text", ["height", "width", "stretch"])
+    assert a.decided == "width"  # the preferred one of the equivalent set
+    assert a.equivalent == ("height", "width", "stretch")
+    assert "equivalent" in a.status_part() and "menus 'width' decided" in a.status_part()
+    rec = a.record()
+    assert rec["group"] == "menu" and rec["equivalent"] == ["height", "width", "stretch"]
+    # once two of them were seen reading apart, their tie is a real tie again
+    b = LayoutArbiter(cands)
+    b.observe(0, "perks", ["height"])
+    for k in range(1, 8):
+        b.observe(k * S, "perks", ["height", "width"])
+    assert b.decided is None and b.equivalent == ()  # height 8 votes against width 7: not decided
+
+
+def test_trial_hud_and_menus_are_decided_apart_and_each_reader_uses_its_own(registry, tmp_path):
+    """The 16:10 finding: the menus follow a full-screen rule, the trial HUD a centred 16:9 box. Menu
+    evidence must not vote for the trial HUD's layout (nor the perks for the menus'), and the HUD readers
+    read with the trial HUD's layout while the menu regions follow the menus'."""
+    store = CalibrationStore(calibration_file(tmp_path, 2560, 1600, 1.0))
+    pipe = PerceptionPipeline(
+        registry,
+        FakeOcr(),
+        flow_enabled=False,
+        heart_enabled=False,
+        store_factory=lambda w, h: (store, (2560, 1600)),
+    )
+    clf = pipe.classifier
+    t = 0
+    for _k in range(16):  # 4 s of loading screen drawn under 'width'
+        assert pipe.process(loading_scene("width"), t).reading.label == "loading"
+        t += S // 4
+    menu = clf.arbiters["menu"]
+    assert menu.votes["box"] == 0 and clf.arbiter.votes == {m: 0 for m in clf.arbiter.votes}
+    gens: list[GenCounterObserved] = []
+    for k in range(40):  # 8 s of trial HUD drawn in the box
+        r = pipe.process(hud_scene("box", k % 3), t)
+        assert r.reading.label == "in_match"
+        gens += [e for e in r.events if isinstance(e, GenCounterObserved)]
+        t += S // 5
+    assert clf.arbiter.decided == "box" and pipe.layout.model == "box"
+    assert menu.votes["box"] == 0 and clf.menu_layout.model != "box"
+    assert pipe.regions["gen_counter"] == HudLayout.for_frame("box", W, H).region(load_regions()["gen_counter"])
+    lb = clf.regions["loading_bar"]
+    assert lb == HudLayout.for_frame(clf.menu_layout.model, W, H).region(load_regions()["loading_bar"])
+    assert gens and gens[0].remaining == 5 and pipe.portraits.states[0] == "healthy"
+    status = pipe.layout_status
+    assert status.startswith("HUD layout at 16:10: trial HUD 'box' decided") and "; menus " in status
+    doc = json.loads(store.path.read_text(encoding="utf-8"))
+    assert doc["layouts"]["trial"]["model"] == "box"
+
+
+def test_the_name_columns_ocr_may_not_see_follow_the_trial_hud_group():
+    from deadbymapper.perception.screen_text import NAME_REGIONS
+
+    spotter = TextSpotter()
+    clf = ScreenClassifier(load_regions(), spotter)
+    clf.configure(W, H)
+    every = len(clf._cand_regions) * len(NAME_REGIONS)
+    assert len(spotter._forbidden) == every
+    # the menus decided: nothing changes for the names (they are on the trial HUD)
+    for k in range(8):
+        clf.arbiters["menu"].observe(k * S, "text", ["height", "width", "stretch"])
+    clf._sync_layout()
+    assert clf.arbiters["menu"].decided is not None and len(spotter._forbidden) == every
+    # the trial HUD decided: only its own column
+    for k in range(8):
+        clf.arbiters["trial"].observe(k * S, "perks", ["box"])
+    clf._sync_layout()
+    want = HudLayout.for_frame("box", W, H).region(load_regions()["survivor_names"])
+    assert spotter._forbidden == (want,)
+    assert clf.union_regions == {}  # both groups decided: no union boxes left
+
+
+def boxed(img: np.ndarray) -> np.ndarray:
+    """The game's own 16:9 picture box at 16:10: black bands above and below (40 px of 800)."""
+    out = img.copy()
+    out[:40] = 0
+    out[H - 40 :] = 0
+    return out
+
+
+def test_a_letterboxed_trial_hud_is_in_match_and_decided_within_seconds(registry, tmp_path):
+    """Live at 2560x1600 every trial frame showed the game's 16:9 bands and was taken for the intro: no
+    HUD reader ran and no perk vote came for 160 s. The bands are not the intro; the HUD decides in s."""
+    pipe = PerceptionPipeline(registry, FakeOcr(), flow_enabled=False, heart_enabled=False)
+    t = 0
+    intro = boxed(_noise(5, 40, 110))
+    intro[:80] = 0
+    intro[H - 80 :] = 0
+    for _k in range(10):  # 2 s of intro (80 px bars)
+        assert pipe.process(intro, t).reading.label == "intro"
+        t += S // 5
+    labels, decided_at = [], None
+    for k in range(50):  # 10 s of trial HUD in the box
+        r = pipe.process(boxed(hud_scene("box", k % 3)), t)
+        labels.append(r.reading.label)
+        if decided_at is None and pipe.classifier.arbiter.decided:
+            decided_at = k / 5
+        t += S // 5
+    assert set(labels) == {"in_match"}
+    assert pipe.classifier.arbiter.decided == "box" and decided_at is not None and decided_at <= 5.0
+    assert pipe.gens.value == 5
