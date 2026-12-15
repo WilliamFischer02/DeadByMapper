@@ -150,7 +150,7 @@
       "id": "gideon_meat_plant.game",
       "name": "The Game",
       "realm": "Gideon Meat Plant",
-      "status": "stub",
+      "status": "partial",
       "available": true,
       "path": "gideon_meat_plant/game.json"
     },
@@ -246,7 +246,7 @@
       "id": "silent_hill.midwich_elementary_school",
       "name": "Midwich Elementary School",
       "realm": "Silent Hill",
-      "status": "stub",
+      "status": "partial",
       "available": true,
       "path": "silent_hill/midwich_elementary_school.json"
     },

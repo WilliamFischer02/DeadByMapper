@@ -175,4 +175,29 @@ def test_committed_floor_outlines_lie_inside_the_footprint_and_connectors_on_the
                 poly = floors[end.floor].bounds_polygon_m
                 if poly:
                     assert _inside(end.pos_m, poly, tol=2.0), (m.id, c.id, end.floor, end.pos_m)
-    assert seen >= 0
+    assert seen >= 2, "Midwich and The Game carry per-floor outlines (tools/import_floors.py)"
+
+
+def _area(poly) -> float:
+    xs = [p[0] for p in poly]
+    ys = [p[1] for p in poly]
+    n = len(poly)
+    return 0.5 * abs(sum(xs[i] * ys[(i + 1) % n] - xs[(i + 1) % n] * ys[i] for i in range(n)))
+
+
+def test_committed_floor_areas_match_the_published_ones(registry):
+    """Each floor's walkable area (outline minus holes) against the wiki's per-floor area: within 7 % (the one
+    floor beyond 5 % - Midwich's 'Upper Floors' - says why in the map notes); the map total is their sum."""
+    for m in registry.all():
+        outlined = [f for f in m.floors if f.bounds_polygon_m and f.size_tiles_reported]
+        if not outlined:
+            continue
+        for f in outlined:
+            area = _area(f.bounds_polygon_m) - sum(_area(h) for h in f.holes_m)
+            pub = f.size_tiles_reported * 64
+            assert abs(area - pub) <= 0.07 * pub, (m.id, f.id, area, pub)
+            if abs(area - pub) > 0.05 * pub:
+                assert m.notes and "allows 7 %" in m.notes, (m.id, f.id)
+        if len(outlined) == len(m.floors):
+            assert m.size_tiles_reported == pytest.approx(sum(f.size_tiles_reported for f in outlined))
+            assert _area(m.bounds_polygon_m) >= max(_area(f.bounds_polygon_m) for f in outlined) - 1.0

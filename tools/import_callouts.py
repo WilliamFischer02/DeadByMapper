@@ -884,6 +884,11 @@ def main(argv: list[str] | None = None) -> int:
             )
             table.append(_coverage_row(data, None, reason))
             continue
+        if len(data.get("floors") or [{}]) > 1:  # a file without floors has the model's one default floor
+            # the trace is one flat grid; a multi-floor map's bounds are the FOOTPRINT of several floors
+            # (tools/import_floors.py) - fitting a single-level grid to it would claim what no source says
+            table.append(_coverage_row(data, None, "multi-floor: footprint only (tools/import_floors.py)"))
+            continue
         rpath = _raster_path(folder, mid)
         raster = cv2.imread(str(rpath), cv2.IMREAD_UNCHANGED) if rpath else None
         res = import_map(data, trace, raster)
