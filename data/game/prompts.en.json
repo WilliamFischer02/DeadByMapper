@@ -10,12 +10,21 @@
     {"keyword": "MEND SELF",   "kind": "heal",      "where": "progress", "verified": true, "verified_on": "2026-11-09_225642: 2925.0-2934.1", "note": "mending a deep wound - the player stands still"},
     {"keyword": "HEAL SELF",   "kind": "heal",      "where": "progress", "verified": true, "verified_on": "2026-11-09_225642: 2941.0 2941.6", "note": "self-heal with a med-kit ('HEAL SELF (MED-KIT)'; the bracket part reads poorly)"},
     {"keyword": "OPEN ESCAPE", "kind": "exit_gate", "where": "progress", "verified": true, "verified_on": "2026-11-10_155752: 537.0-555.9", "note": "the player holds the exit gate switch (20 s); the End Game Collapse timer starts when it is done"},
-    {"keyword": "HIDE",        "kind": "locker",    "where": "prompt",   "verified": true, "verified_on": "292.0", "note": "'[SPACE] HIDE' near a locker - an offer, not an action"}
+    {"keyword": "HIDE",        "kind": "locker",    "where": "prompt",   "verified": true, "verified_on": "292.0", "note": "'[SPACE] HIDE' near a locker - an offer, not an action"},
+    {"keyword": "PULL DOWN",   "kind": "pallet",    "where": "prompt",   "verified": true, "verified_on": "2026-11-09_225642: 2894.25; 2026-11-11_172957: 558.2-558.6; 2026-12-14_205553: 402.5 (1280x800)", "note": "'[SPACE] PULL DOWN' next to a standing pallet - an offer; read in the frames just before a press of the key (perception/player_acts.py)"},
+    {"keyword": "VAULT",       "kind": "ambiguous_vault", "where": "prompt", "verified": true, "verified_on": "2026-11-10_165507: 197.4; 2026-11-11_172957: 559.2; 2026-12-14_201801: 536.6 (1280x800)", "note": "'[SPACE] VAULT' at a window OR a dropped pallet - the text does not say which"},
+    {"keyword": "FAST-VAULT",  "kind": "ambiguous_vault", "where": "prompt", "verified": true, "verified_on": "2026-11-09_225642: 3663.0-3663.1", "note": "the prompt while sprinting at a window / dropped pallet; normalise() reads it as 'FAST VAULT'"}
   ],
   "status_cues": [
     {"keyword": "RECOVER",      "status": "downed",  "where": "progress", "verified": true, "verified_on": "552.4 719.8", "note": "the player is on the ground recovering"},
     {"keyword": "WIGGLE",       "status": "carried", "where": "progress", "verified": true, "verified_on": "475.0 561.4 725.2", "note": "the player is carried by the killer"},
     {"keyword": "BEING HEALED", "status": "being_healed", "where": "progress", "verified": true, "verified_on": "598.8", "note": "followed by a teammate's NAME - only the phrase is kept"}
+  ],
+  "score_feed": [
+    {"text": "PALLET DROP",   "act": "pallet_dropped", "verified": true, "verified_on": "2026-11-09_225642: 2894.7-2897.4; 2026-11-11_172957: 558.6-561.9", "note": "score line at the right edge of the trial HUD (region score_feed), ~0.5-2 s after the player pulled a pallet down"},
+    {"text": "KILLER STUN",   "act": "stun",           "verified": true, "verified_on": "2026-11-09_222643: 552.3-555.3", "note": "the player stunned the killer - with a pallet when a PULL DOWN press came just before; other stuns exist (a carried player wiggling free, 2026-12-14_225434: 342)"},
+    {"text": "VAULT",         "act": "vaulted",        "verified": true, "verified_on": "2026-11-09_225642: 3665.3-3666.8; 2026-11-11_172957: 568.6-570.6", "note": "awarded for a FAST vault, window or pallet, 1-2.5 s after the press (when the vault ends); a slow vault has no line"},
+    {"text": "BASEMENT TIME", "act": "basement",       "verified": true, "verified_on": "2026-11-09_222643: 717.3-719.3; 2026-11-11_172957: 166.5-169.1", "note": "the player LEFT the basement (shown on the stairs out or a few seconds after them)"}
   ],
   "screen_text": [
     {"text": "PLAY",               "region": "menu_button",   "screen": "menu",  "verified": true, "verified_on": "173.8 756.3"},
