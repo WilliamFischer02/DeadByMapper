@@ -161,12 +161,13 @@ not detectable this way. Scripts stay in the lane scratch folder; nothing is reg
 @dataclass(frozen=True, slots=True)
 class PlaceObserved(Event):
     """The player did something at a fixed object (seen on their own screen)."""
-    kind: str = ""           # "pallet_dropped" | "vaulted" | "basement_exit"  (later maybe "stairs_down")
-    detail: str = ""         # pallet: "stun" | ""; vault: "fast" | "" , plus "pallet_likely" when own drop <= 25 s before
-    t_act_ns: int = 0        # when the act happened at the player's position (the press; else estimated)
+
+    kind: str = ""  # "pallet_dropped" | "vaulted" | "basement_exit"  (later maybe "stairs_down")
+    detail: str = ""  # pallet: "stun" | ""; vault: "fast" | "" , plus "pallet_likely" when own drop <= 25 s before
+    t_act_ns: int = 0  # when the act happened at the player's position (the press; else estimated)
     confidence: float = 0.0  # 0.95 prompt+feed, 0.9 prompt (vault), 0.85 prompt-after, 0.8 / 0.75 feed only
-    source: str = ""         # "prompt+feed" | "prompt" | "feed"
-    offset_m: float = 0.0    # expected distance object <-> breadcrumb at t_act_ns (below)
+    source: str = ""  # "prompt+feed" | "prompt" | "feed"
+    offset_m: float = 0.0  # expected distance object <-> breadcrumb at t_act_ns (below)
 ```
 Published at `confirmed_ns` (the feed line or the re-read), 0.4-3.7 s after the act; the consumer places the marker
 at the breadcrumb of `t_act_ns`, never at publication time.
