@@ -17,9 +17,10 @@ what's next, what we need from the user. Details go in DECISIONS.md, ROADMAP.md 
 
 ## 2026-12-14 (night) - Round 6 (m11) - watch a trial back while placing its route, minimap size, dashboard stays open, two-floor maps as data; review 10
 **State:** main = this commit (local, NOT pushed). Tests: see the commit message of the review-10 fixes.
-**Installed exe on the laptop = `3a92e34`** (built 2026-12-14 21:52 after the owner closed the app:
-`packaging\build.ps1 -SkipTests`, smoke test exit 0, 275.9 MB; the owner's settings untouched). The fixes for
-review 10 are in it; they were tested (959 passed) but not yet re-reviewed.
+**Installed exe on the laptop = `a6e948b`** (built 2026-12-14 22:21 with the app closed:
+`packaging\build.ps1 -SkipTests`, smoke test exit 0, 275.9 MB; the owner's settings untouched). It has the
+fixes for reviews 10 and 10b and the F6 key (960 passed, 2 skipped). The 10b fixes themselves are not
+re-reviewed. (`3a92e34`, 21:52, was installed for half an hour in between.)
 
 **The owner asked for** (while playing seven more public trials with the installed build): watch a trial back
 while placing its route, with "you" on the map at the video's timecode; a well-developed placement UI; 30 GB
@@ -68,7 +69,7 @@ underlay is the lower floor while its gates are upstairs).
 
 **Review 10b (of the fixes, after the build): PASS WITH FIXES**, no fair-play violation, the two-floor guard
 and the decoder's generation logic hold. Two holes were left in `safe_video_windows` and are closed in the
-commit after `17b3da9` (NOT in the installed `3a92e34`): (1) pressing SPECTATE on the scoreboard starts a
+commit `a6e948b` (installed): (1) pressing SPECTATE on the scoreboard starts a
 second "trial" that begins with `in_match` right after `post_match` - other players' cameras, played back;
 now a span must have BEGUN ON SCREEN (intro, or directly after a loading screen) and only an Esc `menu` may
 reopen a window. (2) With no closing state (no OCR, the app closed mid-trial) the window stayed open to the
@@ -84,7 +85,7 @@ the display (moot until a two-floor map has spots); a playback load already runn
 not cancelled; `RoutesPage.onScreen` has no test.
 
 **F6 = "I am changing floor here"** (`UserMark` `floor_change`, the owner's OK: "find a different f key"):
-a label, answered on the pane, on the Routes timeline; nothing else uses it yet. Not in `3a92e34`.
+a label, answered on the pane, on the Routes timeline; nothing else uses it yet. Installed with `a6e948b`.
 
 **The owner's seven new trials** (`2026-12-14_194422` ... `_205553`, installed `a93c120`, 30 fps throughout):
 map titles 6 of 7 at >= 0.93; generator counter read in all (two trials to 0, gates powered and opened read);
