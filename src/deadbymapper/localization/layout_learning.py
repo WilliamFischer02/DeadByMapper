@@ -123,17 +123,20 @@ class TrialData:
     batch: dict[str, Any] | None = None  # evidence item of the batch alignment
     start_logp: F64 | None = None  # (H, P) smoothed start-pose log posterior (map grid geometry)
     cues: list[tuple[float, str]] = field(default_factory=list)  # (t_s, exit_tail.EXIT_TICK_KINDS) if known
+    counter: list[tuple[float, int]] = field(default_factory=list)  # HUD generator-counter readings (t_s, remaining)
     _routes: dict[float, Route] = field(default_factory=dict, repr=False)
 
     @property
     def exit_t(self) -> float | None:
-        """From when this trial's route may end past the outer wall (``exit_tail``): the first exit-gate stop or
-        exit cue; None when there is none, the player died, or the exit tail is switched off."""
+        """From when this trial's route may end past the outer wall (``exit_tail.exit_open_t``, whole trial known):
+        power / an opened gate, else an exit-gate stop or F10 the counter does not contradict; None when there is
+        none, the player died, or the exit tail is switched off."""
         if not exit_tail.EXIT_TAIL_ON:
             return None
-        times = [float(s.get("t0_s", 0.0)) for s in self.stops if s.get("what") == "exit_gate"]
-        times += [t for t, kind in self.cues if kind in exit_tail.EXIT_TICK_KINDS]
-        return exit_tail.exit_from_t(times, any(st == "dead" for _t, st in self.statuses))
+        moments = [(float(s.get("t0_s", 0.0)), "stop_exit_gate") for s in self.stops if s.get("what") == "exit_gate"]
+        moments += [(t, kind) for t, kind in self.cues if kind in exit_tail.EXIT_TICK_KINDS]
+        died = any(st == "dead" for _t, st in self.statuses)
+        return exit_tail.exit_open_t(moments, self.counter, died=died, complete=True)
 
     def route(self, dpc: float | None = None) -> Route:
         d = round(float(self.dpc if dpc is None else dpc), 7)
@@ -943,6 +946,8 @@ def trial_data_from_track(
     sess = session or str(t.get("_session", ""))
     statuses = [(float(s["t_s"]), str(s["status"])) for s in t.get("statuses", []) if "t_s" in s and s.get("status")]
     cues = [(float(c["t_s"]), str(c["kind"])) for c in t.get("cues", []) if "t_s" in c and c.get("kind")]
+    counter = [(float(c["t_s"]), int(c["remaining"])) for c in t.get("cues", [])
+               if c.get("kind") == "gen_counter" and "t_s" in c and "remaining" in c]  # fmt: skip
     return TrialData(
         f"{sess}#{t.get('trial', 0)}",
         samples,
@@ -951,6 +956,7 @@ def trial_data_from_track(
         k_sigma,
         statuses,
         cues=cues,
+        counter=counter,
     )
 
 

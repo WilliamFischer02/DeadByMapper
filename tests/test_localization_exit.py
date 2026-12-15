@@ -26,6 +26,7 @@ from deadbymapper.localization.exit_tail import (
     exit_from_t,
     exit_from_ticks,
     exit_index,
+    exit_open_t,
     exit_outside_field,
     exterior_mask,
     trailing_exit,
@@ -52,7 +53,9 @@ def test_exit_moment_is_the_first_one_and_never_after_a_death():
         {"t": 400.0, "kind": "gates_powered"},
         {"t": 380.0, "kind": "mark_exit_gate"},
     ]
-    assert exit_from_ticks(ticks, []) == 380.0
+    assert exit_from_ticks(ticks, []) == 400.0  # offline an F10 counts only in a trial without power
+    assert exit_from_ticks(ticks[:1] + ticks[2:], []) == 380.0
+    assert exit_from_ticks(ticks[:1] + ticks[2:], [], counter=[(300.0, 2)]) is None  # generators left at the F10
     assert exit_from_ticks(ticks, [(500.0, "dead")]) is None
     assert exit_from_ticks([{"t": 10.0, "kind": "generator"}], []) is None
 
@@ -142,20 +145,22 @@ def test_exit_field_softens_only_the_exterior(occ_structures):
 
 
 # ------------------------------------------------------------------ the grid feed keeps the moment
-def test_grid_feed_keeps_the_exit_step_across_a_rebuild(occ_structures):
+def test_grid_feed_keeps_the_exit_spans_across_a_rebuild(occ_structures):
     from deadbymapper.localization.grid_feed import GridFeeder
 
     f = GridFeeder(occ_structures, None, 1.0, 0.03)
     for _ in range(40):
         f.step(0.0, 0.0, 1.0)
     f.exit_open()
-    assert f.exit_step == 40
+    assert f.exit_spans == [[40, None]] and f.exit_is_open
     for _ in range(10):
         f.step(0.0, 0.0, 1.0)
+    f.exit_close()  # a death
+    assert f.exit_spans == [[40, 50]] and not f.exit_is_open
     f.rebuild(1.05, 0.03)
-    assert f.exit_step == 40
-    f.exit_open()  # the first moment counts
-    assert f.exit_step == 40
+    assert f.exit_spans == [[40, 50]]
+    f.exit_open()  # a misread death: reopened
+    assert f.exit_spans == [[40, 50], [50, None]]
 
 
 # ------------------------------------------------------------------ offline: the trial knows its exit moment
@@ -287,10 +292,18 @@ def test_trial_tracks_stores_the_exit_moments_of_a_trial():
     events = [UserMark(ts_ns=s0 + 220_000_000_000, kind="exit_gate"), UserMark(ts_ns=s0 + 5, kind="generator")]
     cues = tt.exit_cues(timeline, events, s0, s0 + 300_000_000_000)
     assert cues == [
-        {"t_s": 200.0, "kind": "gates_powered"},
+        {"t_s": 100.0, "kind": "gen_counter", "remaining": 1},
+        {"t_s": 200.0, "kind": "gen_counter", "remaining": 0},
         {"t_s": 220.0, "kind": "mark_exit_gate"},
         {"t_s": 230.0, "kind": "gate_opened"},
     ]
+    from deadbymapper.localization.layout_learning import TrialData
+
+    stops = [{"t0_s": 60.0, "t1_s": 70.0, "what": "exit_gate"}]  # at a switch with generators left
+    td = TrialData("k", None, stops, DPC, 0.03, [], counter=[(10.0, 4)])  # type: ignore[arg-type]
+    assert td.exit_t is None
+    td.counter.append((300.0, 0))
+    assert td.exit_t == 300.0
 
 
 def test_sim_steps_out_of_the_gate_and_walks_back_in():
@@ -306,3 +319,67 @@ def test_sim_steps_out_of_the_gate_and_walks_back_in():
     assert occ is not None
     _t, x, y, _h = res.truth[-1]
     assert occ.nearest_walkable(x, y, 2.0) is not None  # back inside (at the gate)
+
+
+# ------------------------------------------------------------------ an F10 is not power (lead's review of c9e4ddd)
+def test_an_f10_before_power_does_not_open_the_wall():
+    f10 = [(60.0, "mark_exit_gate")]
+    power = [(400.0, "gates_powered")]
+    # the counter read 3 when the F10 came: nothing opens until the power
+    assert exit_open_t(f10, [(50.0, 3)], complete=False) is None
+    assert exit_open_t(f10 + power, [(50.0, 3)], complete=False) == 400.0
+    assert exit_open_t(f10 + power, [(50.0, 3)], complete=True) == 400.0
+    assert exit_open_t(f10, [(50.0, 3), (400.0, 0)], complete=True) == 400.0  # the counter at 0 is power
+    # no counter read at all: the F10 opens (live); offline only when the trial has no power at all
+    assert exit_open_t(f10, [], complete=False) == 60.0
+    assert exit_open_t(f10, [], complete=True) == 60.0
+    assert exit_open_t(f10 + power, [], complete=True) == 400.0
+    # the counter's last reading before the F10 was 0: nothing contradicts it
+    assert exit_open_t([(500.0, "stop_exit_gate")], [(450.0, 0)], complete=False) == 450.0
+    assert exit_open_t(f10 + power, [(50.0, 3)], died=True) is None
+
+
+def test_exit_watch_waits_for_power_when_the_counter_contradicts_an_f10():
+    w = ExitWatch()
+    w.note_counter(50.0, 3)
+    w.note(60.0, "mark_exit_gate")
+    assert w.allowed_t is None
+    w.note_counter(400.0, 0)
+    assert w.allowed_t == 400.0 and w.allowed(401.0)
+
+
+def test_live_f10_with_generators_left_keeps_the_wall_until_the_power():
+    from deadbymapper.core.events import GenCounterObserved, UserMark
+
+    m = strip_landmarks(azarov_like())
+    clock, bus, loc = _localizer(m)
+    _start(m, clock, bus, loc)
+    bus.publish(GenCounterObserved(ts_ns=clock.now_ns(), remaining=3))
+    bus.publish(UserMark(ts_ns=clock.now_ns(), kind="exit_gate"))
+    clock.set_ns(clock.now_ns() + 50_000_000)
+    bus.publish(Tick(ts_ns=clock.now_ns()))
+    assert not loc._exit_open and loc._exit_spot(48.0, -10.0) is None
+    bus.publish(GenCounterObserved(ts_ns=clock.now_ns(), remaining=0))
+    clock.set_ns(clock.now_ns() + 50_000_000)
+    bus.publish(Tick(ts_ns=clock.now_ns()))
+    assert loc._exit_open
+    assert bus.error_count == 0
+
+
+def test_a_misread_death_closes_the_tail_and_a_living_status_reopens_it():
+    m = strip_landmarks(azarov_like())
+    clock, bus, loc = _localizer(m)
+    _start(m, clock, bus, loc)
+    bus.publish(TrialCueObserved(ts_ns=clock.now_ns(), cue=TrialCue.EXIT_GATES_POWERED, source="test"))
+    clock.set_ns(clock.now_ns() + 50_000_000)
+    bus.publish(Tick(ts_ns=clock.now_ns()))
+    assert loc._exit_open and loc.feed is not None and loc.feed.exit_is_open
+    bus.publish(PlayerStatusObserved(ts_ns=clock.now_ns(), status=PlayerStatus.DEAD))
+    assert not loc._exit_open and not loc.feed.exit_is_open  # the feed's span is closed too
+    assert loc.pf is None or loc.pf.exit_occ is None
+    assert loc._exit_spot(48.0, -10.0) is None
+    bus.publish(PlayerStatusObserved(ts_ns=clock.now_ns(), status=PlayerStatus.INJURED))  # alive after all
+    assert loc._exit_open and loc.feed.exit_is_open
+    assert len(loc.feed.exit_spans) == 2
+    assert loc._exit_spot(48.0, -10.0) is not None
+    assert bus.error_count == 0

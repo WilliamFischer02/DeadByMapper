@@ -5,6 +5,7 @@ from __future__ import annotations
 import numpy as np
 
 from ..core.events import (
+    GenCounterObserved,
     InteractionKind,
     InteractionObserved,
     PlayerStatusObserved,
@@ -72,5 +73,8 @@ def track_from_sim(
             if isinstance(e, TrialCueObserved) and e.cue in cue_kind]  # fmt: skip
     cues += [((e.ts_ns - start) / 1e9, "mark_exit_gate") for e in res.events
              if isinstance(e, UserMark) and e.kind == "exit_gate"]  # fmt: skip
-    data = TrialData(key, samples, stop_dicts, deg_per_count_believed, k_sigma, statuses, cues=sorted(cues))
+    counter = [((e.ts_ns - start) / 1e9, int(e.remaining)) for e in res.events if isinstance(e, GenCounterObserved)]
+    data = TrialData(
+        key, samples, stop_dicts, deg_per_count_believed, k_sigma, statuses, cues=sorted(cues), counter=counter
+    )
     return TrackInput(key, np.stack([route.x, route.y], axis=1), route.length, stops, alignment, data)

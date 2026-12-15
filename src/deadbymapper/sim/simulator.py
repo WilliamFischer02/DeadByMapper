@@ -632,6 +632,10 @@ class TrialPlan:
     power_at_s: float | None = None
     escape_m: float | None = None
     escape_back: bool = False  # ... and then walk back in the same way (stepped out, came back: no escape)
+    # ``counter``: the HUD generator counter is read (GenCounterObserved) at the start and after every repair -
+    # generators still to do; ``counter_zero`` False: never down to 0 (the gates never get power in this trial)
+    counter: bool = False
+    counter_zero: bool = True
 
 
 WRONG_MARK_MIN_IN_M = 15.0
@@ -883,6 +887,12 @@ def run_trial_scenario(
         _start_at_tree(sim, st)
     pending_return: str | None = None
     gate_visited = plan.gate_at_s is None or not gates
+
+    def counter(left: int) -> None:
+        if plan.counter and (left > 0 or plan.counter_zero):
+            sim.emit(GenCounterObserved(ts_ns=sim._ts(), remaining=left))
+
+    counter(len(todo))
     while sim.t < plan.duration_s and (todo or pending_return):
         if not carried and plan.carry_at_s is not None and sim.t >= plan.carry_at_s:
             carried = True
@@ -907,6 +917,7 @@ def run_trial_scenario(
                 pending_return = gid
         else:
             repair_at(gid, float(rng.uniform(*plan.repair_s)))
+        counter(len(todo) + (1 if pending_return else 0))
     if plan.power_cue and plan.power_at_s is None:
         power()
     if plan.end_at_gate and gates:

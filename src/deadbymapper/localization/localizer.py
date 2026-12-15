@@ -167,6 +167,10 @@ MARK_CONFIDENCE = 0.9  # a hotkey mark's weight (as before round 5); the gate / 
 MARK_GATE_WEIGHT = 0.5
 GATE_SAME_M = 10.0  # gate evidence within this much breadcrumb distance of an earlier one = the same gate visit
 GEN_SAME_M = 5.0  # generator evidence this close to an earlier one = the same generator (turn_scale.SAME_VISIT_M)
+# own statuses of a living player (a DEAD reading followed by one of these was a misread; exit tail)
+LIVING_STATUSES = frozenset(
+    {PlayerStatus.HEALTHY, PlayerStatus.INJURED, PlayerStatus.DOWNED, PlayerStatus.CARRIED, PlayerStatus.HOOKED}
+)
 # Round 6 (lane m11/placement): TENURE before LOCKED - a heading-consistency veto. Both known false LOCKEDs under
 # full realism (bench_global seed 3002 on the square outline: 72 m wrong, heading 88 deg off; bench_localization
 # seed 1010 on the authored arena: 41 m wrong, heading 157 deg off) are the same story: unmodelled heading jumps
@@ -837,6 +841,9 @@ class Localizer:
         if e.status == PlayerStatus.DEAD:
             self.exit.note_died()  # no way out in this trial (exit tail)
             self._exit_check()
+        elif self.exit.died and e.status in LIVING_STATUSES:
+            self.exit.note_alive()  # a living status after DEAD: the DEAD was a misread - the tail may reopen
+            self._exit_check()
         self.player_status = e.status
 
     def disturb(self, *, psi_keep: float = 1.0, psi_sigma_deg: float = 0.0, radius_m: float = 0.0) -> None:
@@ -1046,8 +1053,10 @@ class Localizer:
             self._exit_moment("gate_opened")
 
     def _on_gen_counter(self, e: GenCounterObserved) -> None:
-        if e.remaining == 0:
-            self._exit_moment("gates_powered")  # the HUD counter at 0 = the gates have power
+        if not self.in_match:
+            return
+        self.exit.note_counter(self._rel_t, int(e.remaining))  # 0 = the gates have power; > 0 vetoes an F10
+        self._exit_check()
 
     def _exit_moment(self, why: str) -> None:
         """An escape may begin from now (``exit_tail``): the route may leave through the outer wall."""
@@ -1057,21 +1066,25 @@ class Localizer:
         self._exit_check()
 
     def _exit_check(self) -> None:
-        """Open the exit tail when allowed, and keep a filter / feed made since in step (every tick: cheap)."""
-        if not self._exit_open:
-            if not exit_tail.EXIT_TAIL_ON or not self.exit.allowed(self._rel_t):
-                return
+        """Open the exit tail when allowed, close it after a death, and keep a filter / feed made since in step
+        (every tick: cheap)."""
+        want = exit_tail.EXIT_TAIL_ON and self.exit.allowed(self._rel_t)
+        if want and not self._exit_open:
             self._exit_open = True
             self.diag["exit_open_at_s"] = round(self._rel_t, 1)
-        if self.exit.died:
-            self._exit_open = False  # died after the gates had power: no way out after all
+        elif not want and self._exit_open:
+            self._exit_open = False  # died (perhaps a misread: a living status reopens it, _on_status)
+            self.diag["exit_closed_at_s"] = round(self._rel_t, 1)
+        if self._exit_open:
+            if self.feed is not None and not self.feed.exit_is_open:
+                self.feed.exit_open()
+            if self.pf is not None and self.pf.exit_occ is None and self.occ is not None:
+                self.pf.exit_occ = self._exit_occ()
+        else:
+            if self.feed is not None and self.feed.exit_is_open:
+                self.feed.exit_close()
             if self.pf is not None:
                 self.pf.exit_occ = None
-            return
-        if self.feed is not None and self.feed.exit_step is None:
-            self.feed.exit_open()
-        if self.pf is not None and self.pf.exit_occ is None and self.occ is not None:
-            self.pf.exit_occ = self._exit_occ()
 
     def _exit_occ(self) -> exit_tail.ExitOccupancy:
         assert self.occ is not None
@@ -1239,7 +1252,7 @@ class Localizer:
             return
         dt = min(max(ns_to_s(e.ts_ns - last), 0.0), 0.25)
         if self._exit_open or self.exit.allowed_t is not None:
-            self._exit_check()
+            self._exit_check()  # opens when the moment is reached; follows a death / a misread death
         if e.ts_ns - self._flow_ns > FLOW_STALE_S * 1e9:
             self.translating_prob = 1.0
         snap = self._snap()

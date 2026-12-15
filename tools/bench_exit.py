@@ -10,7 +10,9 @@ switch, the owner's marks only, a carry at --carry-at), each replayed with the e
     --escape metres OUT through the outer wall, then ESCAPED;
   * false: the gates get power at --power-at s (long before the end), there is NO escape - the route never leaves
     the map, so every placement whose route does is wrong, and the tail lets it off the hook;
-  * back: like escape, but after --escape metres out the player turns round and walks back in (no escape).
+  * back: like escape, but after --escape metres out the player turns round and walks back in (no escape);
+  * f10: an F10 at a gate switch at --power-at s while the HUD counter still reads generators to do, and the
+    gates never get power, no escape: the F10 must not open the outer wall (the row must equal the tail OFF).
 Counts are per RUN next to the samples (samples of one run are not independent).
 Live rows (the localizer): FALSE-LOCKED samples (> 5 m), dot samples > 20 m wrong, the pose published while the
 truth is past the wall (held at the wall / dropped), the error of the LAST published pose. Errors are measured
@@ -154,10 +156,12 @@ def main() -> int:
                 e_yaw = float(np.clip(rng.normal(0.0, args.turn_sigma), -2.5 * args.turn_sigma, 2.5 * args.turn_sigma))
                 plan = TrialPlan(
                     duration_s=args.duration, carry_at_s=args.carry_at, end_at_gate=True, marks=True, perceive=False,
-                    power_cue=case != "false", power_at_s=args.power_at if case == "false" else None,
-                    escape_m=args.escape if case != "false" else None, escape_back=case == "back",
+                    power_cue=case in ("escape", "back"), power_at_s=args.power_at if case == "false" else None,
+                    escape_m=args.escape if case in ("escape", "back") else None, escape_back=case == "back",
+                    counter=case == "f10", counter_zero=case != "f10",
+                    gate_at_s=args.power_at if case == "f10" else None,
                 )  # fmt: skip
-                if case == "false":
+                if case in ("false", "f10"):
                     plan.end_at_gate = False
                 res = run_trial_scenario(
                     truth, seed=seed, plan=plan, deg_per_count_true=DPC, emit_preamble=False, realism=realism

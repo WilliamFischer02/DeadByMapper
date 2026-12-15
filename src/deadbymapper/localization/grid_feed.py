@@ -40,6 +40,21 @@ HEADING_JUMPS = False
 CARRY_LOSES_HEADING = False
 
 
+def _span_open(spans: list[list[int | None]], step: int) -> None:
+    if not spans or spans[-1][1] is not None:
+        spans.append([step, None])
+
+
+def _span_close(spans: list[list[int | None]], step: int) -> None:
+    if spans and spans[-1][1] is None:
+        spans[-1][1] = step
+
+
+def _in_spans(spans: list[list[int | None]], step: int) -> bool:
+    """Is the point made after ``step`` steps inside an exit span (after its start, up to its end)?"""
+    return any(a is not None and step > a and (b is None or step <= b) for a, b in spans)
+
+
 @dataclass(frozen=True, slots=True)
 class _Landmark:
     lm: LandmarkSet
@@ -83,7 +98,8 @@ class GridFeeder:
         self._ops: list[tuple[str, tuple]] = []
         self.steps: list[tuple[float, float, float]] = []  # (yaw deg at k=1, intent deg, metres)
         self.events: list[tuple[int, object]] = []  # (number of steps before it, event)
-        self.exit_step: int | None = None  # exit tail: outline points after this many steps may lie past the wall
+        # exit tail: [start, end) step spans in which outline points may lie past the outer wall (end None = open)
+        self.exit_spans: list[list[int | None]] = []
         self._start()
 
     def _start(self) -> None:
@@ -107,8 +123,15 @@ class GridFeeder:
 
     def exit_open(self) -> None:
         """From now on the route may leave through the outer wall (``exit_tail``; kept across rebuilds)."""
-        if self.exit_step is None:
-            self.exit_step = len(self.steps)
+        _span_open(self.exit_spans, len(self.steps))
+
+    def exit_close(self) -> None:
+        """No longer (a death): later outline points are judged against the wall again."""
+        _span_close(self.exit_spans, len(self.steps))
+
+    @property
+    def exit_is_open(self) -> bool:
+        return bool(self.exit_spans) and self.exit_spans[-1][1] is None
 
     def landmark(self, lm: LandmarkSet, weight: float, p_unknown: float | None) -> None:
         ev = _Landmark(lm, weight, p_unknown)
@@ -154,7 +177,7 @@ class GridFeeder:
         self.jy += dist_m * th * sh
         self._done_steps += 1
         if self.length >= self._next:
-            exit_ok = self.exit_step is not None and self._done_steps > self.exit_step
+            exit_ok = _in_spans(self.exit_spans, self._done_steps)
             self._op("point", ((self.x, self.y), self.length, self.tolerance(), exit_ok))
             self._next = self.length + GRID_STEP_M
             if self.length - self._anchor_len >= REANCHOR_M:
@@ -251,7 +274,7 @@ class GridFeeder:
         steps, events = self.steps, self.events
         self.k, self.sigma_k = float(k), float(sigma_k)
         self._start()
-        self._done_steps = start_step  # step numbers stay those of the whole trial (exit_step)
+        self._done_steps = start_step  # step numbers stay those of the whole trial (exit_spans)
         ei = 0
         while ei < len(events) and events[ei][0] < start_step:
             ei += 1  # events before the replayed tail belong to the forgotten part
@@ -338,7 +361,7 @@ class KBankFeeder:
         self.slices = [GridFeeder(occ, None, k, residual, evidence=multi, defer=multi) for k in ks]
         self.extra: Callable[[np.ndarray], np.ndarray] | None = None  # turn-estimator log-lik at k
         self.steps: list[tuple[float, float, float]] = []
-        self.exit_step: int | None = None  # exit tail (GridFeeder.exit_open), handed to refitted slices
+        self.exit_spans: list[list[int | None]] = []  # exit tail (GridFeeder.exit_spans), handed to refitted slices
         self._rr = 0
 
     # ------------------------------------------------------------------ input (broadcast)
@@ -358,10 +381,18 @@ class KBankFeeder:
         self.flush_all()
 
     def exit_open(self) -> None:
-        if self.exit_step is None:
-            self.exit_step = len(self.steps)
+        _span_open(self.exit_spans, len(self.steps))
         for f in self.slices:
             f.exit_open()
+
+    def exit_close(self) -> None:
+        _span_close(self.exit_spans, len(self.steps))
+        for f in self.slices:
+            f.exit_close()
+
+    @property
+    def exit_is_open(self) -> bool:
+        return bool(self.exit_spans) and self.exit_spans[-1][1] is None
 
     def field(self, fn: object, weight: float, yaw_deg: float) -> None:
         for f in self.slices:
@@ -413,7 +444,7 @@ class KBankFeeder:
         for f in fresh:
             f.steps = list(steps)
             f.events = list(events)
-            f.exit_step = self.exit_step
+            f.exit_spans = [list(sp) for sp in self.exit_spans]
             f.rebuild(f.k, f.sigma_k, start_step=start, flush=False)
         self.slices = fresh
         self.k_center = float(k_center)

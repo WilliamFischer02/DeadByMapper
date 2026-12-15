@@ -114,20 +114,24 @@ _CUE_KIND = {TrialCue.EXIT_GATES_POWERED.value: "gates_powered", TrialCue.EXIT_G
 
 def exit_cues(timeline: list[dict[str, Any]], events: list[Any], start: int, end: int) -> list[dict[str, Any]]:
     """The moments from which an escape may begin (``localization/exit_tail.EXIT_TICK_KINDS``) inside one trial
-    window, in trial seconds: the HUD's gate cues, the generator counter at 0, the owner's F10."""
+    window, in trial seconds: the HUD's gate cues, the owner's F10 and every generator-counter reading (0 = power;
+    above 0 = an F10 at that time does not open the outer wall - ``exit_tail.exit_open_t``)."""
     out: list[tuple[float, str]] = []
+    counter: list[tuple[float, int]] = []
     for it in timeline:
         t = int(it.get("t_ns", -1))
         if not start <= t <= end:
             continue
         if it.get("kind") == "cue" and str(it.get("cue")) in _CUE_KIND:
             out.append(((t - start) / 1e9, _CUE_KIND[str(it.get("cue"))]))
-        elif it.get("kind") == "gen_counter" and it.get("remaining") == 0:
-            out.append(((t - start) / 1e9, "gates_powered"))
+        elif it.get("kind") == "gen_counter" and it.get("remaining") is not None:
+            counter.append(((t - start) / 1e9, int(it["remaining"])))
     for e in events:
         if isinstance(e, UserMark) and e.kind == "exit_gate" and start <= e.ts_ns <= end:
             out.append(((e.ts_ns - start) / 1e9, "mark_exit_gate"))
-    return [{"t_s": round(t, 2), "kind": k} for t, k in sorted(out)]
+    items = [{"t_s": round(t, 2), "kind": k} for t, k in out]
+    items += [{"t_s": round(t, 2), "kind": "gen_counter", "remaining": r} for t, r in counter]
+    return sorted(items, key=lambda c: (c["t_s"], c["kind"]))
 
 
 class TrialTracksLearner:
@@ -135,8 +139,10 @@ class TrialTracksLearner:
     # 3: timeline windows only (no match-state fallback when it exists), trials >= MIN_TRIAL_S
     # 4: the session's own turn rate first (mouse_yaw runs before this learner; closures before flow), then
     #    the turn-rate prior, never the placeholder while anything is known
-    # 5: round 7 - the exit moments per trial ("cues": gates powered / a gate opened / F10, for the exit tail of
-    #    the batch alignment) and route_m without the counts made while hooked (localization/camera_owner.py)
+    # 5: round 7 - the exit moments per trial ("cues": gates powered / a gate opened / F10 and every generator-counter
+    #    reading, for the exit tail of the batch alignment); route_m as track.integrate computes it (without the
+    #    counts made while hooked once camera_owner.DROP_CLAMPED_COUNTS is on - if that switch changes after a
+    #    build shipped 5, this needs 6)
     version = 5
     requires: tuple[str, ...] = ("trial_timeline",)
     uses: tuple[str, ...] = ("mouse_yaw",)  # its fresh evidence of THIS session is this learner's turn rate

@@ -5,10 +5,13 @@ walk out of it. Without this the localizer refuses such a pose (``OFFMAP_SNAP_M`
 the outer wall as a hard wall for the whole route, so at the end the TRUE placement pays for the escape and a
 wrong one that keeps the end inside the map wins.
 
-Rules (the same semantics as ``ui/playback.py`` ``exit_from`` / ``placement_check(leave_from=)``):
-- leaving is allowed only from the first moment the exit gates had power, an exit gate was opened, or the
-  player was at an exit gate (a perceived exit-gate interaction / stop, an F10) - never in a trial the player
-  died in (``PlayerStatus.DEAD``: there is no way out then);
+Rules (``exit_open_t``; ``ui/playback.py`` ``exit_from`` is to switch over to it - the lead's review of c9e4ddd):
+- leaving is allowed from the first moment the exit gates had power (a cue, the HUD generator counter at 0) or a
+  gate was opened. The player AT a gate (a perceived exit-gate interaction / stop, an F10) opens it only when
+  nothing contradicts it: the counter was never read before it, or last read 0 - the owner presses F10 at every
+  switch he passes, minutes before the gates have power, and no gate opens without power. Offline (the whole
+  trial known) such a mark counts only in a trial that has no power / opened moment at all;
+- never in a trial the player died in (``PlayerStatus.DEAD``: there is no way out then);
 - only through the OUTER wall (past the bounds polygon, not into a building), at most ``EXIT_TAIL_M`` from it;
 - offline only the TRAILING stretch counts: route points after that moment and within the last
   ``EXIT_TAIL_M`` of route length (``exit_index``). Live the end is not known yet, so the allowance holds for
@@ -33,9 +36,42 @@ EXIT_TAIL_ON = True  # the switch (bench rows in docs/LOCALIZATION.md "Round 7";
 EXIT_TAIL_M = 25.0  # ASSUMPTION (not measured): how far past the outer wall an escape can be walked (= playback)
 # Moments from which an escape may begin (the Routes page's tick kinds, ``playback.exit_from``)
 EXIT_TICK_KINDS = ("gates_powered", "gate_opened", "stop_exit_gate", "mark_exit_gate")
+POWER_KINDS = ("gates_powered", "gate_opened")  # open the tail by themselves
+AT_GATE_KINDS = ("stop_exit_gate", "mark_exit_gate")  # only when the generator counter does not contradict them
 
 
 # =========================================================================== when
+def exit_open_t(
+    moments: Iterable[tuple[float, str]],
+    counter: Iterable[tuple[float, int]] = (),
+    *,
+    died: bool = False,
+    complete: bool = True,
+) -> float | None:
+    """THE rule (localizer, batch alignment, Routes page): from when may the route leave through the outer wall?
+
+    ``moments``: (t_s, kind) with kind in ``EXIT_TICK_KINDS``; ``counter``: (t_s, remaining) HUD generator-counter
+    readings of the same trial; ``complete``: the whole trial is known (offline) - then an at-gate moment counts
+    only when the trial has no power / opened moment at all. None = not (yet) allowed."""
+    if died:
+        return None
+    ms = sorted((float(t), str(k)) for t, k in moments if k in EXIT_TICK_KINDS)
+    cs = sorted((float(t), int(r)) for t, r in counter)
+    ct = [t for t, _r in cs]
+    cr = [r for _t, r in cs]
+    best: float | None = None
+    power = [t for t, k in ms if k in POWER_KINDS] + [t for t, r in cs if r == 0]  # the counter at 0 = power
+    if power:
+        best = min(power)
+    if best is not None and complete:
+        return best
+    for t, _k in ((t, k) for t, k in ms if k in AT_GATE_KINDS):
+        i = bisect.bisect_right(ct, t) - 1  # the last counter reading at or before t
+        if i < 0 or cr[i] == 0:
+            best = t if best is None else min(best, t)
+    return best
+
+
 def exit_from_t(times: Iterable[float], died: bool) -> float | None:
     """The first moment an escape may begin, from the times of the exit moments (gates powered, a gate
     opened, the player at a gate); None = never (none of them, or the player died in this trial)."""
@@ -45,10 +81,16 @@ def exit_from_t(times: Iterable[float], died: bool) -> float | None:
     return min(ts) if ts else None
 
 
-def exit_from_ticks(ticks: Iterable[dict[str, Any]], statuses: Iterable[tuple[float, str]]) -> float | None:
-    """``exit_from_t`` over the Routes page's inputs: tick dicts (``t``, ``kind``) and (t, status) pairs."""
+def exit_from_ticks(
+    ticks: Iterable[dict[str, Any]],
+    statuses: Iterable[tuple[float, str]],
+    counter: Iterable[tuple[float, int]] = (),
+) -> float | None:
+    """``exit_open_t`` over the Routes page's inputs: tick dicts (``t``, ``kind``), (t, status) pairs and the
+    trial's generator-counter readings (t, remaining); the whole trial is known."""
     died = any(str(st) == "dead" for _t, st in statuses)
-    return exit_from_t((float(k["t"]) for k in ticks if k.get("kind") in EXIT_TICK_KINDS), died)
+    moments = [(float(k["t"]), str(k.get("kind"))) for k in ticks if k.get("kind") in EXIT_TICK_KINDS]
+    return exit_open_t(moments, counter, died=died, complete=True)
 
 
 def exit_index(t_s: Sequence[float] | NDArray[np.float64], length_m: Sequence[float] | NDArray[np.float64],
@@ -80,29 +122,45 @@ def trailing_exit(outside: NDArray[np.bool_], wall_d: NDArray[np.floating], leav
 
 @dataclass
 class ExitWatch:
-    """Live: when may the player leave through the outer wall? Fed by the localizer's bus handlers."""
+    """Live: when may the player leave through the outer wall? Fed by the localizer's bus handlers; decides with
+    ``exit_open_t(complete=False)`` (only what has been seen so far)."""
 
     allowed_t: float | None = None
     died: bool = False
     why: str = ""
-    _seen: list[str] = field(default_factory=list)
+    moments: list[tuple[float, str]] = field(default_factory=list)
+    counter: list[tuple[float, int]] = field(default_factory=list)
 
     def note(self, t_s: float, why: str) -> None:
-        """An exit moment (``EXIT_TICK_KINDS`` or the generator counter at 0) at trial time ``t_s``."""
-        if why not in self._seen:
-            self._seen.append(why)
-        if self.allowed_t is None or t_s < self.allowed_t:
-            self.allowed_t, self.why = float(t_s), why
+        """An exit moment (``EXIT_TICK_KINDS``) at trial time ``t_s``."""
+        self.moments.append((float(t_s), why))
+        self._decide()
+
+    def note_counter(self, t_s: float, remaining: int) -> None:
+        """A HUD generator-counter reading; 0 = the gates have power."""
+        self.counter.append((float(t_s), int(remaining)))
+        self._decide()
 
     def note_died(self) -> None:
         self.died = True
+
+    def note_alive(self) -> None:
+        """A living own status after a DEAD reading: the DEAD was a misread (it happens), the tail may reopen."""
+        self.died = False
+
+    def _decide(self) -> None:
+        t = exit_open_t(self.moments, self.counter, complete=False)
+        if t is not None:
+            self.allowed_t = t
+            self.why = next((k for tt, k in sorted(self.moments) if tt == t), "gen_counter_0")
 
     def allowed(self, t_s: float) -> bool:
         return not self.died and self.allowed_t is not None and t_s >= self.allowed_t
 
     def reset(self) -> None:
         self.allowed_t, self.died, self.why = None, False, ""
-        self._seen.clear()
+        self.moments.clear()
+        self.counter.clear()
 
 
 # =========================================================================== where
