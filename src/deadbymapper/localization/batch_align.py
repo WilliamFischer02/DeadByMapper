@@ -26,6 +26,7 @@ from dataclasses import dataclass, field
 import numpy as np
 from numpy.typing import NDArray
 
+from .exit_tail import exit_index
 from .global_match import REANCHOR_M, Mode, StartPoseGrid
 from .occupancy import Occupancy
 from .path_matcher import LandmarkSet
@@ -163,8 +164,12 @@ def forward_pass(
     snapshots: bool = False,
     checkpoint: Checkpoint | None = None,
     fields: Fields | None = None,
+    exit_t: float | None = None,
 ) -> tuple[StartPoseGrid, dict[int, NDArray[np.float32]]]:
+    """``exit_t``: the trial time from which the player could escape (``exit_tail.exit_from_t``): the route's
+    trailing ``EXIT_TAIL_M`` after it may lie past the outer wall."""
     xy = np.stack([route.x, route.y], axis=1)
+    ei = exit_index(route.t_s, route.length, exit_t)
     anchors, carry_fwd, _ = anchor_plan(route)
     brk_fwd, _ = break_plan(route)
     anchor_set = set(anchors[1:])
@@ -179,7 +184,7 @@ def forward_pass(
     for i in range(len(xy)):
         L = float(route.length[i])
         if nxt <= L:
-            g.add_point((float(xy[i, 0]), float(xy[i, 1])), L)
+            g.add_point((float(xy[i, 0]), float(xy[i, 1])), L, exit_ok=i >= ei)
             nxt = L + STEP_M
             if checkpoint is not None and g.n_points % 25 == 0:
                 checkpoint()
@@ -224,6 +229,7 @@ def smoothed_anchors(
     p_unknown: float | None = None,
     checkpoint: Checkpoint | None = None,
     fields: Fields | None = None,
+    exit_t: float | None = None,
 ) -> tuple[dict[int, F64], StartPoseGrid, list[int]]:
     """Forward + reverse pass: the smoothed log posterior of every anchor's pose (anchor = the route
     point at that sample index; ``view(grid, s[a], route point a)`` reads it), the grid (geometry) and the
@@ -235,8 +241,9 @@ def smoothed_anchors(
     _, brk_rev = break_plan(route)
     _, fsnaps = forward_pass(
         occ, outside, route, landmarks=landmarks, p_unknown=p_unknown, snapshots=True, checkpoint=checkpoint,
-        fields=fields,
+        fields=fields, exit_t=exit_t,
     )  # fmt: skip
+    ei = exit_index(route.t_s, route.length, exit_t)
     total = float(route.length[-1])
     rev_len = total - route.length
     lms = _stops_by_index(landmarks)
@@ -259,7 +266,7 @@ def smoothed_anchors(
             s = g.logp + fsnaps[i]
             smoothed[i] = s - float(np.max(s))
         if nxt <= L:
-            g.add_point((float(xy[i, 0]), float(xy[i, 1])), L)
+            g.add_point((float(xy[i, 0]), float(xy[i, 1])), L, exit_ok=i >= ei)
             nxt = L + STEP_M
             if checkpoint is not None and g.n_points % 25 == 0:
                 checkpoint()
@@ -282,6 +289,7 @@ def smooth(
     p_unknown: float | None = None,
     checkpoint: Checkpoint | None = None,
     fields: Fields | None = None,
+    exit_t: float | None = None,
 ) -> tuple[list[Mode], list[StopFix], StartPoseGrid, F64]:
     """Forward + reverse pass for one route: start-pose modes, the smoothed map position of every
     stop (taken from the anchor nearest to it along the route, following the start mode's branch),
@@ -289,8 +297,9 @@ def smooth(
     xy = np.stack([route.x, route.y], axis=1)
     n = len(xy)
     smoothed, g, anchors = smoothed_anchors(
-        occ, outside, route, landmarks=landmarks, p_unknown=p_unknown, checkpoint=checkpoint, fields=fields
-    )
+        occ, outside, route, landmarks=landmarks, p_unknown=p_unknown, checkpoint=checkpoint, fields=fields,
+        exit_t=exit_t,
+    )  # fmt: skip
     o = (float(xy[0, 0]), float(xy[0, 1]))
     start_modes = _modes_of(g, smoothed[0], o, o)
     if not start_modes:
@@ -363,6 +372,7 @@ def align_trial(
     checkpoint: Checkpoint | None = None,
     fields_at: Callable[[Route], Fields] | None = None,
     k_values: list[float] | None = None,
+    exit_t: float | None = None,
 ) -> TrialAlignment | None:
     """Align one finished trial. ``route_at(k)`` integrates the route with deg/count x k; ``stops``
     are (sample index, kind) whose map positions are wanted; ``landmarks_at(route)`` optionally adds
@@ -377,7 +387,9 @@ def align_trial(
             return None
         lm = landmarks_at(r) if landmarks_at else None
         fl = fields_at(r) if fields_at else None
-        g, _ = forward_pass(occ, outside, r, landmarks=lm, p_unknown=p_unknown, checkpoint=checkpoint, fields=fl)
+        g, _ = forward_pass(
+            occ, outside, r, landmarks=lm, p_unknown=p_unknown, checkpoint=checkpoint, fields=fl, exit_t=exit_t
+        )
         ev.append((k, g.log_evidence - 0.5 * ((k - 1.0) / sig) ** 2))
         n_points = g.n_points
     e = np.array([v for _, v in ev])
@@ -393,7 +405,7 @@ def align_trial(
     lm = landmarks_at(r) if landmarks_at else None
     fl = fields_at(r) if fields_at else None
     modes, fixes, _, start_logp = smooth(
-        occ, outside, r, stops, landmarks=lm, p_unknown=p_unknown, checkpoint=checkpoint, fields=fl
+        occ, outside, r, stops, landmarks=lm, p_unknown=p_unknown, checkpoint=checkpoint, fields=fl, exit_t=exit_t
     )
     if not modes:  # flat posterior: no opinion, but the posterior itself still helps joint learning
         h, j = np.unravel_index(int(np.argmax(start_logp)), start_logp.shape)

@@ -30,6 +30,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from ..world.map_model import ExitGateCandidate, MapData, SpawnCandidate
+from . import exit_tail
 from .batch_align import align_trial, view
 from .global_match import LOGP_FLOOR, POS_STEP_M, PSI_STEP_DEG, StartPoseGrid
 from .measurements import EXIT_GATE_STANDOFF_M, GENERATOR_STANDOFF_M
@@ -121,7 +122,21 @@ class TrialData:
     manual_scale: float = 1.0  # the size the player gave the route (map = scale * R(psi) @ route + (x0, y0))
     batch: dict[str, Any] | None = None  # evidence item of the batch alignment
     start_logp: F64 | None = None  # (H, P) smoothed start-pose log posterior (map grid geometry)
+    cues: list[tuple[float, str]] = field(default_factory=list)  # (t_s, exit_tail.EXIT_TICK_KINDS) if known
+    counter: list[tuple[float, int]] = field(default_factory=list)  # HUD generator-counter readings (t_s, remaining)
     _routes: dict[float, Route] = field(default_factory=dict, repr=False)
+
+    @property
+    def exit_t(self) -> float | None:
+        """From when this trial's route may end past the outer wall (``exit_tail.exit_open_t``, whole trial known):
+        power / an opened gate, else an exit-gate stop or F10 the counter does not contradict; None when there is
+        none, the player died, or the exit tail is switched off."""
+        if not exit_tail.EXIT_TAIL_ON:
+            return None
+        moments = [(float(s.get("t0_s", 0.0)), "stop_exit_gate") for s in self.stops if s.get("what") == "exit_gate"]
+        moments += [(t, kind) for t, kind in self.cues if kind in exit_tail.EXIT_TICK_KINDS]
+        died = any(st == "dead" for _t, st in self.statuses)
+        return exit_tail.exit_open_t(moments, self.counter, died=died, complete=True)
 
     def route(self, dpc: float | None = None) -> Route:
         d = round(float(self.dpc if dpc is None else dpc), 7)
@@ -447,6 +462,7 @@ def batch_trial(
         landmarks_at=landmarks_at if spot_list else None,
         p_unknown=pu,
         checkpoint=checkpoint,
+        exit_t=td.exit_t,
     )
     if al is None:
         return None
@@ -608,7 +624,7 @@ def auto_place(
     for name, sig in (("learned", td.k_sigma), ("wide", max(td.k_sigma, AUTO_WIDE_K_SIGMA))):
         al = align_trial(
             occ, None, lambda k: td.route(td.dpc * k), [(i, kind) for i, kind, _c, _t in stops],
-            k_prior_sigma=sig, checkpoint=checkpoint,
+            k_prior_sigma=sig, checkpoint=checkpoint, exit_t=td.exit_t,
         )  # fmt: skip
         if al is None or not al.modes:
             return AutoVerdict(False, f"{name} prior: no placement", families=fams_json, learned=learned)
@@ -929,6 +945,9 @@ def trial_data_from_track(
         k_sigma = 0.1 if t.get("dpc_source") in ("learned", "this_session") else 0.25
     sess = session or str(t.get("_session", ""))
     statuses = [(float(s["t_s"]), str(s["status"])) for s in t.get("statuses", []) if "t_s" in s and s.get("status")]
+    cues = [(float(c["t_s"]), str(c["kind"])) for c in t.get("cues", []) if "t_s" in c and c.get("kind")]
+    counter = [(float(c["t_s"]), int(c["remaining"])) for c in t.get("cues", [])
+               if c.get("kind") == "gen_counter" and "t_s" in c and "remaining" in c]  # fmt: skip
     return TrialData(
         f"{sess}#{t.get('trial', 0)}",
         samples,
@@ -936,6 +955,8 @@ def trial_data_from_track(
         dpc,
         k_sigma,
         statuses,
+        cues=cues,
+        counter=counter,
     )
 
 

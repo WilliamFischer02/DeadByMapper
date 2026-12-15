@@ -19,6 +19,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from ..core.events import PlayerStatus
+from .camera_owner import camera_counts, carry_radius, is_clamped
 from .input_trace import InputTrace
 from .motion_model import SurvivorSpeeds
 
@@ -108,10 +109,12 @@ class Carry:
     i0: int  # first sample of the carry
     i1: int  # first sample after it (the player is on their own feet / on a hook again)
     seconds: float
+    on_hook: bool = False  # the carry ended on a hook (the hook animation does not move the player either)
 
     def radius_m(self, speeds: SurvivorSpeeds | None = None) -> float:
-        """Farthest the carry can have moved the player (killer carry speed x duration)."""
-        return (speeds or SurvivorSpeeds()).carried * self.seconds
+        """Farthest the carry can have moved the player: killer carry speed x the time the killer walked
+        (``camera_owner.carry_radius``: not the lift, not the hook animation)."""
+        return carry_radius((speeds or SurvivorSpeeds()).carried, self.seconds, ended_on_hook=self.on_hook)
 
 
 @dataclass
@@ -189,6 +192,21 @@ def status_series(t_s: F64, changes: list[tuple[float, str]] | None) -> NDArray[
     return out
 
 
+def hooked_series(t_s: F64, changes: list[tuple[float, str]] | None) -> NDArray[np.bool_]:
+    """Per sample: is the camera clamped (``camera_owner.CLAMPED_STATUSES``), sample-and-hold like
+    ``status_series``."""
+    out = np.zeros(len(t_s), dtype=bool)
+    if not changes:
+        return out
+    ch = sorted((float(t), str(s)) for t, s in changes)
+    times = np.array([t for t, _ in ch])
+    flags = np.array([is_clamped(_status(s)) for _, s in ch], dtype=bool)
+    idx = np.searchsorted(times, t_s, side="right") - 1
+    ok = idx >= 0
+    out[ok] = flags[idx[ok]]
+    return out
+
+
 def _status(value: str) -> PlayerStatus:
     try:
         return PlayerStatus(value)
@@ -237,7 +255,9 @@ def integrate(
     moving = has_intent & ~lock & ~carried
     if tr.tp is not None and len(tr.tp) == n:  # the picture said "not translating": stuck, no motion
         moving &= tr.tp[:-1] >= int(round(100 * STUCK_GATE))
-    h = np.radians(tr.yaw[:-1] * deg_per_count + intent)
+    hooked = hooked_series(t_s, statuses)
+    yaw = camera_counts(tr.yaw, hooked) if hooked.any() else tr.yaw  # counts made while hooked are no heading
+    h = np.radians(yaw[:-1] * deg_per_count + intent)
     d = np.where(moving, speed * speed_scale * dt, 0.0)
     x = np.concatenate([[0.0], np.cumsum(np.sin(h) * d)])
     y = np.concatenate([[0.0], -np.cumsum(np.cos(h) * d)])
@@ -260,7 +280,7 @@ def integrate(
     c = np.concatenate([[False], carried, [False]]).astype(np.int8)
     edges = np.diff(c)
     for a, b in zip(np.flatnonzero(edges == 1), np.flatnonzero(edges == -1), strict=True):
-        carries.append(Carry(int(a), int(b), float(t_s[min(b, n - 1)] - t_s[a])))
+        carries.append(Carry(int(a), int(b), float(t_s[min(b, n - 1)] - t_s[a]), bool(hooked[min(b, n - 1)])))
     breaks = heading_breaks(t_s, length, foreign)
     return Route(t_s, x, y, length, np.concatenate([moving, [False]]), gait, carries, breaks)
 

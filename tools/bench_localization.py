@@ -37,6 +37,31 @@ from bench_global import apply_gov_overrides, display_metrics  # noqa: E402
 from deadbymapper.world.map_registry import MapRegistry  # noqa: E402
 
 
+def binom_ci(k: int, n: int, alpha: float = 0.05) -> str:
+    """Exact (Clopper-Pearson) interval of a rate of RUNS (samples of one run are not independent)."""
+    if n == 0:
+        return "-"
+
+    def tail(p: float, ge: bool) -> float:
+        rng = range(k, n + 1) if ge else range(k + 1)
+        return sum(math.comb(n, i) * p**i * (1 - p) ** (n - i) for i in rng)
+
+    lo, hi = 0.0, 1.0
+    if k > 0:
+        a, b = 0.0, k / n
+        for _ in range(50):
+            m = (a + b) / 2
+            a, b = (a, m) if tail(m, True) > alpha / 2 else (m, b)
+        lo = a
+    if k < n:
+        a, b = k / n, 1.0
+        for _ in range(50):
+            m = (a + b) / 2
+            a, b = (m, b) if tail(m, False) > alpha / 2 else (a, m)
+        hi = b
+    return f"{100 * lo:.1f}-{100 * hi:.1f} %"
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--map", default="test_realm.test_arena")
@@ -59,6 +84,7 @@ def main() -> int:
     finals: list[float] = []
     lock_times: list[float] = []
     ticks = false_locked = locked_samples = 0
+    runs_locked = runs_wrong_locked = 0
     t_cost = 0.0
     disp = []
     pub_ms: list[float] = []
@@ -87,6 +113,7 @@ def main() -> int:
                 fix += 1
         t_cost += time.perf_counter() - t0
         first_lock = None
+        run_wrong = False
         for p in poses:
             key = round(p.ts_ns / 1e9 * 60)
             if key not in truth:
@@ -95,10 +122,13 @@ def main() -> int:
             if p.status == PoseStatus.LOCKED:
                 locked_samples += 1
                 false_locked += err > 5.0
+                run_wrong |= err > 5.0
                 if first_lock is None:
                     first_lock = p.ts_ns / 1e9
         if first_lock is not None:
             lock_times.append(first_lock)
+            runs_locked += 1
+            runs_wrong_locked += run_wrong
         first_gen = res.interaction_times[0] if res.interaction_times else None
         disp.append(display_metrics(poses, truth, first_gen_t=first_gen, loc=loc, realism_log=res.realism_log))
         pub_ms += list(getattr(loc, "publish_ms", []) or [])
@@ -116,7 +146,11 @@ def main() -> int:
     print(f"  final error: median {np.median(f):.2f} m, p90 {np.percentile(f, 90):.2f} m, max {f.max():.2f} m")
     if lock_times:
         print(f"  first LOCKED at: median {np.median(lock_times):.0f} s ({len(lock_times)}/{args.seeds} runs locked)")
-    print(f"  FALSE-LOCKED: {false_locked / max(locked_samples, 1):.2%} of LOCKED samples had error > 5 m")
+    print(
+        f"  FALSE-LOCKED: {false_locked / max(locked_samples, 1):.2%} of LOCKED samples had error > 5 m; RUNS: "
+        f"{runs_wrong_locked}/{runs_locked} locked runs ever > 5 m wrong while LOCKED "
+        f"(95 % {binom_ci(runs_wrong_locked, runs_locked)})"
+    )
     print(f"  cost: {1000 * t_cost / max(ticks, 1):.2f} ms per 60 Hz tick")
     dot_n = sum(d.dot_n for d in disp)
     wrong = sum(d.dot_wrong20 for d in disp)
@@ -124,6 +158,12 @@ def main() -> int:
     cover = sum(d.area_cover for d in disp)
     jumps = [d.jumps for d in disp]
     t_dot = [d.t_dot for d in disp if d.t_dot is not None]
+    dot_runs = sum(1 for d in disp if d.dot_n)
+    wrong_runs = sum(1 for d in disp if d.dot_wrong20)
+    print(
+        f"  dot RUNS: {dot_runs}/{args.seeds} runs showed a dot; {wrong_runs}/{dot_runs} of them a dot > 20 m wrong "
+        f"(95 % {binom_ci(wrong_runs, dot_runs)})"
+    )
     print(
         f"  display: jumps/run {np.mean(jumps):.2f} (max {max(jumps)}), dot shown while > 20 m wrong "
         f"{100 * wrong / max(dot_n, 1):.2f} % ({wrong}/{dot_n}), AREA covers truth "

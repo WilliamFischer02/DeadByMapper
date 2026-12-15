@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
@@ -80,6 +81,7 @@ class ParticleFilter:
     def __init__(self, cfg: PFConfig, occ: Occupancy | None, rng: np.random.Generator, deg_per_count: float) -> None:
         self.cfg = cfg
         self.occ = occ
+        self.exit_occ: Any = None  # exit_tail.ExitOccupancy once an escape may begin (the motion's walkable test)
         self.rng = rng
         self.dpc = float(deg_per_count)
         n = cfg.n
@@ -270,7 +272,7 @@ class ParticleFilter:
 
     def _apply_motion(self, dx: F64, dy: F64, moving: NDArray[np.bool_], translating_prob: float) -> None:
         nx, ny = self.x + dx, self.y + dy
-        occ = self.occ
+        occ = self.exit_occ if self.exit_occ is not None else self.occ  # the exit tail lets the escape through
         if occ is None:
             self.x, self.y = nx, ny
             return

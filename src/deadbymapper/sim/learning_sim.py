@@ -4,7 +4,16 @@ from __future__ import annotations
 
 import numpy as np
 
-from ..core.events import InteractionKind, InteractionObserved, PlayerStatusObserved, Tick
+from ..core.events import (
+    GenCounterObserved,
+    InteractionKind,
+    InteractionObserved,
+    PlayerStatusObserved,
+    Tick,
+    TrialCue,
+    TrialCueObserved,
+    UserMark,
+)
 from ..localization.input_trace import InputTrace
 from ..localization.layout_learning import TrackInput, TrialData
 from ..localization.track import find_stops, integrate, sample_trace
@@ -58,5 +67,14 @@ def track_from_sim(
         g = placed_by_player
         _t, x0, y0, cam = res.truth[0]
         alignment = (x0 + float(g.normal(0, 1.0)), y0 + float(g.normal(0, 1.0)), cam + float(g.normal(0, 2.0)))
-    data = TrialData(key, samples, stop_dicts, deg_per_count_believed, k_sigma, statuses)
+    # exit moments (exit_tail.EXIT_TICK_KINDS) as the trial timeline / marks would give them
+    cue_kind = {TrialCue.EXIT_GATES_POWERED: "gates_powered", TrialCue.EXIT_GATE_OPENED: "gate_opened"}
+    cues = [((e.ts_ns - start) / 1e9, cue_kind[e.cue]) for e in res.events
+            if isinstance(e, TrialCueObserved) and e.cue in cue_kind]  # fmt: skip
+    cues += [((e.ts_ns - start) / 1e9, "mark_exit_gate") for e in res.events
+             if isinstance(e, UserMark) and e.kind == "exit_gate"]  # fmt: skip
+    counter = [((e.ts_ns - start) / 1e9, int(e.remaining)) for e in res.events if isinstance(e, GenCounterObserved)]
+    data = TrialData(
+        key, samples, stop_dicts, deg_per_count_believed, k_sigma, statuses, cues=sorted(cues), counter=counter
+    )
     return TrackInput(key, np.stack([route.x, route.y], axis=1), route.length, stops, alignment, data)

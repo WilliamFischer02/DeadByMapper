@@ -28,6 +28,7 @@ import numpy as np
 from ..core.bus import EventBus
 from ..core.clock import Clock, ns_to_s, s_to_ns
 from ..core.events import (
+    GenCounterObserved,
     HeadingAnchorObserved,
     InputFocusChanged,
     InteractionKind,
@@ -46,17 +47,19 @@ from ..core.events import (
     PoseEstimate,
     PoseStatus,
     Tick,
+    TrialCue,
+    TrialCueObserved,
     UserFix,
     UserHeadingFix,
     UserMapOverride,
     UserMark,
 )
 from ..core.geometry import wrap_deg
-from ..input.input_state import InputState
+from ..input.input_state import InputSnapshot, InputState
 from ..input.keymap import KeyMap
 from ..world.map_model import MapData, SpawnCandidate
 from ..world.map_registry import MapRegistry
-from . import grid_feed
+from . import camera_owner, exit_tail, grid_feed
 from .display import (
     DISPLAY_DOT,
     DISPLAY_NONE,
@@ -164,6 +167,10 @@ MARK_CONFIDENCE = 0.9  # a hotkey mark's weight (as before round 5); the gate / 
 MARK_GATE_WEIGHT = 0.5
 GATE_SAME_M = 10.0  # gate evidence within this much breadcrumb distance of an earlier one = the same gate visit
 GEN_SAME_M = 5.0  # generator evidence this close to an earlier one = the same generator (turn_scale.SAME_VISIT_M)
+# own statuses of a living player (a DEAD reading followed by one of these was a misread; exit tail)
+LIVING_STATUSES = frozenset(
+    {PlayerStatus.HEALTHY, PlayerStatus.INJURED, PlayerStatus.DOWNED, PlayerStatus.CARRIED, PlayerStatus.HOOKED}
+)
 # Round 6 (lane m11/placement): TENURE before LOCKED - a heading-consistency veto. Both known false LOCKEDs under
 # full realism (bench_global seed 3002 on the square outline: 72 m wrong, heading 88 deg off; bench_localization
 # seed 1010 on the authored arena: 41 m wrong, heading 157 deg off) are the same story: unmodelled heading jumps
@@ -360,6 +367,8 @@ class Localizer:
         bus.subscribe(UserFix, self._on_user_fix)
         bus.subscribe(UserHeadingFix, self._on_heading_fix)
         bus.subscribe(Tick, self._on_tick)
+        bus.subscribe(TrialCueObserved, self._on_cue)
+        bus.subscribe(GenCounterObserved, self._on_gen_counter)
 
     # ------------------------------------------------------------------ map / state
     def set_map(self, map_id: str) -> None:
@@ -503,7 +512,7 @@ class Localizer:
         ks = self.feed.ks
         jitter = 0.5 * float(ks[1] - ks[0]) / math.sqrt(3.0) if len(ks) > 1 else 0.3 * self.turn.prior_sigma
         k = np.clip(kg + self.rng.normal(0.0, jitter, len(x)), self.cfg.yaw_scale_min, self.cfg.yaw_scale_max)
-        yaw_deg = self.input.snapshot().yaw_counts * self.dpc
+        yaw_deg = self._snap().yaw_counts * self.dpc
         assert self.pf is not None
         self.pf.seed_points(x, y, psi + (kg - k) * yaw_deg, k=k)
 
@@ -663,6 +672,10 @@ class Localizer:
             return p
         spot = self.occ.nearest_walkable(p.x, p.y, OFFMAP_SNAP_M)
         if spot is None:
+            spot = self._exit_spot(p.x, p.y)
+            if spot is not None:
+                self.diag["exit_held"] = self.diag.get("exit_held", 0) + 1
+        if spot is None:
             self.diag["offmap_dropped"] += 1
             return self._relative_pose(p.ts_ns, yaw_counts)
         if spot != (p.x, p.y):
@@ -696,7 +709,11 @@ class Localizer:
             c, s = math.cos(r), math.sin(r)
             # where that placement puts the player now
             kept = Mode(x0 + c * f.x - s * f.y, y0 + s * f.x + c * f.y, psi, self._est_mass, self._est_sigma)
-            if self.occ is not None and self.occ.nearest_walkable(kept.x, kept.y, OFFMAP_SNAP_M) is None:
+            if (
+                self.occ is not None
+                and self.occ.nearest_walkable(kept.x, kept.y, OFFMAP_SNAP_M) is None
+                and self._exit_spot(kept.x, kept.y) is None
+            ):
                 # moved along the breadcrumb, the kept placement walked off the map: it is wrong
                 kept, self._est = None, None
             elif not self._est_fresh:
@@ -771,7 +788,17 @@ class Localizer:
         else:
             self.in_match = not self.require_match_state
 
+    def _snap(self) -> InputSnapshot:
+        """The input snapshot with HEADING counts: counts made while the camera is clamped (hooked) are
+        dropped (``camera_owner``; the same rule as ``track.integrate`` offline)."""
+        snap = self.input.snapshot()
+        eff = self._cam_counts.update(snap.yaw_counts, camera_owner.is_clamped(self.player_status))
+        return snap if eff == snap.yaw_counts else dataclasses.replace(snap, yaw_counts=eff)
+
     def _reset_breadcrumb(self) -> None:
+        self._cam_counts = camera_owner.CameraCounts()  # the trial starts at yaw 0 (input.reset_yaw)
+        self.exit = exit_tail.ExitWatch()  # exit tail: from when the route may leave through the outer wall
+        self._exit_open = False
         self.rel_x = 0.0
         self.rel_y = 0.0
         self.rel_len = 0.0
@@ -806,28 +833,43 @@ class Localizer:
             # The killer moved us by an unknown amount (<= carry speed x duration) while the breadcrumb
             # stood still: widen everything by that much instead of forgetting the outline evidence.
             secs = max(self._rel_t - self._carry_t0, 0.0) if self._carry_t0 is not None else 10.0
-            radius = self.speeds.carried * secs
+            radius = camera_owner.carry_radius(self.speeds.carried, secs, ended_on_hook=e.status == PlayerStatus.HOOKED)
             self._carry_t0 = None
             self.display.carry_ended(e.ts_ns / 1e9)
-            if self.pf is not None and grid_feed.CARRY_LOSES_HEADING:
-                self.pf.lose_heading()  # the killer's walk turned the camera by an unknown amount
-            self.turn.add_break(radius)
-            self._tenure = None  # moved by the killer: whatever was held must be earned again
-            self._tested, self._tenure_tested = None, False
-            self._carries.append((self.rel_len, radius))
-            self._gate_at, self._gen_at = [], []  # the breadcrumb frame broke: "same place" is unknown now
-            self._gate_w = []
-            if self.feed is not None:
-                self.feed.carry(radius)
-                self._grid_readout_t = -1e9
-                self._grid_agree = (-1e9, 0.0)
+            keep = grid_feed.CARRY_PSI_KEEP if grid_feed.CARRY_LOSES_HEADING else 1.0
+            self.disturb(psi_keep=keep, psi_sigma_deg=grid_feed.CARRY_PSI_SIGMA_DEG, radius_m=radius)
+        if e.status == PlayerStatus.DEAD:
+            self.exit.note_died()  # no way out in this trial (exit tail)
+            self._exit_check()
+        elif self.exit.died and e.status in LIVING_STATUSES:
+            self.exit.note_alive()  # a living status after DEAD: the DEAD was a misread - the tail may reopen
+            self._exit_check()
         self.player_status = e.status
+
+    def disturb(self, *, psi_keep: float = 1.0, psi_sigma_deg: float = 0.0, radius_m: float = 0.0) -> None:
+        """The breadcrumb frame broke NOW (round 7 hook): the player was moved by up to ``radius_m`` without
+        the route following, and the heading was kept with probability ``psi_keep`` (blurred by
+        ``psi_sigma_deg``), else lost (uniform). The end of a carry calls it; a camera cut / fall would too once
+        lane m12/camera has measured one (nothing else calls it today)."""
+        psi_keep = float(min(max(psi_keep, 0.0), 1.0))
+        if self.pf is not None and psi_keep < 1.0:
+            self.pf.lose_heading(psi_keep, psi_sigma_deg)
+        self.turn.add_break(radius_m)
+        self._tenure = None  # whatever was held must be earned again
+        self._tested, self._tenure_tested = None, False
+        self._carries.append((self.rel_len, radius_m))
+        self._gate_at, self._gen_at = [], []  # the breadcrumb frame broke: "same place" is unknown now
+        self._gate_w = []
+        if self.feed is not None:
+            self.feed.carry(radius_m, psi_keep, psi_sigma_deg)
+            self._grid_readout_t = -1e9
+            self._grid_agree = (-1e9, 0.0)
 
     def _on_motion(self, e: MotionObserved) -> None:
         self.translating_prob = float(min(max(e.translating_prob, 0.02), 0.995))
         self._flow_ns = e.ts_ns
         if e.yaw_rate_dps is not None and self.turn.flow_gain is not None:
-            yaw_deg = self.input.snapshot().yaw_counts * self.dpc
+            yaw_deg = self._snap().yaw_counts * self.dpc
             prev = self._flow_prev
             self._flow_prev = (e.ts_ns, yaw_deg)
             if prev is not None and 0 < e.ts_ns - prev[0] < 0.5e9:
@@ -836,6 +878,8 @@ class Localizer:
 
     # ------------------------------------------------------------------ observations
     def _on_interaction(self, e: InteractionObserved) -> None:
+        if e.active and e.kind == InteractionKind.EXIT_GATE:
+            self._exit_moment("stop_exit_gate")
         if not e.active:
             if self.interacting == e.kind:
                 self.interacting = None
@@ -914,7 +958,7 @@ class Localizer:
             self._gate_w.append(w)
             self.diag_marks["gate_applied"] += 1
         self._evidence_len = self.rel_len  # LOCK_TENURE: evidence about WHERE (an F9 on an outline map is not)
-        yaw_deg = self.input.snapshot().yaw_counts * self.dpc
+        yaw_deg = self._snap().yaw_counts * self.dpc
         if self.feed is not None:
             self.feed.field(self.outline.gate_here_grid, w, yaw_deg)
             self._grid_readout_t = -1e9
@@ -937,7 +981,7 @@ class Localizer:
         self.diag_marks["gen_applied"] += 1
         self._evidence_len = self.rel_len
         w = max(0.2, min(1.0, confidence))
-        yaw_deg = self.input.snapshot().yaw_counts * self.dpc
+        yaw_deg = self._snap().yaw_counts * self.dpc
         if self.feed is not None:
             self.feed.field(self.outline.gen_inside_grid, w, yaw_deg)
             self._grid_readout_t = -1e9
@@ -953,14 +997,14 @@ class Localizer:
         if not self.in_match or e.confidence < 0.3:
             return
         w = max(0.2, min(1.0, e.confidence)) * 0.5  # sightings repeat every frame: each counts a little
-        yaw_deg = self.input.snapshot().yaw_counts * self.dpc
+        yaw_deg = self._snap().yaw_counts * self.dpc
         bearing, rng_m = float(e.bearing_deg), float(e.range_m)
         outline = self.outline
         if self.feed is not None:
             self.feed.field(lambda g, rel, head: outline.gate_sighted_grid(g, rel, head, bearing, rng_m), w, yaw_deg)
             self._grid_readout_t = -1e9
         if self.pf is not None:
-            heads = self.pf.world_heading(self.input.snapshot().yaw_counts)
+            heads = self.pf.world_heading(self._snap().yaw_counts)
             self.pf.update(w * outline.gate_sighted_particles(self.pf.x, self.pf.y, heads, bearing, rng_m))
             self.pf.maybe_resample()
 
@@ -969,7 +1013,7 @@ class Localizer:
         within a trial, so camera heading + bearing must repeat - a heading loop closure (turn_scale)."""
         if not self.in_match or e.confidence < 0.3:
             return
-        yaw_deg = self.input.snapshot().yaw_counts * self.dpc
+        yaw_deg = self._snap().yaw_counts * self.dpc
         if self.turn.anchor(e.anchor, yaw_deg, float(e.bearing_deg), float(e.confidence)):
             self._apply_turn_evidence(force=True)
 
@@ -997,11 +1041,72 @@ class Localizer:
             self._grid_readout_t = -1e9
             self._grid_agree = (-1e9, 0.0)
         if self.pf is not None:
-            heads = self.pf.world_heading(self.input.snapshot().yaw_counts) + push
+            heads = self.pf.world_heading(self._snap().yaw_counts) + push
             self.pf.update(WALL_WEIGHT * outline.wall_here_particles(self.pf.x, self.pf.y, heads))
             self.pf.maybe_resample()
 
+    # ------------------------------------------------------------------ exit tail (round 7)
+    def _on_cue(self, e: TrialCueObserved) -> None:
+        if e.cue == TrialCue.EXIT_GATES_POWERED:
+            self._exit_moment("gates_powered")
+        elif e.cue == TrialCue.EXIT_GATE_OPENED:
+            self._exit_moment("gate_opened")
+
+    def _on_gen_counter(self, e: GenCounterObserved) -> None:
+        if not self.in_match:
+            return
+        self.exit.note_counter(self._rel_t, int(e.remaining))  # 0 = the gates have power; > 0 vetoes an F10
+        self._exit_check()
+
+    def _exit_moment(self, why: str) -> None:
+        """An escape may begin from now (``exit_tail``): the route may leave through the outer wall."""
+        if not self.in_match:
+            return
+        self.exit.note(self._rel_t, why)
+        self._exit_check()
+
+    def _exit_check(self) -> None:
+        """Open the exit tail when allowed, close it after a death, and keep a filter / feed made since in step
+        (every tick: cheap)."""
+        want = exit_tail.EXIT_TAIL_ON and self.exit.allowed(self._rel_t)
+        if want and not self._exit_open:
+            self._exit_open = True
+            self.diag["exit_open_at_s"] = round(self._rel_t, 1)
+        elif not want and self._exit_open:
+            self._exit_open = False  # died (perhaps a misread: a living status reopens it, _on_status)
+            self.diag["exit_closed_at_s"] = round(self._rel_t, 1)
+        if self._exit_open:
+            if self.feed is not None and not self.feed.exit_is_open:
+                self.feed.exit_open()
+            if self.pf is not None and self.pf.exit_occ is None and self.occ is not None:
+                self.pf.exit_occ = self._exit_occ()
+        else:
+            if self.feed is not None and self.feed.exit_is_open:
+                self.feed.exit_close()
+            if self.pf is not None:
+                self.pf.exit_occ = None
+
+    def _exit_occ(self) -> exit_tail.ExitOccupancy:
+        assert self.occ is not None
+        cached = getattr(self, "_exit_occ_cache", None)
+        if cached is None or cached.occ is not self.occ:
+            cached = exit_tail.ExitOccupancy(self.occ)
+            self._exit_occ_cache = cached
+        return cached
+
+    def _exit_spot(self, x: float, y: float) -> tuple[float, float] | None:
+        """Live exit tail: a point past the OUTER wall by at most EXIT_TAIL_M, once leaving is allowed, is
+        held at the wall where it left (the nearest walkable cell) - never a dot somewhere else inside."""
+        if not self._exit_open or self.occ is None or self.exit.died:
+            return None
+        by = self._exit_occ().outside_by(x, y)
+        if by is None or by > exit_tail.EXIT_TAIL_M:
+            return None
+        return self.occ.nearest_walkable(x, y, exit_tail.EXIT_TAIL_M + 2.0 * self.occ.res)
+
     def _on_mark(self, e: UserMark) -> None:
+        if e.kind == "exit_gate":
+            self._exit_moment("mark_exit_gate")
         kind = {"generator": InteractionKind.GENERATOR, "exit_gate": InteractionKind.EXIT_GATE}.get(e.kind)
         if kind is not None:
             self._work_at(kind, e.ts_ns, MARK_CONFIDENCE, mark=True)
@@ -1046,7 +1151,7 @@ class Localizer:
         """LOCK_PRIOR: the filter's clusters (>= LOCK_PRIOR_MASS) just before a fix, each as (x, y, psi), with the
         breadcrumb point they were seen at."""
         assert self.pf is not None
-        yaw = self.input.snapshot().yaw_counts
+        yaw = self._snap().yaw_counts
         before = self.pf.estimate(yaw, max_hypotheses=LOCK_PRIOR_HYPS)
         hyps = [
             (c.x, c.y, wrap_deg(c.heading_deg - yaw * self.dpc)) for c in before.clusters if c.mass >= LOCK_PRIOR_MASS
@@ -1057,7 +1162,7 @@ class Localizer:
         if self._pending_psi is not None:
             return self._pending_psi
         if self.pf is not None:
-            yaw = self.input.snapshot().yaw_counts
+            yaw = self._snap().yaw_counts
             est = self.pf.estimate(yaw)
             if est.mass > 0.6 and est.heading_sigma_deg < 20.0:
                 return (wrap_deg(est.heading_deg - yaw * self.dpc), max(3.0 * est.heading_sigma_deg, 15.0))
@@ -1097,7 +1202,7 @@ class Localizer:
                 )
             )
             evidence = pf.update(ll)
-            est = pf.estimate(self.input.snapshot().yaw_counts)
+            est = pf.estimate(self._snap().yaw_counts)
             k_mass = np.exp(res.logp).reshape(lm.centers.shape[0], -1).sum(axis=1)
             best_k = int(np.argmax(k_mass))
             disagree = math.hypot(est.x - lm.centers[best_k, 0], est.y - lm.centers[best_k, 1]) > DISAGREE_M
@@ -1132,7 +1237,7 @@ class Localizer:
         self.status = PoseStatus.SEARCHING
 
     def _on_heading_fix(self, e: UserHeadingFix) -> None:
-        yaw = self.input.snapshot().yaw_counts
+        yaw = self._snap().yaw_counts
         if self.pf is None:
             self._pending_psi = (wrap_deg(e.heading_deg - yaw * self.dpc), e.sigma_deg)
             return
@@ -1146,9 +1251,11 @@ class Localizer:
         if last is None or not self.in_match:
             return
         dt = min(max(ns_to_s(e.ts_ns - last), 0.0), 0.25)
+        if self._exit_open or self.exit.allowed_t is not None:
+            self._exit_check()  # opens when the moment is reached; follows a death / a misread death
         if e.ts_ns - self._flow_ns > FLOW_STALE_S * 1e9:
             self.translating_prob = 1.0
-        snap = self.input.snapshot()
+        snap = self._snap()
         cmd = command_from_input(
             snap,
             dt,
@@ -1197,7 +1304,7 @@ class Localizer:
         """The estimator's pose (status, the placement it would show) - NOT governed for display, and
         side-effect free for the governor: benches and the landmark path may call it at any time."""
         ts = self.clock.now_ns() if ts_ns is None else ts_ns
-        yaw_counts = self.input.snapshot().yaw_counts
+        yaw_counts = self._snap().yaw_counts
         self._gov_in = None
         return self._keep_on_map(self._pose(ts), yaw_counts)
 
@@ -1205,7 +1312,7 @@ class Localizer:
         """What goes on the bus: ``current_pose`` plus what the pane may draw (``display``, ``regions``,
         ``switch_seq``, ``reason``; localization/display.py). Never changes the status."""
         pose = self.current_pose(ts_ns)
-        yaw_counts = self.input.snapshot().yaw_counts
+        yaw_counts = self._snap().yaw_counts
         if DISPLAY_GOVERNOR:
             t0 = time.perf_counter()
             pose = self._govern(pose, ts_ns, yaw_counts)
@@ -1236,7 +1343,11 @@ class Localizer:
         return m
 
     def _on_map_ok(self, x: float, y: float) -> bool:
-        return self.occ is None or self.occ.nearest_walkable(x, y, OFFMAP_SNAP_M) is not None
+        return (
+            self.occ is None
+            or self.occ.nearest_walkable(x, y, OFFMAP_SNAP_M) is not None
+            or self._exit_spot(x, y) is not None
+        )
 
     def _route_frame(self) -> tuple[object, tuple[float, float], float]:
         """(frame token, current breadcrumb point, its turn scale) of the placements the governor gets."""
@@ -1275,7 +1386,7 @@ class Localizer:
             placements = [Placement(c.x, c.y, wrap_deg(c.heading_deg - yaw_deg), c.mass, c.sigma_m) for c in gi[1]]
         carried = None
         if self.player_status == PlayerStatus.CARRIED and self._carry_t0 is not None:
-            carried = self.speeds.carried * max(self._rel_t - self._carry_t0, 0.0)
+            carried = self.speeds.carried * max(self._rel_t - self._carry_t0 - camera_owner.lift_s(), 0.0)
         head = None if pose.psi_deg is None else pose.psi_deg + yaw_deg
         sigma = pose.sigma_m if math.isfinite(pose.sigma_m) else 40.0
         d = self.display.update(
@@ -1427,7 +1538,7 @@ class Localizer:
         )
 
     def _pose(self, ts: int) -> PoseEstimate:
-        snap = self.input.snapshot()
+        snap = self._snap()
         if self.grid is not None and not self._grid_confirmed:
             return self._grid_pose(ts, snap.yaw_counts)
         if self.pf is None:
