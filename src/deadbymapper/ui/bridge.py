@@ -32,7 +32,7 @@ from ..core.events import (
     UserMarkGenerator,
     UserTrialControl,
 )
-from ..learning.view import LearnView
+from ..learning.view import LearnView, map_progress
 from ..world.map_model import MapData
 from .pane_window import PANE_SIZE_STEPS, snap_pane_size
 from .playback import (
@@ -117,7 +117,7 @@ AUTO_PANE_MODES = frozenset({"loading", "match", "review"})  # "auto": loading s
 # number is a typo: 0.001 deg = 360 000 counts per turn, 2 deg = 180 counts per turn.
 DPC_MIN = 0.001
 DPC_MAX = 2.0
-ROUTES_LIMIT = 20
+ROUTES_LIMIT = 60  # every trial so far (24 on 2026-12-15, 1.4 s on a worker); 20 hid the oldest ones
 # Footage budget (settings.learn.keep_media_gb) offered on the Learning page. Older trials keep what was
 # learned from them; only their video and sound go (learning/digest.prune_media, after the next digest).
 FOOTAGE_GB = (10.0, 20.0, 30.0, 50.0)
@@ -694,6 +694,12 @@ class RoutesJob:
         self._lock = threading.Lock()
         self._result: dict[str, Any] | None = None
         self._busy = False
+        self._acting = 0  # placements being saved (and their map re-learned) right now
+
+    @property
+    def saving(self) -> bool:
+        with self._lock:
+            return self._acting > 0
 
     def begin(self, *, is_action: bool) -> bool:
         """Claim the job. False = a plain refresh is already on its way (nothing to start)."""
@@ -701,6 +707,8 @@ class RoutesJob:
             if self._busy and not is_action:
                 return False
             self._busy = True
+            if is_action:
+                self._acting += 1
             return True
 
     def take(self) -> dict[str, Any] | None:
@@ -734,6 +742,8 @@ class RoutesJob:
                 "items": items,
                 "waiting": sum(1 for r in items if r["state"] == "waiting"),
                 "detail": detail,
+                # what the routes have taught per map, read after the action: the answer to "did saving help?"
+                "progress": {p.map_id: p.line() for p in map_progress(self.knowledge.section("map_layout"))},
             }
         except (ImportError, AttributeError, NotImplementedError):
             # the map-learning backend is not in this build: an honest empty page, not an error
@@ -744,6 +754,8 @@ class RoutesJob:
         with self._lock:
             self._result = result
             self._busy = False
+            if action is not None:
+                self._acting = max(0, self._acting - 1)
 
 
 def route_view(r: Any, mp: MapData | None, *, now: float | None = None) -> dict[str, Any]:
@@ -852,6 +864,40 @@ def learn_view_dict(lv: LearnView) -> dict[str, Any]:
     }
 
 
+def activity_view(mode: str, *, app_mode: str, game_running: bool, learn: LearnView, saving: bool) -> dict[str, Any]:
+    """What the app is doing right now, in one title and one line (top right of every dashboard page).
+
+    ``kind``: live_learning | live | learning | saving | problem | ready | idle | demo. ``busy`` = do not
+    close the window now. Closing is never destructive (a stopped digest is picked up by the next
+    start), but the recording in work is then begun again - the player should know before, not after."""
+    n = learn.sessions_pending
+    left = f"{n} recording{'' if n == 1 else 's'} to go" if n > 0 else ""
+
+    def view(kind: str, title: str, detail: str, busy: bool) -> dict[str, Any]:
+        return {"kind": kind, "title": title, "detail": detail, "busy": busy}
+
+    if app_mode == "demo":
+        return view("demo", "Demo", "A simulated trial, nothing is learned", False)
+    if mode in ("loading", "match"):
+        if learn.enabled and not learn.paused:
+            return view("live_learning", "In a trial, recording", "It learns from this trial afterwards", True)
+        why = "Learn mode is paused: the drive is too full" if learn.enabled else "Learn mode is off: not recorded"
+        return view("live", "In a trial", why, True)
+    if saving:
+        return view("saving", "Saving your route", "Updating what is known of this map", True)
+    if learn.digest_state == "digesting":
+        return view(
+            "learning", "Learning from your trials", f"{left or 'Putting it together'} · keep the app open", True
+        )
+    if learn.digest_state == "error":
+        return view("problem", "Learning stopped", "See the Learning page", False)
+    if n > 0:
+        return view("learning", "About to learn", f"{left} · keep the app open", True)
+    if game_running:
+        return view("ready", "Ready", "The game is open, waiting for a trial", False)
+    return view("idle", "Idle", "Nothing running, safe to close", False)
+
+
 def _realm_key(realm: str) -> str:
     return realm.removeprefix("The ").casefold()
 
@@ -899,6 +945,7 @@ class AppBridge(QObject):
     quittingChanged = Signal()
     underlayChanged = Signal()
     learnChanged = Signal()
+    activityChanged = Signal()
     paneOpacityChanged = Signal()
     paneSizeChanged = Signal()  # settings.ui.pane_size (overlay size step)
     paneChanged = Signal()  # paneMode / paneWindow / paneVisible
@@ -970,6 +1017,7 @@ class AppBridge(QObject):
             "library": {},
             "underlay": {},
             "learn": {},
+            "activity": {},
             "calibration": {},
             "discovered": {"frame": "none", "items": []},
             "noted": dict.fromkeys(NOTED_KINDS, 0),
@@ -1040,6 +1088,17 @@ class AppBridge(QObject):
                 self.togglePane()
         self._update_click_through()
         self._set("learn", learn_view_dict(snap.learn), self.learnChanged)
+        self._set(
+            "activity",
+            activity_view(
+                mode,
+                app_mode=snap.mode,
+                game_running=snap.game_running,
+                learn=snap.learn,
+                saving=self._routes.saving,
+            ),
+            self.activityChanged,
+        )
         self._set("calibration", calibration_view_dict(snap.calibration), self.calibrationChanged)
         routes = self._routes.take()
         if routes is not None:
@@ -1362,6 +1421,7 @@ class AppBridge(QObject):
         return {
             "counts": snap.map_counts,
             "maps": [{"id": m.id, "name": m.name, "realm": m.realm, "status": m.status} for m in maps],
+            "learned": {p.map_id: p.line() for p in snap.learn.maps},
         }
 
     # ------------------------------------------------------------------ properties
@@ -1380,6 +1440,7 @@ class AppBridge(QObject):
     hud = Property("QVariantMap", lambda self: self._s["hud"], notify=hudChanged)
     library = Property("QVariantMap", lambda self: self._s["library"], notify=libraryChanged)
     underlay = Property("QVariantMap", lambda self: self._s["underlay"], notify=underlayChanged)
+    activity = Property("QVariantMap", lambda self: self._s["activity"], notify=activityChanged)
     learn = Property("QVariantMap", lambda self: self._s["learn"], notify=learnChanged)
     paneOpacity = Property(float, lambda self: self._pane_opacity, notify=paneOpacityChanged)
     paneOpacityMin = Property(float, lambda self: PANE_OPACITY_MIN, constant=True)

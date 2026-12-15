@@ -70,6 +70,8 @@ Item {
         onTriggered: page.check = page.sel ? bridge.checkPlacement(page.sel.key, placer.x0, placer.y0, placer.psi, placer.size) : ({})
     }
 
+    readonly property string mapLearned: sel ? ((page.rs.progress || {})[sel.mapId] || "") : ""
+
     function fmt(t) { var s = Math.max(0, Math.floor(t)); return Math.floor(s / 60) + ":" + (s % 60 < 10 ? "0" : "") + (s % 60) }
     function originLine() {
         if (!sel) return ""
@@ -192,8 +194,11 @@ Item {
                 y: parent.height - height
                 width: parent.width
                 wrapMode: Text.WordWrap
-                text: "Placing a route teaches the app where the generators you worked on are. Once or twice per map is enough."
-                color: theme.textMute
+                objectName: "mapLearnedLine"
+                // what the selected trial's map has learned so far: changes when a route is saved or removed
+                text: page.mapLearned !== "" ? "This map: " + page.mapLearned + "."
+                    : "Placing a route teaches the app where the generators you worked on are. Once or twice per map is enough."
+                color: page.mapLearned !== "" ? theme.textDim : theme.textMute
                 font.family: theme.font
                 font.pixelSize: 11
                 lineHeight: 1.15

@@ -918,6 +918,7 @@ class App:
             digest_detail=d.detail,
             topics=d.topics,
             last_gain=d.last_gain,
+            maps=d.maps,
         )
 
     # ------------------------------------------------------------------ state for the UI

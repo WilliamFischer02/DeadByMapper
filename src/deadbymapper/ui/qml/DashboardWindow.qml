@@ -228,9 +228,10 @@ Window {
                 font.pixelSize: 13
             }
         }
+        ActivityPill { id: activity; anchors { right: parent.right; top: parent.top } }
         Rectangle {
             visible: bridge.isDemo
-            anchors { right: parent.right; top: parent.top; topMargin: 4 }
+            anchors { right: activity.left; rightMargin: 12; top: parent.top; topMargin: 10 }
             width: demoTxt.implicitWidth + 20; height: 24; radius: 12
             color: theme.demoFill
             border.color: theme.demoStroke
@@ -471,10 +472,23 @@ Window {
                         id: libCanvas
                         anchors.fill: parent
                         anchors.margins: 2
+                        anchors.bottomMargin: 32  // the learned line
                         live: false
                         glass: 1.0
                         mapData: dash.mapPreview && dash.mapPreview.map ? dash.mapPreview.map : ({})
                         under: dash.mapPreview && dash.mapPreview.underlay ? dash.mapPreview.underlay : ({})
+                    }
+                    // what play has taught about this map (bridge.library.learned)
+                    Text {
+                        objectName: "mapLearned"
+                        anchors { left: parent.left; right: parent.right; bottom: parent.bottom; leftMargin: 14; rightMargin: 14; bottomMargin: 10 }
+                        height: 16
+                        verticalAlignment: Text.AlignVCenter
+                        elide: Text.ElideRight
+                        text: (bridge.library.learned || {})[dash.mapShown] || "Not played with learn mode yet"
+                        color: theme.textDim
+                        font.family: theme.font
+                        font.pixelSize: 11
                     }
                     Text {
                         visible: !libCanvas.hasMap
