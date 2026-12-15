@@ -335,3 +335,74 @@ def test_the_pane_confirms_every_press_and_counts_what_it_cannot_draw(qt, live, 
     assert _wait(qt, bridge, lambda: len(_discovered_markers(pane)) == 2)
     assert warnings == []
     del engine
+
+
+@pytest.mark.gui
+def test_the_toast_answers_on_the_map_restarts_on_a_second_press_and_avoids_the_dot(qt, live, monkeypatch):
+    """Mid-chase nobody reads an 11 px footer: each press shows a toast over the map for MARK_FLASH_S."""
+    from PySide6.QtCore import QObject
+
+    import deadbymapper.ui.bridge as bridge_mod
+    from deadbymapper.ui.bridge import AppBridge
+
+    monkeypatch.setattr(bridge_mod, "MARK_FLASH_S", 1.2)
+    app = live
+    bridge = AppBridge(app)
+    engine, warnings = _load(bridge)
+    now = app.clock.now_ns
+    _publish(
+        app,
+        MatchStateChanged(ts_ns=now(), state=MatchState.IN_MATCH, role=Role.SURVIVOR),
+        UserMapOverride(ts_ns=now(), map_id=ARENA),
+    )
+    pane = [w for w in qt.topLevelWindows() if w.title() == PANE][-1]
+    find = lambda name: pane.findChild(QObject, name)  # noqa: E731
+    canvas, toast, text = find("mapCanvas"), find("paneToast"), find("paneToastText")
+    assert _wait(qt, bridge, lambda: canvas.property("hasMap"))
+
+    def dot(x: float, y: float) -> None:
+        _publish(
+            app,
+            PoseEstimate(
+                ts_ns=now(), status=PoseStatus.LOCKED, x=x, y=y, heading_deg=0.0, heading_sigma_deg=10.0,
+                sigma_m=2.0, psi_deg=0.0, rel_xy=(x, y), display="dot",
+            ),
+        )  # fmt: skip
+        assert _wait(qt, bridge, lambda: canvas.property("shownMX") == x and canvas.property("shownMY") == y)
+
+    def one_refresh() -> None:
+        bridge.refresh()
+        qt.processEvents()
+
+    dot(48.0, 20.0)  # far from the toast's low spot
+    assert toast.property("visible") is False
+    _publish(app, UserMark(ts_ns=now(), kind="generator"))
+    one_refresh()  # within one refresh of the mark
+    assert toast.property("visible") is True and text.property("text") == "Generator noted"
+    assert toast.property("atTop") is False and toast.property("opacity") == 1.0
+    # over the bottom of the map, centred, above the scale-bar row
+    map_bottom = canvas.property("y") + canvas.property("oy") + canvas.property("mapH") * canvas.property("s")
+    assert toast.property("y") + toast.property("height") < map_bottom - 20
+    cx = toast.property("x") + toast.property("width") / 2
+    assert abs(cx - (canvas.property("x") + canvas.property("width") / 2)) <= 1
+    # a second press 0.9 s later restarts it: still fully there when the first would have faded
+    time.sleep(0.9)
+    _publish(app, UserMark(ts_ns=now(), kind="exit_gate"))
+    one_refresh()
+    assert toast.property("starts") == 2 and text.property("text") == "Exit gate noted"
+    first_end = time.monotonic() + 0.4
+    assert _wait(qt, bridge, lambda: time.monotonic() > first_end)
+    assert toast.property("visible") is True and toast.property("opacity") == 1.0
+    # gone after MARK_FLASH_S
+    assert _wait(qt, bridge, lambda: toast.property("visible") is False, timeout=2.0)
+    # the dot right where the toast would sit: the toast goes to the top of the map
+    s, oy = canvas.property("s"), canvas.property("oy")
+    low_mid = (toast.property("lowY") + toast.property("height") / 2 - oy) / s
+    dot(48.0, round(low_mid, 1))
+    _publish(app, UserMark(ts_ns=now(), kind="note"))
+    one_refresh()
+    assert toast.property("visible") is True and text.property("text") == "Moment noted"
+    assert toast.property("atTop") is True
+    assert toast.property("y") + toast.property("height") < canvas.property("y") + canvas.property("ppy") - 10
+    assert warnings == []
+    del engine

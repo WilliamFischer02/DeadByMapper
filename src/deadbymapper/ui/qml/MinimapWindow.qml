@@ -263,6 +263,92 @@ Window {
             opacity: pane.loading ? 0.6 : 1.0
         }
 
+        // F9 / F10 / F8 answered WHERE THE EYE IS: a pill over the bottom of the map (above the scale-bar
+        // row) for bridge.markFlashMs - instant, fading out over the last 400 ms. Every press restarts it and
+        // pops the glyph, so five presses read as "it heard me". It never covers the drawn player dot: with
+        // the dot under it, it sits at the top of the map instead. It is not a place: centred on the view,
+        // and the "where" clause stays in the footer line.
+        Item {
+            id: toast
+            objectName: "paneToast"
+            readonly property string flash: pane.hud.markFlash || ""
+            readonly property int seq: pane.hud.markSeq || 0
+            property string kind: ""
+            property int starts: 0          // presses answered (tests: a second press restarts it)
+            readonly property int pad: pane.u(12)
+            readonly property real mapBottom: canvas.hasMap ? canvas.oy + canvas.mapH * canvas.s : canvas.height
+            readonly property real lowY: Math.round(Math.min(mapBottom - pane.u(28), canvas.height - pane.u(8)) - height)
+            readonly property real highY: Math.round(Math.max(canvas.oy, 0) + pane.u(12))
+            // the drawn dot inside the low spot (with a margin): go to the top
+            readonly property bool atTop: canvas.playerDrawn
+                                          && canvas.ppx > x - canvas.x - pane.u(14) && canvas.ppx < x - canvas.x + width + pane.u(14)
+                                          && canvas.ppy > lowY - pane.u(14) && canvas.ppy < lowY + height + pane.u(14)
+            visible: kind !== "" && opacity > 0 && !pane.loading
+            opacity: 0
+            width: toastRow.width + 2 * pad
+            height: pane.u(32)
+            x: Math.round(canvas.x + (canvas.width - width) / 2)
+            y: canvas.y + (atTop ? highY : lowY)
+
+            function answer() {
+                var f = pane.hud.markFlash || ""  // the hud itself: `flash` may not be re-evaluated yet
+                if (f === "") return
+                kind = f
+                starts += 1
+                toastLife.stop()
+                opacity = 1
+                toastLife.restart()
+                toastPop.restart()
+            }
+            onSeqChanged: answer()
+            // a trial that ends (or a cleared flash) takes the toast with it at once
+            onFlashChanged: if (flash === "" && !toastLife.running) { opacity = 0; kind = "" }
+
+            SequentialAnimation {
+                id: toastLife
+                PauseAnimation { duration: Math.max(0, bridge.markFlashMs - 400) }
+                NumberAnimation { target: toast; property: "opacity"; to: 0; duration: 400; easing.type: Easing.InQuad }
+                ScriptAction { script: toast.kind = "" }
+            }
+
+            Rectangle {
+                anchors.fill: parent
+                radius: height / 2
+                color: theme.toastBack
+                border.color: theme.hairlineStrong
+                border.width: 1
+            }
+            Row {
+                id: toastRow
+                x: toast.pad
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: pane.u(8)
+                MarkGlyph {
+                    id: toastGlyph
+                    kind: toast.kind || "note"
+                    g: pane.u(13)
+                    anchors.verticalCenter: parent.verticalCenter
+                    transformOrigin: Item.Center
+                    SequentialAnimation {
+                        id: toastPop
+                        NumberAnimation { target: toastGlyph; property: "scale"; from: 1.0; to: 1.35; duration: 90; easing.type: Easing.OutQuad }
+                        NumberAnimation { target: toastGlyph; property: "scale"; to: 1.0; duration: 150; easing.type: Easing.InOutQuad }
+                    }
+                }
+                Text {
+                    objectName: "paneToastText"
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: toast.kind === "generator" ? "Generator noted"
+                        : toast.kind === "exit_gate" ? "Exit gate noted"
+                        : toast.kind === "note" ? "Moment noted" : ""
+                    color: theme.text
+                    font.family: theme.font
+                    font.pixelSize: pane.u(15)
+                    font.weight: Font.DemiBold
+                }
+            }
+        }
+
         // the map shows reference material (tiles switch): its legend sits at the end of the hint line,
         // in the chrome - the 360 px map has no free corner for it
         RefLegend {

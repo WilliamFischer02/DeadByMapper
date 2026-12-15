@@ -43,6 +43,8 @@ OKABE_ITO = {
     "refStroke": "#9EA7B0BC",  # reference squares / structures (one published arrangement), `textDim` 62 %
     "mapLabelBack": "#B30B0E13",  # backing of a label on the map, `paneBase` 70 % (as the scale bar)
     "mapLabelBackQuiet": "#8C0B0E13",  # backing of a quiet label (words, reference letters), 55 %
+    # a key's confirmation on the map ("Generator noted", ~2 s): `paneBase` at 92 % - text on it reads over any scene
+    "toastBack": "#EB0B0E13",
     # AREA display: you are somewhere in here (soft disc, dashed rim) - `player` hue, never a dot
     "regionFill": "#38F2F5F8",  # centre, 22 % (= playerHalo)
     "regionFillEdge": "#1AF2F5F8",  # 70 % of the radius, 10 %
