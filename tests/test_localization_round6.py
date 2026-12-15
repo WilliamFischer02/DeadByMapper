@@ -161,11 +161,28 @@ def test_tenure_counts_metres_of_one_steady_placement():
     assert loc.diag_lock["tenure_restarts"] >= 2
 
 
+def test_a_held_placement_that_survives_new_evidence_is_confirmed_early():
+    """The authored trials end at their 4th generator: the fix after the hold began confirms it - but evidence
+    right at the start of the hold is what made the placement heavy (seed 3002's F10) and confirms nothing."""
+    from deadbymapper.localization import localizer as loc_mod
+
+    _c, _b, loc = _localizer(strip_landmarks(azarov_like()))
+    loc.rel_x = loc.rel_y = loc.rel_len = 0.0
+    loc._hold(50.0, 40.0, 0.0, 0.8)
+    loc._evidence_len = 5.0  # (a fix 5 m into the hold)
+    loc.rel_x = loc.rel_len = 5.0
+    assert loc._hold(55.0, 40.0, 0.0, 0.8) == pytest.approx(5.0)
+    loc._evidence_len = loc_mod.LOCK_CONFIRM_MIN_M + 1.0
+    loc.rel_x = loc.rel_len = loc_mod.LOCK_CONFIRM_MIN_M + 1.0
+    assert loc._hold(50.0 + loc.rel_x, 40.0, 0.0, 0.8) == loc_mod.LOCK_TENURE_M
+
+
 def test_the_tenure_switch_is_where_the_bench_left_it():
     """A change must come with its bench rows (docs/LOCALIZATION.md "Round 6")."""
     from deadbymapper.localization import localizer as loc_mod
 
     assert loc_mod.LOCK_TENURE_M == 40.0 and loc_mod.LOCK_TENURE_MASS == 0.4
+    assert loc_mod.LOCK_CONFIRM_MIN_M == 10.0
     assert loc_mod.LOCK_TENURE_SAME_M == 5.0 and loc_mod.LOCK_TENURE_SAME_DEG == 20.0
 
 

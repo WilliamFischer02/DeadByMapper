@@ -166,9 +166,14 @@ GEN_SAME_M = 5.0  # generator evidence this close to an earlier one = the same g
 # filter's mass is the grid's mass it was seeded with - not a second opinion). LOCKED now needs the placement it
 # reports to have stayed the same placement - its position following the breadcrumb within LOCK_TENURE_SAME_M per
 # step and its rotation (psi) within LOCK_TENURE_SAME_DEG - with at least LOCK_TENURE_MASS for LOCK_TENURE_M of
-# walking. A carry or a change of placement / rotation restarts the count. Only the STATUS changes (the pose, the
-# accuracy and CONVERGING are untouched). docs/LOCALIZATION.md "Round 6" has the bench.
+# walking, OR it survived NEW evidence about where (a fix against known generator / gate spots, an outline gate
+# reading - not an F9 on an outline map, which only feeds the turn-scale closures) that arrived at least
+# LOCK_CONFIRM_MIN_M of walking after it began to be held (the authored bench's trials end at their 4th fix: metres
+# alone cost 28 of 29 locks; the evidence that made the placement heavy does not confirm it). A carry or a change
+# of placement / rotation restarts the count. Only the STATUS changes (the pose, the accuracy and CONVERGING are
+# untouched). docs/LOCALIZATION.md "Round 6" has the bench.
 LOCK_TENURE_M = 40.0  # one re-anchor stretch of new route (global_match.REANCHOR_M)
+LOCK_CONFIRM_MIN_M = 10.0  # evidence this soon after the hold began is the evidence that made it (seed 3002: the F10)
 LOCK_TENURE_MASS = 0.4  # the CONVERGING mass: below it the placement is not "held"
 LOCK_TENURE_SAME_M = 5.0  # GRID_CONFIRM_RADIUS_M
 LOCK_TENURE_SAME_DEG = 20.0  # EST_SAME_DEG
@@ -261,6 +266,7 @@ class Localizer:
         self._last_xy: tuple[float, float] | None = None
         # LOCK_TENURE: (x, y, psi, rel x, rel y, route length when this placement started being held)
         self._tenure: tuple[float, float, float, float, float, float] | None = None
+        self._evidence_len = -1e9  # route length at the last evidence about where (LOCK_CONFIRM_MIN_M)
         self.diag_lock: dict[str, int] = {"tenure_vetoes": 0, "tenure_restarts": 0}
         self._last_landmark_ns: dict[InteractionKind, int] = {}
         self.display = DisplayGovernor()
@@ -750,6 +756,7 @@ class Localizer:
         self.past_events: list[PastEvent] = []
         self._last_xy = None
         self._tenure = None
+        self._evidence_len = -1e9
         self._last_landmark_ns = {}
         self._steps = []
         self._step_t: list[float] = []  # trial time (s) of each step in _steps (route_points)
@@ -878,6 +885,7 @@ class Localizer:
             self._gate_at.append((self.rel_x, self.rel_y))
             self._gate_w.append(w)
             self.diag_marks["gate_applied"] += 1
+        self._evidence_len = self.rel_len  # LOCK_TENURE: evidence about WHERE (an F9 on an outline map is not)
         yaw_deg = self.input.snapshot().yaw_counts * self.dpc
         if self.feed is not None:
             self.feed.field(self.outline.gate_here_grid, w, yaw_deg)
@@ -899,6 +907,7 @@ class Localizer:
             return
         self._gen_at.append((self.rel_x, self.rel_y))
         self.diag_marks["gen_applied"] += 1
+        self._evidence_len = self.rel_len
         w = max(0.2, min(1.0, confidence))
         yaw_deg = self.input.snapshot().yaw_counts * self.dpc
         if self.feed is not None:
@@ -977,6 +986,7 @@ class Localizer:
         if last is not None and abs(ts_ns - last) < s_to_ns(LANDMARK_DEDUPE_S):
             return
         self._last_landmark_ns[kind] = ts_ns
+        self._evidence_len = self.rel_len  # LOCK_TENURE: a fix against known spots tests the placement
         if self.grid is not None:
             self._grid_landmark(lm, confidence)
         else:
@@ -1339,6 +1349,8 @@ class Localizer:
             else:
                 self.diag_lock["tenure_restarts"] += 1
         self._tenure = (x, y, psi, self.rel_x, self.rel_y, start)
+        if self._evidence_len >= start + LOCK_CONFIRM_MIN_M:
+            return max(self.rel_len - start, LOCK_TENURE_M)  # survived new evidence: confirmed
         return self.rel_len - start
 
     def _pose(self, ts: int) -> PoseEstimate:
