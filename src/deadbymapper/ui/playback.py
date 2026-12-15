@@ -53,6 +53,10 @@ SPEEDS = (1.0, 2.0, 4.0, 8.0)
 TRIAL_PICTURE_STATES = ("in_match", "intro")
 OWN_TRIAL_OVER = ("dead", "escaped")  # after these the screen is the result screen / other players
 EDGE_BEFORE_S = 3.0  # cut this long before the first reading of a non-trial screen (fade-in, the 2nd reading)
+EDGE_AFTER_S = 1.0  # opens this long after the trial picture is back from the Esc menu ...
+WALK_WITHIN_S = 60.0  # ... if, this soon after it, the player's forward key was held for at least
+WALK_WINDOW_S = 10.0  # WALK_SHARE of WALK_WINDOW_S: their own trial goes on (walked_on)
+WALK_SHARE = 0.7
 END_SLACK_S = 15.0  # the end screen's first reading may come this long after the span's end (a trial ended
 #                     by the Esc-menu rule or a dark fade): still the evidence that the picture stopped
 TOO_LARGE = 1.05  # a route longer than the map's longest diagonal by this much cannot lie inside it
@@ -146,7 +150,25 @@ def in_span_frames(index: list[tuple[int, int, int]], start_ns: int, end_ns: int
     return [f for f in index if start_ns <= f[2] <= end_ns]
 
 
-def safe_video_windows(timeline: list[dict[str, Any]] | None, start_ns: int, end_ns: int) -> list[tuple[int, int]]:
+def walked_on(samples: Any, t_s: float) -> bool:
+    """The player's own trial goes on after ``t_s`` (seconds into the trial): their forward key was held for
+    most of some WALK_WINDOW_S within the next WALK_WITHIN_S. ``samples``: localization.track.TrackSamples."""
+    from ..localization.track import K_FWD
+
+    t = np.asarray(samples.t_ms, dtype=np.float64) / 1000.0
+    sel = (t >= t_s) & (t < t_s + WALK_WITHIN_S)
+    held = ((np.asarray(samples.keys)[sel] & K_FWD) != 0).astype(np.float64)
+    if len(held) < 2:
+        return False
+    n = round(WALK_WINDOW_S / max(float(np.median(np.diff(t[sel]))), 1e-3))
+    if n < 1 or len(held) < n:
+        return False  # the trial ended too soon after the menu to tell
+    return float(np.convolve(held, np.ones(n), mode="valid").max()) >= WALK_SHARE * n
+
+
+def safe_video_windows(
+    timeline: list[dict[str, Any]] | None, start_ns: int, end_ns: int, samples: Any = None
+) -> list[tuple[int, int]]:
     """The parts of a trial span whose frames may be SHOWN: the player's own trial picture only.
 
     The stored video blacks out the HUD's name column and nothing else, so playback must never reach a
@@ -158,9 +180,11 @@ def safe_video_windows(timeline: list[dict[str, Any]] | None, start_ns: int, end
       is a span that began with nothing known before it (the app started mid-trial);
     * the span's END is not the end of the trial picture - the pipeline needs two end readings, so
       ``end_ns`` is the time of a frame already read as the scoreboard. A non-trial ``state`` closes the
-      window ``EDGE_BEFORE_S`` before its first reading, for good. Not even the Esc ``menu`` opens it
-      again: a scoreboard misread as the menu and then SPECTATE looks exactly the same (review 10c), and
-      in the owner's first 16 trials a menu cost 48 s of video once and 3 s once;
+      window ``EDGE_BEFORE_S`` before its first reading. After ``post_match`` / ``lobby`` / ``loading``
+      nothing is shown any more. After the Esc ``menu`` the trial picture may come back, but a scoreboard
+      misread as the menu and then SPECTATE reads exactly the same (review 10c): it opens again only with
+      proof that the player WALKED ON (``walked_on``: their own forward key, which spectating does not
+      need). Without stored input, or with a controller, it stays closed;
     * a window that is still open when the span ends has NO evidence of where the trial picture stopped
       (no screen text was read: OCR missing, the app closed mid-trial): it is not shown. The same goes
       for a timeline made without OCR (its ``stats`` item says so) and for no timeline at all;
@@ -197,14 +221,24 @@ def safe_video_windows(timeline: list[dict[str, Any]] | None, start_ns: int, end
     if not began_on_screen:
         return []
     t_open = max(start_ns, opening[0][0])  # never a frame from before the opening state's own first reading
+    is_open = True
+    out: list[tuple[int, int]] = []
     for ts, st in states:
-        if ts <= start_ns + slack or st in TRIAL_PICTURE_STATES:
+        if ts <= start_ns + slack:
             continue
         if ts > end_ns + int(END_SLACK_S * 1e9):
             break
-        t_close = min(ts - edge, hard_end)  # the first reading of anything else ends it, for good
-        return [(t_open, t_close)] if t_close > t_open else []
-    return []  # still open here = nothing read after the trial picture: not shown, see above
+        if st in TRIAL_PICTURE_STATES:
+            if not is_open and samples is not None and walked_on(samples, (ts - start_ns) / 1e9):
+                is_open, t_open = True, ts + int(EDGE_AFTER_S * 1e9)
+            continue
+        if is_open:
+            out.append((t_open, ts - edge))
+            is_open = False
+        if st != "menu":
+            break  # a scoreboard, lobby or loading screen: nothing after it is this trial's
+    # (still open here = nothing read after the trial picture: not shown, see above)
+    return [(a, min(b, hard_end)) for a, b in out if min(b, hard_end) > a]
 
 
 def frames_in_windows(index: list[tuple[int, int, int]], windows: list[tuple[int, int]]) -> list[tuple[int, int, int]]:
@@ -548,7 +582,8 @@ def load_playback(store: Any, recordings_root: Path, session: str, trial: int) -
                 {"x0": round(mx, 2), "y0": round(my, 2), "psi": round(mpsi % 360.0, 1), "mass": round(mass, 3)}
             )
 
-    windows = safe_video_windows([i for i in tl.get("items", []) if isinstance(i, dict)], start_ns, end_ns)
+    items = [i for i in tl.get("items", []) if isinstance(i, dict)]
+    windows = safe_video_windows(items, start_ns, end_ns, td.samples)
     frames, note, fw, fh = _video(session_dir, start_ns, end_ns, windows)
     mask = name_mask_rects(fw, fh, recorded_hud_scales(session_dir)) if frames else ()
     if frames and not mask:

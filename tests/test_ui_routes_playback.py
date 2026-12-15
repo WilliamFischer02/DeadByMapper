@@ -264,7 +264,7 @@ def test_spectating_an_esc_menu_and_a_missing_timeline_are_never_shown():
     assert safe_video_windows(dead, START_NS, END_NS) == [(START_NS, START_NS + 27 * s)]
     esc = [*base, {"kind": "status", "t_ns": START_NS + 50 * s, "status": "escaped"}]
     assert safe_video_windows(esc, START_NS, END_NS) == [(START_NS, START_NS + 47 * s)]
-    # the Esc menu ends it too: a scoreboard misread as the menu, then SPECTATE, reads the same (review 10c)
+    # the Esc menu ends it: a scoreboard misread as the menu, then SPECTATE, reads the same (review 10c)
     menu = [
         *begin,
         {"kind": "state", "t_ns": START_NS + 20 * s, "state": "menu"},
@@ -272,6 +272,23 @@ def test_spectating_an_esc_menu_and_a_missing_timeline_are_never_shown():
         end,
     ]
     assert safe_video_windows(menu, START_NS, END_NS) == [(START_NS, START_NS + 17 * s)]
+    # ... unless the player's own forward key says that their trial went on
+
+    def keys(held):  # 20 Hz, the trial's 60 s; held: (from, to) seconds with the key down
+        from deadbymapper.localization.track import K_FWD, K_LEFT, TrackSamples
+
+        t = np.arange(0, int(DUR_S * 1000), 50, dtype=np.int64)
+        k = np.full(len(t), K_LEFT, np.int64)  # (a sideways key may switch the spectated player: no proof)
+        for a, b in held:
+            k[(t >= a * 1000) & (t < b * 1000)] |= K_FWD
+        return TrackSamples(t, np.zeros_like(t), k)
+
+    both = [(START_NS, START_NS + 17 * s), (START_NS + 27 * s, END_NS - 4 * s)]
+    assert safe_video_windows(menu, START_NS, END_NS, keys([(0, 20), (30, 39)])) == both
+    # walked before the menu only / tapped the key / walked while the menu was read: SPECTATE for all we know
+    for held in ([(0, 20)], [(0, 20), (30, 32), (50, 52)], [(10, 26)]):
+        assert safe_video_windows(menu, START_NS, END_NS, keys(held)) == both[:1]
+    walking = keys([(0, 60)])
     never_back = [*begin, {"kind": "state", "t_ns": START_NS + 20 * s, "state": "menu"}]
     assert safe_video_windows(never_back, START_NS, END_NS) == [(START_NS, START_NS + 17 * s)]
     # a scoreboard, then "in_match" again inside ONE span (a label drawn across both): SPECTATING - the
@@ -283,7 +300,7 @@ def test_spectating_an_esc_menu_and_a_missing_timeline_are_never_shown():
         {"kind": "state", "t_ns": START_NS + 26 * s, "state": "in_match"},
         end,
     ]
-    assert safe_video_windows(again, START_NS, END_NS) == [(START_NS, START_NS + 17 * s)]
+    assert safe_video_windows(again, START_NS, END_NS, walking) == [(START_NS, START_NS + 17 * s)]
     # fail closed: no timeline, or one that never says the trial picture was on
     assert safe_video_windows([], START_NS, END_NS) == []
     assert safe_video_windows(None, START_NS, END_NS) == []
