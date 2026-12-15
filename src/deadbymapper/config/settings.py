@@ -67,6 +67,11 @@ class UiSettings(_Base):
     # "overlay": frameless, always on top, click-through, never takes focus (the default).
     # "window": a normal window with a title bar (another monitor), resizable, not on top.
     pane_window: str = "overlay"
+    # The dashboard during a DETECTED trial: stays open (the owner, 2026-12-14: "it's good having the
+    # actual program pane open while I play in case I need to fix the selected map") or is hidden so that
+    # only the minimap remains (their earlier wish, the behaviour until then). It is never raised or
+    # focused by a trial either way.
+    dashboard_in_trial: bool = True
     # Window-mode geometry, kept apart from the overlay's (logical px; None = not placed yet).
     window_x: int | None = None
     window_y: int | None = None

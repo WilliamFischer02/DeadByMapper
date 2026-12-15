@@ -177,7 +177,9 @@ def test_trial_timeline_drives_mode_hud_and_pane(qt, live):
     _publish(app, MatchStateChanged(ts_ns=_now(app), state=MatchState.LOADING))
     _pump(qt, bridge)
     assert bridge.mode == "loading"
-    assert _window(qt, pane_title).isVisible() and not _window(qt, dash_title).isVisible()
+    # the dashboard stays open during a detected trial (settings.ui.dashboard_in_trial, default since
+    # 2026-12-14); "only the minimap" is tests/test_ui_controls.py
+    assert _window(qt, pane_title).isVisible() and _window(qt, dash_title).isVisible()
     _publish(app, MapIdentified(ts_ns=_now(app), map_id="test_realm.test_arena", confidence=1.0, source=MapSource.DEMO))
     _pump(qt, bridge)
     assert bridge.map["name"] == "Test Arena"  # named while still loading

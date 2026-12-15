@@ -208,6 +208,11 @@
           "title": "Pane Window",
           "type": "string"
         },
+        "dashboard_in_trial": {
+          "default": true,
+          "title": "Dashboard In Trial",
+          "type": "boolean"
+        },
         "window_x": {
           "anyOf": [
             {

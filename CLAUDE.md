@@ -179,7 +179,8 @@ quit, tell me the folder name." Recordings land in `%LOCALAPPDATA%\DeadByMapper\
   installed app exits with code 3 unless it has its own `DBM_USER_DIR`.
 - "Why was the pane up / the dashboard gone?" is answered by the app log (`ui mode: a -> b`,
   `minimap: a -> b`) and by WHICH copy owns the windows (`faulthandler.log` lists every start with its
-  pid). A detected trial hides the dashboard: a hidden window has no taskbar button.
+  pid). The dashboard stays open during a trial by default (`ui.dashboard_in_trial`, the owner's wish of
+  2026-12-14); with that off a detected trial hides it, and a hidden window has no taskbar button.
 - GUI tests wait for a RESULT (`_wait(qt, bridge, cond)`), never for a fixed number of pumps: one slow
   bus handler (setting the map takes 0.15-0.25 s) queues everything behind it, and a failed GUI test
   leaves its windows behind, which fails the next test that looks a window up by title.

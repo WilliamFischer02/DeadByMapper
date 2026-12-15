@@ -10,7 +10,10 @@ from peripheral vision. Every pixel has to earn its place by answering one of th
    the header (it works before there is any dot). You cannot see the killer; you can only see how
    far away they could be.
 
-Anything else lives in the dashboard, which you read when you are not playing. A detected trial hides
+Anything else lives in the dashboard, which you read when you are not playing. Since 2026-12-14 it STAYS
+OPEN during a trial by default (`settings.ui.dashboard_in_trial`; the owner wants the map picker and the
+trial controls at hand, e.g. on a second monitor or behind the game) - it is never raised or focused by a
+trial. With the setting off a detected trial hides
 it; starting the app again (desktop shortcut) brings it back to the front for the rest of that trial -
 there is only ever one live copy (`core/single_instance.py`, `bridge.dashboardForced`).
 

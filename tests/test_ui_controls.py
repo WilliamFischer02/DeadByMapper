@@ -913,13 +913,41 @@ def test_a_background_routes_job_never_keeps_the_bridge_alive(qt, monkeypatch):
 
 
 @pytest.mark.gui
+def test_the_dashboard_stays_open_during_a_detected_trial_unless_switched_off(qt, live):
+    """The owner, 2026-12-14: "I don't want the actual settings pane to close during a game ... in case I
+    need to fix the selected map". The default keeps it; the switch gives the old behaviour back, live."""
+    from deadbymapper.config.settings import Settings
+    from deadbymapper.core.events import MatchState, MatchStateChanged, Role
+    from deadbymapper.ui.bridge import AppBridge
+
+    assert Settings().ui.dashboard_in_trial is True
+    bridge = AppBridge(live)
+    engine, warnings = _load(bridge)
+    dash = _window(qt, DASH)
+    _pump(qt, bridge, 3)
+    _publish(live, MatchStateChanged(ts_ns=live.clock.now_ns(), state=MatchState.IN_MATCH, role=Role.SURVIVOR))
+    assert _wait(qt, bridge, lambda: bridge.mode == "match")
+    _pump(qt, bridge, 3)
+    assert dash.isVisible() and bridge.showDashboardInMatch and not bridge.dashboardForced
+    bridge.setDashboardInTrial(False)  # only the minimap, from now on - also in the running trial
+    assert _wait(qt, bridge, lambda: not dash.isVisible())
+    assert live.settings.ui.dashboard_in_trial is False
+    bridge.setDashboardInTrial(True)
+    assert _wait(qt, bridge, dash.isVisible)
+    assert warnings == []
+    del engine
+
+
+@pytest.mark.gui
 def test_a_second_launch_brings_the_dashboard_up_during_a_trial(qt, live):
-    """A detected trial hides the dashboard. Starting the app again must not start a second copy (two
-    copies answer the same F7): the running one shows its dashboard, until the trial is over."""
+    """With the dashboard switched off for trials, a detected trial hides it. Starting the app again must
+    not start a second copy (two copies answer the same F7): the running one shows its dashboard, until the
+    trial is over."""
     from deadbymapper.core.events import MatchState, MatchStateChanged, Role
     from deadbymapper.ui.bridge import AppBridge
     from deadbymapper.ui.qt_app import raise_dashboard
 
+    live.settings.ui.dashboard_in_trial = False  # the "only the minimap during a trial" choice
     bridge = AppBridge(live)
     engine, warnings = _load(bridge)
     dash = _window(qt, DASH)

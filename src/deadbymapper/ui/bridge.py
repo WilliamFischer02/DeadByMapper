@@ -1334,11 +1334,19 @@ class AppBridge(QObject):
     dpcMin = Property(float, lambda self: DPC_MIN, constant=True)
     dpcMax = Property(float, lambda self: DPC_MAX, constant=True)
     isDemo = Property(bool, lambda self: self._app.mode == "demo", constant=True)
-    # The dashboard stays up during demo trials and during trials the player started by hand
-    # (that is where the Stop button lives); detected trials hide it so only the pane remains.
+    # The dashboard stays up during a trial (settings.ui.dashboard_in_trial, the default since
+    # 2026-12-14: the map picker and the trial controls are there). With the setting off a detected trial
+    # hides it so only the pane remains - except demo trials and trials started by hand (the Stop button).
     showDashboardInMatch = Property(
-        bool, lambda self: self._app.mode == "demo" or bool(self._s["hud"].get("trialManual")), notify=hudChanged
+        bool,
+        lambda self: (
+            bool(self._app.settings.ui.dashboard_in_trial)
+            or self._app.mode == "demo"
+            or bool(self._s["hud"].get("trialManual"))
+        ),
+        notify=hudChanged,
     )
+    dashboardInTrial = Property(bool, lambda self: bool(self._app.settings.ui.dashboard_in_trial), notify=hudChanged)
     # ... and when the player starts the app a second time: that launch only asks this copy for its
     # dashboard (core/single_instance.py). Until the trial is over; afterwards it shows anyway.
     dashboardForced = Property(bool, lambda self: self._dash_forced, notify=dashboardChanged)
@@ -1472,6 +1480,15 @@ class AppBridge(QObject):
         self._app.settings.ui.map_tiles = v
         self.request_save()
         self.mapDetailChanged.emit()
+
+    @Slot(bool)
+    def setDashboardInTrial(self, on: bool) -> None:
+        """Keep the dashboard open during detected trials (True) or leave only the minimap (False)."""
+        if bool(on) == bool(self._app.settings.ui.dashboard_in_trial):
+            return
+        self._app.settings.ui.dashboard_in_trial = bool(on)
+        self.request_save()
+        self.hudChanged.emit()
 
     @Slot()
     def showDashboard(self) -> None:
