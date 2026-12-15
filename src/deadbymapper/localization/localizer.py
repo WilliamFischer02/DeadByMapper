@@ -177,6 +177,19 @@ LOCK_CONFIRM_MIN_M = 10.0  # evidence this soon after the hold began is the evid
 LOCK_TENURE_MASS = 0.4  # the CONVERGING mass: below it the placement is not "held"
 LOCK_TENURE_SAME_M = 5.0  # GRID_CONFIRM_RADIUS_M
 LOCK_TENURE_SAME_DEG = 20.0  # EST_SAME_DEG
+# ... OR it is a PREDICTION a fix against known spots tested: the placement the filter reports right after the
+# fix was already one of its clusters BEFORE the fix (>= LOCK_PRIOR_MASS, carried forward along the breadcrumb by
+# its own psi) AND the fix by itself left it at the LOCKED mass (LOCK_PRIOR_MIN_MASS, judged on the first pose
+# after the fix: mass that creeps up later without evidence is not the fix's). A placement the fix CREATED (the
+# matcher re-seeds near the spots it fits) is a postdiction; seed 1010's rotated twin existed before its fix but
+# was left at 0.73 and reached 0.75 8 s later with nothing new. Both must still survive more evidence or
+# LOCK_TENURE_M. Most authored trials hold their placement only from the 4th fix on (mass < LOCK_TENURE_MASS
+# before it), so "held before the fix" alone kept 8 of their 29 locks. Measured and rejected: the fix's own
+# likelihood ratio between the held cluster and its best rival (correct confirmations 0.04-8 nats, wrong ones
+# under --realism up to 5.5) and how well the cluster predicted the fix (wrong ones up to -0.5 nats of the best).
+LOCK_PRIOR_MASS = 0.05  # a cluster this light is still a hypothesis (estimate() drops below 0.02)
+LOCK_PRIOR_HYPS = 6  # clusters looked at before a fix
+LOCK_PRIOR_MIN_MASS = 0.75  # ... and the fix by itself left it this heavy (the LOCKED mass)
 
 
 class Localizer:
@@ -267,7 +280,12 @@ class Localizer:
         # LOCK_TENURE: (x, y, psi, rel x, rel y, route length when this placement started being held)
         self._tenure: tuple[float, float, float, float, float, float] | None = None
         self._evidence_len = -1e9  # route length at the last evidence about where (LOCK_CONFIRM_MIN_M)
-        self.diag_lock: dict[str, int] = {"tenure_vetoes": 0, "tenure_restarts": 0}
+        # LOCK_PRIOR: the clusters (x, y, psi) and the breadcrumb (rel x, rel y) just before the last fix against
+        # known spots, until the next _hold call judges the placement the fix left; whether the held one passed
+        self._tested: tuple[float, float, list[tuple[float, float, float]]] | None = None
+        self._tenure_tested = False
+        self.diag_lock: dict[str, int] = {"tenure_vetoes": 0, "tenure_restarts": 0, "tested_confirms": 0}
+        self.diag_tested: list[float] = []  # LOCK_PRIOR: mass right after the fix of each tested placement
         self._last_landmark_ns: dict[InteractionKind, int] = {}
         self.display = DisplayGovernor()
         self._gov_in: tuple | None = None  # what _pose saw for the governor: ("grid", modes) / ("pf", clusters, k)
@@ -757,6 +775,9 @@ class Localizer:
         self._last_xy = None
         self._tenure = None
         self._evidence_len = -1e9
+        self._tested = None
+        self._tenure_tested = False
+        self.diag_tested = []
         self._last_landmark_ns = {}
         self._steps = []
         self._step_t: list[float] = []  # trial time (s) of each step in _steps (route_points)
@@ -786,6 +807,7 @@ class Localizer:
                 self.pf.lose_heading()  # the killer's walk turned the camera by an unknown amount
             self.turn.add_break(radius)
             self._tenure = None  # moved by the killer: whatever was held must be earned again
+            self._tested, self._tenure_tested = None, False
             self._carries.append((self.rel_len, radius))
             self._gate_at, self._gen_at = [], []  # the breadcrumb frame broke: "same place" is unknown now
             self._gate_w = []
@@ -1014,6 +1036,17 @@ class Localizer:
             self.pf.update(w * ll)
             self.pf.maybe_resample()
 
+    def _tested_hypotheses(self) -> tuple[float, float, list[tuple[float, float, float]]]:
+        """LOCK_PRIOR: the filter's clusters (>= LOCK_PRIOR_MASS) just before a fix, each as (x, y, psi), with the
+        breadcrumb point they were seen at."""
+        assert self.pf is not None
+        yaw = self.input.snapshot().yaw_counts
+        before = self.pf.estimate(yaw, max_hypotheses=LOCK_PRIOR_HYPS)
+        hyps = [
+            (c.x, c.y, wrap_deg(c.heading_deg - yaw * self.dpc)) for c in before.clusters if c.mass >= LOCK_PRIOR_MASS
+        ]
+        return (self.rel_x, self.rel_y, hyps)
+
     def _psi_prior(self) -> tuple[float, float] | None:
         if self._pending_psi is not None:
             return self._pending_psi
@@ -1049,6 +1082,7 @@ class Localizer:
             pf = self.pf
             ll = near_candidates_loglik(pf.x, pf.y, lm.centers, lm.sigmas, standoff_m=lm.standoff_m)
             ll *= max(0.2, min(1.0, confidence))
+            self._tested = self._tested_hypotheses()  # LOCK_PRIOR: what this fix tests, before it acts
             peak = float(
                 np.max(
                     near_candidates_loglik(
@@ -1330,28 +1364,48 @@ class Localizer:
     def _hold(self, x: float, y: float, psi: float, mass: float) -> float:
         """LOCK_TENURE: metres of route walked while the reported placement stayed the same one (position
         follows the breadcrumb rotated by its psi, psi steady) with at least LOCK_TENURE_MASS."""
+        tested, self._tested = self._tested, None  # judged on the first call after the fix only
         if mass < LOCK_TENURE_MASS:
             self._tenure = None
+            self._tenure_tested = False
             return 0.0
         start = self.rel_len
         t = self._tenure
         if t is not None:
             px, py, ppsi, rx, ry, since = t
-            r = math.radians(ppsi)
-            dx, dy = self.rel_x - rx, self.rel_y - ry
-            qx = px + math.cos(r) * dx - math.sin(r) * dy
-            qy = py + math.sin(r) * dx + math.cos(r) * dy
-            if (
-                math.hypot(qx - x, qy - y) <= LOCK_TENURE_SAME_M
-                and abs(wrap_deg(psi - ppsi + 180.0) - 180.0) <= LOCK_TENURE_SAME_DEG
-            ):
+            if self._same_placement(px, py, ppsi, rx, ry, x, y, psi):
                 start = since
             else:
                 self.diag_lock["tenure_restarts"] += 1
+                self._tenure_tested = False
+        else:
+            self._tenure_tested = False
+        if tested is not None and any(
+            self._same_placement(cx, cy, cpsi, tested[0], tested[1], x, y, psi) for cx, cy, cpsi in tested[2]
+        ):
+            self.diag_tested.append(round(mass, 2))
+            if mass >= LOCK_PRIOR_MIN_MASS:  # the fix ALONE made it lock-heavy: mass that creeps up later is not it
+                if not self._tenure_tested:
+                    self.diag_lock["tested_confirms"] += 1
+                self._tenure_tested = True  # a hypothesis from before the fix, chosen by it: a prediction that passed
         self._tenure = (x, y, psi, self.rel_x, self.rel_y, start)
-        if self._evidence_len >= start + LOCK_CONFIRM_MIN_M:
+        if self._tenure_tested or self._evidence_len >= start + LOCK_CONFIRM_MIN_M:
             return max(self.rel_len - start, LOCK_TENURE_M)  # survived new evidence: confirmed
         return self.rel_len - start
+
+    def _same_placement(
+        self, px: float, py: float, ppsi: float, rx: float, ry: float, x: float, y: float, psi: float
+    ) -> bool:
+        """LOCK_TENURE: does placement (px, py, ppsi), seen when the breadcrumb was at (rx, ry), carried forward
+        along the breadcrumb by its own psi, land within LOCK_TENURE_SAME_M / _DEG of (x, y, psi) now?"""
+        r = math.radians(ppsi)
+        dx, dy = self.rel_x - rx, self.rel_y - ry
+        qx = px + math.cos(r) * dx - math.sin(r) * dy
+        qy = py + math.sin(r) * dx + math.cos(r) * dy
+        return (
+            math.hypot(qx - x, qy - y) <= LOCK_TENURE_SAME_M
+            and abs(wrap_deg(psi - ppsi + 180.0) - 180.0) <= LOCK_TENURE_SAME_DEG
+        )
 
     def _pose(self, ts: int) -> PoseEstimate:
         snap = self.input.snapshot()

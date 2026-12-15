@@ -177,6 +177,38 @@ def test_a_held_placement_that_survives_new_evidence_is_confirmed_early():
     assert loc._hold(50.0 + loc.rel_x, 40.0, 0.0, 0.8) == loc_mod.LOCK_TENURE_M
 
 
+def test_a_fix_confirms_the_hypothesis_it_tested_but_not_the_one_it_created():
+    """LOCK_PRIOR: right after a fix against known spots, the placement the filter reports counts as confirmed
+    when it was already one of the clusters before the fix (carried along the breadcrumb by its psi) AND the fix
+    alone left it at the LOCKED mass. A placement that was not there before (re-seeded by the matcher) is a
+    postdiction; one the fix left lighter (seed 1010's twin: 0.73, LOCKED 8 s later with no new evidence) has
+    not passed either. Both must still hold LOCK_TENURE_M."""
+    from deadbymapper.localization import localizer as loc_mod
+
+    heavy = loc_mod.LOCK_PRIOR_MIN_MASS + 0.05
+    _c, _b, loc = _localizer(strip_landmarks(azarov_like()))
+    loc.rel_x = loc.rel_y = loc.rel_len = 0.0
+    # before the fix: two light hypotheses, one at (50, 40) psi 0 and its twin at (20, 70) psi 180
+    loc._tested = (0.0, 0.0, [(50.0, 40.0, 0.0), (20.0, 70.0, 180.0)])
+    loc.rel_x = loc.rel_len = 2.0  # walked 2 m along the breadcrumb's x since
+    assert loc._hold(52.0, 40.0, 0.0, heavy) == loc_mod.LOCK_TENURE_M
+    assert loc.diag_lock["tested_confirms"] == 1 and loc._tested is None
+    loc.rel_x = loc.rel_len = 3.0  # the same placement stays confirmed while it is held
+    assert loc._hold(53.0, 40.0, 0.0, 0.5) == loc_mod.LOCK_TENURE_M
+    # a different placement after the next fix, not among the clusters before it: no confirmation
+    loc._tested = (3.0, 0.0, [(53.0, 40.0, 0.0)])
+    assert loc._hold(80.0, 10.0, 90.0, heavy) == 0.0
+    loc.rel_x = loc.rel_len = 8.0
+    assert loc._hold(80.0, 15.0, 90.0, heavy) == pytest.approx(5.0)  # the tested set is used once only
+    # a placement that existed before the fix but that the fix left below the LOCKED mass: not confirmed, and
+    # the mass rising afterwards without new evidence does not confirm it either
+    loc._tested = (8.0, 0.0, [(80.0, 15.0, 90.0)])
+    loc.rel_x = loc.rel_len = 9.0
+    assert loc._hold(80.0, 16.0, 90.0, 0.73) == pytest.approx(6.0)
+    loc.rel_x = loc.rel_len = 10.0
+    assert loc._hold(80.0, 17.0, 90.0, heavy) == pytest.approx(7.0)
+
+
 def test_the_tenure_switch_is_where_the_bench_left_it():
     """A change must come with its bench rows (docs/LOCALIZATION.md "Round 6")."""
     from deadbymapper.localization import localizer as loc_mod
@@ -184,6 +216,8 @@ def test_the_tenure_switch_is_where_the_bench_left_it():
     assert loc_mod.LOCK_TENURE_M == 40.0 and loc_mod.LOCK_TENURE_MASS == 0.4
     assert loc_mod.LOCK_CONFIRM_MIN_M == 10.0
     assert loc_mod.LOCK_TENURE_SAME_M == 5.0 and loc_mod.LOCK_TENURE_SAME_DEG == 20.0
+    assert loc_mod.LOCK_PRIOR_MASS == 0.05 and loc_mod.LOCK_PRIOR_HYPS == 6
+    assert loc_mod.LOCK_PRIOR_MIN_MASS == 0.75
 
 
 def _false_locked(m_app, res, *, n: int = 5000, seed: int, dpc_believed: float) -> list[float]:
