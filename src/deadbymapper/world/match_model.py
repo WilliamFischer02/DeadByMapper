@@ -23,6 +23,7 @@ from ..core.events import (
     MatchState,
     MatchStateChanged,
     ObjectSighted,
+    PlaceObserved,
     PlayerStatus,
     PlayerStatusObserved,
     PoseEstimate,
@@ -72,6 +73,14 @@ MARKABLE = frozenset({"generator", "exit_gate"})  # F9 / F10 marks that are a fi
 # A mark made while the route has no position at all (no pose yet) cannot be merged by distance: presses
 # of the same key this close together are the same object (the owner pressed F10 five times in 1.3 s).
 UNLOCATED_MERGE_S = 10.0
+# What the player did at a place (PlaceObserved). A window and a fallen pallet look the same to the detector,
+# so a vault is a "vault" spot - unless it is right at a pallet the player themselves dropped.
+PLACE_HISTORY_S = 20.0  # breadcrumb remembered for events that arrive after the act (they come 0.4-4 s late)
+PLACE_STEP_NS = 100_000_000  # ... one point per 0.1 s
+PLACE_TOLERANCE_S = 1.0  # no breadcrumb point this close to the act = its place is unknown, nothing is marked
+PALLET_REPEAT_S = 3.0  # two reports of one drop; otherwise every drop is a NEW pallet (one falls only once)
+VAULT_MERGE_M = 4.0  # a vault this close to the player's own dropped pallet (or an earlier vault) is the same spot
+BASEMENT_LEAD_S = 2.0  # the BASEMENT TIME line shows 0-4 s after the player came up the stairs
 # Poses that place the route on the map: an estimate (the best placement so far) or a lock.
 _ESTIMATE_STATUSES = (PoseStatus.SEARCHING, PoseStatus.CONVERGING, PoseStatus.LOST)
 CUE_HISTORY = 8
@@ -184,10 +193,12 @@ class DiscoveredView:
     the pane says it was noted - but it has no place, so it is never pinned, merged by distance or drawn.
     ``marked``: the player said so with a key (F9 / F10), at least once."""
 
-    kind: str  # "generator" | "exit_gate" | "hook" | "chest" | "totem"
+    # "generator" | "exit_gate" | "hook" | "chest" | "totem" | "pallet" (dropped by the player) | "vault" (window
+    # or fallen pallet: unknown which) | "basement" (its stairs are near here, up to ~15 m: an area, never a spot)
+    kind: str
     rx: float
     ry: float
-    state: str  # "seen" | "touched" | "completed" (generators)
+    state: str  # "seen" | "touched" | "completed" (generators) | "dropped" (pallets)
     visits: int
     first_ns: int
     last_ns: int
@@ -260,6 +271,7 @@ class MatchModel:
         self._terror_obs: dict[TrSource, TerrorRadiusObserved] = {}  # latest observation per sensor
         self._discovered: list[DiscoveredView] = []
         self._active_discovery: int | None = None  # index of the generator being repaired right now
+        self._rel_history: deque[tuple[int, float, float]] = deque()  # (ts, route x, y) of the last PLACE_HISTORY_S
 
     # ------------------------------------------------------------------ wiring
     def attach(self, bus: EventBus) -> None:
@@ -274,6 +286,7 @@ class MatchModel:
         bus.subscribe(TerrorRadiusObserved, self._on_terror)
         bus.subscribe(TrialCueObserved, self._on_cue)
         bus.subscribe(ObjectSighted, self._on_object)
+        bus.subscribe(PlaceObserved, self._on_place)
         bus.subscribe(KillerTerrorRadiusSet, self._on_tr_set)
         bus.subscribe(UserMarkGenerator, self._on_user_mark)
         bus.subscribe(UserMark, self._on_hotkey_mark)
@@ -346,6 +359,7 @@ class MatchModel:
             self._terror_ns = None
             self._discovered = []
             self._active_discovery = None
+            self._rel_history.clear()
             self._publish(
                 discovered=(),
                 gens_remaining=None if e.role == Role.KILLER else GENS_TO_POWER_GATES,
@@ -384,6 +398,11 @@ class MatchModel:
             self._pin_all(e, quality)
             changes["discovered"] = tuple(self._discovered)
         self._publish(**changes)
+        rel = self._rel_pose()
+        if rel is not None and (not self._rel_history or e.ts_ns - self._rel_history[-1][0] >= PLACE_STEP_NS):
+            self._rel_history.append((e.ts_ns, rel[0], rel[1]))
+            while e.ts_ns - self._rel_history[0][0] > PLACE_HISTORY_S * 1e9:
+                self._rel_history.popleft()
 
     def _pin_point(self, rx: float, ry: float, pose: PoseEstimate | None) -> tuple[float, float] | None:
         xy = route_to_map(rx, ry, pose)
@@ -439,6 +458,33 @@ class MatchModel:
         h = math.radians(rel[2] + e.bearing_deg)
         self._discover(e.kind, rel[0] + math.sin(h) * e.range_m, rel[1] - math.cos(h) * e.range_m, e.ts_ns, "seen")
 
+    def _on_place(self, e: PlaceObserved) -> None:
+        """The player dropped a pallet, vaulted, or came out of the basement. The marker goes where they stood
+        THEN: the event arrives seconds later, when they may be 15 m further on."""
+        at = (e.act_ns or e.ts_ns) - (int(BASEMENT_LEAD_S * 1e9) if e.kind == "basement_exit" else 0)
+        if self._snap.match_state != MatchState.IN_MATCH or not self._rel_history:
+            return
+        t, rx, ry = min(self._rel_history, key=lambda h: abs(h[0] - at))
+        if abs(t - at) > PLACE_TOLERANCE_S * 1e9:
+            return
+        if e.kind == "pallet_dropped":
+            if not any(d.kind == "pallet" and abs(at - d.first_ns) < PALLET_REPEAT_S * 1e9 for d in self._discovered):
+                self._discover("pallet", rx, ry, at, "dropped", merge_m=0.0)
+        elif e.kind == "vaulted":
+            near = [
+                (math.hypot(d.rx - rx, d.ry - ry), i)
+                for i, d in enumerate(self._discovered)
+                if d.kind == "pallet" and d.located and d.first_ns < at
+            ]
+            if near and min(near)[0] <= VAULT_MERGE_M:
+                i = min(near)[1]
+                self._discovered[i] = replace(self._discovered[i], visits=self._discovered[i].visits + 1, last_ns=at)
+                self._publish(discovered=tuple(self._discovered))
+            else:
+                self._discover("vault", rx, ry, at, "seen", merge_m=VAULT_MERGE_M)
+        elif e.kind == "basement_exit":
+            self._discover("basement", rx, ry, at, "seen", merge_m=math.inf)  # a map has one basement
+
     def _rel_pose(self) -> tuple[float, float, float | None] | None:
         """The player's position (and camera heading) in the trial's ROUTE frame - the dead-reckoned
         frame that exists from the first step, long before the route is placed on the map."""
@@ -454,9 +500,11 @@ class MatchModel:
         heading = None if p.heading_deg is None or p.psi_deg is None else p.heading_deg - p.psi_deg
         return (p.rel_xy[0], p.rel_xy[1], heading)
 
-    def _discover(self, kind: str, rx: float, ry: float, ts_ns: int, how: str) -> int:
+    def _discover(
+        self, kind: str, rx: float, ry: float, ts_ns: int, how: str, *, merge_m: float = DISCOVERY_MERGE_M
+    ) -> int:
         """Add or refresh a discovered object; returns its index. Objects of one kind closer than
-        DISCOVERY_MERGE_M are the same object seen again (a touch upgrades a sighting). ``how``: "seen"
+        ``merge_m`` are the same object seen again (a touch upgrades a sighting). ``how``: "seen"
         (recognised on screen), "touched" (worked on) or "marked" (the player's F9 / F10: they stand at
         it - drawn like a touch)."""
         pose = self._snap.pose
@@ -464,7 +512,7 @@ class MatchModel:
         xy = self._pin_point(rx, ry, pose) if quality else None
         marked = how == "marked"
         for i, d in enumerate(self._discovered):
-            if d.located and d.kind == kind and math.hypot(d.rx - rx, d.ry - ry) < DISCOVERY_MERGE_M:
+            if d.located and d.kind == kind and math.hypot(d.rx - rx, d.ry - ry) < merge_m:
                 state = d.state if how == "seen" else ("completed" if d.state == "completed" else "touched")
                 again = replace(d, state=state, visits=d.visits + 1, last_ns=ts_ns, marked=d.marked or marked)
                 if xy is not None and how != "seen" and quality >= d.pin:

@@ -326,6 +326,19 @@ class ObjectSighted(Event):
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
+class PlaceObserved(Event):
+    """The player did something that marks a place (perception/player_acts.py), read from their own score
+    lines, prompts and key press. Published 0.4-4 s AFTER the act: the place is where the player stood at
+    ``act_ns``, not where they are when this event arrives. A teammate's act is never reported."""
+
+    kind: str  # "pallet_dropped" | "vaulted" | "basement_exit"
+    act_ns: int = 0  # when the player acted (0 = unknown, use ts_ns)
+    detail: str = ""  # pallet: "stun"; vault: "fast"
+    confidence: float = 1.0
+    source: str = ""  # "prompt+feed" | "prompt" | "feed"
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
 class HeadingAnchorObserved(Event):
     """A far-away fixed feature on the player's screen - the moon, the sun, a light on the horizon.
 
