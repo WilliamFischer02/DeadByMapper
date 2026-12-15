@@ -1373,7 +1373,7 @@ class Localizer:
         t = self._tenure
         if t is not None:
             px, py, ppsi, rx, ry, since = t
-            if self._same_placement(px, py, ppsi, rx, ry, x, y, psi):
+            if self._carried_same(px, py, ppsi, rx, ry, x, y, psi):
                 start = since
             else:
                 self.diag_lock["tenure_restarts"] += 1
@@ -1381,7 +1381,7 @@ class Localizer:
         else:
             self._tenure_tested = False
         if tested is not None and any(
-            self._same_placement(cx, cy, cpsi, tested[0], tested[1], x, y, psi) for cx, cy, cpsi in tested[2]
+            self._carried_same(cx, cy, cpsi, tested[0], tested[1], x, y, psi) for cx, cy, cpsi in tested[2]
         ):
             self.diag_tested.append(round(mass, 2))
             if mass >= LOCK_PRIOR_MIN_MASS:  # the fix ALONE made it lock-heavy: mass that creeps up later is not it
@@ -1393,7 +1393,7 @@ class Localizer:
             return max(self.rel_len - start, LOCK_TENURE_M)  # survived new evidence: confirmed
         return self.rel_len - start
 
-    def _same_placement(
+    def _carried_same(
         self, px: float, py: float, ppsi: float, rx: float, ry: float, x: float, y: float, psi: float
     ) -> bool:
         """LOCK_TENURE: does placement (px, py, ppsi), seen when the breadcrumb was at (rx, ry), carried forward

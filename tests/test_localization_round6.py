@@ -236,6 +236,10 @@ def _false_locked(m_app, res, *, n: int = 5000, seed: int, dpc_believed: float) 
     for e in res.events:
         clock.set_ns(max(clock.now_ns(), e.ts_ns))
         bus.publish(e)
+    # "never LOCKED" proves nothing if the localizer raised: the bus swallows handler errors (a shadowed method
+    # once failed every tick on the outline path and this test still passed)
+    assert bus.error_count == 0
+    assert any(p.status in (PoseStatus.SEARCHING, PoseStatus.CONVERGING) for p in poses)
     tr = {round(t * 60): (x, y) for t, x, y, _ in res.truth}
     out = []
     for p in poses:
