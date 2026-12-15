@@ -1644,6 +1644,8 @@ class AppBridge(QObject):
         key = f"{session}#{int(trial)}"
         item = next((r for r in self._s["routes"].get("items", []) if r.get("key") == key), None)
         dpc = (item or {}).get("dpc") or None
+        if self._pb_data is not None and self._pb_key == key and self._pb_data.dpc > 0.0:
+            dpc = self._pb_data.dpc  # the timed line is the one drawn; the list may be newer (a digest)
 
         knowledge = self._app.knowledge  # the closure runs on a worker thread: no reference to self
 

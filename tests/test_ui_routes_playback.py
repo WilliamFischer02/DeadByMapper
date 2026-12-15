@@ -264,17 +264,14 @@ def test_spectating_an_esc_menu_and_a_missing_timeline_are_never_shown():
     assert safe_video_windows(dead, START_NS, END_NS) == [(START_NS, START_NS + 27 * s)]
     esc = [*base, {"kind": "status", "t_ns": START_NS + 50 * s, "status": "escaped"}]
     assert safe_video_windows(esc, START_NS, END_NS) == [(START_NS, START_NS + 47 * s)]
-    # the Esc menu: closed until the trial picture is back
+    # the Esc menu ends it too: a scoreboard misread as the menu, then SPECTATE, reads the same (review 10c)
     menu = [
         *begin,
         {"kind": "state", "t_ns": START_NS + 20 * s, "state": "menu"},
         {"kind": "state", "t_ns": START_NS + 26 * s, "state": "in_match"},
         end,
     ]
-    assert safe_video_windows(menu, START_NS, END_NS) == [
-        (START_NS, START_NS + 17 * s),
-        (START_NS + 27 * s, END_NS - 4 * s),
-    ]
+    assert safe_video_windows(menu, START_NS, END_NS) == [(START_NS, START_NS + 17 * s)]
     never_back = [*begin, {"kind": "state", "t_ns": START_NS + 20 * s, "state": "menu"}]
     assert safe_video_windows(never_back, START_NS, END_NS) == [(START_NS, START_NS + 17 * s)]
     # a scoreboard, then "in_match" again inside ONE span (a label drawn across both): SPECTATING - the
@@ -322,9 +319,11 @@ def test_the_name_mask_is_small_when_the_trials_hud_scale_is_known(tmp_path, mon
     from deadbymapper.perception.screen_text import NAME_REGIONS
     from deadbymapper.ui.playback import name_mask_rects, recorded_hud_scales
 
-    def session(name, hud):
+    def session(name, hud, seen=()):
         d = tmp_path / name
         d.mkdir()
+        events = [{"type": "GameSettingsObserved", "ts_ns": 1, "values": {"HudScaleFactor": v}} for v in seen]
+        (d / "events.jsonl").write_text("".join(json.dumps(e) + "\n" for e in events), encoding="utf-8")
         settings = {} if hud is None else {"HudScaleFactor": hud}
         (d / "meta.json").write_text(json.dumps({"game_settings": settings}), encoding="utf-8")
         return d
@@ -340,6 +339,11 @@ def test_the_name_mask_is_small_when_the_trials_hud_scale_is_known(tmp_path, mon
         d = session(f"2026-01-03_{hud}", hud)
         assert recorded_hud_scales(d) == ()
     assert recorded_hud_scales(tmp_path / "missing") == ()
+    steady = session("2026-01-04_100000", "100", seen=("100", "100"))
+    there_and_back = session("2026-01-04_110000", "100", seen=("100", "80", "100"))  # in the Esc menu
+    session("2026-01-04_120000", "100")
+    assert recorded_hud_scales(steady) == pytest.approx((0.95, 1.0, 1.05))
+    assert recorded_hud_scales(there_and_back) == ()
     for w, h in ((1280, 720), (1280, 800)):
         small, wide = name_mask_rects(w, h, recorded_hud_scales(a)), name_mask_rects(w, h)
         assert sum(r[2] * r[3] for r in small) < 0.1 < sum(r[2] * r[3] for r in wide)
@@ -540,6 +544,13 @@ def test_watching_back_moves_you_along_the_route_with_the_video(qt, live, monkey
         # the placement check uses the timed route (its generator stop, the gate mark) and reaches the page
         check = bridge.checkPlacement(f"{SID}#0", 30.0, 90.0, 0.0)
         assert check["gens"] == 1 and check["line"] != ""
+        # a placement is saved with the turn rate of the line that is DRAWN, not the list's (review 10c)
+        saved = []
+        monkeypatch.setattr(placement, "place_trial", lambda *a, **k: saved.append(k))
+        drawn = bridge._pb_data.dpc
+        bridge.placeRoute(SID, 0, 30.0, 90.0, 0.0, 0.9)
+        assert _wait(qt, bridge, lambda: bool(saved))
+        assert drawn > 0 and saved[0] == {"scale": pytest.approx(0.9), "dpc": drawn}
         assert _wait(qt, bridge, lambda: dash.findChild(QObject, "placementSummary").property("text") != "")
         assert warnings == []
     finally:

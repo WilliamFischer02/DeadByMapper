@@ -228,10 +228,24 @@ class MediaRecorder(Service):
                 self.set_health("degraded", f"audio recording error: {type(exc).__name__}: {exc}")
 
     # ------------------------------------------------------------------ video
+    def add_mask(
+        self,
+        mask: tuple[tuple[float, float, float, float], ...],
+        mask_for: Callable[[int, int], tuple[tuple[float, float, float, float], ...]] | None = None,
+    ) -> None:
+        """Black out these rectangles TOO from the next frame on (the HUD scale changed during the session:
+        which frame is the first one with the new HUD is not known, so the old place stays black)."""
+        before, now = self.mask_for, mask_for
+        self.mask = (*self.mask, *mask)
+        if before is not None and now is not None:
+            self.mask_for = lambda w, h: (*before(w, h), *now(w, h))
+        self._mask_by_size = {}  # last: whoever sees the empty cache sees the new mask_for
+
     def _mask(self, w: int, h: int) -> tuple[tuple[float, float, float, float], ...]:
+        by_size = self._mask_by_size  # first: a result made with the old mask never lands in a new cache
         if self.mask_for is None:
             return self.mask
-        got = self._mask_by_size.get((w, h))
+        got = by_size.get((w, h))
         if got is None:
             # what is used when the lookup fails: the fixed rectangles, and - at any other shape than
             # 16:9, where they may miss the column (21:9: names up to x 0.28) - a wide strip as well
@@ -243,7 +257,7 @@ class MediaRecorder(Service):
             except Exception:
                 log.exception("name mask for %dx%d failed - using the default rectangles", w, h)
                 got = safe
-            self._mask_by_size[(w, h)] = got
+            by_size[(w, h)] = got
         return got
 
     def _write_frame(self, image: np.ndarray, ts_ns: int) -> None:

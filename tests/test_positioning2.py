@@ -455,6 +455,9 @@ def test_an_alignment_made_with_a_disproved_turn_rate_neither_shapes_nor_places_
         route = trial_routes(store, registry)[0]
         assert route.dpc == pytest.approx(DPC if stale else DPC * factor)
         assert (route.suggestion is None) is stale
+    # what the alignment itself corrected (k) is a measurement, not a disproved rate (review 10c)
+    store.write_evidence("map_layout", sid, 3, [{**batch, "dpc": DPC * 0.6, "dpc_base": DPC * 0.95}])
+    assert trial_routes(store, registry)[0].dpc == pytest.approx(DPC * 0.6)
 
 
 def test_placement_suggestion_comes_from_the_batch_alignment(tmp_path, arena):

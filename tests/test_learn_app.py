@@ -758,6 +758,33 @@ def test_stored_video_name_mask_follows_the_frame_aspect(tmp_path, monkeypatch):
     assert np.all(np.array([w > 0 and h > 0 for _, _, w, h in wide]))
 
 
+def test_a_hud_scale_changed_during_a_session_masks_the_new_place_too(tmp_path, monkeypatch):
+    """Review 10c: the recorder read the HUD scale once, when the session opened; the name column moves with it."""
+    from types import SimpleNamespace
+
+    from deadbymapper import app as app_mod
+    from deadbymapper.core.events import GameSettingsObserved
+    from deadbymapper.recording.media import MediaRecorder
+
+    app = app_mod.App.__new__(app_mod.App)
+    app.mode, app._game_settings = "live", {}
+    hud = {"v": 1.0}
+    monkeypatch.setattr(app_mod.App, "_mask_hud_scale", lambda self: hud["v"])
+    rec = MediaRecorder(
+        SimpleNamespace(subscribe=lambda *_a: None), None, tmp_path, SimpleNamespace(),
+        mask=app._stored_video_mask(), mask_for=app._stored_video_mask_for(),
+    )  # fmt: skip
+    app.media = rec
+    for size in ((1280, 720), (1280, 800)):
+        hud["v"] = 1.0
+        old = rec._mask(*size)
+        hud["v"] = 0.7
+        new = app._stored_video_mask_for()(*size)
+        app._on_game_settings(GameSettingsObserved(ts_ns=1, values={}, changed=("HudScaleFactor",)))
+        got = rec._mask(*size)
+        assert set(old) <= set(got) and set(new) <= set(got) and set(new) != set(old)
+
+
 def test_the_name_mask_never_opens(monkeypatch):
     """Review 8b: a HUD scale of 0 in the game's file gave a mask of zero area; a failing lookup at 21:9
     fell back to the 16:9 rectangle, which misses the column there."""

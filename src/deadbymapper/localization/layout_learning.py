@@ -132,9 +132,10 @@ class TrialData:
         return self.dpc
 
     def batch_is_stale(self, batch: dict[str, Any]) -> bool:
-        """The alignment was made with a turn rate that today's knowledge rules out (STALE_DPC_*)."""
+        """The alignment was made with a turn rate that today's knowledge rules out (STALE_DPC_*). The rate
+        it STARTED from counts (``dpc_base``): its own correction k is a measurement, not a mistake."""
         try:
-            d = float(batch.get("dpc", self.dpc))
+            d = float(batch.get("dpc_base") or batch.get("dpc", self.dpc))
         except (TypeError, ValueError):
             return True
         if not (d > 0.0 and self.dpc > 0.0):

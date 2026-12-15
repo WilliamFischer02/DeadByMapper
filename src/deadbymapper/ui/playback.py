@@ -53,10 +53,8 @@ SPEEDS = (1.0, 2.0, 4.0, 8.0)
 TRIAL_PICTURE_STATES = ("in_match", "intro")
 OWN_TRIAL_OVER = ("dead", "escaped")  # after these the screen is the result screen / other players
 EDGE_BEFORE_S = 3.0  # cut this long before the first reading of a non-trial screen (fade-in, the 2nd reading)
-EDGE_AFTER_S = 1.0  # and open this long after the trial picture is back
 END_SLACK_S = 15.0  # the end screen's first reading may come this long after the span's end (a trial ended
 #                     by the Esc-menu rule or a dark fade): still the evidence that the picture stopped
-REOPEN_AFTER = ("menu",)  # the only non-trial state after which the trial picture may be shown again
 TOO_LARGE = 1.05  # a route longer than the map's longest diagonal by this much cannot lie inside it
 MASK_HUD_STEP = 0.05  # margin around a known HUD scale
 MASK_HUD_SCALES = tuple(round(0.5 + 0.05 * n, 2) for n in range(21))  # 0.5 .. 1.5, what app._mask_hud_scale allows
@@ -118,6 +116,7 @@ class PlaybackData:
     session_dir: Path | None = None
     frames: list[tuple[int, int, int]] = field(default_factory=list)  # showable (segment, index, ts_ns)
     name_mask: tuple[tuple[float, float, float, float], ...] = ()  # blacked out on every frame shown
+    dpc: float = 0.0  # the turn rate the drawn route has (saved with a placement made on it)
     video_note: str = ""  # why there is no (or not all) video, in words; "" = all there
     frame_w: int = 0
     frame_h: int = 0
@@ -159,8 +158,9 @@ def safe_video_windows(timeline: list[dict[str, Any]] | None, start_ns: int, end
       is a span that began with nothing known before it (the app started mid-trial);
     * the span's END is not the end of the trial picture - the pipeline needs two end readings, so
       ``end_ns`` is the time of a frame already read as the scoreboard. A non-trial ``state`` closes the
-      window ``EDGE_BEFORE_S`` before its first reading. Only the Esc ``menu`` may open it again (when
-      ``in_match`` returns); after ``post_match`` / ``lobby`` / ``loading`` nothing is shown any more;
+      window ``EDGE_BEFORE_S`` before its first reading, for good. Not even the Esc ``menu`` opens it
+      again: a scoreboard misread as the menu and then SPECTATE looks exactly the same (review 10c), and
+      in the owner's first 16 trials a menu cost 48 s of video once and 3 s once;
     * a window that is still open when the span ends has NO evidence of where the trial picture stopped
       (no screen text was read: OCR missing, the app closed mid-trial): it is not shown. The same goes
       for a timeline made without OCR (its ``stats`` item says so) and for no timeline at all;
@@ -197,24 +197,14 @@ def safe_video_windows(timeline: list[dict[str, Any]] | None, start_ns: int, end
     if not began_on_screen:
         return []
     t_open = max(start_ns, opening[0][0])  # never a frame from before the opening state's own first reading
-    is_open, may_reopen = True, True
-    out: list[tuple[int, int]] = []
     for ts, st in states:
-        if ts <= start_ns + slack:
+        if ts <= start_ns + slack or st in TRIAL_PICTURE_STATES:
             continue
         if ts > end_ns + int(END_SLACK_S * 1e9):
             break
-        trial_picture = st in TRIAL_PICTURE_STATES
-        if is_open and not trial_picture:
-            out.append((t_open, ts - edge))
-            is_open = False
-            may_reopen = st in REOPEN_AFTER  # the Esc menu; a scoreboard, lobby or loading screen ends it
-        elif not is_open and trial_picture and may_reopen:
-            is_open, t_open = True, ts + int(EDGE_AFTER_S * 1e9)
-        elif not is_open and not trial_picture:
-            may_reopen = may_reopen and st in REOPEN_AFTER
-    # (still open here = nothing read after the trial picture: not shown, see above)
-    return [(a, min(b, hard_end)) for a, b in out if min(b, hard_end) > a]
+        t_close = min(ts - edge, hard_end)  # the first reading of anything else ends it, for good
+        return [(t_open, t_close)] if t_close > t_open else []
+    return []  # still open here = nothing read after the trial picture: not shown, see above
 
 
 def frames_in_windows(index: list[tuple[int, int, int]], windows: list[tuple[int, int]]) -> list[tuple[int, int, int]]:
@@ -227,7 +217,9 @@ def recorded_hud_scales(session_dir: Path) -> tuple[float, ...]:
 
     The scale is the game's own setting, written into the session's meta when it starts; a change made
     DURING the trial (Esc menu) shows in the next session's meta - or, for the newest session, in the
-    game's settings file now. Everything from the smaller to the larger one counts."""
+    game's settings file now. Everything from the smaller to the larger one counts. A change that the
+    session itself recorded (``GameSettingsObserved``; also one that was taken back: 100 - 80 - 100)
+    makes it "not known": the whole range (review 10c)."""
 
     def scale_of(settings: Any) -> float:
         v = float(settings["HudScaleFactor"]) / 100.0
@@ -240,6 +232,12 @@ def recorded_hud_scales(session_dir: Path) -> tuple[float, ...]:
 
     try:
         own = scale_in(session_dir)
+        with (session_dir / "events.jsonl").open("r", encoding="utf-8", errors="replace") as fh:
+            for line in fh:  # (tens of MB: only lines that name the event are parsed)
+                if '"GameSettingsObserved"' in line:
+                    rec = json.loads(line)
+                    if rec.get("type") == "GameSettingsObserved" and scale_of(rec["values"]) != own:
+                        return ()
         later = sorted(p.name for p in session_dir.parent.iterdir() if p.is_dir() and p.name > session_dir.name)
         if later:
             after = scale_in(session_dir.parent / later[0])
@@ -576,6 +574,7 @@ def load_playback(store: Any, recordings_root: Path, session: str, trial: int) -
         session_dir=session_dir if frames else None,
         frames=frames,
         name_mask=mask,
+        dpc=dpc,
         video_note=note,
         frame_w=fw,
         frame_h=fh,
@@ -819,7 +818,8 @@ class TrialPlayer:
                         return
                     k = self.frame_for(self._pos_locked())
                     if k == bad_k:
-                        self._cv.wait(1.0)  # paused on a broken frame: no seek-and-fail five times a second
+                        # paused on a broken frame: no seek-and-fail five times a second
+                        self._cv.wait(0.05 if self._playing else 1.0)
                         continue
                     if k == self.store.k or k < 0:
                         if self._playing and k + 1 < len(self._ts):

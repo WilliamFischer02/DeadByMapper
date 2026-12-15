@@ -244,6 +244,24 @@ def test_a_video_in_use_is_kept_and_the_ledger_says_only_what_is_gone(tmp_path, 
     assert not list(a.glob("*.mp4")) and not list(a.glob("*" + dg.PRUNING_SUFFIX))
 
 
+def test_a_prune_that_was_ended_half_way_is_undone_or_finished(tmp_path):
+    """Review 10c: the worker can be ended at any line. While it was still renaming, the session gets its
+    files back (never a fragment); once all had moved, the deleting is finished - also under the budget."""
+    root, store, ln = tmp_path / "rec", KnowledgeStore(tmp_path / "know"), CountingLearner()
+    a, b = make_session(root, "a"), make_session(root, "b")
+    for d in (a, b):
+        dg.digest_session(d, store, [ln])
+    before = sorted(p.name for p in a.iterdir())
+    media_a = [p for p in a.iterdir() if p.suffix in dg.MEDIA_SUFFIXES]
+    assert len(media_a) >= 2
+    media_a[0].rename(a / (media_a[0].name + dg.PRUNING_SUFFIX))
+    for p in [p for p in b.iterdir() if p.suffix in dg.MEDIA_SUFFIXES]:
+        p.rename(b / (p.name + dg.PRUNING_SUFFIX))
+    assert dg.prune_media(store, keep_gb=100.0, learners=[ln], root=root) == []
+    assert sorted(p.name for p in a.iterdir()) == before
+    assert not [p for p in b.iterdir() if p.suffix in (*dg.MEDIA_SUFFIXES, dg.PRUNING_SUFFIX)]
+
+
 def test_prune_never_touches_undigested_or_protected_sessions(tmp_path):
     root = tmp_path / "rec"
     store = KnowledgeStore(tmp_path / "know")

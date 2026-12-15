@@ -30,6 +30,15 @@ Branch `m11/route-size`. NOT in the installed exe (`a6e948b`).
   placed for the HUD scale in the session's meta, widened to the next session's (a change during the trial), and
   the whole range only when that is unknown: 7 % on all 29 recorded sessions (box of both name regions, padded).
 - The page stays side by side down to the smallest window (stacked, the map was a 78 px strip).
+- **Review 10c** (range `3a92e34..a6e948b` and this branch): PASS WITH FIXES, no fair-play violation. Fixed: video never
+  reopens after a `menu` (a scoreboard misread as the menu + SPECTATE looks the same; costs 48 s and 3 s in two old
+  trials); an HUD scale change recorded in the session = the whole-range mask, and the recorder masks the new place
+  too (`MediaRecorder.add_mask`); staleness compares `dpc_base`, not the corrected rate; a placement is saved with
+  the rate of the drawn line; a prune that was ended half way is undone or finished (`_finish_prune`); a broken
+  frame no longer holds playback for a second; batches around the placeholder teach no turn rate.
+  Open from 10c: a stale batch is dropped but not re-made without a version bump; a MANUAL placement with a
+  disproved rate is not flagged; whether DBD writes the HUD scale to its ini at once (not checked); sessions recorded
+  before `GameSettingsObserved` existed cannot show a change that was taken back.
 - Open: turn-rate control on the page ("stretch turns"): size cannot repair a route whose TURNS are off. Toba Landing's
   saved placement (2026-11-10) is of a route larger than its map: place it again or remove it.
 
