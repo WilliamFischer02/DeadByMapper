@@ -32,7 +32,7 @@ from . import digest as dg
 from . import worker as wk
 from .learner import Learner
 from .store import KnowledgeStore
-from .view import LearnTopic
+from .view import LearnTopic, MapProgress, map_progress
 
 log = logging.getLogger(__name__)
 
@@ -52,6 +52,7 @@ class DigestView:
     detail: str = ""
     topics: tuple[LearnTopic, ...] = ()
     last_gain: tuple[str, ...] = field(default_factory=tuple)
+    maps: tuple[MapProgress, ...] = ()
 
 
 def topics_of(store: KnowledgeStore, learners: list[Learner], previous: dict[str, float]) -> tuple[LearnTopic, ...]:
@@ -366,6 +367,7 @@ class LearnService(Service):
             detail=detail,
             topics=topics_of(self.store, self.learners, self._levels),
             last_gain=self._last_gain,
+            maps=map_progress(self.store.section("map_layout")),
         )
         with self._lock:
             self._view = view

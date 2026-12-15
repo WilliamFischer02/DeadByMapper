@@ -35,6 +35,7 @@ from ...world.map_model import MapData
 from ..learner import LearnerContext
 from ..session import SessionData
 from ..store import KnowledgeStore
+from ..view import map_progress
 
 log = logging.getLogger(__name__)
 
@@ -137,7 +138,20 @@ class MapLayoutLearner:
         return out
 
     def describe(self, knowledge: dict[str, Any]) -> list[str]:
-        lines = []
+        maps = map_progress(knowledge, min_trials=MIN_TRIALS_FOR_USE)
+        if not maps:
+            return []
+        on = [p for p in maps if p.placed > 0]
+        routes, spots = sum(p.placed for p in on), sum(p.spots for p in on)
+        # The first line is the one the Learning page shows: the whole picture, so that a route placed
+        # by hand is visible there (it used to be one map's line, the first in the alphabet).
+        if routes:
+            lines = [
+                f"{routes} route{'' if routes == 1 else 's'} placed on {len(on)} map{'' if len(on) == 1 else 's'}: "
+                f"{spots} generator spots, {sum(p.confirmed for p in on)} confirmed by a second trial"
+            ]
+        else:
+            lines = [f"{sum(p.trials for p in maps)} trials on {len(maps)} maps, no route placed yet"]
         for map_id, k in knowledge.get("by_map", {}).items():
             name = map_id.split(".", 1)[-1].replace("_", " ").title()
             if k.get("waiting_for") == "floors":

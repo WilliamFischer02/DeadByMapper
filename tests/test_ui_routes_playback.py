@@ -265,8 +265,13 @@ def test_spectating_an_esc_menu_and_a_missing_timeline_are_never_shown():
     esc = [*base, {"kind": "status", "t_ns": START_NS + 50 * s, "status": "escaped"}]
     assert safe_video_windows(esc, START_NS, END_NS) == [(START_NS, START_NS + 47 * s)]
     # the Esc menu ends it: a scoreboard misread as the menu, then SPECTATE, reads the same (review 10c)
+    alive = [
+        {"kind": "status", "t_ns": START_NS + 5 * s, "status": "healthy"},
+        {"kind": "gen_counter", "t_ns": START_NS + 5 * s, "remaining": 3},
+    ]
     menu = [
         *begin,
+        *alive,
         {"kind": "state", "t_ns": START_NS + 20 * s, "state": "menu"},
         {"kind": "state", "t_ns": START_NS + 26 * s, "state": "in_match"},
         end,
@@ -289,6 +294,23 @@ def test_spectating_an_esc_menu_and_a_missing_timeline_are_never_shown():
     for held in ([(0, 20)], [(0, 20), (30, 32), (50, 52)], [(10, 26)]):
         assert safe_video_windows(menu, START_NS, END_NS, keys(held)) == both[:1]
     walking = keys([(0, 60)])
+    # walked on, but the trial may have been over when the "menu" came (a misread scoreboard, then SPECTATE
+    # with W held; review 11): downed or hooked last, the gates powered, or nothing read at all
+    on = keys([(0, 20), (30, 39)])
+    at = START_NS + 15 * s
+    for extra in (
+        {"kind": "status", "t_ns": at, "status": "downed"},
+        {"kind": "status", "t_ns": at, "status": "hooked"},
+        {"kind": "gen_counter", "t_ns": at, "remaining": 0},
+        {"kind": "cue", "t_ns": at, "cue": "exit_gates_powered"},
+    ):
+        assert safe_video_windows([*menu, extra], START_NS, END_NS, on) == both[:1], extra
+        # the same thing read AFTER the menu says nothing about the moment the menu came
+        later = {**extra, "t_ns": START_NS + 40 * s}
+        assert safe_video_windows([*menu, later], START_NS, END_NS, on) == both, later
+    for kind in ("status", "gen_counter"):
+        unread = [i for i in menu if i["kind"] != kind]
+        assert safe_video_windows(unread, START_NS, END_NS, on) == both[:1], kind
     never_back = [*begin, {"kind": "state", "t_ns": START_NS + 20 * s, "state": "menu"}]
     assert safe_video_windows(never_back, START_NS, END_NS) == [(START_NS, START_NS + 17 * s)]
     # a scoreboard, then "in_match" again inside ONE span (a label drawn across both): SPECTATING - the

@@ -29,7 +29,7 @@ Card {
     }
     function digestLine() {
         if (lc.ds === "waiting") return "Waiting for the trial to end, then it learns in the background"
-        if (lc.ds === "digesting") return "Learning from " + (lv.digestDetail || lv.session || "the last session")
+        if (lc.ds === "digesting") return lv.digestDetail || "Learning from the last session"
         if (lc.ds === "error") return "Could not learn from the last session: " + (lv.digestDetail || "unknown error")
         if ((lv.pending || 0) > 0) return (lv.pending) + (lv.pending === 1 ? " session" : " sessions") + " waiting to be learned"
         if ((lv.digested || 0) > 0) return "Up to date"

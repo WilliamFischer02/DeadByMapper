@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 
 @dataclass(frozen=True, slots=True)
@@ -14,6 +15,52 @@ class LearnTopic:
     detail: str  # e.g. "14 examples from 4 trials"
     level: float = 0.0  # 0..1 how well-established this knowledge is (drives a meter, never shown as a number)
     trend: float = 0.0  # change of ``level`` contributed by the most recent digest (0 = unchanged)
+
+
+@dataclass(frozen=True, slots=True)
+class MapProgress:
+    """What play has taught about one map - the numbers behind the Maps page and the Routes page."""
+
+    map_id: str
+    trials: int = 0  # trials recorded there
+    placed: int = 0  # of them, routes that sit on the map (by the player, or a confident alignment)
+    spots: int = 0  # generator spots from those routes
+    confirmed: int = 0  # of them, found in two trials or more: only these steer the live map
+    waiting_for: str = ""  # "" | "map outline" | "floors": why nothing can be learned there yet
+
+    def line(self) -> str:
+        """One plain sentence for the player."""
+        played = f"{self.trials} trial{'' if self.trials == 1 else 's'} recorded"
+        if self.waiting_for in {"floors", "map outline"}:
+            why = "two floors" if self.waiting_for == "floors" else "no layout yet"
+            return f"{played}, {why}: nothing is learned from routes here yet"
+        if self.placed == 0:
+            return f"{played}, no route placed yet"
+        head = f"{self.placed} of {self.trials} route{'' if self.trials == 1 else 's'} placed"
+        if self.spots == 0:
+            return f"{head}, no generator spots from them"
+        spots = f"{self.spots} generator spot{'' if self.spots == 1 else 's'}"
+        if self.confirmed == 0:
+            return f"{head}, {spots} seen once (a spot counts once two trials agree)"
+        return f"{head}, {spots}, {self.confirmed} confirmed by a second trial"
+
+
+def map_progress(section: dict[str, Any], *, min_trials: int = 2) -> tuple[MapProgress, ...]:
+    """Per map, from the ``map_layout`` knowledge section."""
+    out = []
+    for map_id, k in sorted((section.get("by_map") or {}).items()):
+        gens = k.get("generators") or []
+        out.append(
+            MapProgress(
+                map_id=str(map_id),
+                trials=int(k.get("trials") or 0),
+                placed=int(k.get("aligned") or 0),
+                spots=len(gens),
+                confirmed=sum(1 for c in gens if int(c.get("trials") or 0) >= min_trials),
+                waiting_for=str(k.get("waiting_for") or ""),
+            )
+        )
+    return tuple(out)
 
 
 @dataclass(frozen=True, slots=True)
@@ -32,4 +79,5 @@ class LearnView:
     digest_state: str = "idle"  # "idle" | "waiting" (trial in progress) | "digesting" | "error"
     digest_detail: str = ""  # one line: what is being digested / what went wrong
     topics: tuple[LearnTopic, ...] = ()
+    maps: tuple[MapProgress, ...] = ()  # what play has taught about each map played so far
     last_gain: tuple[str, ...] = ()  # player-facing lines from the most recent digest ("+2 generator spots ...")

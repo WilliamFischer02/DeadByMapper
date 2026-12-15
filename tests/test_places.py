@@ -53,7 +53,9 @@ class Walk:
 
 @pytest.fixture
 def walk(registry):
-    return Walk(registry)
+    w = Walk(registry)
+    yield w
+    assert w.bus.error_count == 0  # "nothing was marked" must not mean "the handler raised"
 
 
 def test_the_event_round_trips():

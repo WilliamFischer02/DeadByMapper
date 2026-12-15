@@ -348,6 +348,17 @@ an indicator of the player's position along the route based on the timecode of t
   "Watching back waits until the trial is over" and nothing decodes. The page hidden: nothing decodes.
 - Never shown in the pane, never blocks, a missing backend reads "Nothing to place yet".
 
+### What the app is doing (every page, top right)
+`ActivityPill.qml` on `bridge.activity` (`activity_view`, owner's wish 2026-12-15): a glyph, a title and one line. In a
+trial, recording (red dot in a ring) / In a trial (green dot, and why nothing is recorded) / Learning from your trials +
+"N recordings to go · keep the app open" (three bars, the top one breathing) / Saving your route / Learning stopped /
+Ready (game open) / Idle, "safe to close". Busy states have a filled tile and a visible edge. Only Idle says "safe to close";
+the gap between two recordings counts as busy.
+
+What a map has learned from play is one sentence (`MapProgress.line`), the same on the Maps page (under the diagram) and on
+the Routes page (under the list, for the selected trial's map). It tells spots seen once from confirmed ones: only a spot
+that two trials agree on steers the live map.
+
 ### Learning
 The Learning card at full height beside "How it learns" (what it keeps, when it learns, what gets
 better, the optional Routes step). Under it, FOOTAGE KEPT: 10 / 20 / 30 / 50 GB
