@@ -51,6 +51,14 @@ OKABE_ITO = {
     "regionEdge": "#B3F2F5F8",  # dashed rim, 70 %
     "trail": "#66F2F5F8",
     "route": "#B3F2F5F8",  # post-match route, 70 % (the whole trial, drawn bolder than the live trail)
+    # 3-D map SCAFFOLD (ui/map3d, off and unreachable): faces are these tokens with RGB scaled per facing
+    # (top 1.0 / lit side 0.8 / dark side 0.62, project.shade) - no other colour is made up
+    "m3dStruct": "#4A5A6E",  # walls, roofs, stairs, window frames (tops; sides darker by shading)
+    "m3dEdge": "#7A8A9C",  # 1 px edge of a solid structure face
+    "m3dSlab": "#D918202B",  # an upper floor's surface, `surface2` at 85 %: what lies under it stays under it
+    "m3dSlabRef": "#8C18202B",  # a floor whose outline is not verified, 55 % (with a dashed `refStroke` edge)
+    "m3dGhost": "#59A7B0BC",  # ghost (a floor of unknown height, a thing upstairs): dashed edge, `textDim` 35 %
+    "pallet": "#F0E442",  # Okabe-Ito yellow - pallet (a board: standing = up, lying = dropped)
     # semantic markers
     "player": "#F2F5F8",
     "gen": "#E69F00",  # orange   - generator (diamond)
