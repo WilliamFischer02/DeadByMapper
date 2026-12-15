@@ -127,7 +127,7 @@ def test_discovered_view_frames():
     items = (
         DiscoveredView("generator", 10.0, 0.0, "completed", 2, 1, 2),
         DiscoveredView("exit_gate", 0.0, -5.0, "seen", 1, 3, 3),
-        DiscoveredView("pallet", 1.0, 1.0, "seen", 1, 4, 4),  # not a kind the pane draws
+        DiscoveredView("ladder", 1.0, 1.0, "seen", 1, 4, 4),  # not a kind the pane draws
     )
     mapped = discovered_view(items, _pose())
     assert mapped["frame"] == "map" and [d["kind"] for d in mapped["items"]] == ["generator", "exit_gate"]

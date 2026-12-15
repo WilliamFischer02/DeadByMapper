@@ -81,6 +81,14 @@ SCENES = (
     "maps_arena",
     "maps_partial",
     "live_min",
+    # what the player did at places (m12/places-ui): pallets dropped, vault spots (window or pallet), the
+    # basement area - under a lock, under an estimate (dimmed), under an area display (not drawn, the pallets
+    # counted in the footer), in the breadcrumb view, and on the Routes page's watched route + timeline
+    "places",
+    "places_estimate",
+    "places_area",
+    "places_crumbs",
+    "routes_places",
 )
 ARENA = "test_realm.test_arena"
 THOMPSON = "coldwind_farm.thompson_house"  # a real outline-only map: no generator / gate spots
@@ -175,6 +183,96 @@ def scripted_routes(now: float) -> list[Any]:
             auto_placed=True,
         ),
     ]
+
+
+PLACES_SID = "2026-12-15_201500"  # the watched trial of the routes_places scene (written into the QA user folder)
+PLACES_START_NS = 5_000_000_000_000
+PLACES_DUR_S = 74.0
+
+
+def write_places_trial(knowledge: Any, recordings: Path) -> Any:
+    """A learned trial to watch back on the Routes page, written into the THROW-AWAY QA folders: a walked
+    track (up, right, down, left back to the start), its timeline, and a session events file holding the
+    player's place acts (two pallet drops, a vault back over the first pallet, four other vaults, the basement).
+    Returns its TrialRoute for the fake placement backend. Everything is synthesised; no video."""
+    import json
+
+    import numpy as np
+
+    from deadbymapper.learning.placement import RouteStop, TrialRoute
+    from deadbymapper.localization.track import K_CONTROL, K_FWD, TrackSamples
+
+    t_ms = np.arange(0, int(PLACES_DUR_S * 1000) + 1, 50, dtype=np.int64)
+    turns = ((16_000, 900), (36_000, 900), (52_000, 900))  # (ms, counts): 90 degrees right at 0.1 deg/count
+    yaw = np.zeros(len(t_ms), dtype=np.int64)
+    for at_ms, counts in turns:
+        yaw += np.clip((t_ms - at_ms) * counts // 1000, 0, counts)
+    keys = np.full(len(t_ms), K_CONTROL | K_FWD, dtype=np.int64)
+    start, end = PLACES_START_NS, PLACES_START_NS + int(PLACES_DUR_S * 1e9)
+    knowledge.write_evidence(
+        "trial_tracks",
+        PLACES_SID,
+        3,
+        [
+            {
+                "kind": "track",
+                "trial": 0,
+                "map_id": ARENA,
+                "start_ns": start,
+                "end_ns": end,
+                "duration_s": PLACES_DUR_S,
+                "hz": 20.0,
+                "samples": TrackSamples(t_ms, yaw, keys).to_json(),
+                "stops": [{"t0_s": 26.0, "t1_s": 26.5, "what": "generator", "conf": 0.9}],
+                "statuses": [{"t_s": 1.0, "status": "healthy"}],
+                "settings": "",
+                "dpc_used": 0.1,
+                "dpc_source": "learned",
+            }
+        ],
+    )
+    knowledge.write_evidence(
+        "trial_timeline",
+        PLACES_SID,
+        3,
+        [
+            {"kind": "state", "t_ns": start - 20_000_000_000, "state": "loading", "conf": 0.9},
+            {"kind": "state", "t_ns": start, "state": "in_match", "conf": 0.9},
+            {"kind": "state", "t_ns": end - 1_000_000_000, "state": "post_match", "conf": 0.9},
+        ],
+    )
+    d = recordings / PLACES_SID
+    d.mkdir(parents=True, exist_ok=True)
+    acts = [
+        (1.0, "pallet_dropped", "stun"),
+        (72.0, "vaulted", ""),  # back at the first pallet: a visit to it, not a vault spot
+        (12.0, "vaulted", "fast"),
+        (22.0, "vaulted", ""),
+        (30.0, "pallet_dropped", ""),
+        (41.0, "vaulted", ""),
+        (47.5, "basement_exit", ""),
+        (58.0, "vaulted", ""),
+    ]
+    with (d / "events.jsonl").open("w", encoding="utf-8") as fh:
+        for act_s, kind, detail in acts:
+            act = start + int(act_s * 1e9)
+            fh.write(
+                json.dumps(
+                    {"type": "PlaceObserved", "ts_ns": act + 900_000_000, "kind": kind, "act_ns": act, "detail": detail}
+                )
+                + "\n"
+            )
+    return TrialRoute(
+        session=PLACES_SID,
+        trial=0,
+        map_id=ARENA,
+        started_unix=time.time() - 300,
+        duration_s=PLACES_DUR_S,
+        length_m=150.0,
+        route=((0.0, 0.0), (0.0, -36.0), (40.0, -36.0)),
+        stops=(RouteStop(0.0, -20.0, "generator", 26.0),),
+        placed=(22.0, 80.0, 0.0),
+    )
 
 
 def install_fake_placement(routes: list[Any]) -> list[tuple[str, int, Any]]:
@@ -556,6 +654,68 @@ class Director:
                 self.app.bus.publish(UserMark(ts_ns=self.now(), kind=kind))
             time.sleep(0.05)
 
+    # ---------------------------------------------------------------- what the player did at places (m12)
+    def places(
+        self,
+        map_id: str,
+        route: list[tuple[float, float]],
+        acts: dict[int, str],
+        *,
+        display: str = "dot",
+        locked: bool = True,
+        regions: tuple[tuple[float, float, float, float], ...] = (),
+        reason: str = "",
+        relative: bool = False,
+    ) -> None:
+        """A fresh trial on ``map_id``: the player walks ``route`` (map metres; the route frame is the map
+        shifted by (-10, -60)) under the pose of ``display`` and, at the route points named in ``acts``, drops a
+        pallet / vaults / comes up from the basement (``PlaceObserved``, published ~1 s after the act, as the
+        detector does). ``relative``: a map without a layout (breadcrumb, route coordinates)."""
+        from deadbymapper.core.events import (
+            MatchState,
+            MatchStateChanged,
+            PlaceObserved,
+            PoseEstimate,
+            PoseStatus,
+            Role,
+            UserMapOverride,
+        )
+
+        self.pub(MatchStateChanged(ts_ns=self.now(), state=MatchState.MENU))  # a fresh trial: nothing found yet
+        self.pub(MatchStateChanged(ts_ns=self.now(), state=MatchState.LOADING))
+        self.pub(MatchStateChanged(ts_ns=self.now(), state=MatchState.IN_MATCH, role=Role.SURVIVOR))
+        self.pub(UserMapOverride(ts_ns=self.now(), map_id=map_id))
+        stamps: list[int] = []
+        for i, (x, y) in enumerate(route):
+            nx, ny = route[min(i + 1, len(route) - 1)]
+            hd = math.degrees(math.atan2(nx - x, -(ny - y))) % 360 if (nx, ny) != (x, y) else 0.0
+            ts = self.now() + 300_000_000
+            self.t = ts
+            stamps.append(ts)
+            if relative:
+                pose = PoseEstimate(ts_ns=ts, status=PoseStatus.NO_MAP, x=x, y=y, heading_deg=hd, relative=True)
+            else:
+                pose = PoseEstimate(
+                    ts_ns=ts,
+                    status=PoseStatus.LOCKED if locked else PoseStatus.SEARCHING,
+                    x=x,
+                    y=y,
+                    heading_deg=hd,
+                    heading_sigma_deg=12.0 if locked else 30.0,
+                    sigma_m=1.6 if locked else 12.0,
+                    confidence=0.9 if locked else 0.2,
+                    psi_deg=0.0,
+                    rel_xy=(x - 10.0, y - 60.0),
+                    display=display,
+                    regions=regions,
+                    reason=reason,
+                )
+            self.app.bus.publish(pose)
+            for j, kind in acts.items():
+                if j == i - 3:  # the detector reports ~1 s after the act (three route points later)
+                    self.app.bus.publish(PlaceObserved(ts_ns=ts, kind=kind, act_ns=stamps[j], source="qa"))
+        time.sleep(0.3)
+
     def underlay(self) -> None:
         from deadbymapper.config.paths import overlays_dir
         from deadbymapper.core.events import (
@@ -632,7 +792,8 @@ def main(argv: list[str] | None = None) -> int:
     QGuiApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
     QQuickWindow.setTextRenderType(QQuickWindow.TextRenderType.NativeTextRendering)
     qapp = QGuiApplication.instance() or QGuiApplication(sys.argv)
-    install_fake_placement(scripted_routes(time.time()))
+    fake_routes = scripted_routes(time.time())
+    install_fake_placement(fake_routes)
     app = _build_app()
     director = Director(app)
     bridge = bridge_class()(app)
@@ -771,6 +932,61 @@ def main(argv: list[str] | None = None) -> int:
             if win.title() == DASH_TITLE:
                 win.resize(960, 680)
 
+    # a loop through the arena: 2 m steps, out east along the south, north, back west along the north
+    loop = [(14.0 + 2.0 * i, 78.0) for i in range(30)]
+    loop += [(72.0, 78.0 - 2.0 * i) for i in range(1, 26)]
+    loop += [(72.0 - 2.0 * i, 28.0) for i in range(1, 22)]
+    loop += [(30.0, 28.0 + 2.0 * i) for i in range(1, 8)]
+    loop_acts = {
+        6: "pallet_dropped",
+        12: "vaulted",
+        17: "vaulted",
+        22: "vaulted",
+        27: "vaulted",
+        33: "vaulted",
+        38: "pallet_dropped",
+        44: "vaulted",
+        49: "vaulted",
+        52: "basement_exit",
+        58: "vaulted",
+        63: "vaulted",
+        66: "pallet_dropped",
+        70: "vaulted",
+        74: "vaulted",
+        77: "vaulted",
+    }
+
+    def places(map_id: str, **kw: Any) -> Callable[[], None]:
+        def go() -> None:
+            bridge.setPaneWindow("overlay")
+            bridge.setPaneMode("auto")
+            bridge.setMapCallouts("clock")
+            bridge.setMapTiles(True)
+            director.places(map_id, loop, loop_acts, **kw)
+
+        return go
+
+    def places_crumbs() -> None:
+        stub = next(m.id for m in app.registry.available() if m.status == "stub")
+        crumb_route = [(-20.0 + 1.5 * i, 14.0 - 0.6 * i) for i in range(24)] + [
+            (16.0, 0.0 - 1.5 * i) for i in range(1, 8)
+        ]
+        director.places(
+            stub, crumb_route, {4: "pallet_dropped", 12: "vaulted", 18: "basement_exit", 26: "vaulted"}, relative=True
+        )
+
+    def routes_places() -> None:
+        from deadbymapper.config.paths import recordings_dir
+        from deadbymapper.core.events import MatchState, MatchStateChanged
+
+        director.pub(MatchStateChanged(ts_ns=director.now(), state=MatchState.MENU))  # the dashboard is back
+        fake_routes.insert(0, write_places_trial(app.knowledge, recordings_dir()))
+        page("live")()
+        pump(0.3)
+        route(f"{PLACES_SID}#0")()
+        pump(1.5)  # the trial opens off the Qt thread
+        bridge.seekPlayback(50.0)  # after the basement, before the last two vaults (those are dim)
+
     two = ((30.0, 66.0, 9.0, 0.45), (74.0, 26.0, 12.0, 0.3))
     three = ((30.0, 66.0, 9.0, 0.4), (74.0, 26.0, 12.0, 0.25), (62.0, 80.0, 22.0, 0.12))
     steps: dict[str, tuple[Callable[[], None], tuple[str, ...]]] = {
@@ -830,6 +1046,14 @@ def main(argv: list[str] | None = None) -> int:
         # a real outline-only map with the layout diagram's (unverified) buildings: reference styling
         "maps_partial": (maps_sel("crotus_prenn_asylum.father_campbells_chapel"), ("dashboard",)),
         "live_min": (live_min, ("dashboard",)),
+        "places": (places(ARENA), ("pane",)),
+        "places_estimate": (places(THOMPSON, locked=False), ("pane",)),
+        "places_area": (
+            places(THOMPSON, display="area", locked=False, regions=((60.0, 40.0, 14.0, 0.5),), reason="not sure yet"),
+            ("pane",),
+        ),
+        "places_crumbs": (places_crumbs, ("pane",)),
+        "routes_places": (routes_places, ("dashboard",)),
     }
     delays = {"switch_mid": 0.18, "area_marks": 0.6, "area_tally": 2.0, "dot_marks": 0.6}
     try:

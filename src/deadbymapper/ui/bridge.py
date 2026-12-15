@@ -123,7 +123,13 @@ ROUTES_LIMIT = 20
 FOOTAGE_GB = (10.0, 20.0, 30.0, 50.0)
 # F9 / F10 / F8: how long the pane confirms a press ("Generator noted"), long enough for one glance.
 MARK_FLASH_S = 2.0
-DISCOVERED_KINDS = ("generator", "exit_gate", "chest", "totem", "hook")
+DISCOVERED_KINDS = ("generator", "exit_gate", "chest", "totem", "hook", "pallet", "vault", "basement")
+# What the player did at a place (PlaceObserved, match_model._on_place): a pallet they dropped, a vault (a window
+# OR a fallen pallet - never drawn or called a pallet), the basement's stairs. Never snapped onto a map spot.
+PLACE_KINDS = ("pallet", "vault", "basement")
+# The basement is an AREA, never a point: its stairs are up to ~15 m back along the route from where the
+# BASEMENT TIME line put it (docs/research/2026-12-15/2_pallets_stairs_basement.md, 1.3 and 5).
+BASEMENT_AREA_M = 15.0
 # A find this close to one of the map's own generator / gate spots IS that object: it is drawn on the
 # spot (one marker, not two side by side), and a gate takes the spot's wall orientation.
 SNAP_GEN_M = 5.0
@@ -334,7 +340,8 @@ def discovered_view(items: Any, pose: Any, gens: Any = (), gates: Any = ()) -> d
         # (a find without a pin is drawn through the pose of the moment: as good as that pose)
         pinned = getattr(d, "mx", None) is not None and getattr(d, "my", None) is not None
         quality = int(getattr(d, "pin", 0) or 0) if pinned else (2 if pose.status == PoseStatus.LOCKED else 1)
-        approx = frame == "map" and quality < 2
+        # the basement is never a spot: up to ~15 m off by nature, so it is approximate in every frame
+        approx = (frame == "map" and quality < 2) or d.kind == "basement"
         if not approx and frame == "map" and d.kind == "generator":
             spot = _snap(px, py, gens, SNAP_GEN_M)
             if spot is not None:
@@ -343,22 +350,30 @@ def discovered_view(items: Any, pose: Any, gens: Any = (), gates: Any = ()) -> d
             spot = _snap(px, py, gates, SNAP_GATE_M)
             if spot is not None:
                 x, y, facing = _f(spot.x), _f(spot.y), _f(getattr(spot, "facing_deg", None), -1.0)
-        out.append(
-            {
-                "kind": d.kind,
-                "x": round(x, 1),
-                "y": round(y, 1),
-                "state": str(d.state),
-                "visits": _i(d.visits),
-                "facing": facing,
-                "approx": approx,
-                "i": index[id(d)],
-            }
-        )
+        item = {
+            "kind": d.kind,
+            "x": round(x, 1),
+            "y": round(y, 1),
+            "state": str(d.state),
+            "visits": _i(d.visits),
+            "facing": facing,
+            "approx": approx,
+            "i": index[id(d)],
+        }
+        if d.kind == "basement":
+            item["r"] = BASEMENT_AREA_M  # metres: drawn as an area of this radius, never a marker
+        out.append(item)
+    # what the player did at places lies UNDER the objectives (quieter: a trial can hold 15+ vaults); the
+    # basement area under everything, then vaults, then pallets
+    order = {"basement": 0, "vault": 1, "pallet": 2}
+    out.sort(key=lambda it: order.get(it["kind"], 3))
     return {"frame": frame, "items": out}
 
 
-NOTED_KINDS = ("generator", "exit_gate")  # what the pane's "noted" tally counts
+# what the pane's "noted" tally counts: generators and gates first; dropped pallets after them (the owner's
+# "which pallets along my route are already down" - nothing is drawn on most real trials yet). A vault spot is
+# not counted (a window or a pallet: 15+ a trial), nor the basement (an area, not a thing to count).
+NOTED_KINDS = ("generator", "exit_gate", "pallet")
 
 
 def drawn_finds(view: dict[str, Any], has_map: bool) -> set[int]:

@@ -3,7 +3,8 @@ import QtQuick
 // The trial's timeline (Routes page): ONLY the trial span, 0 .. duration. Three lanes:
 //   top     the player's hotkey marks (flags in the mark glyphs)
 //   middle  the track (walked part in `player` ink) with the stops on it: diamond = generator repair,
-//           bar = exit gate, dot = anything else; the playhead knob
+//           bar = exit gate, dot = anything else; what the player did at places sits on it too (the
+//           pane's glyphs: pallet board, vault arc, basement steps); the playhead knob
 //   bottom  own status spans (downed hollow, carried half, hooked full bar) and the trial's cues
 //           (generator done, gates powered, a gate opened)
 // Click or drag anywhere to seek; hover names the moment under the pointer. Keyboard (focused):
@@ -29,7 +30,7 @@ FocusScope {
     function fmt(t) { var s = Math.max(0, Math.floor(t)); return Math.floor(s / 60) + ":" + (s % 60 < 10 ? "0" : "") + (s % 60) }
     function lane(kind) {
         if (kind.indexOf("mark_") === 0) return 0
-        if (kind.indexOf("stop_") === 0) return 1
+        if (kind.indexOf("stop_") === 0 || kind.indexOf("place_") === 0) return 1
         return 2
     }
     // the moment nearest to x (within 6 px), for the hover line
@@ -93,7 +94,7 @@ FocusScope {
             readonly property int ln: sc.lane(modelData.kind)
             visible: ln !== 2 || modelData.kind.indexOf("status_") !== 0  // spans draw the statuses
             kind: modelData.kind
-            g: ln === 1 ? 8 : 9
+            g: modelData.kind === "place_pallet" ? 10 : ln === 1 ? 8 : 9
             x: sc.tx(modelData.t) - Math.round(g / 2)
             y: ln === 0 ? 1 : ln === 1 ? 16 : 30
         }

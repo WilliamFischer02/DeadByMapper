@@ -38,6 +38,14 @@ FocusScope {
     readonly property var pts: timed ? pb.path : (route && route.route ? route.route : [])
     readonly property var stopList: timed ? (pb.stops || []) : (route && route.stops ? route.stops : [])
     readonly property var markList: timed ? (pb.marks || []) : []
+    // what the player did at places (session events): pallets dropped, vault spots, the basement area
+    readonly property var placeList: timed ? (pb.places || []) : []
+    readonly property var placeKinds: {
+        var out = []
+        for (var i = 0; i < placeList.length; ++i)
+            if (out.indexOf(placeList[i].kind) < 0) out.push(placeList[i].kind)
+        return out
+    }
     readonly property bool hasCursor: timed && !!cursor && cursor.known === true
     // "you" inside the drawn view (a route placed half off the map can carry "you" out of it)
     readonly property bool youInView: hasCursor && ovl.inView(ovl.cux, ovl.cuy, 0)
@@ -190,6 +198,7 @@ FocusScope {
         glass: 1.0
         mapData: rp.view && rp.view.map ? rp.view.map : ({})
         under: rp.view && rp.view.underlay ? rp.view.underlay : ({})
+        hostPlaces: rp.placeKinds
     }
 
     Item {
@@ -288,6 +297,12 @@ FocusScope {
             for (var j = 0; j < rp.markList.length; ++j) {
                 var m = rp.markList[j], dm = Math.hypot(toX(m.x, m.y) - x, toY(m.x, m.y) - 12 - y)
                 if (dm < bd) { bd = dm; best = m.t }
+            }
+            for (var p = 0; p < rp.placeList.length; ++p) {  // a pallet / vault marker (the basement is an area)
+                var pl = rp.placeList[p]
+                if (pl.kind === "basement") continue
+                var dp = Math.hypot(toX(pl.x, pl.y) - x, toY(pl.x, pl.y) - y)
+                if (dp < bd) { bd = dp; best = pl.t }
             }
             return best
         }
@@ -452,6 +467,29 @@ FocusScope {
             color: "transparent"
             border.color: theme.warn
             border.width: 1.5
+        }
+
+        // what the player did at places, in the pane's own marker language (under the stops): a pallet they
+        // dropped, a vault spot (window or pallet - unknown), the basement as an area. One that happens AFTER
+        // the playhead is dim: the pallet was still standing at that moment of the video.
+        Repeater {
+            objectName: "routePlaces"
+            model: rp.placeList
+            DiscoveredMarker {
+                // the basement's 15 m, never past the view's edge (nothing is drawn outside the map box)
+                readonly property real rpx: modelData.kind === "basement"
+                                            ? Math.max(10, Math.min(15 * rp.size * base.s, 0.35 * Math.min(ovl.width, ovl.height),
+                                                                    x, y, ovl.width - x, ovl.height - y)) : 0
+                visible: ovl.inView(x, y, -6)
+                x: Math.round(ovl.toX(modelData.x, modelData.y)); y: Math.round(ovl.toY(modelData.x, modelData.y))
+                kind: modelData.kind
+                discState: modelData.kind === "pallet" ? "dropped" : "seen"
+                approx: modelData.kind === "basement"
+                areaPx: rpx
+                hair: base.hair
+                calm: true
+                opacity: rp.hasCursor && modelData.t > rp.cursor.t + 0.05 ? 0.35 : 1.0
+            }
         }
 
         // stops, in the marker language (generator = diamond, exit gate = bar, others = small dot);

@@ -81,12 +81,16 @@ there is only ever one live copy (`core/single_instance.py`, `bridge.dashboardFo
 | Survivors | 4 pips after the status word | `textDim` | only once someone is lost; hollow = lost |
 | Recording (learn mode) | 6 px dot after the map name | `rec` | only while picture + sound are recorded |
 | Alternative positions | thin rings, tap to confirm | `player` at 35 % | only while SEARCHING/CONVERGING |
-| Noted, not on the map | footer, right of the hint: one 9 px diamond per generator, one gate bar per gate, then "noted" | `gen` / `gate`, word `textDim` | only while a find of this trial is not drawn; counted by repetition (never a second number), max 7 each then "+" |
+| Noted, not on the map | footer, right of the hint: one 9 px diamond per generator, one gate bar per gate, one pallet board per pallet you dropped, then "noted" | `gen` / `gate` / `pallet`, word `textDim` | only while a find of this trial is not drawn; counted by repetition (never a second number), max 7 each then "+"; pallets come last, at most 3 and only within 9 glyphs in all (the rest folds into the "+") |
+| Places legend | footer, right of the hint: the drawn place kinds' glyphs + "pallet down" / "vault" / "basement", 10 px | `textMute` | only while such a marker is drawn AND the hint keeps >= 170 px (it gives way first); inside the map on the Routes page, beside "reference, may differ" |
 | Key toast (F9 / F10 / F8) | pill over the bottom of the map, centred, above the scale-bar row: 13 px glyph + "Generator noted" 15 px DemiBold | `text` on `toastBack`, `hairlineStrong` rim | `bridge.markFlashMs` (2 s), restarts on every press; at the TOP of the map when the drawn dot is under its spot |
 | Key confirmation, footer | for the same 2 s: glyph + "Generator noted" (DemiBold `text`) + where it is shown (`textDim`) | `gen` / `gate` / `player` | replaces the whole footer line (hint, tally, legend) for that moment |
 | Generator you worked on | 12 px diamond inside a 20 px white diamond keyline ("yours") | `gen` / `genDone`, keyline `player` | seen = hollow; worked on = solid; completed = green + tick |
 | Exit gate you found | the gate bar on a dark 24x14 badge with a gate-blue border; upright on an east/west wall | `gate` | seen or touched = badge; gates powered = 30x18 badge + breathing gate ring |
 | Chest / totem / hook you found | 8 px outline: square / triangle / T, dark keyline | `minor` | quiet: never animated, never ringed |
+| Pallet you dropped | 10 x 6 px board lying flat, three planks, dark keyline (`PlaceGlyph`) | `pallet` | "this one is down"; drawn UNDER generators and gates; never animated; dimmed when pinned under an estimate |
+| Vault spot | 8 px open arc over a short post (the hop), dark keyline | `minor` | a window OR a fallen pallet - never drawn or called a pallet; quietest marker (15+ a trial) |
+| Basement | flat disc, radius 15 m (clamped 10 px .. 35 % of the view, never past the edge), dotted hairline rim; stairs-down glyph + "Basement" (10 px) on its top edge | `basementFill` / `basementEdge`, word `textDim` on `mapLabelBackQuiet` | ALWAYS approximate (an area, never a point); the word gives way at size S |
 | Trail | 1.5 px polyline, last ~40 s | `trail` | drawn only when CONVERGING/LOCKED |
 | Structures | filled polygons | `structFill`/`structStroke` | solid = blocks movement |
 | Grid | one square per 8 m border-wall segment | `grid` | the game's own distance unit |
@@ -123,6 +127,15 @@ footer says the same for those 2 s and adds where:
 "— counted, no position for it" (pressed before the route had any position). After it, while finds are not
 drawn, the footer keeps a tally right of the hint ("◆◆◆ ▬ noted", `bridge.noted`); it never says where.
 Nothing outlives the trial: finds reset at the next trial start (and with the map, `MapCleared`).
+
+**What you did at places** (m12, the owner: "mark where I dropped a pallet or slid over a dropped pallet, so I know
+which pallets along my route are already down"; the basement once it is found). `PlaceObserved` becomes a find of
+kind `pallet` (dropped; a vault right at it later is a visit), `vault` (a window or a fallen pallet - unknown, so
+never a pallet) or `basement` (its stairs are up to ~15 m off: an area). They follow every rule of the finds above
+without exception - nothing drawn under an "area" / "none" display, dimmed when pinned under an estimate, drawn in
+route coordinates in the breadcrumb view, never snapped onto a map spot - and the basement is ALWAYS approximate
+and an area. They lie UNDER the generators and gates (quieter; a trial can hold 15+ vaults). While a dropped pallet
+is not drawn the footer tally counts it after the generators and gates. Glyphs: `ui/qml/components/PlaceGlyph.qml`.
 
 The palette is Okabe-Ito based. Keep the map layer desaturated (`mapFill`, `structFill`) so the
 semantic markers pop. Tokens live in `ui/theme.py` only, and QML never hard-codes a colour.
@@ -307,7 +320,10 @@ an indicator of the player's position along the route based on the timecode of t
     the camera's heading at the route point for the video's time, moving with play / scrub and with
     every drag or turn. Downed / carried / hooked: no heading cone (the camera is not the player's)
     and a word on the map instead of a guess. "You" off the drawn map: the caption says so ("move the
-    route"). Generator stops numbered in visit order; the owner's hotkey marks as pins; route parts
+    route"). Generator stops numbered in visit order; the owner's hotkey marks as pins; what the player did at
+    places (`PlaceObserved` read from the session's events: pallets, vault spots, the basement area - the pane's
+    markers and rules, dim while they are still AFTER the playhead, a legend inside the map, the same glyphs on
+    the timeline's track lane and in the list; a session from before places were detected shows none); route parts
     outside the outline dashed in `warn`; an exit-gate mark that is not at the outer wall gets an
     amber ring and a dashed line to the wall. Works before placement ("Not placed on the map yet").
     Nothing is drawn outside the map box (polylines are cut to the view: offscreen software
@@ -436,7 +452,9 @@ display), switch_mid (mid cross-fade) / switch_after, window_area (window, zones
 area_marks / area_tally (F9 / F10 on an outline-only map under an
 area display: the confirmation, then the tally), dot_marks (a dot, the marked finds drawn), routes_detail,
 maps_arena / maps_partial (Maps page diagram; a real outline-only map with reference
-buildings), live_min (the 960 x 680 dashboard).
+buildings), live_min (the 960 x 680 dashboard), places / places_estimate / places_area / places_crumbs (pallets,
+vault spots and the basement under a lock, dimmed under an estimate, not drawn but counted under an area, in the
+breadcrumb view), routes_places (the Routes page with a watched trial's places).
 `scripts/qa_screens.ps1` runs both at 1 / 1.5 / 2. Composites over game frames are the player's
 private screen: qa/ only, never git. Look at them with your image tool, compare them against
 docs/design/*.png (the baseline), and list every pixel-level issue you see before you claim a UI
