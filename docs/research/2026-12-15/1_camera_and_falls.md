@@ -154,9 +154,10 @@ Proposed event (for the lead; `core/events.py` was not touched):
 @dataclass(frozen=True, slots=True, kw_only=True)
 class CameraCutObserved(Event):
     """The trial picture jumped to an unrelated view (perception/camera_cut.py). ts_ns: first new frame."""
-    prev_ts_ns: int = 0             # last frame of the old view
-    ncc: float = 0.0                # aligned correlation of the cut pair
-    skip_ncc: float = 0.0           # the larger of the two pairs spanning it
+
+    prev_ts_ns: int = 0  # last frame of the old view
+    ncc: float = 0.0  # aligned correlation of the cut pair
+    skip_ncc: float = 0.0  # the larger of the two pairs spanning it
     camera_is_players: bool = True  # HUD status at the time: False while carried / hooked
 ```
 

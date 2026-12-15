@@ -24,9 +24,17 @@ map (own or open-licence low-poly models, never game assets; roofs and upper flo
 needs a floor state first.
 - Done: the Routes page accepts a route that ends through the outer wall (`playback.exit_from`, `placement_check(leave_from=)`:
   after the gates had power, not when the player died, at most `EXIT_TAIL_M` = 25 m, an assumption).
-- Running: `m12/camera` (cuts, carry, falls: measured on the recordings first), `m12/places` (pallets, vaults, stairs,
-  basement), `m11/placement` (LOCKED veto, benches).
-- Next: the same exit tail in the localizer and the batch alignment (after `m11/placement` is merged: same files), events
+- `m11/placement` merged (`abc760e`, 984 passed, 2 skipped): LOCKED needs a confirmed placement. **Its 0.00 % false-LOCKED under
+  `--realism` did not survive fresh seeds** (5000-5099: 4.07 % with the rule, 4.66 % without; authored 5000-5049: 0.00 %):
+  the threshold was chosen on the seeds it was scored on. Choose on one set of seeds, score ONCE on another.
+- `m12/camera` merged (`docs/research/2026-12-15/1_camera_and_falls.md`, 4.94 trial-hours): the HOOK is a hard cut (15 of 15
+  held out, 1.34 s before the HUD says hooked), the pickup is not (holds ~2 s, then swings behind the killer), the unhook
+  jumps (9 of 10). The hooked camera is CLAMPED: mouse counts while hooked are not a heading. Heading after a carry:
+  unknown. No fall could be verified: no stagger model. The cut detector (7 of 14 hooks found, 25 other hits per
+  trial-hour) is built and NOT wired: the HUD status already says who drives the camera.
+- Running: `m12/motion` (exit tail live + offline, wrong LOCKED / wrong dot, carry + hook heading), `m12/map3d` (scaffold, OFF), `m12/places` (pallets, vaults, stairs,
+  basement).
+- Next: events
   for what the studies can carry, pane markers, one build.
 
 ## 2026-12-15 - m11 fix round - the owner's first look at the Routes page: black box, no size control, a route three times too large

@@ -398,3 +398,7 @@ quit, tell me the folder name." Recordings land in `%LOCALAPPDATA%\DeadByMapper\
 - A privacy mask that is wider than it must be is a bug too: the all-HUD-scales box hid 27 % of the player's own
   picture. Mask for what the session's meta says was played, and for everything only when that is unknown
   (`playback.recorded_hud_scales`).
+- A threshold is worth nothing on the seeds (or sessions) it was chosen on: the LOCKED veto read 0.00 % false on its 50 tuning
+  seeds and 4.07 % on 100 fresh ones (2026-12-15). Choose on one set, score once on another, and count wrong RUNS, not samples.
+- While HOOKED the camera is clamped: the picture follows 10 % of the mouse counts (100-400 deg counted on one hook). Counts made
+  there are not a heading. The hook itself is a hard cut about 1.3 s BEFORE the HUD says hooked; a pickup is not a cut.
