@@ -97,6 +97,8 @@ class DisplayMetrics:
     withheld: int | None = None
     heading_jumps: int = 0  # realism: heading jumps in the truth this trial
     pub_ms: list[float] | None = None
+    wrong20_t: list[float] | None = None  # round 6: times of the dot samples > 20 m wrong (paired false-mark rows)
+    false_locked_t: list[float] | None = None  # round 6: times of the LOCKED samples > 5 m wrong
 
 
 def pose_level(p: PoseEstimate) -> str:
@@ -113,7 +115,7 @@ def display_metrics(
     loc: object = None,
     realism_log: list[tuple] | None = None,
 ) -> DisplayMetrics:
-    dm = DisplayMetrics(t_first_gen=first_gen_t)
+    dm = DisplayMetrics(t_first_gen=first_gen_t, wrong20_t=[], false_locked_t=[])
     prev: tuple[float, float, float, float, float] | None = None  # (t, x, y, rel x, rel y) of the last dot
     for p in poses:
         key = round(p.ts_ns / 1e9 * 60)
@@ -124,6 +126,8 @@ def display_metrics(
         tx, ty = truth[key]
         if p.status == PoseStatus.LOCKED and dm.t_locked is None:
             dm.t_locked = t
+        if p.status == PoseStatus.LOCKED and not p.relative and math.hypot(p.x - tx, p.y - ty) > 5.0:
+            dm.false_locked_t.append(t)
         if lvl == "none":
             continue
         if dm.t_estimate is None:
@@ -137,7 +141,9 @@ def display_metrics(
             continue
         dm.dot_n += 1
         dm.t_dot = t if dm.t_dot is None else dm.t_dot
-        dm.dot_wrong20 += math.hypot(p.x - tx, p.y - ty) > 20.0
+        if math.hypot(p.x - tx, p.y - ty) > 20.0:
+            dm.dot_wrong20 += 1
+            dm.wrong20_t.append(t)
         rx, ry = p.rel_xy if p.rel_xy is not None else (0.0, 0.0)
         if prev is not None and t - prev[0] <= 10.0:
             moved = math.hypot(p.x - prev[1], p.y - prev[2]) - math.hypot(rx - prev[3], ry - prev[4])
@@ -346,6 +352,35 @@ def summarize_display(name: str, runs: list[RunMetrics], seeds: int) -> str:
     )
 
 
+PAIRED_HEADER = [
+    "| map | false mark placed | dot > 20 m wrong AFTER the false mark: with it / same trial without it "
+    "(samples, trials) | trials with such a dot ONLY because of the mark (extra samples) "
+    "| false LOCKED after the mark: with / without |",
+    "|---|---|---|---|---|",
+]
+
+
+def summarize_pairs(
+    name: str, pairs: list[tuple[float | None, DisplayMetrics | None, DisplayMetrics | None]], seeds: int
+) -> str:
+    """Round 6: what a false mark ALONE caused - each seed replayed with and without it (the same trial)."""
+    placed = [(t, a, b) for t, a, b in pairs if t is not None and a is not None and b is not None]
+
+    def after(v: list[float] | None, t: float) -> int:
+        return sum(1 for x in v or () if x >= t)
+
+    wa = [after(a.wrong20_t, t) for t, a, _b in placed]
+    wb = [after(b.wrong20_t, t) for t, _a, b in placed]
+    only = [(x, y) for x, y in zip(wa, wb, strict=True) if x > 0 and y == 0]
+    extra = sum(max(0, x - y) for x, y in zip(wa, wb, strict=True))
+    la = sum(after(a.false_locked_t, t) for t, a, _b in placed)
+    lb = sum(after(b.false_locked_t, t) for t, _a, b in placed)
+    return (
+        f"| {name} | {len(placed)}/{seeds} | {sum(wa)} ({sum(1 for x in wa if x)}) / {sum(wb)} "
+        f"({sum(1 for x in wb if x)}) | **{len(only)}** ({extra}) | {la} / {lb} |"
+    )
+
+
 DISPLAY_HEADER = [
     "| map | display jumps / trial (max) | dot shown while > 20 m wrong | AREA covers truth, top radius (samples) "
     "| first AREA | first DOT | first LOCKED | first estimate (vs. first generator) | switches granted / withheld "
@@ -447,6 +482,18 @@ def main() -> int:
         "--wrong-gate-at", type=float, default=None, help="trial scenario: a FALSE F10 (mid-map) after this time"
     )
     ap.add_argument(
+        "--wrong-gen-mark-at",
+        type=float,
+        default=None,
+        help="trial scenario: a FALSE F9 ~10 m from an earlier repair spot, away from every generator, after this time",
+    )
+    ap.add_argument(
+        "--paired",
+        action="store_true",
+        help="with a false mark: also replay every seed WITHOUT it (the same trial) and report what the false mark "
+        "alone caused (dots > 20 m wrong, false LOCKED after it)",
+    )
+    ap.add_argument(
         "--realism",
         nargs="*",
         default=None,
@@ -490,19 +537,22 @@ def main() -> int:
         print(
             f"scenario=trial spots={args.spots} carry_at={args.carry_at} gate={args.gate} start={args.start!r} "
             f"marks={args.marks} perceive={not args.no_perceive} gate_at={args.gate_at} "
-            f"wrong_gate_at={args.wrong_gate_at}"
+            f"wrong_gate_at={args.wrong_gate_at} wrong_gen_mark_at={args.wrong_gen_mark_at} paired={args.paired}"
         )
     if args.dpc_scale is not None:
         print(f"believed deg/count = {args.dpc_scale} x true (told rel sigma {args.turn_sigma or 0.069})")
     print(f"wall_first={args.wall_first} anchor={args.anchor} realism={realism}")
     lines = list(HEADER)
     dlines = list(DISPLAY_HEADER)
+    plines = list(PAIRED_HEADER)
     for name in names:
         m = maps[name]
         if args.scenario == "trial":
             truth = truths[name]
             m = app_map(truth, args.spots)
         runs = []
+        twins: list[RunMetrics] = []
+        pairs: list[tuple[float | None, DisplayMetrics | None, DisplayMetrics | None]] = []
         for seed in range(args.first_seed, args.first_seed + args.seeds):
             rng = np.random.default_rng(seed)
             e_yaw, e_speed = rng.uniform(-args.err, args.err, 2)
@@ -526,12 +576,26 @@ def main() -> int:
                     plan_kw["gate_at_s"] = args.gate_at
                 if args.wrong_gate_at is not None:
                     plan_kw["wrong_gate_mark_at_s"] = args.wrong_gate_at
+                if args.wrong_gen_mark_at is not None:
+                    plan_kw["wrong_gen_mark_at_s"] = args.wrong_gen_mark_at
                 plan = TrialPlan(duration_s=args.duration, carry_at_s=args.carry_at, end_at_gate=args.gate, **plan_kw)
                 res = run_trial_scenario(
                     truth, seed=seed, plan=plan, deg_per_count_true=DPC, run_speed=4.0 * (1 + e_speed),
                     emit_preamble=False, **sim_kw,
                 )  # fmt: skip
                 res.events[:0] = _preamble_for(m)
+                twin = None
+                if args.paired and (args.wrong_gate_at is not None or args.wrong_gen_mark_at is not None):
+                    plan_kw.pop("wrong_gate_mark_at_s", None)
+                    plan_kw.pop("wrong_gen_mark_at_s", None)
+                    plan0 = TrialPlan(
+                        duration_s=args.duration, carry_at_s=args.carry_at, end_at_gate=args.gate, **plan_kw
+                    )
+                    twin = run_trial_scenario(
+                        truth, seed=seed, plan=plan0, deg_per_count_true=DPC, run_speed=4.0 * (1 + e_speed),
+                        emit_preamble=False, **sim_kw,
+                    )  # fmt: skip
+                    twin.events[:0] = _preamble_for(m)
             else:
                 res = run_wander_scenario(
                     m, duration_s=args.duration, seed=seed, deg_per_count_true=DPC, run_speed=4.0 * (1 + e_speed),
@@ -541,25 +605,29 @@ def main() -> int:
             rel = args.turn_sigma or None
             if args.dpc_scale is not None:
                 believed, rel = DPC * args.dpc_scale, args.turn_sigma or 0.069
-            runs.append(
-                replay(
-                    m,
-                    res,
-                    seed=seed,
-                    dpc_believed=believed,
-                    n_particles=args.particles,
-                    rel_sigma=rel,
-                    wall_first=args.wall_first,
-                    dpc_true=res.dpc_true or DPC,
-                )
-            )
+            kw = dict(seed=seed, dpc_believed=believed, n_particles=args.particles, rel_sigma=rel)
+            runs.append(replay(m, res, wall_first=args.wall_first, dpc_true=res.dpc_true or DPC, **kw))
+            if args.scenario == "trial" and args.paired and twin is not None:
+                mark_t = next((r[1] for r in res.realism_log if r[0] in ("wrong_gate_mark", "wrong_gen_mark")), None)
+                base = replay(m, twin, wall_first=args.wall_first, dpc_true=twin.dpc_true or DPC, **kw)
+                twins.append(base)
+                pairs.append((mark_t, runs[-1].disp, base.disp))
         lines += summarize(name, runs, args.seeds)
         dlines.append(summarize_display(name, runs, args.seeds))
         print(lines[-1], flush=True)
         print(dlines[-1], flush=True)
+        if twins:  # the same trials without the false mark
+            lines += summarize(f"{name} (no false mark)", twins, args.seeds)
+            dlines.append(summarize_display(f"{name} (no false mark)", twins, args.seeds))
+        if pairs:
+            plines.append(summarize_pairs(name, pairs, args.seeds))
+            print(plines[-1], flush=True)
     print("\n".join(lines))
     print()
     print("\n".join(dlines))
+    if len(plines) > len(PAIRED_HEADER):
+        print()
+        print("\n".join(plines))
     return 0
 
 

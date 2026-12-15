@@ -158,6 +158,20 @@ MARK_CONFIDENCE = 0.9  # a hotkey mark's weight (as before round 5); the gate / 
 MARK_GATE_WEIGHT = 0.5
 GATE_SAME_M = 10.0  # gate evidence within this much breadcrumb distance of an earlier one = the same gate visit
 GEN_SAME_M = 5.0  # generator evidence this close to an earlier one = the same generator (turn_scale.SAME_VISIT_M)
+# Round 6 (lane m11/placement): TENURE before LOCKED - a heading-consistency veto. Both known false LOCKEDs under
+# full realism (bench_global seed 3002 on the square outline: 72 m wrong, heading 88 deg off; bench_localization
+# seed 1010 on the authored arena: 41 m wrong, heading 157 deg off) are the same story: unmodelled heading jumps
+# (+ a speed burst) killed the true hypotheses, then ONE cut (a wall, a generator fix) concentrated the mass on a
+# rotated twin, and LOCKED followed 8-20 s / 15-30 m later with no new evidence in between (after a hand-over the
+# filter's mass is the grid's mass it was seeded with - not a second opinion). LOCKED now needs the placement it
+# reports to have stayed the same placement - its position following the breadcrumb within LOCK_TENURE_SAME_M per
+# step and its rotation (psi) within LOCK_TENURE_SAME_DEG - with at least LOCK_TENURE_MASS for LOCK_TENURE_M of
+# walking. A carry or a change of placement / rotation restarts the count. Only the STATUS changes (the pose, the
+# accuracy and CONVERGING are untouched). docs/LOCALIZATION.md "Round 6" has the bench.
+LOCK_TENURE_M = 40.0  # one re-anchor stretch of new route (global_match.REANCHOR_M)
+LOCK_TENURE_MASS = 0.4  # the CONVERGING mass: below it the placement is not "held"
+LOCK_TENURE_SAME_M = 5.0  # GRID_CONFIRM_RADIUS_M
+LOCK_TENURE_SAME_DEG = 20.0  # EST_SAME_DEG
 
 
 class Localizer:
@@ -245,6 +259,9 @@ class Localizer:
         self._was_locked = False
         self._pending_psi: tuple[float, float] | None = None
         self._last_xy: tuple[float, float] | None = None
+        # LOCK_TENURE: (x, y, psi, rel x, rel y, route length when this placement started being held)
+        self._tenure: tuple[float, float, float, float, float, float] | None = None
+        self.diag_lock: dict[str, int] = {"tenure_vetoes": 0, "tenure_restarts": 0}
         self._last_landmark_ns: dict[InteractionKind, int] = {}
         self.display = DisplayGovernor()
         self._gov_in: tuple | None = None  # what _pose saw for the governor: ("grid", modes) / ("pf", clusters, k)
@@ -732,6 +749,7 @@ class Localizer:
         self.rel_path: list[tuple[float, float, float]] = [(0.0, 0.0, 0.0)]
         self.past_events: list[PastEvent] = []
         self._last_xy = None
+        self._tenure = None
         self._last_landmark_ns = {}
         self._steps = []
         self._step_t: list[float] = []  # trial time (s) of each step in _steps (route_points)
@@ -760,6 +778,7 @@ class Localizer:
             if self.pf is not None and grid_feed.CARRY_LOSES_HEADING:
                 self.pf.lose_heading()  # the killer's walk turned the camera by an unknown amount
             self.turn.add_break(radius)
+            self._tenure = None  # moved by the killer: whatever was held must be earned again
             self._carries.append((self.rel_len, radius))
             self._gate_at, self._gen_at = [], []  # the breadcrumb frame broke: "same place" is unknown now
             self._gate_w = []
@@ -1296,6 +1315,32 @@ class Localizer:
             out.append((round(x, 2), round(y, 2)))
         return out
 
+    _tenure_vetoed = False
+
+    def _hold(self, x: float, y: float, psi: float, mass: float) -> float:
+        """LOCK_TENURE: metres of route walked while the reported placement stayed the same one (position
+        follows the breadcrumb rotated by its psi, psi steady) with at least LOCK_TENURE_MASS."""
+        if mass < LOCK_TENURE_MASS:
+            self._tenure = None
+            return 0.0
+        start = self.rel_len
+        t = self._tenure
+        if t is not None:
+            px, py, ppsi, rx, ry, since = t
+            r = math.radians(ppsi)
+            dx, dy = self.rel_x - rx, self.rel_y - ry
+            qx = px + math.cos(r) * dx - math.sin(r) * dy
+            qy = py + math.sin(r) * dx + math.cos(r) * dy
+            if (
+                math.hypot(qx - x, qy - y) <= LOCK_TENURE_SAME_M
+                and abs(wrap_deg(psi - ppsi + 180.0) - 180.0) <= LOCK_TENURE_SAME_DEG
+            ):
+                start = since
+            else:
+                self.diag_lock["tenure_restarts"] += 1
+        self._tenure = (x, y, psi, self.rel_x, self.rel_y, start)
+        return self.rel_len - start
+
     def _pose(self, ts: int) -> PoseEstimate:
         snap = self.input.snapshot()
         if self.grid is not None and not self._grid_confirmed:
@@ -1325,7 +1370,15 @@ class Localizer:
         heading = chosen.heading_deg if chosen else est.heading_deg
         hsig = chosen.heading_sigma_deg if chosen else est.heading_sigma_deg
         self._last_xy = (x, y)
+        held_m = self._hold(x, y, wrap_deg(heading - snap.yaw_counts * self.dpc), mass)
         locked = mass >= 0.75 and sigma <= 3.0
+        if locked and held_m < LOCK_TENURE_M:
+            locked = False  # the placement has not held long enough (heading-consistency veto, round 6)
+            if not self._tenure_vetoed:  # count episodes, not ticks
+                self.diag_lock["tenure_vetoes"] += 1
+            self._tenure_vetoed = True
+        else:
+            self._tenure_vetoed = False
         if locked and self.feed is not None and self._grid_agreement(ts, x, y) < GRID_CONFIRM_MASS:
             # Outline path: the filter alone may have collapsed onto a pose the outline still finds
             # only one of several plausible ones (e.g. after an unsettled turn rate bent the route).

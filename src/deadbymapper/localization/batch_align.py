@@ -39,6 +39,12 @@ K_PRIOR_FLOOR = 0.03  # the turn-scale prior is never narrower than 3 % (one-tri
 K_SPAN_SIGMAS = 2.0  # candidate turn scales cover +-2 prior sigma ...
 K_MAX_SPAN = 0.25  # ... but never beyond +-25 %
 K_STEP_MIN = 0.02
+# Round 6: across a heading break (``Route.breaks``: the camera was the killer's / the hook's) the route's
+# heading offset keeps this share of its belief; the rest is uniform. 0 = a FREE rotation joins the pieces
+# (the owner's Thompson House trial: downed, carried and hooked 340-396 s; the camera after the hook faces
+# wherever the killer left it). Position is kept, widened by the break's own radius (motion inside it).
+BREAK_PSI_KEEP = 0.0
+BREAK_PSI_SIGMA_DEG = 30.0  # (only used when BREAK_PSI_KEEP > 0)
 
 
 @dataclass
@@ -87,12 +93,37 @@ def anchor_plan(route: Route, reanchor_m: float = REANCHOR_M) -> tuple[list[int]
         r = c.radius_m()
         fwd[i1] = fwd.get(i1, 0.0) + r
         rev[i0] = rev.get(i0, 0.0) + r
+    for b in route.breaks:
+        i0, i1 = min(b.i0, n - 1), min(b.i1, n - 1)
+        if i1 > i0:
+            anchors |= {i0, i1}
     nxt = reanchor_m
     for i in range(n):
         if route.length[i] >= nxt:
             anchors.add(i)
             nxt = route.length[i] + reanchor_m
     return sorted(anchors), fwd, rev
+
+
+def break_plan(route: Route) -> tuple[dict[int, float], dict[int, float]]:
+    """Heading breaks keyed by their end index (forward pass) and start index (reverse pass) -> extra
+    position radius (motion inside the break)."""
+    n = len(route.length)
+    fwd: dict[int, float] = {}
+    rev: dict[int, float] = {}
+    for b in route.breaks:
+        i0, i1 = min(b.i0, n - 1), min(b.i1, n - 1)
+        if i1 > i0:
+            fwd[i1] = fwd.get(i1, 0.0) + b.radius_m
+            rev[i0] = rev.get(i0, 0.0) + b.radius_m
+    return fwd, rev
+
+
+def _break(g: StartPoseGrid, radius_m: float) -> None:
+    """The transition across a heading break (symmetric: used forward at its end, reverse at its start)."""
+    if radius_m > 0.0:
+        g.diffuse(radius_m)
+    g.lose_heading(keep=BREAK_PSI_KEEP, sigma_deg=BREAK_PSI_SIGMA_DEG)
 
 
 def _grid(occ: Occupancy, outside: NDArray[np.float32] | None) -> StartPoseGrid:
@@ -135,6 +166,7 @@ def forward_pass(
 ) -> tuple[StartPoseGrid, dict[int, NDArray[np.float32]]]:
     xy = np.stack([route.x, route.y], axis=1)
     anchors, carry_fwd, _ = anchor_plan(route)
+    brk_fwd, _ = break_plan(route)
     anchor_set = set(anchors[1:])
     lms = _stops_by_index(landmarks)
     fls = _fields_by_index(fields)
@@ -163,6 +195,8 @@ def forward_pass(
             g.reanchor((float(xy[i, 0]), float(xy[i, 1])), L)
             if i in carry_fwd:
                 g.diffuse(carry_fwd[i])
+            if i in brk_fwd:
+                _break(g, brk_fwd[i])
             if snapshots:
                 snaps[i] = g.logp.astype(np.float32)
     return g, snaps
@@ -181,23 +215,24 @@ def _modes_of(template: StartPoseGrid, logp: F64, anchor: tuple[float, float], a
     return view(template, logp, anchor).modes(at, n=4, radius_m=MODE_RADIUS_M)
 
 
-def smooth(
+def smoothed_anchors(
     occ: Occupancy,
     outside: NDArray[np.float32] | None,
     route: Route,
-    stops: list[tuple[int, str]],
     *,
     landmarks: list[tuple[int, LandmarkSet]] | None = None,
     p_unknown: float | None = None,
     checkpoint: Checkpoint | None = None,
     fields: Fields | None = None,
-) -> tuple[list[Mode], list[StopFix], StartPoseGrid, F64]:
-    """Forward + reverse pass for one route: start-pose modes, the smoothed map position of every
-    stop (taken from the anchor nearest to it along the route, following the start mode's branch),
-    the grid (geometry) and the smoothed start-pose log posterior."""
+) -> tuple[dict[int, F64], StartPoseGrid, list[int]]:
+    """Forward + reverse pass: the smoothed log posterior of every anchor's pose (anchor = the route
+    point at that sample index; ``view(grid, s[a], route point a)`` reads it), the grid (geometry) and the
+    sorted anchor indices. Across a heading break the pose of the later anchors is NOT tied to the start's
+    rotation: read their families there, not through the start (round 6)."""
     xy = np.stack([route.x, route.y], axis=1)
     n = len(xy)
     anchors, _, carry_rev = anchor_plan(route)
+    _, brk_rev = break_plan(route)
     _, fsnaps = forward_pass(
         occ, outside, route, landmarks=landmarks, p_unknown=p_unknown, snapshots=True, checkpoint=checkpoint,
         fields=fields,
@@ -219,6 +254,8 @@ def smooth(
             g.reanchor((float(xy[i, 0]), float(xy[i, 1])), L)
             if i in carry_rev:
                 g.diffuse(carry_rev[i])
+            if i in brk_rev:
+                _break(g, brk_rev[i])
             s = g.logp + fsnaps[i]
             smoothed[i] = s - float(np.max(s))
         if nxt <= L:
@@ -232,6 +269,28 @@ def smooth(
             _apply_fields(g, (float(xy[i, 0]), float(xy[i, 1])), fls[i])
     # the last anchor (route end) is never reanchored to in reverse: its smoothed posterior is f alone
     smoothed[n - 1] = fsnaps[n - 1].astype(np.float64)
+    return smoothed, g, anchors
+
+
+def smooth(
+    occ: Occupancy,
+    outside: NDArray[np.float32] | None,
+    route: Route,
+    stops: list[tuple[int, str]],
+    *,
+    landmarks: list[tuple[int, LandmarkSet]] | None = None,
+    p_unknown: float | None = None,
+    checkpoint: Checkpoint | None = None,
+    fields: Fields | None = None,
+) -> tuple[list[Mode], list[StopFix], StartPoseGrid, F64]:
+    """Forward + reverse pass for one route: start-pose modes, the smoothed map position of every
+    stop (taken from the anchor nearest to it along the route, following the start mode's branch),
+    the grid (geometry) and the smoothed start-pose log posterior."""
+    xy = np.stack([route.x, route.y], axis=1)
+    n = len(xy)
+    smoothed, g, anchors = smoothed_anchors(
+        occ, outside, route, landmarks=landmarks, p_unknown=p_unknown, checkpoint=checkpoint, fields=fields
+    )
     o = (float(xy[0, 0]), float(xy[0, 1]))
     start_modes = _modes_of(g, smoothed[0], o, o)
     if not start_modes:
@@ -251,10 +310,12 @@ def smooth(
         py = prev.y + math.sin(r) * dx + math.cos(r) * dy
         radius = 8.0 + 0.04 * float(route.length[a] - route.length[prev_i])
         radius += sum(c.radius_m() for c in route.carries if prev_i <= c.i0 < a)
+        broke = [b for b in route.breaks if prev_i <= b.i0 < a]
+        radius += sum(b.radius_m for b in broke)
         best = None
         for md in modes:
             dpsi = abs((md.psi_deg - prev.psi_deg + 180.0) % 360.0 - 180.0)
-            if math.hypot(md.x - px, md.y - py) <= radius and dpsi <= 30.0:
+            if math.hypot(md.x - px, md.y - py) <= radius and (dpsi <= 30.0 or broke):
                 best = md
                 break
         if best is None:

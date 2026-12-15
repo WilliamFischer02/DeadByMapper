@@ -115,6 +115,20 @@ class Carry:
 
 
 @dataclass
+class HeadingBreak:
+    """Round 6: the camera was NOT the player's over samples [i0, i1) (downed / carried / hooked: the killer
+    turns the camera while the counts are zero - the heading audit's +139 / +165 deg across Azarov's carries).
+    The dead-reckoned heading after the break has no known relation to the one before: the route is two
+    pieces joined by a FREE rotation, and the position moved by up to ``radius_m`` more than the route says
+    (route motion inside the break went in an unknown direction). A carry inside the break keeps its own
+    ``Carry`` diffusion; ``radius_m`` is only the route length walked / crawled inside the break."""
+
+    i0: int
+    i1: int
+    radius_m: float = 0.0
+
+
+@dataclass
 class Route:
     t_s: F64
     x: F64
@@ -123,6 +137,29 @@ class Route:
     moving: NDArray[np.bool_]
     gait: list[str]
     carries: list[Carry] = field(default_factory=list)
+    breaks: list[HeadingBreak] = field(default_factory=list)
+
+
+def heading_breaks(t_s: F64, length: F64, foreign: list[tuple[float, float]] | None) -> list[HeadingBreak]:
+    """``foreign``: trial-time intervals (s) in which the camera may not be the player's (e.g.
+    ``mouse_yaw.foreign_camera_intervals``, converted to trial seconds). Intervals that overlap are merged;
+    an interval that ends before the first sample or starts after the last is dropped, and one that covers
+    the first sample breaks nothing (the start heading is free anyway)."""
+    n = len(t_s)
+    out: list[HeadingBreak] = []
+    if not foreign or n < 2:
+        return out
+    for a, b in sorted((float(a), float(b)) for a, b in foreign if b > a):
+        i0 = int(np.searchsorted(t_s, a, side="left"))
+        i1 = int(np.searchsorted(t_s, b, side="right"))
+        i0, i1 = max(i0, 0), min(i1, n - 1)
+        if i0 <= 0 or i1 <= i0:
+            continue  # before the route starts, or covering its start: psi is unknown there anyway
+        if out and i0 <= out[-1].i1:
+            i0 = out[-1].i0
+            out.pop()
+        out.append(HeadingBreak(i0, i1, float(length[i1] - length[i0])))
+    return out
 
 
 # status codes per sample (vectorised integrate)
@@ -167,11 +204,14 @@ def integrate(
     locked: NDArray[np.bool_] | None = None,
     speed_scale: float = 1.0,
     statuses: list[tuple[float, str]] | None = None,
+    foreign: list[tuple[float, float]] | None = None,
 ) -> Route:
     """Dead-reckon the route (same model as the live localizer, vectorised). ``locked`` marks samples
     where the character cannot move (interacting ...); ``statuses`` are the player's own HUD status
     changes ``[(t_s, "carried"|"hooked"|"downed"|...)]``: hooked/dead lock, downed crawls, carried
-    moves the player by an unknown amount (no route motion; reported in ``Route.carries``)."""
+    moves the player by an unknown amount (no route motion; reported in ``Route.carries``).
+    ``foreign``: trial-time intervals (s) in which the camera was not the player's -> ``Route.breaks``
+    (consumers that know them, batch_align, join the pieces with a free rotation)."""
     sp = speeds or SurvivorSpeeds()
     n = len(tr.t_ms)
     t_s = tr.t_ms / 1000.0
@@ -221,7 +261,8 @@ def integrate(
     edges = np.diff(c)
     for a, b in zip(np.flatnonzero(edges == 1), np.flatnonzero(edges == -1), strict=True):
         carries.append(Carry(int(a), int(b), float(t_s[min(b, n - 1)] - t_s[a])))
-    return Route(t_s, x, y, length, np.concatenate([moving, [False]]), gait, carries)
+    breaks = heading_breaks(t_s, length, foreign)
+    return Route(t_s, x, y, length, np.concatenate([moving, [False]]), gait, carries, breaks)
 
 
 def thin_route(xy: F64, min_step_m: float = 1.0, max_points: int = 800) -> F64:
