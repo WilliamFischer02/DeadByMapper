@@ -41,6 +41,7 @@ from .playback import (
     PlaybackLoader,
     TrialPlayer,
     cursor_at,
+    exit_from,
     make_frame_provider,
     outline_of,
     placement_check,
@@ -1773,7 +1774,8 @@ class AppBridge(QObject):
         geo = self._placement_geo(key) if all(math.isfinite(v) for v in vals) else None
         if geo is None:
             return {"line": "", "level": "none", "outside": [], "gate": {}, "gensIn": 0, "gens": 0}
-        res = placement_check(*geo, *vals)
+        *arrays, leave_from = geo
+        res = placement_check(*arrays, *vals, leave_from=leave_from)
         res["gate"] = res["gate"] or {}  # QML: an empty map, never a null
         return res
 
@@ -1797,7 +1799,8 @@ class AppBridge(QObject):
             path = [(p["x"], p["y"]) for p in item.get("route", [])]
             gens = [(s["x"], s["y"]) for s in item.get("stops", []) if s.get("what") == "generator"]
             gates = [(s["x"], s["y"]) for s in item.get("stops", []) if s.get("what") == "exit_gate"]
-        geo = (outline, np.array(gens, dtype=float), np.array(gates, dtype=float), np.array(path, dtype=float))
+        leave = exit_from(data) if data is not None else -1
+        geo = (outline, np.array(gens, dtype=float), np.array(gates, dtype=float), np.array(path, dtype=float), leave)
         self._check_geo[key] = geo
         return geo
 

@@ -33,7 +33,7 @@ import logging
 import math
 import threading
 import time
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -59,6 +59,7 @@ WALK_WINDOW_S = 10.0  # WALK_SHARE of WALK_WINDOW_S: their own trial goes on (wa
 WALK_SHARE = 0.7
 END_SLACK_S = 15.0  # the end screen's first reading may come this long after the span's end (a trial ended
 #                     by the Esc-menu rule or a dark fade): still the evidence that the picture stopped
+EXIT_TAIL_M = 25.0  # ASSUMPTION (not measured): how far past the outer wall an escape can be walked
 TOO_LARGE = 1.05  # a route longer than the map's longest diagonal by this much cannot lie inside it
 MASK_HUD_STEP = 0.05  # margin around a known HUD scale
 MASK_HUD_SCALES = tuple(round(0.5 + 0.05 * n, 2) for n in range(21))  # 0.5 .. 1.5, what app._mask_hud_scale allows
@@ -1010,6 +1011,16 @@ def _plural(n: int, one: str, many: str) -> str:
     return one if n == 1 else many
 
 
+def exit_from(data: PlaybackData) -> int:
+    """Index of the first drawn route point from which the player may leave through an exit gate: the gates
+    had power, or the player was at one. -1 = never in this trial, or they died (no way out then)."""
+    if any(st == "dead" for _t, st in data.statuses):
+        return -1
+    kinds = ("gates_powered", "gate_opened", "stop_exit_gate", "mark_exit_gate")
+    times = [float(k["t"]) for k in data.ticks if k["kind"] in kinds]
+    return bisect_left([p[2] for p in data.path], min(times)) if times else -1
+
+
 def _span(p: np.ndarray) -> float:
     """The largest extent of a point set in any direction (5 degree steps), metres."""
     if len(p) < 2:
@@ -1027,10 +1038,14 @@ def placement_check(
     y0: float,
     psi: float,
     scale: float = 1.0,
+    leave_from: int = -1,
 ) -> dict[str, Any]:
     """How a placement sits on the map, at a glance: generator stops inside the outline, how far the
     exit-gate mark is from the outer wall (gates are in the outer wall), which parts of the route leave
-    the outline - and ONE plain-language line that sums it up. Inputs are route-frame metres."""
+    the outline - and ONE plain-language line that sums it up. Inputs are route-frame metres.
+
+    ``leave_from`` (``exit_from``): an escape walks THROUGH the outer wall. The last stretch outside, from
+    that point of the route on and no farther than EXIT_TAIL_M from the wall, is right, not wrong."""
     if len(outline) < 3:
         return {"line": "", "level": "none", "outside": [], "gate": None, "gensIn": 0, "gens": 0}
     g = _transform(np.asarray(gens, dtype=np.float64).reshape(-1, 2), x0, y0, psi, scale)
@@ -1079,6 +1094,12 @@ def placement_check(
         ins_p = _inside(outline, p)
         d, _near = _wall(outline, p)
         out_mask = ~ins_p & (d > OUTSIDE_TOL_M)
+        tail = len(p)
+        while tail > 0 and out_mask[tail - 1]:
+            tail -= 1
+        if 0 <= leave_from <= tail < len(p) and tail > 0 and float(d[tail:].max()) <= EXIT_TAIL_M:
+            out_mask[tail:] = False
+            parts.append("the route ends through the outer wall, as an escape does")
         outside = _runs(out_mask)
         frac = float(out_mask.mean())
         if frac > 0.02:

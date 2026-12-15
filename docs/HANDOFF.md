@@ -15,8 +15,22 @@ what's next, what we need from the user. Details go in DECISIONS.md, ROADMAP.md 
 
 ---
 
+## 2026-12-15 (afternoon) - Round 7 (m12) started - the owner's movement and places list
+The owner plays again only when this round is in the exe (said 2026-12-15); the installed app stays open so its worker can digest.
+From the owner, to account for: camera CUTS at pickup / hook / unhook (unsure which); moving while carried without keys;
+crawl / run / crouch speeds (already in `motion_model`); stagger after a fall; an escape walks THROUGH the outer wall;
+mark pallets the player dropped or slid over; mark stairwells; mark the basement (main or shack, per trial). Later: a 3D
+map (own or open-licence low-poly models, never game assets; roofs and upper floors cut away by the player's floor) -
+needs a floor state first.
+- Done: the Routes page accepts a route that ends through the outer wall (`playback.exit_from`, `placement_check(leave_from=)`:
+  after the gates had power, not when the player died, at most `EXIT_TAIL_M` = 25 m, an assumption).
+- Running: `m12/camera` (cuts, carry, falls: measured on the recordings first), `m12/places` (pallets, vaults, stairs,
+  basement), `m11/placement` (LOCKED veto, benches).
+- Next: the same exit tail in the localizer and the batch alignment (after `m11/placement` is merged: same files), events
+  for what the studies can carry, pane markers, one build.
+
 ## 2026-12-15 - m11 fix round - the owner's first look at the Routes page: black box, no size control, a route three times too large
-Branch `m11/route-size`. NOT in the installed exe (`a6e948b`).
+Merged to main (`e21f16d`, 966 passed, 2 skipped). NOT in the installed exe (`a6e948b`).
 - **The route three times too large was a stale turn rate, not a size.** Thompson House of 2026-12-14 (`164517#1`)
   still had the batch alignment made at the 0.045 placeholder; the page shapes the route with the alignment's rate:
   358 x 271 m on a 112 x 112 m map, 3 of 9 generator stops inside. At the learned 0.1324: 9 of 9 inside at the

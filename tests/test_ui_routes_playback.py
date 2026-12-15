@@ -438,6 +438,33 @@ def test_the_placement_check_sums_up_in_one_line():
     assert small["gensIn"] == 3 and small["outside"] == [] and "larger than the map" not in small["line"]
 
 
+def test_an_escape_may_leave_the_map_through_the_outer_wall():
+    """The owner, 2026-12-15: the end of a route trails off the map when the player leaves by an exit gate."""
+    from types import SimpleNamespace
+
+    from deadbymapper.ui.playback import exit_from, placement_check
+
+    box = np.array([[0.0, 0.0], [100.0, 0.0], [100.0, 80.0], [0.0, 80.0]])
+    none = np.zeros((0, 2))
+    path = np.array([[x, 40.0] for x in range(40, 121, 5)], dtype=float)  # out through the right wall, 20 m past it
+    check = lambda p, leave: placement_check(box, none, none, p, 0.0, 0.0, 0.0, leave_from=leave)  # noqa: E731
+    ok = check(path, 8)
+    assert ok["outside"] == [] and ok["level"] == "ok" and "as an escape does" in ok["line"]
+    assert check(path, -1)["level"] == "warn"  # the gates never had power
+    assert check(path, 16)["level"] == "warn"  # it was outside before they had
+    far = np.array([[x, 40.0] for x in range(40, 161, 5)], dtype=float)
+    assert check(far, 8)["level"] == "warn"  # 60 m past the wall is a wrong placement
+    back = np.vstack([path, [[60.0, 40.0]]])
+    assert check(back, 8)["level"] == "warn"  # outside and back in again: not an escape
+    assert check(path + np.array([200.0, 0.0]), 0)["level"] == "warn"  # never inside at all
+
+    drawn = [(float(i), 0.0, float(i)) for i in range(10)]
+    tick = {"t": 5.0, "kind": "gates_powered"}
+    assert exit_from(SimpleNamespace(statuses=[], ticks=[tick], path=drawn)) == 5
+    assert exit_from(SimpleNamespace(statuses=[(9.0, "dead")], ticks=[tick], path=drawn)) == -1
+    assert exit_from(SimpleNamespace(statuses=[], ticks=[{"t": 1.0, "kind": "mark_generator"}], path=drawn)) == -1
+
+
 # ---------------------------------------------------------------------------------------- GUI
 @pytest.fixture
 def qt(monkeypatch):
