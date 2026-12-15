@@ -934,6 +934,13 @@ def test_the_dashboard_stays_open_during_a_detected_trial_unless_switched_off(qt
     assert live.settings.ui.dashboard_in_trial is False
     bridge.setDashboardInTrial(True)
     assert _wait(qt, bridge, dash.isVisible)
+    from PySide6.QtCore import QObject
+
+    switch = dash.findChild(QObject, "dashboardInTrialSwitch")  # the Minimap card's TRIAL row
+    assert switch is not None and switch.property("current") == 0
+    bridge.setDashboardInTrial(False)
+    assert _wait(qt, bridge, lambda: switch.property("current") == 1)
+    bridge.setDashboardInTrial(True)
     assert warnings == []
     del engine
 

@@ -29,7 +29,8 @@ FocusScope {
     }
     Rectangle {
         id: thumb
-        x: 2 + sw.current * sw.segW
+        visible: sw.current >= 0  // -1: none of the options (e.g. a value set in the file by hand)
+        x: 2 + Math.max(0, sw.current) * sw.segW
         y: 2
         width: sw.segW; height: sw.height - 4
         radius: theme.radiusSmall - 2

@@ -1,0 +1,426 @@
+"""Routes page, round 6 (m11/routes-playback): watching a trial back while placing its route.
+
+The owner's words: "while watching back a trial I should see the minimap with an indicator of the
+player's position along the route based on the timecode of the video". So: the indicator's route index
+follows the playback time (after a seek, at 4x), only frames of the TRIAL SPAN are ever decoded (lobby
+and scoreboard frames show other players' names), a pruned video still opens, the placement check says
+in one line how a placement sits, and the footage budget is saved by the app. Everything is synthesised
+in code: a drawn video (flat colours, no game art), a walked track, marks in an events file."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import time
+
+import numpy as np
+import pytest
+
+SID = "2026-12-01_120000"
+START_NS = 1_000_000_000_000
+DUR_S = 60.0
+END_NS = START_NS + int(DUR_S * 1e9)
+FPS = 15.0
+PAD_S = 5.0  # video recorded before and after the trial (lobby / scoreboard): must never be played
+IN_SPAN_BGR = (40, 160, 40)  # what a trial frame looks like in the synthetic video
+OUT_SPAN_BGR = (0, 0, 220)  # ... and a lobby / scoreboard frame
+DPC = 0.1
+ARENA = "test_realm.test_arena"
+
+
+# ---------------------------------------------------------------------------------------- fixtures
+def _track_item() -> dict:
+    """60 s walking forward at 20 Hz; the camera turns 90 degrees right between 30 and 31 s; carried
+    40-45 s; one generator stop at 10-20 s, one exit-gate stop at 52 s."""
+    from deadbymapper.localization.track import K_CONTROL, K_FWD, TrackSamples
+
+    t_ms = np.arange(0, int(DUR_S * 1000) + 1, 50, dtype=np.int64)
+    yaw = np.where(t_ms < 30_000, 0, np.where(t_ms < 31_000, (t_ms - 30_000) * 900 // 1000, 900)).astype(np.int64)
+    keys = np.full(len(t_ms), K_CONTROL | K_FWD, dtype=np.int64)
+    samples = TrackSamples(t_ms, yaw, keys)
+    return {
+        "kind": "track",
+        "trial": 0,
+        "map_id": ARENA,
+        "start_ns": START_NS,
+        "end_ns": END_NS,
+        "duration_s": DUR_S,
+        "hz": 20.0,
+        "samples": samples.to_json(),
+        "stops": [
+            {"t0_s": 10.0, "t1_s": 20.0, "what": "generator", "conf": 0.9},
+            {"t0_s": 52.0, "t1_s": 55.0, "what": "exit_gate", "conf": 0.9},
+            {"t0_s": 25.0, "t1_s": 27.0, "what": "idle", "conf": 0.3},
+        ],
+        "statuses": [
+            {"t_s": 1.0, "status": "healthy"},
+            {"t_s": 40.0, "status": "carried"},
+            {"t_s": 45.0, "status": "healthy"},
+        ],
+        "settings": "",
+        "dpc_used": DPC,
+        "dpc_source": "learned",
+    }
+
+
+def _write_knowledge(store) -> None:
+    store.write_evidence("trial_tracks", SID, 3, [_track_item()])
+    store.write_evidence(
+        "trial_timeline",
+        SID,
+        3,
+        [
+            {"kind": "gen_counter", "t_ns": START_NS + 2_000_000_000, "remaining": 5, "conf": 0.9},
+            {"kind": "gen_counter", "t_ns": START_NS + 21_000_000_000, "remaining": 4, "conf": 0.9},
+            {"kind": "cue", "t_ns": START_NS + 50_000_000_000, "cue": "exit_gates_powered", "conf": 0.7},
+            {"kind": "gen_counter", "t_ns": START_NS - 9_000_000_000, "remaining": 3, "conf": 0.9},  # not this trial
+        ],
+    )
+
+
+def _write_session(root, *, video: bool = True):
+    """A session folder: events with three marks (one outside the trial) and, optionally, a video that
+    starts 5 s before the trial and ends 5 s after it."""
+    import cv2
+
+    d = root / SID
+    d.mkdir(parents=True, exist_ok=True)
+    marks = [
+        (START_NS - 2_000_000_000, "generator"),
+        (START_NS + 12_000_000_000, "generator"),
+        (START_NS + 53_000_000_000, "exit_gate"),
+    ]
+    with (d / "events.jsonl").open("w", encoding="utf-8") as fh:
+        fh.write(
+            json.dumps({"type": "ServiceHealth", "ts_ns": START_NS - 1, "service": "x", "status": "ok", "detail": ""})
+            + "\n"
+        )
+        for ts, kind in marks:
+            fh.write(json.dumps({"type": "UserMark", "ts_ns": ts, "kind": kind, "note": ""}) + "\n")
+    if video:
+        w, h = 64, 40
+        writer = cv2.VideoWriter(str(d / "frames_000.mp4"), cv2.VideoWriter_fourcc(*"mp4v"), FPS, (w, h))
+        lines = []
+        n = int((DUR_S + 2 * PAD_S) * FPS)
+        for i in range(n):
+            ts = START_NS - int(PAD_S * 1e9) + int(i * 1e9 / FPS)
+            img = np.zeros((h, w, 3), np.uint8)
+            img[:] = IN_SPAN_BGR if START_NS <= ts <= END_NS else OUT_SPAN_BGR
+            writer.write(img)
+            lines.append(f"0,{i},{ts}")
+        writer.release()
+        (d / "frames.idx").write_text("\n".join(lines) + "\n", encoding="ascii")
+    return d
+
+
+@pytest.fixture
+def store(tmp_path):
+    from deadbymapper.learning.store import KnowledgeStore
+
+    s = KnowledgeStore(tmp_path / "knowledge")
+    _write_knowledge(s)
+    return s
+
+
+# ---------------------------------------------------------------------------------------- pure
+def test_the_indicator_index_follows_the_time_and_hides_a_heading_that_is_not_the_players(store, tmp_path):
+    from deadbymapper.ui.playback import cursor_at, load_playback
+
+    _write_session(tmp_path / "rec", video=False)
+    data = load_playback(store, tmp_path / "rec", SID, 0)
+    pt = data.path_t
+    assert len(data.path) > 20 and pt[0] == 0.0 and abs(pt[-1] - DUR_S) < 0.1
+    for t in (0.0, 3.3, 10.0, 29.9, 35.0, 59.0):
+        c = cursor_at(data, t, pt)
+        assert pt[c["i"]] <= t + 1e-6 and (c["i"] == len(pt) - 1 or pt[c["i"] + 1] > t)  # the walked part ends here
+    early, late = cursor_at(data, 10.0), cursor_at(data, 35.0)
+    assert early["heading"] == 0.0 and late["heading"] == 90.0  # the camera's heading in the route frame
+    assert early["y"] < 0 and abs(early["x"]) < 0.01  # walked "up" first ...
+    carried = cursor_at(data, 42.0)
+    assert carried["heading"] == -1.0 and carried["note"] == "Carried"  # ... never a guessed heading
+    assert cursor_at(data, -5)["t"] == 0.0 and cursor_at(data, 999)["t"] == DUR_S  # clamped to the trial
+
+
+def test_the_timeline_holds_marks_stops_spans_and_cues_of_this_trial_only(store, tmp_path):
+    from deadbymapper.ui.playback import load_playback, playback_view, step_target
+
+    _write_session(tmp_path / "rec", video=False)
+    data = load_playback(store, tmp_path / "rec", SID, 0)
+    kinds = [(round(k["t"]), k["kind"]) for k in data.ticks]
+    assert (10, "stop_generator") in kinds and (52, "stop_exit_gate") in kinds
+    assert (12, "mark_generator") in kinds and (53, "mark_exit_gate") in kinds
+    assert all(k["t"] >= 0 for k in data.ticks)  # the mark from the lobby is not part of the trial
+    assert (21, "gen_done") in kinds and (50, "gates_powered") in kinds
+    assert not any(k == "stop_idle" for _t, k in kinds)
+    assert data.spans == [{"t0": 40.0, "t1": 45.0, "kind": "carried", "label": "Carried"}]
+    assert data.stops[0]["n"] == 1 and data.stops[0]["label"] == "Generator · 10 s"
+    assert step_target(data.ticks, 11.0, 1) == pytest.approx(12.0)
+    assert step_target(data.ticks, 12.2, -1) == pytest.approx(10.0)  # one just behind the playhead is skipped
+    v = playback_view(data)
+    assert (
+        v["state"] == "ready" and v["hasVideo"] is False and v["videoNote"] == "No video was recorded for this trial."
+    )
+    shutil.rmtree(tmp_path / "rec" / SID)  # the whole session folder is gone: the route still opens
+    gone = playback_view(load_playback(store, tmp_path / "rec", SID, 0))
+    assert gone["state"] == "ready" and "gone" in gone["videoNote"]
+    assert all(type(p["t"]) is float for p in v["path"])
+
+
+def test_only_frames_inside_the_trial_span_are_ever_offered(store, tmp_path):
+    from deadbymapper.recording.media import read_frames_index
+    from deadbymapper.ui.playback import in_span_frames, load_playback
+
+    d = _write_session(tmp_path / "rec")
+    everything = read_frames_index(d)
+    data = load_playback(store, tmp_path / "rec", SID, 0)
+    assert len(everything) > len(data.frames) > 0
+    assert all(START_NS <= f[2] <= END_NS for f in data.frames)
+    assert in_span_frames(everything, START_NS, END_NS) == data.frames
+    assert (data.frame_w, data.frame_h) == (64, 40) and data.video_note == ""
+
+
+def test_a_pruned_video_still_opens_from_the_events(store, tmp_path):
+    from deadbymapper.ui.playback import load_playback
+
+    d = _write_session(tmp_path / "rec")
+    (d / "frames_000.mp4").unlink()  # the footage budget took it; the index lines stay behind
+    data = load_playback(store, tmp_path / "rec", SID, 0)
+    assert data.frames == [] and "footage budget" in data.video_note and len(data.path) > 20
+
+
+def test_a_trial_that_is_not_learned_yet_is_a_lookup_error(store, tmp_path):
+    from deadbymapper.ui.playback import load_playback
+
+    with pytest.raises(LookupError):
+        load_playback(store, tmp_path / "rec", SID, 7)
+
+
+def test_the_player_seeks_fast_and_never_shows_a_frame_from_outside_the_trial(store, tmp_path):
+    from deadbymapper.ui.playback import FrameStore, TrialPlayer, load_playback
+
+    pytest.importorskip("PySide6.QtGui")
+    _write_session(tmp_path / "rec")
+    data = load_playback(store, tmp_path / "rec", SID, 0)
+    fs = FrameStore()
+    player = TrialPlayer(fs)
+    try:
+        player.open(data)
+        for target in (30.0, 5.0, 58.0, -20.0, 500.0, 17.5):
+            player.seek(target)
+            want = player.frame_for(min(max(target, 0.0), DUR_S))
+            t0 = time.monotonic()
+            while fs.k != want and time.monotonic() - t0 < 2.0:
+                time.sleep(0.005)
+            assert fs.k == want, target
+            assert time.monotonic() - t0 < 0.3  # "seek within about 0.3 s"
+            img = fs.image()
+            px = img.pixelColor(img.width() // 2, img.height() // 2)
+            assert px.green() > 100 and px.red() < 100  # a trial frame (green), never a lobby frame (red)
+        player.seek(0.0)
+        player.set_speed(4.0)
+        player.set_playing(True)
+        time.sleep(0.5)
+        pos, playing, speed = player.state()
+        assert playing and speed == 4.0 and 1.4 < pos < 3.0
+    finally:
+        player.close()
+    assert not player.is_open and fs.image() is None
+
+
+def test_the_placement_check_sums_up_in_one_line():
+    from deadbymapper.ui.playback import placement_check
+
+    box = np.array([[0.0, 0.0], [100.0, 0.0], [100.0, 80.0], [0.0, 80.0]])
+    gens = np.array([[10.0, 10.0], [20.0, 20.0], [200.0, 0.0]])
+    gates = np.array([[0.0, 30.0]])
+    path = np.array([[x, 10.0] for x in range(0, 200, 5)], dtype=float)
+    res = placement_check(box, gens, gates, path, 0.0, 0.0, 0.0)
+    assert res["line"].startswith("2 of 3 generator stops are inside the map")
+    assert "the exit gate mark is at the outer wall" in res["line"] and res["level"] == "warn"
+    assert "part of the route leaves the outline" in res["line"]
+    assert res["outside"] and res["outside"][0][1] == len(path) - 1  # the run that leaves, up to the end
+    moved = placement_check(box, gens[:2], gates, path[:15], 30.0, 0.0, 0.0)  # 30 m to the right
+    assert moved["gate"]["d"] == pytest.approx(30.0) and moved["gate"]["atWall"] is False
+    assert "the exit gate mark is 30 m from the outer wall" in moved["line"]
+    turned = placement_check(box, np.array([[10.0, 0.0]]), np.zeros((0, 2)), np.zeros((0, 2)), 50.0, 40.0, 90.0)
+    assert turned["line"] == "The generator stop is inside the map." and turned["level"] == "ok"
+    assert placement_check(np.zeros((0, 2)), gens, gates, path, 0, 0, 0)["line"] == ""
+
+
+# ---------------------------------------------------------------------------------------- GUI
+@pytest.fixture
+def qt(monkeypatch):
+    pytest.importorskip("PySide6.QtQuick")
+    monkeypatch.setenv("QT_QPA_PLATFORM", os.environ.get("QT_QPA_PLATFORM", "offscreen"))
+    monkeypatch.setenv("QT_QUICK_BACKEND", "software")
+    from PySide6.QtGui import QGuiApplication
+
+    return QGuiApplication.instance() or QGuiApplication([])
+
+
+@pytest.fixture
+def live(monkeypatch):
+    import deadbymapper.app as app_mod
+    from deadbymapper.config.settings import Settings
+
+    monkeypatch.setattr(app_mod.App, "_build_live", lambda self: None)
+    app = app_mod.App("live", Settings())
+    app.start()
+    yield app
+    app.stop()
+
+
+def _route_item():
+    from deadbymapper.learning.placement import RouteStop, TrialRoute
+
+    return TrialRoute(
+        session=SID,
+        trial=0,
+        map_id=ARENA,
+        started_unix=1_700_000_000.0,
+        duration_s=DUR_S,
+        length_m=120.0,
+        route=((0.0, 0.0), (0.0, -60.0), (40.0, -60.0)),
+        stops=(RouteStop(0.0, -22.6, "generator", 10.0),),
+        suggestion=(30.0, 90.0, 0.0),
+        suggestion_confidence=0.5,
+    )
+
+
+def _pump(qapp, bridge, n=1):
+    for _ in range(n):
+        qapp.processEvents()
+        bridge.refresh()
+        time.sleep(0.03)
+
+
+def _wait(qapp, bridge, cond, timeout=4.0):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        _pump(qapp, bridge)
+        if cond():
+            return True
+    return False
+
+
+def _window(qapp, title):
+    return [w for w in qapp.topLevelWindows() if w.title() == title][-1]
+
+
+@pytest.mark.gui
+def test_watching_back_moves_you_along_the_route_with_the_video(qt, live, monkeypatch):
+    from PySide6.QtCore import QObject, QUrl
+    from PySide6.QtQml import QQmlApplicationEngine
+
+    from deadbymapper.config.paths import qml_dir, recordings_dir
+    from deadbymapper.learning import placement
+    from deadbymapper.ui.bridge import AppBridge
+    from deadbymapper.ui.theme import theme
+
+    _write_knowledge(live.knowledge)
+    _write_session(recordings_dir())
+    monkeypatch.setattr(placement, "trial_routes", lambda _s, _r, *, limit=20: [_route_item()])
+    bridge = AppBridge(live)
+    engine = QQmlApplicationEngine()
+    warnings: list[str] = []
+    engine.warnings.connect(lambda ws: warnings.extend(w.toString() for w in ws))
+    engine.rootContext().setContextProperty("bridge", bridge)
+    engine.rootContext().setContextProperty("theme", theme())
+    bridge.install_frame_provider(engine)
+    engine.load(QUrl.fromLocalFile(str(qml_dir() / "Main.qml")))
+    try:
+        assert engine.rootObjects(), warnings
+        assert _wait(qt, bridge, lambda: bridge.routes.get("state") == "ready")
+        dash = _window(qt, "DeadByMapper")
+        dash.setProperty("page", "routes")
+        assert _wait(qt, bridge, lambda: bridge.playback.get("state") == "ready")
+        assert _wait(qt, bridge, lambda: bridge.playFrame > 0)  # the first frame is on screen
+        pb = bridge.playback
+        path_t = [p["t"] for p in pb["path"]]
+
+        def follows() -> bool:
+            c = bridge.playCursor
+            i = c.get("i", -1)
+            return (
+                0 <= i < len(path_t) and path_t[i] <= c["t"] + 1e-6 and (i == len(path_t) - 1 or path_t[i + 1] > c["t"])
+            )
+
+        bridge.seekPlayback(33.0)
+        assert _wait(qt, bridge, lambda: abs(bridge.playPos - 33.0) < 0.01 and bridge.playCursor.get("t") == 33.0)
+        assert follows() and bridge.playCursor["heading"] == 90.0
+        frame = dash.findChild(QObject, "playbackFrame")
+        assert frame.property("source").toString().startswith("image://routeframe/")
+        you = dash.findChild(QObject, "playbackYou")
+        assert you.property("visible") is True and you.property("heading") == 90.0  # route at psi 0
+        bridge.setPlaySpeed(4.0)
+        bridge.setPlaying(True)
+        t0, p0 = time.monotonic(), bridge.playPos
+        assert _wait(qt, bridge, lambda: bridge.playPos > p0 + 3.0)
+        elapsed = time.monotonic() - t0
+        assert bridge.playSpeed == 4.0 and (bridge.playPos - p0) / elapsed > 2.5  # about 4 trial s per s
+        assert follows()
+        bridge.setPlaying(False)
+        bridge.seekPlayback(42.0)  # carried: no heading on "you", a word instead
+        assert _wait(qt, bridge, lambda: bridge.playCursor.get("note") == "Carried")
+        assert you.property("heading") == -1.0
+        assert dash.findChild(QObject, "mapCaption").property("text").startswith("0:42 · Carried")
+        bridge.stepPlayback(1)  # the next moment after 42 s: the exit gates powered at 50 s
+        assert _wait(qt, bridge, lambda: bridge.playPos == 50.0)
+        assert follows()
+        # the placement check uses the timed route (its generator stop, the gate mark) and reaches the page
+        check = bridge.checkPlacement(f"{SID}#0", 30.0, 90.0, 0.0)
+        assert check["gens"] == 1 and check["line"] != ""
+        assert _wait(qt, bridge, lambda: dash.findChild(QObject, "placementSummary").property("text") != "")
+        assert warnings == []
+    finally:
+        bridge.flush()
+        del engine
+    assert not bridge._trial_player.is_open
+
+
+@pytest.mark.gui
+def test_playback_stops_while_a_trial_runs_and_when_the_page_is_hidden(qt, live, monkeypatch):
+    from deadbymapper.config.paths import recordings_dir
+    from deadbymapper.learning import placement
+    from deadbymapper.ui.bridge import AppBridge
+
+    _write_knowledge(live.knowledge)
+    _write_session(recordings_dir())
+    monkeypatch.setattr(placement, "trial_routes", lambda _s, _r, *, limit=20: [_route_item()])
+    bridge = AppBridge(live)
+    try:
+        bridge.openPlayback(SID, 0)
+        bridge.setPlaybackActive(True)
+        assert _wait(qt, bridge, lambda: bridge.playback.get("state") == "ready")
+        assert _wait(qt, bridge, lambda: bridge._trial_player.is_open)
+        bridge.setPlaybackActive(False)  # the page is hidden
+        assert not bridge._trial_player.is_open and bridge.playFrame == 0
+        bridge.setPlaybackActive(True)
+        assert _wait(qt, bridge, lambda: bridge._trial_player.is_open)
+        bridge._poll_playback("match")
+        assert not bridge.playAllowed and not bridge._trial_player.is_open
+        bridge.seekPlayback(10.0)  # ignored: nothing to seek
+        bridge._poll_playback("idle")
+        assert bridge.playAllowed and bridge._trial_player.is_open
+    finally:
+        bridge.flush()
+
+
+def test_the_footage_budget_is_saved_by_the_app_and_reaches_the_pruner(qt, live):
+    from deadbymapper.config.settings import load_settings
+    from deadbymapper.ui.bridge import AppBridge
+
+    bridge = AppBridge(live)
+    try:
+        assert bridge.keepMediaGb == live.settings.learn.keep_media_gb
+        bridge.setKeepMediaGb(30.0)
+        assert bridge.keepMediaGb == 30.0 and live.settings.learn.keep_media_gb == 30.0
+        assert live.digest.keep_media_gb == 30.0  # the running learn service prunes against it
+        bridge.setKeepMediaGb(float("nan"))
+        bridge.setKeepMediaGb(0.0)
+        assert bridge.keepMediaGb == 30.0  # garbage changes nothing
+        bridge.flush()
+        assert load_settings().learn.keep_media_gb == 30.0
+    finally:
+        bridge.flush()

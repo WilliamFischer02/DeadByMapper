@@ -23,6 +23,9 @@
   layout, not glyph shapes. "windows": the real platform plugin (DirectWrite text, exactly what the
   user sees); the windows briefly appear on screen - only when nobody is playing.
 
+.PARAMETER PaneSize
+  Overlay size step for the scripted scenes (settings.ui.pane_size: 270, 360 = default, 450, 540, 630).
+
 .PARAMETER Delay
   Seconds of demo to run before the demo grab (the simulated survivor needs ~20 s to lock).
 #>
@@ -30,7 +33,8 @@ param(
     [ValidateSet("windows", "offscreen")][string]$Platform = "offscreen",
     [int]$Delay = 20,
     [string[]]$Scales = @("1", "1.5", "2"),
-    [string[]]$Frames = @()
+    [string[]]$Frames = @(),
+    [int]$PaneSize = 0
 )
 $ErrorActionPreference = "Stop"
 Set-Location (Split-Path $PSScriptRoot -Parent)
@@ -40,6 +44,7 @@ foreach ($scale in $Scales) {
     uv run python -m deadbymapper --demo --screenshot "qa/screens/$scale/demo" --screenshot-delay $Delay
     $sceneArgs = @("-m", "deadbymapper.ui.qa_scenes", "--out", "qa/screens/$scale")
     if ($Frames.Count -gt 0) { $sceneArgs += @("--frames") + $Frames }
+    if ($PaneSize -gt 0) { $sceneArgs += @("--pane-size", "$PaneSize") }
     uv run python @sceneArgs
     if ($LASTEXITCODE -ne 0) { Write-Host "QML warnings at scale $scale (see above)" -ForegroundColor Red }
 }

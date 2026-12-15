@@ -203,6 +203,19 @@ guidance > next gen.
   under the grid and structures. A missing file means no underlay, silently. Only a file NAME is read
   from map data. Never bundled.
 - Corner radius 14 px; 1 px hairline border.
+- **Size** (`settings.ui.pane_size`, the Minimap card's SIZE switch S | M | L | XL | XXL, applied live,
+  saved by the app): five quarter steps, 0.75x - 1.75x of 380 x 452 (284 x 340 ... 664 x 792; 360 = M =
+  the default). Quarter steps, not a free slider: the chrome scales through `pane.u()` (boxes off 1x
+  land on even logical px, so whole device px at 150 / 200 %) and text is re-laid out at the new size,
+  never a bitmap zoom. The size is the controller's (`ui/pane_window.py`): a change keeps the corner
+  the pane is anchored to (the screen corner nearest its centre: top-right for the default spot),
+  pushes it fully onto its screen, and a step that does not fit the screen is lowered to the largest
+  that does. A spot the player chose follows its corner; the default spot stays "not placed". The
+  window form is resized by hand and ignores the switch.
+- **Smallest step drops what would not stay legible** (text never below 10 px): the map's callout
+  numbers / words, tile letters and structure labels, and the footer's "reference, may differ" legend
+  and "noted" tally. The scale bar (the only text on the map) stays at 10 px; markers keep their
+  shapes; the footer hint line elides.
 
 ### When and as what (`settings.ui.pane_mode`, `settings.ui.pane_window`)
 - **Auto** (default): shown from the loading screen to the scoreboard. **On**: always (to position it,
@@ -273,22 +286,58 @@ normal path: trials, the map and the HUD are detected from the screen. Start tri
 button captioned FALLBACK (primary only in the demo, where it is the restart), the map field reads
 "Detected at the intro" until a map is known, and the mark keys are "Fallback keys if detection misses one" (the minimap key, F7, is named separately).
 
-### Routes (optional, only ever outside a trial)
-Recent trials from `learning.placement.trial_routes` on the left (map, when, length, duration, a
-state tag in words + shape: Yours = filled dot, Auto = ring, Waiting = hollow), the selected trial's
-map on the right (outline, underlay, the map's own candidate spots as faint hollow markers) with the
-route, its stops in the marker language and the spawn ring. The route starts at the player's
-placement, else the automatic suggestion (its confidence in words: "fairly sure" / "a rough guess"
-/ "a wild guess"), else centred. Drag anywhere to move, the round handle or the wheel to turn
-(Shift = 1 degree), -90 / -5 / +5 / +90 buttons, arrow keys and [ ]; turning is about the route's
-centroid, which is clamped to the map box. "Place route" -> `place_trial`, "Remove" ->
-`unplace_trial` (both off the Qt thread). One line of why: "This teaches the app where the
-generators you worked on are. Once or twice per map is enough — after that it places routes by
-itself." A missing backend reads "Nothing to place yet". Never shown in the pane, never blocks.
+### Routes (optional, only ever outside a trial): watch back and place
+The owner's words: "watch back the trial so I can confirm the placement" and "see the minimap with
+an indicator of the player's position along the route based on the timecode of the video".
+
+- **Left**: recent trials from `learning.placement.trial_routes` (map, when, duration, a state tag in
+  words + shape: Yours = filled dot, Auto = ring, Waiting = hollow ring, Not saved = filled square),
+  the one line of why at the bottom.
+- **Centre, side by side** (stacked under 600 px of card width): the trial's VIDEO and its MAP, one
+  clock for both. The trial time ("1:40 / 13:15") sits on the video and under the map.
+  - Video (`TrialPlayback`): the stored learn video, TRIAL SPAN ONLY - the bridge never decodes a
+    frame from the lobby or the scoreboard (other players' names are unmasked there). Shown at most
+    at its own pixel size, never upscaled. Play / pause, previous / next event, 1x 2x 4x 8x, a
+    timeline over the trial (marks on top, stops on the track, own status spans and the trial's cues
+    below; click / drag seeks; Left / Right 5 s, Shift 1 s, Home / End, Space), and the moments in
+    order (click one to watch from there; the one at the playhead is highlighted).
+  - Map (`RoutePlacer`): outline, underlay, reference layout (dashed, "reference, may differ"), the
+    map's own candidate spots (faint, hollow), the route in its own frame placed by (x0, y0, psi):
+    walked up to the playhead in full ink, dim after it; "you" = the pane's own player marker with
+    the camera's heading at the route point for the video's time, moving with play / scrub and with
+    every drag or turn. Downed / carried / hooked: no heading cone (the camera is not the player's)
+    and a word on the map instead of a guess. "You" off the drawn map: the caption says so ("move the
+    route"). Generator stops numbered in visit order; the owner's hotkey marks as pins; route parts
+    outside the outline dashed in `warn`; an exit-gate mark that is not at the outer wall gets an
+    amber ring and a dashed line to the wall. Works before placement ("Not placed on the map yet").
+    Nothing is drawn outside the map box (polylines are cut to the view: offscreen software
+    rendering does not clip vector shapes).
+  - Linked both ways: click the route / a stop / a mark on the map to watch from that moment, drag
+    "you" along the route to scrub.
+- **Placing**: drag off the line to move; turn with the round handle, Q / E (Shift 5 degrees), [ ],
+  the wheel (Shift 1 degree) or -90 / -5 / +5 / +90; arrows 1 m (Shift 5 m). While "you" is on the map
+  turning is ABOUT "you" (pause on a frame that shows a landmark, move the route until "you" sits
+  on it, then turn the rest into place), otherwise about the route's middle, which stays inside the
+  map box. Undo / redo (Ctrl+Z / Ctrl+Y, one step per gesture), Reset, and the offline alignment's
+  candidates as starting points ("Suggestion 2 of 4 · a rough guess"), never saved by themselves.
+- **One summary line** (`bridge.checkPlacement`, plain words): "3 of 5 generator stops are inside
+  the map; the exit gate mark is 9 m from the outer wall." / "... part of the route leaves the
+  outline." - in `warn` when something is off.
+- Save: "Place route here" / "Save placement" -> `place_trial`, "Remove placement" ->
+  `unplace_trial` (both off the Qt thread). State in the card header: Placed by you / Placed
+  automatically / Not placed yet / Changed — not saved.
+- Honest gaps: no video kept ("The video of this trial was deleted to stay within the footage
+  budget.") - the timeline still moves "you" along the route from the events. A trial running:
+  "Watching back waits until the trial is over" and nothing decodes. The page hidden: nothing decodes.
+- Never shown in the pane, never blocks, a missing backend reads "Nothing to place yet".
 
 ### Learning
 The Learning card at full height beside "How it learns" (what it keeps, when it learns, what gets
-better, the optional Routes step).
+better, the optional Routes step). Under it, FOOTAGE KEPT: 10 / 20 / 30 / 50 GB
+(`settings.learn.keep_media_gb` through `bridge.setKeepMediaGb`, saved by the app, handed to the
+running learn service's pruner), with the honest line "Older trials keep what was learned; their
+video is deleted. Using 6.2 GB of 20 GB now." A value set by hand that is not one of the four shows
+no selected segment.
 
 ### Calibrate (no wizard, no in-game step)
 What the app uses (COUNTS PER FULL TURN, DEGREES PER COUNT), where it comes from (learned from N
