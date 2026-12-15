@@ -56,6 +56,8 @@ SPEEDS = (1.0, 2.0, 4.0, 8.0)
 # Which frames of a trial span may be shown (safe_video_windows):
 TRIAL_PICTURE_STATES = ("in_match", "intro")
 OWN_TRIAL_OVER = ("dead", "escaped")  # after these the screen is the result screen / other players
+LIVING = ("healthy", "injured")  # own states from which a trial does not end without another one first
+GATE_CUES = ("exit_gates_powered", "exit_gate_opened")
 EDGE_BEFORE_S = 3.0  # cut this long before the first reading of a non-trial screen (fade-in, the 2nd reading)
 EDGE_AFTER_S = 1.0  # opens this long after the trial picture is back from the Esc menu ...
 WALK_WITHIN_S = 60.0  # ... if, this soon after it, the player's forward key was held for at least
@@ -173,6 +175,27 @@ def walked_on(samples: Any, t_s: float) -> bool:
     return float(np.convolve(held, np.ones(n), mode="valid").max()) >= WALK_SHARE * n
 
 
+def cannot_have_ended(items: list[dict[str, Any]], start_ns: int, t_ns: int) -> bool:
+    """The player's trial could not have been over at ``t_ns``: the HUD last showed them healthy or injured
+    (a death goes through downed / hooked) and generators were still to do (an escape needs power; the hatch
+    opens for the last survivor, who has nobody to spectate). Nothing read = not known = False."""
+
+    def last(kind: str) -> dict[str, Any] | None:
+        seen = [i for i in items if i.get("kind") == kind and start_ns <= int(i.get("t_ns", -1) or -1) <= t_ns]
+        return max(seen, key=lambda i: int(i["t_ns"]), default=None)
+
+    status, counter = last("status"), last("gen_counter")
+    if status is None or counter is None:
+        return False
+    powered = any(
+        i.get("kind") == "cue"
+        and str(i.get("cue")) in GATE_CUES
+        and start_ns <= int(i.get("t_ns", -1) or -1) <= t_ns
+        for i in items
+    )
+    return status.get("status") in LIVING and int(counter.get("remaining", 0) or 0) > 0 and not powered
+
+
 def safe_video_windows(
     timeline: list[dict[str, Any]] | None, start_ns: int, end_ns: int, samples: Any = None
 ) -> list[tuple[int, int]]:
@@ -191,7 +214,9 @@ def safe_video_windows(
       nothing is shown any more. After the Esc ``menu`` the trial picture may come back, but a scoreboard
       misread as the menu and then SPECTATE reads exactly the same (review 10c): it opens again only with
       proof that the player WALKED ON (``walked_on``: their own forward key, which spectating does not
-      need). Without stored input, or with a controller, it stays closed;
+      need) AND that their trial could not have been over when the menu came (``cannot_have_ended``; a
+      key can be held while spectating too, review 11). Without stored input, or with a controller, it
+      stays closed;
     * a window that is still open when the span ends has NO evidence of where the trial picture stopped
       (no screen text was read: OCR missing, the app closed mid-trial): it is not shown. The same goes
       for a timeline made without OCR (its ``stats`` item says so) and for no timeline at all;
@@ -229,6 +254,7 @@ def safe_video_windows(
         return []
     t_open = max(start_ns, opening[0][0])  # never a frame from before the opening state's own first reading
     is_open = True
+    t_closed = start_ns  # when the screen that closed the window was first read
     out: list[tuple[int, int]] = []
     for ts, st in states:
         if ts <= start_ns + slack:
@@ -236,12 +262,17 @@ def safe_video_windows(
         if ts > end_ns + int(END_SLACK_S * 1e9):
             break
         if st in TRIAL_PICTURE_STATES:
-            if not is_open and samples is not None and walked_on(samples, (ts - start_ns) / 1e9):
+            if (
+                not is_open
+                and samples is not None
+                and cannot_have_ended(items, start_ns, t_closed)
+                and walked_on(samples, (ts - start_ns) / 1e9)
+            ):
                 is_open, t_open = True, ts + int(EDGE_AFTER_S * 1e9)
             continue
         if is_open:
             out.append((t_open, ts - edge))
-            is_open = False
+            is_open, t_closed = False, ts
         if st != "menu":
             break  # a scoreboard, lobby or loading screen: nothing after it is this trial's
     # (still open here = nothing read after the trial picture: not shown, see above)
