@@ -17,7 +17,9 @@ what's next, what we need from the user. Details go in DECISIONS.md, ROADMAP.md 
 
 ## 2026-12-14 (night) - Round 6 (m11) - watch a trial back while placing its route, minimap size, dashboard stays open, two-floor maps as data; review 10
 **State:** main = this commit (local, NOT pushed). Tests: see the commit message of the review-10 fixes.
-**Installed exe on the laptop is still `a93c120`** - the rebuild waits for the owner to close the app.
+**Installed exe on the laptop = `3a92e34`** (built 2026-12-14 21:52 after the owner closed the app:
+`packaging\build.ps1 -SkipTests`, smoke test exit 0, 275.9 MB; the owner's settings untouched). The fixes for
+review 10 are in it; they were tested (959 passed) but not yet re-reviewed.
 
 **The owner asked for** (while playing seven more public trials with the installed build): watch a trial back
 while placing its route, with "you" on the map at the video's timecode; a well-developed placement UI; 30 GB
@@ -79,7 +81,8 @@ veto, strict automatic placement (built, OFF). Its first veto lost most correct 
 50); it is reworking it. Merge only with final bench numbers.
 
 **Next (in order):**
-1. Rebuild and reinstall when the owner has closed the app; the owner looks at the Routes page and pane sizes.
+1. The owner looks at the Routes page, the pane sizes and the dashboard staying open on the real display;
+   re-review of the review-10 fixes.
 2. Merge `m11/placement` when its numbers hold (false-LOCKED 0.00 %, locks back to ~25 of 50).
 3. Turn scale in a saved placement ("stretch turns"), then the owner places the Thompson House route.
 4. MATCH RESULT at 16:10; the RPD title (three names on one line).
