@@ -218,6 +218,8 @@ def test_registered_bounds_match_sourced_area(registry):
     for m in registry.all():
         if m.status != "partial" or m.bounds_polygon_m is None or m.size_tiles_reported is None:
             continue
+        if m.is_multi_floor:
+            continue  # bounds = footprint of several floors; per-floor areas: tests/test_map_floors.py
         pts = np.asarray(m.bounds_polygon_m, dtype=float)
         x, y = pts[:, 0], pts[:, 1]
         area = 0.5 * abs(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1)))

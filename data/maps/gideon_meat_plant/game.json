@@ -3,7 +3,7 @@
   "id": "gideon_meat_plant.game",
   "name": "The Game",
   "realm": "Gideon Meat Plant",
-  "status": "stub",
+  "status": "partial",
   "available": true,
   "kind": "indoor",
   "modes": [
@@ -16,19 +16,192 @@
   "log_ids": [],
   "size_tiles_reported": 142.0,
   "size_tiles_2v8": null,
-  "width_m": null,
-  "height_m": null,
-  "bounds_polygon_m": null,
+  "width_m": 93.0,
+  "height_m": 73.0,
+  "bounds_polygon_m": [
+    [
+      0.0,
+      16.0
+    ],
+    [
+      0.0,
+      32.0
+    ],
+    [
+      16.5,
+      32.0
+    ],
+    [
+      16.5,
+      51.0
+    ],
+    [
+      8.0,
+      51.0
+    ],
+    [
+      8.0,
+      73.0
+    ],
+    [
+      32.0,
+      73.0
+    ],
+    [
+      32.0,
+      65.0
+    ],
+    [
+      81.0,
+      65.0
+    ],
+    [
+      81.0,
+      32.0
+    ],
+    [
+      93.0,
+      32.0
+    ],
+    [
+      93.0,
+      16.0
+    ],
+    [
+      81.0,
+      16.0
+    ],
+    [
+      81.0,
+      0.0
+    ],
+    [
+      16.5,
+      0.0
+    ],
+    [
+      16.5,
+      16.0
+    ]
+  ],
   "floors": [
     {
       "id": "ground",
       "name": "Ground",
-      "z_m": null
+      "z_m": null,
+      "bounds_polygon_m": [
+        [
+          16.5,
+          0.0
+        ],
+        [
+          16.5,
+          53.0
+        ],
+        [
+          8.0,
+          53.0
+        ],
+        [
+          8.0,
+          60.5
+        ],
+        [
+          16.0,
+          60.5
+        ],
+        [
+          16.0,
+          64.5
+        ],
+        [
+          81.0,
+          64.5
+        ],
+        [
+          81.0,
+          0.0
+        ]
+      ],
+      "holes_m": [],
+      "size_tiles_reported": 66.0,
+      "source": "DBD Wiki Map Layout drawing 'Lower Floor' (66 sqT published, 66.0 measured); tools/import_floors.py 2026-12-14",
+      "verified": false
     },
     {
       "id": "upper",
       "name": "Upper",
-      "z_m": null
+      "z_m": null,
+      "bounds_polygon_m": [
+        [
+          0.0,
+          16.0
+        ],
+        [
+          0.0,
+          32.0
+        ],
+        [
+          16.5,
+          32.0
+        ],
+        [
+          16.5,
+          51.0
+        ],
+        [
+          8.0,
+          51.0
+        ],
+        [
+          8.0,
+          72.5
+        ],
+        [
+          32.0,
+          72.5
+        ],
+        [
+          32.0,
+          64.5
+        ],
+        [
+          81.0,
+          64.5
+        ],
+        [
+          81.0,
+          32.0
+        ],
+        [
+          93.0,
+          32.0
+        ],
+        [
+          93.0,
+          16.0
+        ],
+        [
+          81.0,
+          16.0
+        ],
+        [
+          81.0,
+          0.0
+        ],
+        [
+          16.5,
+          0.0
+        ],
+        [
+          16.5,
+          16.0
+        ]
+      ],
+      "holes_m": [],
+      "size_tiles_reported": 76.0,
+      "source": "DBD Wiki Map Layout drawing 'Upper Floor' (76 sqT published, 76.9 measured); tools/import_floors.py 2026-12-14",
+      "verified": false
     }
   ],
   "structures": [],
@@ -37,7 +210,20 @@
   "exit_gates": [],
   "hatches": [],
   "survivor_spawns": [],
-  "overlay": null,
+  "overlay": {
+    "image": "gideon_meat_plant.game.outline_lower.png",
+    "px_to_m": [
+      0.408289,
+      0.0,
+      -28.988488,
+      0.0,
+      0.408289,
+      -41.237145
+    ],
+    "opacity": 0.85,
+    "calibrated": false,
+    "source": "Dead by Daylight Wiki contributors"
+  },
   "sources": [
     {
       "title": "DBD Maps List 2026 (timesaver.gg) - sizes per DBD wiki",
@@ -48,8 +234,464 @@
       "title": "Dead by Daylight Wiki - Maps/Realms",
       "url": "https://deadbydaylight.wiki.gg/wiki/Map",
       "accessed": "2026-11-08"
+    },
+    {
+      "title": "The Game - Map Layout outline (TheGameOutline_LowerFloor.png)",
+      "url": "https://deadbydaylight.wiki.gg/wiki/The_Game",
+      "accessed": "2026-11-09"
+    },
+    {
+      "title": "Dead by Daylight Wiki - Module:Datatable (per-floor map sizes)",
+      "url": "https://deadbydaylight.wiki.gg/wiki/Module:Datatable",
+      "accessed": "2026-12-14"
     }
   ],
   "verified_patch": null,
-  "notes": null
+  "notes": "[floor import] SOURCED: one DBD Wiki Map Layout drawing per floor and each floor's published area (ground 66 sqT, upper 76 sqT; wiki Module:Datatable agrees). DERIVED by image processing (tools/import_floors.py, 2026-12-14): each floor's outline (wall centre line) and holes, scale = 19.59 px per 8 m tile from the lowest floor's published area (66 sqT); registration 'overlap'; upper: shifted (+10, +10) px onto the lowest floor by the best overlap of the two floors (IoU 0.86, runner-up 0.80); 4 of 6 stair symbols then lie within 2.5 m of a stair symbol on the floor below; scale 19.59 px/tile vs the wiki's nominal 20 (-2.0 %); ground: measured 66.0 sqT vs published 66 sqT (-0.0 %); upper: measured 76.9 sqT vs published 76 sqT (+1.2 %); stair symbols per floor [5, 6]; 5 drawn on both floors. The two drawings sit at different places on their canvases; they are registered by the best overlap of the two floors (a pure translation; the drawings share their 16 m block grid), checked by the green stairs drawn on both floors. The map-level bounds are the FOOTPRINT (union of the floors, 93 x 73 m): what the localizer reads; it does not know floors yet. Connectors only where the drawings show them; exit gates are hints, not candidates. UNVERIFIED: nothing here was checked in game; orientation is the drawing's as published. No generator / hook / hatch spots (learned from play).",
+  "connectors": [
+    {
+      "kind": "stairs",
+      "lower": {
+        "floor": "ground",
+        "pos_m": [
+          73.5,
+          8.0
+        ],
+        "polygon_m": [
+          [
+            69.5,
+            3.5
+          ],
+          [
+            77.5,
+            3.5
+          ],
+          [
+            77.5,
+            12.0
+          ],
+          [
+            69.5,
+            12.0
+          ]
+        ]
+      },
+      "upper": {
+        "floor": "upper",
+        "pos_m": [
+          75.5,
+          6.5
+        ],
+        "polygon_m": [
+          [
+            73.5,
+            3.5
+          ],
+          [
+            77.5,
+            3.5
+          ],
+          [
+            77.5,
+            9.0
+          ],
+          [
+            73.5,
+            9.0
+          ]
+        ]
+      },
+      "direction": "both",
+      "sigma_m": 2.0,
+      "note": "drawn on both floors at the same place (green / green symbol)",
+      "id": "floorplan_stairs_1",
+      "source": "DBD Wiki per-floor Map Layout drawings (Dead by Daylight Wiki contributors)",
+      "verified": false
+    },
+    {
+      "kind": "stairs",
+      "lower": {
+        "floor": "ground",
+        "pos_m": [
+          41.0,
+          22.5
+        ],
+        "polygon_m": [
+          [
+            37.0,
+            20.5
+          ],
+          [
+            45.0,
+            20.5
+          ],
+          [
+            45.0,
+            24.0
+          ],
+          [
+            37.0,
+            24.0
+          ]
+        ]
+      },
+      "upper": {
+        "floor": "upper",
+        "pos_m": [
+          39.0,
+          22.5
+        ],
+        "polygon_m": [
+          [
+            36.5,
+            20.0
+          ],
+          [
+            41.5,
+            20.0
+          ],
+          [
+            41.5,
+            24.5
+          ],
+          [
+            36.5,
+            24.5
+          ]
+        ]
+      },
+      "direction": "both",
+      "sigma_m": 2.0,
+      "note": "drawn on both floors at the same place (green / green symbol)",
+      "id": "floorplan_stairs_2",
+      "source": "DBD Wiki per-floor Map Layout drawings (Dead by Daylight Wiki contributors)",
+      "verified": false
+    },
+    {
+      "kind": "stairs",
+      "lower": {
+        "floor": "ground",
+        "pos_m": [
+          41.0,
+          38.5
+        ],
+        "polygon_m": [
+          [
+            37.0,
+            36.5
+          ],
+          [
+            45.0,
+            36.5
+          ],
+          [
+            45.0,
+            40.5
+          ],
+          [
+            37.0,
+            40.5
+          ]
+        ]
+      },
+      "upper": {
+        "floor": "upper",
+        "pos_m": [
+          39.5,
+          38.5
+        ],
+        "polygon_m": [
+          [
+            37.0,
+            36.5
+          ],
+          [
+            41.5,
+            36.5
+          ],
+          [
+            41.5,
+            40.5
+          ],
+          [
+            37.0,
+            40.5
+          ]
+        ]
+      },
+      "direction": "both",
+      "sigma_m": 2.0,
+      "note": "drawn on both floors at the same place (green / green symbol)",
+      "id": "floorplan_stairs_3",
+      "source": "DBD Wiki per-floor Map Layout drawings (Dead by Daylight Wiki contributors)",
+      "verified": false
+    },
+    {
+      "kind": "stairs",
+      "lower": {
+        "floor": "ground",
+        "pos_m": [
+          22.5,
+          43.0
+        ],
+        "polygon_m": [
+          [
+            20.0,
+            41.0
+          ],
+          [
+            25.5,
+            41.0
+          ],
+          [
+            25.5,
+            45.0
+          ],
+          [
+            20.0,
+            45.0
+          ]
+        ]
+      },
+      "upper": {
+        "floor": "upper",
+        "pos_m": [
+          22.5,
+          42.5
+        ],
+        "polygon_m": [
+          [
+            20.0,
+            40.5
+          ],
+          [
+            24.5,
+            40.5
+          ],
+          [
+            24.5,
+            45.0
+          ],
+          [
+            20.0,
+            45.0
+          ]
+        ]
+      },
+      "direction": "both",
+      "sigma_m": 2.0,
+      "note": "drawn on both floors at the same place (green / green symbol)",
+      "id": "floorplan_stairs_4",
+      "source": "DBD Wiki per-floor Map Layout drawings (Dead by Daylight Wiki contributors)",
+      "verified": false
+    },
+    {
+      "kind": "stairs",
+      "lower": {
+        "floor": "ground",
+        "pos_m": [
+          59.0,
+          58.5
+        ],
+        "polygon_m": [
+          [
+            57.0,
+            56.0
+          ],
+          [
+            61.0,
+            56.0
+          ],
+          [
+            61.0,
+            61.0
+          ],
+          [
+            57.0,
+            61.0
+          ]
+        ]
+      },
+      "upper": {
+        "floor": "upper",
+        "pos_m": [
+          59.0,
+          59.0
+        ],
+        "polygon_m": [
+          [
+            57.0,
+            57.0
+          ],
+          [
+            61.0,
+            57.0
+          ],
+          [
+            61.0,
+            61.0
+          ],
+          [
+            57.0,
+            61.0
+          ]
+        ]
+      },
+      "direction": "both",
+      "sigma_m": 2.0,
+      "note": "drawn on both floors at the same place (green / green symbol)",
+      "id": "floorplan_stairs_5",
+      "source": "DBD Wiki per-floor Map Layout drawings (Dead by Daylight Wiki contributors)",
+      "verified": false
+    },
+    {
+      "kind": "drop",
+      "lower": {
+        "floor": "ground",
+        "pos_m": [
+          37.5,
+          5.0
+        ]
+      },
+      "upper": {
+        "floor": "upper",
+        "pos_m": [
+          37.5,
+          5.0
+        ],
+        "polygon_m": [
+          [
+            36.0,
+            3.5
+          ],
+          [
+            39.0,
+            3.5
+          ],
+          [
+            39.0,
+            6.5
+          ],
+          [
+            36.0,
+            6.5
+          ]
+        ]
+      },
+      "direction": "down",
+      "sigma_m": 3.0,
+      "note": "red 'hole / drop' mark drawn on the upper floor; the landing is taken straight below (UNVERIFIED: a ledge drop may land a few metres away)",
+      "id": "floorplan_drop_6",
+      "source": "DBD Wiki per-floor Map Layout drawings (Dead by Daylight Wiki contributors)",
+      "verified": false
+    },
+    {
+      "kind": "drop",
+      "lower": {
+        "floor": "ground",
+        "pos_m": [
+          57.0,
+          42.5
+        ]
+      },
+      "upper": {
+        "floor": "upper",
+        "pos_m": [
+          57.0,
+          42.5
+        ],
+        "polygon_m": [
+          [
+            55.0,
+            41.0
+          ],
+          [
+            58.5,
+            41.0
+          ],
+          [
+            58.5,
+            44.0
+          ],
+          [
+            55.0,
+            44.0
+          ]
+        ]
+      },
+      "direction": "down",
+      "sigma_m": 3.0,
+      "note": "red 'hole / drop' mark drawn on the upper floor; the landing is taken straight below (UNVERIFIED: a ledge drop may land a few metres away)",
+      "id": "floorplan_drop_7",
+      "source": "DBD Wiki per-floor Map Layout drawings (Dead by Daylight Wiki contributors)",
+      "verified": false
+    },
+    {
+      "kind": "drop",
+      "lower": {
+        "floor": "ground",
+        "pos_m": [
+          20.0,
+          63.0
+        ]
+      },
+      "upper": {
+        "floor": "upper",
+        "pos_m": [
+          20.0,
+          63.0
+        ],
+        "polygon_m": [
+          [
+            16.0,
+            61.0
+          ],
+          [
+            24.5,
+            61.0
+          ],
+          [
+            24.5,
+            65.0
+          ],
+          [
+            16.0,
+            65.0
+          ]
+        ]
+      },
+      "direction": "down",
+      "sigma_m": 3.0,
+      "note": "red 'hole / drop' mark drawn on the lower floor; the landing is taken straight below (UNVERIFIED: a ledge drop may land a few metres away)",
+      "id": "floorplan_drop_8",
+      "source": "DBD Wiki per-floor Map Layout drawings (Dead by Daylight Wiki contributors)",
+      "verified": false
+    }
+  ],
+  "exit_gate_hints": [
+    {
+      "id": "floorplan_gate_1",
+      "pos_m": [
+        93.5,
+        24.5
+      ],
+      "floor": "upper",
+      "sigma_m": 3.0,
+      "facing_deg": 90.0,
+      "edge": "east",
+      "note": "yellow exit-gate bar on the wiki drawing (Upper Floor); not verified in game"
+    },
+    {
+      "id": "floorplan_gate_2",
+      "pos_m": [
+        0.0,
+        24.5
+      ],
+      "floor": "upper",
+      "sigma_m": 3.0,
+      "facing_deg": 270.0,
+      "edge": "west",
+      "note": "yellow exit-gate bar on the wiki drawing (Upper Floor); not verified in game"
+    }
+  ]
 }

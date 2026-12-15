@@ -83,6 +83,141 @@
       "title": "Callouts",
       "type": "object"
     },
+    "Connector": {
+      "additionalProperties": false,
+      "description": "A way between two floors. ``lower`` is on the lower floor, ``upper`` on the upper one (by floor order).\n\n``stairs`` are walked both ways; a ``drop`` (ledge) or ``hole`` (opening in the floor) is one-way DOWN, from\n``upper`` to ``lower``. Positions come from a published picture until an in-game check (``verified``).",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "stairs",
+            "drop",
+            "hole"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "lower": {
+          "$ref": "#/$defs/ConnectorEnd"
+        },
+        "upper": {
+          "$ref": "#/$defs/ConnectorEnd"
+        },
+        "direction": {
+          "default": "both",
+          "enum": [
+            "both",
+            "down"
+          ],
+          "title": "Direction",
+          "type": "string"
+        },
+        "sigma_m": {
+          "default": 2.0,
+          "description": "Positional uncertainty of the ends.",
+          "exclusiveMinimum": 0,
+          "title": "Sigma M",
+          "type": "number"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source"
+        },
+        "verified": {
+          "default": false,
+          "title": "Verified",
+          "type": "boolean"
+        },
+        "note": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Note"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "lower",
+        "upper"
+      ],
+      "title": "Connector",
+      "type": "object"
+    },
+    "ConnectorEnd": {
+      "additionalProperties": false,
+      "properties": {
+        "floor": {
+          "title": "Floor",
+          "type": "string"
+        },
+        "pos_m": {
+          "description": "Where a player stands on this floor when entering / leaving the connector.",
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Pos M",
+          "type": "array"
+        },
+        "polygon_m": {
+          "anyOf": [
+            {
+              "items": {
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ],
+                "type": "array"
+              },
+              "minItems": 3,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Footprint on this floor, if drawn.",
+          "title": "Polygon M"
+        }
+      },
+      "required": [
+        "floor",
+        "pos_m"
+      ],
+      "title": "ConnectorEnd",
+      "type": "object"
+    },
     "ExitGateCandidate": {
       "additionalProperties": false,
       "properties": {
@@ -189,6 +324,7 @@
     },
     "Floor": {
       "additionalProperties": false,
+      "description": "One level of a map. ``MapData.floors`` lists them BOTTOM TO TOP, and every floor uses the map's one frame:\n(x, y) is the same place on every floor, so a staircase connects the same spot on both ends.\n\nThe per-floor fields are optional: a single-floor map keeps ``floors = [ground]`` and the map-level\n``bounds_polygon_m``. On a multi-floor map the map-level bounds are the FOOTPRINT (union of the floors) - the\nhonest 2-D outline for anything that does not know floors yet.",
       "properties": {
         "id": {
           "title": "Id",
@@ -209,6 +345,86 @@
           ],
           "default": null,
           "title": "Z M"
+        },
+        "bounds_polygon_m": {
+          "anyOf": [
+            {
+              "items": {
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ],
+                "type": "array"
+              },
+              "minItems": 3,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "This floor's walkable outline in the shared map frame.",
+          "title": "Bounds Polygon M"
+        },
+        "holes_m": {
+          "description": "Areas inside this floor's outline that are not walkable on it (a void, a courtyard below).",
+          "items": {
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            "type": "array"
+          },
+          "title": "Holes M",
+          "type": "array"
+        },
+        "size_tiles_reported": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Published area of this floor, 8x8 m tiles.",
+          "title": "Size Tiles Reported"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Where the outline comes from and how it was registered.",
+          "title": "Source"
+        },
+        "verified": {
+          "default": false,
+          "description": "True only after an in-game check of this floor's outline.",
+          "title": "Verified",
+          "type": "boolean"
         }
       },
       "required": [
@@ -772,10 +988,19 @@
       "title": "Bounds Polygon M"
     },
     "floors": {
+      "description": "Bottom to top. All floors share the map frame.",
       "items": {
         "$ref": "#/$defs/Floor"
       },
       "title": "Floors",
+      "type": "array"
+    },
+    "connectors": {
+      "description": "Stairs / drops / holes between floors (multi-floor maps only).",
+      "items": {
+        "$ref": "#/$defs/Connector"
+      },
+      "title": "Connectors",
       "type": "array"
     },
     "structures": {

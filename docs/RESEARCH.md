@@ -194,6 +194,13 @@ within 12 m of each other since 9.0.0 (a per-map start prior can be learned); +1
 repair noise carries 20 m. Excluded for fair play: killer-side auras, the hatch before the player is the last
 survivor, unseen totems, anything that infers the killer's spawn, positions kept after an aura ends.
 
+**6 - Multi-floor maps** (`6_floors.md`, lane m11/floors): inventory of the nine maps without an outline (floors,
+stairs / drops a source shows, licences, what is missing); per-floor sizes from the wiki's `Module:Datatable`
+(The Game 66 + 76, Midwich 64 + 49.5, Forgotten Ruins 92 + 40; RPD, Trickster's and Hartshorne: not published);
+per-floor outlines for Midwich and The Game; why outlines cannot yet be built from play alone (one trial sweeps
+~40 % of a map, indoor dead reckoning over-extends, generators rarely register two trials - marks at stairs do);
+the floor-detection signals and what the localizer would need.
+
 ## Sources
 - [DBD Wiki - Distances](https://deadbydaylight.wiki.gg/wiki/Distances)
 - [DBD Wiki - Maze Tiles](https://deadbydaylight.wiki.gg/wiki/Maze_Tiles)
