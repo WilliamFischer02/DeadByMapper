@@ -17,7 +17,7 @@ what's next, what we need from the user. Details go in DECISIONS.md, ROADMAP.md 
 
 ## 2026-12-14 - Round 4 (m10) - map detail (clock / zones / tiles), area-until-earned display, turn-rate prior, 16:10 groundwork; review 8
 **State:** main = round-4 merges + review-8 fixes + this note (local commits, NOT pushed); full suite green
-(875 passed, 2 skipped), ruff clean, `validate_maps` 48 maps OK (38 partial, 9 stub, 1
+(879 passed, 2 skipped), ruff clean, `validate_maps` 48 maps OK (38 partial, 9 stub, 1
 synthetic). **Made on the owner's LAPTOP** (fresh clone, 2560x1600, FOV 87, nothing installed; `uv` under
 `%USERPROFILE%\.local\bin`). The November data came over as a zip (checksums verified, 1,265 files) and was
 re-digested here: 22 sessions, 15 trials on 14 maps; turn rate 0.1087 deg/count +- 7.1 % from 11 trials.
@@ -58,8 +58,19 @@ docs/RESEARCH.md section 9):
   values are amber with their own wording; legend "reference, may differ"; the game's ini files are read
   sharing delete; round-trip tests for the new event fields; third-party notices.
 
-**Verified on hardware:** none. Everything was rendered offscreen or replayed. Nothing has been seen on the
-real display, and no frame at 2560x1600 exists yet.
+**Verified on hardware:** the owner started the live app from the repo on the laptop at 16:45 and played two
+public trials with `--learn --record` (session `2026-12-14_164517`, Mother's Dwelling, then Thompson House),
+unprompted. Read from that session, read-only, while it ran:
+- capture 2560x1600 -> 1280x800 at 30 fps throughout; both map titles read (1.00, 0.92); trial start,
+  loading and the REPAIR label detected; turn rate carried at 0.1056 +- 8.2 %; display `none` until the first
+  generator, then one 40 m area ("not sure yet") - no dot.
+- **The trial HUD at 16:10 is the "box" model** (a 16:9 HUD as wide as the client, centred vertically):
+  `hud_probe --at 420,478,600` reads gen digit, perks, repair bar and label under box on 3 of 3 frames and
+  under no other model. **Menus, lobby and loading follow another rule** (height = width = stretch in the
+  votes, never box). The arbiter decides ONE layout for everything, so it stayed undecided (313 : 223) and
+  read the trial HUD with `height`: 3 generator-counter reads and 3 own-status reads in a whole trial. The
+  laptop's pane is therefore blind to the HUD until the layout is decided per scope - lane `m10/hud-scopes`
+  (vision) is on it. Nobody has yet said what the pane looked like on the real display.
 
 **Next (in order):**
 1. (owner) S6 on the laptop, then S7 (turn rate), then S8 (two trials on one map + place the routes) -
