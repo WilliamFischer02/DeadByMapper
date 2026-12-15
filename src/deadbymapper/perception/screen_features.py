@@ -24,7 +24,7 @@ from functools import lru_cache
 
 import numpy as np
 
-from ..capture.regions import HudLayout, Region, as_layout, is_reference_aspect
+from ..capture.regions import ASPECT_REF, HudLayout, Region, as_layout, is_reference_aspect
 
 ANALYSIS_H = 360  # rows of the analysis image (1280x720 recordings -> 640x360)
 
@@ -169,14 +169,23 @@ def letterbox_score(gray: np.ndarray) -> float:
 
 BAR_MAX_FRAC = 0.2  # a bar higher than this is not a letterbox (a fade, a dark screen)
 BAR_SYMMETRY = 0.02  # top and bottom bar heights agree within this fraction of the height
+# Narrower than 16:9 the game draws its 3-D picture (and the trial HUD) in a centred 16:9 box: black bands
+# above and below on EVERY trial frame (2560x1600, 2026-12-14_164517: 40 px of 800 each, the intro's 80).
+# The intro's bars come on top of those bands; a bar must exceed the band by this much of the height.
+INTRO_OVER_BAND = 0.025
 
 
 def letterbox_score_any(gray: np.ndarray) -> float:
     """The same test with the bar height MEASURED (frames of another aspect ratio than 16:9): the bars
     run from the edge to the first row with more than ``BAR_LIT_MAX`` lit pixels; both must be at least
     4.5 % and at most ``BAR_MAX_FRAC`` high and agree within ``BAR_SYMMETRY``; then the 16:9 thresholds
-    apply to the 3 % of rows just inside each bar. UNVERIFIED: no intro of another aspect ratio was
-    recorded yet."""
+    apply to the 3 % of rows just inside each bar.
+
+    Narrower than 16:9 the game letterboxes its whole trial picture to 16:9 (bands of
+    ``game_band_rows`` each): bars no higher than that band plus ``INTRO_OVER_BAND`` are the game's own
+    picture box, not the intro. Verified at 1280x800 (2560x1600 client, 2026-12-14_164517): trial frames
+    40 / 40 px, intro 80 / 80 px, menus 0. A game that did NOT letterbox at 16:10 would show the intro
+    with 44 px bars and not be read as one: the trial then starts with the HUD after the loading screen."""
     h = gray.shape[0]
     lit = np.count_nonzero(gray > BAR_BLACK, axis=1) > BAR_LIT_MAX * gray.shape[1]
     lim = int(BAR_MAX_FRAC * h) + 1
@@ -187,6 +196,8 @@ def letterbox_score_any(gray: np.ndarray) -> float:
     tb, bb = int(top_rows[0]), int(bot_rows[0])
     if min(tb, bb) < int(0.045 * h) or abs(tb - bb) > BAR_SYMMETRY * h:
         return 0.0
+    if min(tb, bb) <= game_band_rows(gray.shape[1], h) + INTRO_OVER_BAND * h:
+        return 0.0  # the game's own 16:9 picture box (every trial frame at 16:10), not the intro
     mid = gray[tb + int(0.1 * h) : h - bb - int(0.1 * h)]
     if mid.size == 0 or float(mid.mean()) < MID_MEAN_MIN:
         return 0.0
@@ -195,6 +206,13 @@ def letterbox_score_any(gray: np.ndarray) -> float:
         if edge.size == 0 or np.count_nonzero(edge > EDGE_BLACK) < EDGE_LIT_MIN * edge.size:
             return 0.0
     return 1.0
+
+
+def game_band_rows(width: int, height: int) -> float:
+    """Rows of the black band above (and below) the game's centred 16:9 picture at an aspect narrower
+    than 16:9 (0 otherwise): 40 of 800 at 16:10."""
+    a = width / height if height else ASPECT_REF
+    return max(0.0, (1.0 - a / ASPECT_REF) / 2.0 * height)
 
 
 def loading_bar_score(gray: np.ndarray, bar: Region) -> float:

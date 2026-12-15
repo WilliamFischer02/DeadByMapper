@@ -404,18 +404,79 @@ decided, decided earlier on this PC, or still being tried (`PerceptionService`, 
 5 s; nothing is added at 16:9). Cost while undecided: ~16 ms per analysed frame on the synthetic scenes
 (four perk evaluations) - a few seconds per new resolution; decided: as before plus one 4x frame per 5 s.
 
-Intro letterbox: at 16:9 unchanged. At another aspect the bar height is measured (a fixed-aspect intro
-picture gives 80 px bars at 1280x800 for a 2:1 picture): bars 4.5-20 % high, top and bottom within 2 %,
-the same black / edge thresholds just inside them (`screen_features.letterbox_score_any`, UNVERIFIED).
+Intro letterbox: at 16:9 unchanged. At another aspect the bar height is measured: bars 4.5-20 % high, top
+and bottom within 2 %, the same black / edge thresholds just inside them (`screen_features.
+letterbox_score_any`), and - narrower than 16:9 - higher than the game's own 16:9 picture band plus 2.5 %
+of the height (see below).
+
+### First real 16:10 frames (2026-12-14, branch `m10/hud-scopes`)
+
+Session `2026-12-14_164517` (laptop, 2560x1600 windowed fullscreen, HUD 100, MenuScaleFactor 100,
+`HUDConstrainedAspectRatio=False`, stored 1280x800; two survivor trials, Mother's Dwelling and The Thompson
+House). What the frames show:
+
+- **The trial picture is letterboxed to 16:9**: black bands of 40 of 800 rows above and below every trial
+  frame; the intro's bars are 80 rows (its own bars on top of the bands); menus, lobby and tally use the
+  whole screen (no bands). The trial HUD lives in that 16:9 box: model `box`. Before this branch every
+  trial frame passed the letterbox test and was labelled `intro` - no gen counter, portrait or progress
+  reader ran (they read only on `in_match`), and the perks were never evaluated, so the trial HUD got no
+  vote until a dark scene broke the letterbox test. `letterbox_score_any` now rejects bars no higher than
+  the game's band + 2.5 % (`game_band_rows`, `INTRO_OVER_BAND`): trial frames 40/40 -> not the intro,
+  intro 80/80 -> intro. A game that did not letterbox would show the intro with 44-row bars and not be read
+  as one (the trial then starts with the HUD after the loading screen).
+- **The menus follow `width`** (Unreal "scale to fit", the UI scaled by 2560/1920 and anchored to the real
+  screen edges). Measured with the OCR boxes of whitelisted words against the same words at 16:9
+  (`2026-11-11_004523`): BACK x 0.0641-0.1195 / 0.0648-0.1211 (16:9 / 16:10), y 0.9208-0.9431 / 0.9300-0.9475
+  (`width` predicts 0.9287-0.9488; `height` predicts x 0.071-0.133; `stretch` y as at 16:9); CANCEL and
+  READY the same; CONTINUE (tally) y 0.9194-0.9347 / 0.9275-0.9400 (`width`: 0.9275-0.9412). The classifier
+  cannot see this itself: the region boxes are loose, the words fall inside them under `height`, `width`
+  and `stretch` alike.
+- **The intro title follows the trial HUD** (`box`): the title line's centre is at y 0.800 at 16:10 against
+  0.834 at 16:9 (`box` predicts 0.800, `width` 0.850, `height` / `stretch` 0.834).
+
+**Layout scope groups**: every region names its group in `hud_regions.default.json` (`group`: `trial`
+default, `menu` for `menu_map_title`, `loading_bar`, `loading_screen`, `menu_button`, `menu_back`,
+`tally_buttons`, `match_result`, `own_name_plate`). The screen classifier holds one `LayoutArbiter` per
+group: the perk diamonds vote for the trial HUD, the loading bar and the menu / result words for the menus.
+Each region is placed by its own group's layout and read through the union of the candidates while its
+group is open; OCR's forbidden name columns follow the TRIAL group (every candidate's column until it is
+decided). Models that read together on every voting observation (never one without the other) are
+**equivalent**: a tie between them decides once it has the votes, with the group's measured preference
+(`state_classifier.MENU_PREFER = ("width",)`; `TRIAL_PREFER = ("box",)` for ties before the votes), and the
+record and the health line say so. Saved: `layouts: {trial: {...}, menu: {...}}` in the calibration file
+(an old single `layout` record is read for the groups whose evidence decided it, and replaced at the next
+save). Health line: `HUD layout at 16:10: trial HUD 'box' decided (...); menus 'width' decided, equivalent
+to 'height' = 'stretch' for everything read (...)`.
+
+Result on `2026-12-14_164517` (`tools/perception_probe.py`, whole session, 15 fps):
+
+| | before | after |
+|---|---|---|
+| per-frame labels in trials | intro 11580, in_match 1132 | in_match 12563, intro 114 |
+| gen counter changes | 1 (a false "0" at 473.8 s) | 10: 5-4-3-2 (trial 1), 5-4-3-2-1-0 (trial 2) |
+| gen counter reads / unreadable | 408 / 62 % | 4414 / 27 % |
+| interactions | 4 | 23 (generator 13, heal 6, hook 4) |
+| own status changes | 9 (one false `carried`) | 26 incl. downed, carried, hooked in both trials |
+| teammate cues | 1 | 14 (hooks, sacrifices, gates powered, gate opened) |
+| map title | trial 2 at 69 (below acceptance) | both at 100 |
+| layout | undecided (width 275, stretch 273, height 268, box 227) | trial `box` 9.4 s / 9.8 s after the intro of trial 1 / 2 (each run alone); menus `width` (equivalent set) |
+
+Cost: 9.95 ms per analysed frame (8.4 % of a core at 15 fps), against 6.8 ms before - the HUD readers now
+run through the trials. Not read on this recording: the outcome (no MATCH RESULT heading was read on either
+tally; whether it was on screen is not established), the event loading screen ("Bone Chill" art with a blue
+bar - not black; read as `loading` only from the offering backdrop). The Visual Terror Radius heart now
+reports through the trials (170 present / absent changes, 78-111 bpm) - NOT checked against the picture;
+its search area and the optical-flow / exit-gate masks are still fixed fractions of the whole frame (the
+bands are black and static, so they add no flow).
 
 **Look at a new resolution in one go**: `tools/hud_probe.py <session or screenshot> --out <dir>`
 (docs/DATA_COLLECTION.md S6) - one PNG per picked frame, one panel per candidate model with every box
 and what each reader reads through it; never-OCR regions are blacked out under every candidate.
 
 Not verified / open:
-- Everything about real 16:10 frames: which model DBD uses, whether `HUDConstrainedAspectRatio` switches
-  between `box` and a full-screen model, whether the menus (MenuScaleFactor) follow the same rule as the
-  in-trial HUD (they share one model here), the intro bar height.
+- 16:10 is known for ONE setting (`HUDConstrainedAspectRatio=False`, HUD and menu scale 100): trial HUD
+  `box`, menus `width`. Whether `HUDConstrainedAspectRatio=True`, other HUD / menu scales, 4:3 or 21:9
+  change that is not known; the arbiters still decide from the frames, the preferences only break ties.
 - Not aspect-aware yet (listed, not changed): optical-flow and exit-gate HUD masks (`motion_flow.
   MASK_BOXES`, `exit_gate.EXCLUDE`, the place / view-shift masks) are fixed fractions - at 16:10 under
   `height` the portrait column ends at x 0.105 and the perks start at 0.81, still inside them; learned

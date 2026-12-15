@@ -90,7 +90,9 @@ def _recorded_calibration(gs: dict[str, str], hud: float):
 class TrialTimelineLearner:
     name = "trial_timeline"
     title = "Reading the game screen"
-    version = 5  # 5: portrait references only at a real trial start; an outcome word only under MATCH RESULT
+    version = 6  # 6: off 16:9 the trial HUD and the menus get separate layout decisions; the game's own
+    # 16:9 letterbox at 16:10 is no intro (16:9 sessions extract the same as v5)
+    # 5: portrait references only at a real trial start; an outcome word only under MATCH RESULT
     # 4: portraits judged against each slot's own start-of-trial portrait; a teammate hook
     # needs a down / carry before it, at most 3 per slot (false hooks fed the audio lane's examples)
     # 3: Esc menu is an overlay, trial fragments < 45 s are not trials, own state ends actions

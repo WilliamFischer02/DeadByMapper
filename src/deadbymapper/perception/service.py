@@ -82,7 +82,7 @@ class PerceptionService(Service):
         self.client_size: tuple[int, int] | None = None  # the game's client area (from the frame's scale)
         self._health_base = ("down", "")
         self._layout_text = ""
-        self._layout_key: tuple[str, bool] | None = None
+        self._layout_key: tuple[tuple[str, bool], ...] | None = None
         self._layout_said_ns = 0
         self.pipeline: PerceptionPipeline | None = None
         self.frames = 0
@@ -148,7 +148,7 @@ class PerceptionService(Service):
         a = p.classifier.arbiter if p is not None else None
         if p is None or a is None or a.reference:
             return
-        key = (a.layout.model, a.decided is not None)
+        key = tuple((g.layout.model, g.decided is not None) for g in p.classifier.arbiters.values())
         now = self.clock.now_ns()
         if key == self._layout_key and now - self._layout_said_ns < 5_000_000_000:
             return
