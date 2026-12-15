@@ -15,6 +15,95 @@ what's next, what we need from the user. Details go in DECISIONS.md, ROADMAP.md 
 
 ---
 
+## 2026-12-14 (evening) - Round 5 (m10) - the owner's first two laptop trials: marks visible and counted, the HUD read at 16:10, the laptop's turn rate learned; review 9; exe installed on the laptop
+**State:** main = `a93c120` + this note (local commits, NOT pushed); 910 passed, 2 skipped, ruff clean.
+**Installed exe on the laptop = `a93c120`** (`packaging\build.ps1 -SkipTests`, smoke test exit 0, 275.8 MB,
+Desktop + Start Menu shortcuts). The owner's `settings.json` has `learn.enabled: false`: with the exe nothing
+is recorded or learned until Learn mode is switched on in the dashboard (their two trials were run from the
+repo with `--learn`).
+
+**The owner's report:** "I played two games, as I couldn't get custom games to work. On the second game I
+marked almost every generator with F9 although I saw no visual indication on the map ... and one gate with
+F10. Eventually we need a locked-on positional dot."
+
+**What the session showed** (`2026-12-14_164517`: Mother's Dwelling, then Thompson House; 2560x1600, 30 fps):
+- **Marks were recorded and then ignored twice**: the match model only touched spots on maps that have
+  spots, and `Localizer._on_mark` dropped every F9 / F10 on an outline-only map.
+- **No HUD reader ran**: at 16:10 the game letterboxes the TRIAL picture to 16:9 (40 of 800 rows); the bands
+  were taken for the intro on every trial frame. And the trial HUD follows the `box` model while the menus
+  follow `width` - one arbiter for both never decided (313 : 223).
+- **The carried turn rate was 25 % low**: 0.1056 +- 8.2 % carried from the desktop; the laptop measures
+  0.132 (two picture closures; two returns to a marked generator: 0.131; outline fit of trial 1: k >= 1.25).
+- Area all trial, no dot - correctly: the placement of trial 2 is not unique (four families, top 0.24).
+
+**Changed:**
+- Marks are finds (`world/match_model.py`, `ui/bridge.py`, `MinimapWindow.qml`, `MarkGlyph.qml`,
+  `NotedTally.qml`): each press shows a pill over the map for 2 s ("Generator noted" ...) and a tally in the
+  footer; under "area" a mark is counted and never drawn through the guess (review 8's rule holds).
+- HUD layout per scope (`capture/regions.py` `group`, `perception/hud_layout.py`, `state_classifier.py`,
+  `screen_features.py`): one arbiter for the trial HUD, one for the menus; the game's own 16:9 bands are
+  not the intro. On the session: in_match frames 1132 -> 12563, generator counter 5-4-3-2 and
+  5-4-3-2-1-0, interactions 4 -> 23, own-status changes 9 -> 26. 16:9 probe output byte-identical on
+  three sessions. `trial_timeline` v6.
+- Title read per candidate box while the trial layout is open (`perception/map_title.py` `alt_regions`,
+  `state_classifier.alternatives`): the layout is decided from the HUD, AFTER the title; through the union
+  box the Thompson title scored 0.69-0.71 in replay (no map), now 1.00 three times.
+- Marks toward LOCKED (`localization/localizer.py`, `outline.py`, `batch_align.py`, `sim/`): an exit-gate
+  mark / perceived gate = the player is at the outer wall (2.5 m band mixed with a uniform, one gate once);
+  F9 feeds the turn-scale closures; `GEN_INSIDE_FIELD` built and OFF. Bench: false-LOCKED unchanged.
+- Review 9 (PASS WITH FIXES, no fair-play finding), all "must fix" and four "next round" items applied:
+  equivalent models keep all their name columns dark for OCR; legacy calibration records speak only on a
+  group's own evidence; a gate MARK counts half (`MARK_GATE_WEIGHT`), a perceived gate tops it up; switches
+  pinned; `bench_global --no-mark-evidence / --gen-inside`; `align_trial(k_values)` used.
+- `input/turn_prior.py`: `OTHER_SETUP_REL = 0.20` on anything carried across a FOV difference.
+- docs: DATA_COLLECTION S9 (a public match that teaches the map), LOCALIZATION "Round 5" and "First real
+  test of a carried value", MAP_DETECTION (layout scopes), UI_DESIGN (the one toast).
+
+**Done in the owner's data folder** (the app was closed; nothing else touched):
+- An empty `keep` file in each of the 15 sessions that still have video. Reason: raw media stood at
+  10.01 GB against the 10 GB budget - the next digest would have started deleting the November
+  recordings, oldest first, and they are the regression corpus (16:9 baselines, audio bench). Delete the
+  `keep` files to give the space back.
+- `tools/learn.py digest 2026-12-14_164517` (308 s): laptop turn rate learned, 0.1324 deg/count +- 11 %,
+  2 trials, not settled - the next laptop trial starts `learned`. The other 14 sessions with video are
+  pending re-extraction under `trial_timeline` v6; the app's worker does it between trials (same output
+  at 16:9, about 4 min each at idle priority).
+
+**Verified on hardware:** the owner's two public trials (above). Replay of trial 2 through the whole live
+pipeline with the learned turn rate, throw-away user folder: map identified 1.00, generators 5 -> 0, gates
+powered, 11 marks -> 9 generator finds + 1 gate, **display "area" for the whole trial, never a dot**.
+NOT seen by anyone on a real display: the toast, the tally, the area regions.
+
+**Not read on that session:** the outcome (no MATCH RESULT heading found on either tally - not established
+whether it was on screen); the event loading screen (only via the offering backdrop); the generator
+counter is unreadable 27 % of the time, almost all on Thompson House (the 16:9 Thompson session: 49 %).
+
+**Next (in order):**
+1. **localization:** a heading-consistency veto before LOCKED (1 false LOCKED in 20 seeds on the square
+   test arena with heading jumps, before and after round 5); a false-F9 bench row (`--wrong-gen-mark-at`);
+   re-bench the gate rows at mark weight 0.5; `_pin_all` must not pin old marks through the first dot
+   (review 9 item 7).
+2. **localization + lead:** automatic placement of a finished trial, behind the rule the lane proposed
+   (top family >= 0.8, 5 : 1 over the runner-up under both turn-scale priors, consistent with generator
+   pairs, own false-LOCKED row) - this is the road to a dot that locks on a map seen before.
+3. **vision:** MATCH RESULT at 16:10; the Thompson generator counter; masks for flow / gate / heart are
+   still whole-frame fractions.
+4. **input:** what differs between the two setups (resolution? device?) - the settings key holds neither.
+5. Round-4 list still open: live 360 closure, fixed-lag smoother, spawn prior, hook spots, 9 stub maps.
+
+**Needs from the user:**
+- Switch **Learn mode on** in the dashboard (Learning card), then play public matches by S9
+  (docs/DATA_COLLECTION.md): F9 at every generator while standing at it, F9 again when back at the same
+  one, F10 only at a gate switch, F8 when the pane is wrong.
+- The F10 at 26:41 of the session (2 generators left, gates unpowered): standing at the gate switch, or
+  looking at the gate from a distance? Under the only placement the picture supports it is 16 m inside the
+  wall.
+- What went wrong with Custom Game. Which mouse on each PC (the same one?), and the desktop's Windows
+  pointer speed.
+- After two trials on one map: dashboard -> Routes, place the routes (S8).
+- Still open from round 4: clock 1-12 or 3x3 zones, is 12 o'clock where their callouts have it, the first
+  30 seconds habit, whether lobby / tally screens in stored video need masking, the pane on a real display.
+
 ## 2026-12-14 - Round 4 (m10) - map detail (clock / zones / tiles), area-until-earned display, turn-rate prior, 16:10 groundwork; review 8
 **State:** main = round-4 merges + review-8 fixes + this note (local commits, NOT pushed); full suite green
 (879 passed, 2 skipped), ruff clean, `validate_maps` 48 maps OK (38 partial, 9 stub, 1
