@@ -18,7 +18,8 @@ there is only ever one live copy (`core/single_instance.py`, `bridge.dashboardFo
 - **Pre-attentive first.** Meaning is carried by shape, then colour, then motion. Text comes last and
   is never needed mid-chase.
 - **One number, one line.** The pane shows a single number (gens left) and a single hint line. It
-  never shows a second number, a paragraph, a dialog, a toast or a modal.
+  never shows a second number, a paragraph, a dialog or a modal. ONE toast exists: the ~2 s answer to
+  the player's own key (F9 / F10 / F8, "Your keys answer at once") - nothing else may use it.
 - **Never steals focus.** As an overlay (the default) the pane is Tool + frameless + always-on-top +
   `WindowDoesNotAcceptFocus` (+ `WS_EX_NOACTIVATE`). It is click-through by default, and interaction
   is opt-in (a hold-modifier unlock in M7). In window mode it is a normal window, but it still
@@ -35,7 +36,8 @@ there is only ever one live copy (`core/single_instance.py`, `bridge.dashboardFo
   - the gens-left number pops once (240 ms) when it drops;
   - the status pip breathes while loading or locating;
   - a switch of the shown placement cross-fades ONCE (400 ms; see "Position display" below);
-  - the glyph of a key's confirmation pops once per press (240 ms; see "Your keys answer at once").
+  - a key's toast appears at once, its glyph pops once per press (240 ms) and it fades out over its last
+    400 ms (see "Your keys answer at once").
   Nothing else moves. After the trial nothing moves at all.
 - **Honest states.** BREADCRUMB, NO FIX, ESTIMATE, LOCATING and LOCKED look different. A "locked-looking"
   dot that is wrong is the worst possible bug (the false-lock rate is benchmarked).
@@ -77,7 +79,8 @@ there is only ever one live copy (`core/single_instance.py`, `bridge.dashboardFo
 | Recording (learn mode) | 6 px dot after the map name | `rec` | only while picture + sound are recorded |
 | Alternative positions | thin rings, tap to confirm | `player` at 35 % | only while SEARCHING/CONVERGING |
 | Noted, not on the map | footer, right of the hint: one 9 px diamond per generator, one gate bar per gate, then "noted" | `gen` / `gate`, word `textDim` | only while a find of this trial is not drawn; counted by repetition (never a second number), max 7 each then "+" |
-| Key confirmation (F9 / F10 / F8) | footer for 2 s: diamond / gate bar / flag + "Generator noted" (DemiBold `text`) + where it is shown (`textDim`) | `gen` / `gate` / `player` | replaces the whole footer line (hint, tally, legend) for that moment |
+| Key toast (F9 / F10 / F8) | pill over the bottom of the map, centred, above the scale-bar row: 13 px glyph + "Generator noted" 15 px DemiBold | `text` on `toastBack`, `hairlineStrong` rim | `bridge.markFlashMs` (2 s), restarts on every press; at the TOP of the map when the drawn dot is under its spot |
+| Key confirmation, footer | for the same 2 s: glyph + "Generator noted" (DemiBold `text`) + where it is shown (`textDim`) | `gen` / `gate` / `player` | replaces the whole footer line (hint, tally, legend) for that moment |
 | Generator you worked on | 12 px diamond inside a 20 px white diamond keyline ("yours") | `gen` / `genDone`, keyline `player` | seen = hollow; worked on = solid; completed = green + tick |
 | Exit gate you found | the gate bar on a dark 24x14 badge with a gate-blue border; upright on an east/west wall | `gate` | seen or touched = badge; gates powered = 30x18 badge + breathing gate ring |
 | Chest / totem / hook you found | 8 px outline: square / triangle / T, dark keyline | `minor` | quiet: never animated, never ringed |
@@ -106,8 +109,12 @@ moment the gates are powered it grows and gets the powered-gate ring, and the hi
 **Your keys answer at once** (2026-12-14: on an outline-only map under an AREA display the owner pressed
 F9 six times and F10 five times and nothing on the pane changed). Every F9 / F10 in a trial is a find
 where the player stands - like a generator worked on, merged with one within 6 m (five F10 presses are one
-gate; a mark at the generator being repaired is that generator) - and F8 is a note. The footer confirms each
-press for `bridge.MARK_FLASH_S` (2 s): "Generator noted" / "Exit gate noted" / "Moment noted", then where:
+gate; a mark at the generator being repaired is that generator) - and F8 is a note. Each press is answered
+where the eye already is: a toast over the bottom of the map ("Generator noted" / "Exit gate noted" /
+"Moment noted", 15 px DemiBold on `toastBack`) for `bridge.MARK_FLASH_S` (2 s), restarted by every press
+(five presses read as "it heard me"), moved to the top of the map when the drawn dot is under it, centred
+on the view - never at a place. An 11 px line under the map is not seen while running from a killer. The
+footer says the same for those 2 s and adds where:
 "— on the map" (a dot: the find is pinned and drawn as above), "— on your route" (breadcrumb view),
 "— shown once you're located" (no dot earned: the find is NOT drawn - an area is not a place, review 8),
 "— counted, no position for it" (pressed before the route had any position). After it, while finds are not

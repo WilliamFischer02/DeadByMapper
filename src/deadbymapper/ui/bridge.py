@@ -1345,6 +1345,8 @@ class AppBridge(QObject):
     genHotkey = Property(str, lambda self: self._hotkey_name("generator"), constant=True)
     gateHotkey = Property(str, lambda self: self._hotkey_name("exit_gate"), constant=True)
     noteHotkey = Property(str, lambda self: self._hotkey_name("note"), constant=True)
+    # how long a key's confirmation stays (the pane's toast fades out over its last 400 ms)
+    markFlashMs = Property(int, lambda self: int(MARK_FLASH_S * 1000), constant=True)
     paneHotkey = Property(str, lambda self: self._hotkey_name("minimap"), constant=True)  # show / hide the minimap
 
     def _hotkey_name(self, kind: str) -> str:
