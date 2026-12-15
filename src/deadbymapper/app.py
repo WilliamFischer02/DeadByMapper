@@ -942,6 +942,10 @@ class App:
         self._gs_evt = e
         if self.mode == "replay" and e.values:
             self._game_settings = dict(e.values)  # the recording's own record of its settings wins
+        if self.mode == "live" and "HudScaleFactor" in e.changed:
+            media = self.media  # (no lock: a recorder made after this reads the changed setting itself)
+            if media is not None:  # the names move with the HUD: mask their new place as well (review 10c)
+                media.add_mask(self._stored_video_mask(), self._stored_video_mask_for())
         if self.mode == "demo" or not set(e.changed) & TURN_RATE_SETTINGS:
             return
         if not self._trial_in_progress():

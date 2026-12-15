@@ -433,6 +433,24 @@ def media_bytes(root: Path | None = None) -> int:
     return sum(p.stat().st_size for p in root.glob("*/*") if p.suffix in MEDIA_SUFFIXES)
 
 
+def _finish_prune(d: Path) -> None:
+    """A prune that was ENDED half way (the worker can end at any line). Media files still under their own
+    name = it was still renaming: put the others back, the session is whole again. None left = all had
+    moved and the deleting had begun: finish that."""
+    aside = list(d.glob("*" + PRUNING_SUFFIX))
+    if not aside:
+        return
+    renaming = any(p.suffix in MEDIA_SUFFIXES for p in d.glob("*"))
+    for p in aside:
+        try:
+            if renaming:
+                p.rename(p.with_name(p.name.removesuffix(PRUNING_SUFFIX)))
+            else:
+                p.unlink(missing_ok=True)
+        except OSError:
+            log.info("left-over %s is still in use", p.name)
+
+
 def prune_media(
     store: KnowledgeStore,
     keep_gb: float,
@@ -452,6 +470,8 @@ def prune_media(
     budget = int(keep_gb * 1e9)
     # Kept sessions are the player's own business: they neither count against the budget nor are pruned.
     sessions = sorted(p for p in root.iterdir() if p.is_dir() and not _kept(p))
+    for d in sessions:
+        _finish_prune(d)
     total = sum(p.stat().st_size for d in sessions for p in d.glob("*") if p.suffix in MEDIA_SUFFIXES)
     pruned: list[str] = []
     if total <= budget:
@@ -465,11 +485,6 @@ def prune_media(
         by a fragment's - review 10b). So every file is first RENAMED aside (a rename needs the same
         access as a delete and can be undone); only when all of them moved are they deleted. A session
         that stays is not marked; the next digest tries again."""
-        for stale in d.glob("*" + PRUNING_SUFFIX):  # a prune that was killed between the two steps
-            try:
-                stale.unlink(missing_ok=True)
-            except OSError:
-                log.info("left-over %s is still in use", stale.name)
         files = [p for p in d.glob("*") if p.suffix in MEDIA_SUFFIXES]
         moved: list[tuple[Path, Path]] = []
         try:

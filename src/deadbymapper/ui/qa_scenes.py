@@ -188,11 +188,13 @@ def install_fake_placement(routes: list[Any]) -> list[tuple[str, int, Any]]:
     def trial_routes(_store: Any, _registry: Any, *, limit: int = 20) -> list[Any]:
         return list(routes[:limit])
 
-    def place_trial(_store: Any, session: str, trial: int, x0: float, y0: float, psi: float) -> None:
+    def place_trial(
+        _store: Any, session: str, trial: int, x0: float, y0: float, psi: float, *, scale: float = 1.0, dpc: Any = None
+    ) -> None:
         calls.append((session, trial, (x0, y0, psi)))
         for i, r in enumerate(routes):
             if (r.session, r.trial) == (session, trial):
-                routes[i] = dataclasses.replace(r, placed=(x0, y0, psi % 360.0))
+                routes[i] = dataclasses.replace(r, placed=(x0, y0, psi % 360.0), scale=scale)
 
     def unplace_trial(_store: Any, session: str, trial: int) -> None:
         calls.append((session, trial, None))

@@ -189,7 +189,7 @@ def test_route_view_starts_placed_then_suggested_then_centred():
     assert centred["length"] == "106 m" and centred["duration"] == "6:52" and centred["mapName"] == "Test Arena"
     assert centred["when"].startswith("Today ")
     sug = route_view(_route(suggestion=(30.0, 60.0, 370.0), suggestion_confidence=0.55), arena)
-    assert sug["origin"] == "suggestion" and sug["start"] == {"x0": 30.0, "y0": 60.0, "psi": 10.0}
+    assert sug["origin"] == "suggestion" and sug["start"] == {"x0": 30.0, "y0": 60.0, "psi": 10.0, "scale": 1.0}
     assert sug["confidenceWord"] == "a rough guess"
     placed = route_view(_route(suggestion=(1.0, 2.0, 3.0), placed=(20.0, 75.0, 35.0)), arena)
     assert placed["state"] == "placed" and placed["origin"] == "placed" and placed["start"]["psi"] == 35.0
@@ -310,11 +310,11 @@ def fake_placement(monkeypatch):
     ]
     calls: list[tuple] = []
 
-    def place(_store, session, trial, x0, y0, psi):
+    def place(_store, session, trial, x0, y0, psi, *, scale=1.0, dpc=None):
         calls.append(("place", session, trial, x0, y0, psi))
         for i, r in enumerate(routes):
             if (r.session, r.trial) == (session, trial):
-                routes[i] = dataclasses.replace(r, placed=(x0, y0, psi))
+                routes[i] = dataclasses.replace(r, placed=(x0, y0, psi), scale=scale)
 
     def unplace(_store, session, trial):
         calls.append(("unplace", session, trial))

@@ -762,7 +762,13 @@ def route_view(r: Any, mp: MapData | None, *, now: float | None = None) -> dict[
             {"x": round(_f(s.x), 2), "y": round(_f(s.y), 2), "what": str(s.what), "seconds": round(_f(s.seconds), 1)}
             for s in (r.stops or ())
         ],
-        "start": {"x0": round(start[0], 2), "y0": round(start[1], 2), "psi": round(start[2] % 360.0, 1)},
+        "start": {
+            "x0": round(start[0], 2),
+            "y0": round(start[1], 2),
+            "psi": round(start[2] % 360.0, 1),
+            "scale": round(_f(r.scale, 1.0), 3) if r.placed is not None else 1.0,
+        },
+        "dpc": _f(r.dpc) if r.dpc else 0.0,
         "origin": origin,
         "confidence": round(min(max(_f(r.suggestion_confidence), 0.0), 1.0), 2),
         "confidenceWord": confidence_word(r.suggestion_confidence) if r.suggestion is not None else "",
@@ -1628,17 +1634,25 @@ class AppBridge(QObject):
         self._routes_job(None)
 
     @Slot(str, int, float, float, float)
-    def placeRoute(self, session: str, trial: int, x0: float, y0: float, psi_deg: float) -> None:
+    @Slot(str, int, float, float, float, float)
+    def placeRoute(self, session: str, trial: int, x0: float, y0: float, psi_deg: float, scale: float = 1.0) -> None:
         vals = (_f(x0, float("nan")), _f(y0, float("nan")), _f(psi_deg, float("nan")))
-        if not session or not all(math.isfinite(v) for v in vals):
+        size = _f(scale, float("nan"))
+        if not session or not all(math.isfinite(v) for v in (*vals, size)) or size <= 0.0:
             return
+        # the turn rate the page drew the route with: the placement is only true for that shape
+        key = f"{session}#{int(trial)}"
+        item = next((r for r in self._s["routes"].get("items", []) if r.get("key") == key), None)
+        dpc = (item or {}).get("dpc") or None
+        if self._pb_data is not None and self._pb_key == key and self._pb_data.dpc > 0.0:
+            dpc = self._pb_data.dpc  # the timed line is the one drawn; the list may be newer (a digest)
 
         knowledge = self._app.knowledge  # the closure runs on a worker thread: no reference to self
 
         def place() -> None:
             from ..learning import placement
 
-            placement.place_trial(knowledge, session, int(trial), *vals)
+            placement.place_trial(knowledge, session, int(trial), *vals, scale=size, dpc=dpc)
 
         self._routes_job(place)
 
@@ -1750,11 +1764,12 @@ class AppBridge(QObject):
             self.seekPlayback(t)
 
     @Slot(str, float, float, float, result="QVariantMap")
-    def checkPlacement(self, key: str, x0: float, y0: float, psi_deg: float) -> dict[str, Any]:
+    @Slot(str, float, float, float, float, result="QVariantMap")
+    def checkPlacement(self, key: str, x0: float, y0: float, psi_deg: float, scale: float = 1.0) -> dict[str, Any]:
         """How a placement sits on the map right now (the page asks while the route is moved): generator
         stops inside, the exit-gate mark's distance to the outer wall, the parts of the drawn route that
         leave the outline (index runs into the drawn path) and one plain-language line."""
-        vals = (_f(x0, float("nan")), _f(y0, float("nan")), _f(psi_deg, float("nan")))
+        vals = (_f(x0, float("nan")), _f(y0, float("nan")), _f(psi_deg, float("nan")), _f(scale, float("nan")))
         geo = self._placement_geo(key) if all(math.isfinite(v) for v in vals) else None
         if geo is None:
             return {"line": "", "level": "none", "outside": [], "gate": {}, "gensIn": 0, "gens": 0}

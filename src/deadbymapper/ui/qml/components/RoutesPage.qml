@@ -55,7 +55,8 @@ Item {
     function angleDiff(a, b) { var d = Math.abs(((a - b) % 360 + 540) % 360 - 180); return d }
     readonly property bool changed: sel !== null && (Math.abs(placer.x0 - sel.start.x0) > 0.05
                                                      || Math.abs(placer.y0 - sel.start.y0) > 0.05
-                                                     || angleDiff(placer.psi, sel.start.psi) > 0.05)
+                                                     || angleDiff(placer.psi, sel.start.psi) > 0.05
+                                                     || Math.abs(placer.size - sel.start.scale) > 0.002)
     // placed / not placed / changed since save - in words, with a shape (PlacementTag)
     readonly property string placeState: !sel ? ""
         : changed ? "changed"
@@ -66,7 +67,7 @@ Item {
     Timer {
         id: checkTimer
         interval: 60
-        onTriggered: page.check = page.sel ? bridge.checkPlacement(page.sel.key, placer.x0, placer.y0, placer.psi) : ({})
+        onTriggered: page.check = page.sel ? bridge.checkPlacement(page.sel.key, placer.x0, placer.y0, placer.psi, placer.size) : ({})
     }
 
     function fmt(t) { var s = Math.max(0, Math.floor(t)); return Math.floor(s / 60) + ":" + (s % 60 < 10 ? "0" : "") + (s % 60) }
@@ -220,9 +221,10 @@ Item {
             readonly property int gap: 16
             readonly property int bottomH: 18 + 8 + 32
             readonly property int mainH: height - bottomH - 12
-            readonly property bool wide: width >= 600
+            // side by side down to the smallest window (568 px here): stacked, the map would be a strip
+            readonly property bool wide: width >= 540
             // map column: half the width, no wider than the height it can use (it is about square)
-            readonly property int mapW: wide ? Math.min(Math.floor((width - gap) / 2), mainH - 60) : width
+            readonly property int mapW: wide ? Math.min(Math.floor((width - gap) / 2), mainH - 100) : width
             readonly property int leftW: wide ? width - gap - mapW : width
             readonly property int videoBlockH: wide ? mainH
                 : Math.min(Math.round(width * 0.625), Math.round(mainH * 0.36)) + 32 + 8 + 44 + 10
@@ -284,8 +286,29 @@ Item {
                     id: nudges
                     y: caption.y + caption.height + 8
                     width: parent.width
-                    height: 32
+                    height: 72
                     readonly property bool on: page.sel !== null && placer.hasMap && !page.busy
+                    // size: the second row, with the value beside the buttons that change it
+                    Row {
+                        objectName: "sizeRow"
+                        y: 40
+                        spacing: 4
+                        ActionButton { objectName: "sizeDownBig"; text: "−10%"; pad: 16; enabledLook: nudges.on && placer.size > placer.sizeMin; Accessible.name: "Make the route 10 percent smaller"; onClicked: placer.nudgeSize(-0.1) }
+                        ActionButton { text: "−2%"; pad: 16; enabledLook: nudges.on && placer.size > placer.sizeMin; Accessible.name: "Make the route 2 percent smaller"; onClicked: placer.nudgeSize(-0.02) }
+                        ActionButton { text: "+2%"; pad: 16; enabledLook: nudges.on && placer.size < placer.sizeMax; Accessible.name: "Make the route 2 percent larger"; onClicked: placer.nudgeSize(0.02) }
+                        ActionButton { text: "+10%"; pad: 16; enabledLook: nudges.on && placer.size < placer.sizeMax; Accessible.name: "Make the route 10 percent larger"; onClicked: placer.nudgeSize(0.1) }
+                    }
+                    Text {
+                        objectName: "sizeReadout"
+                        anchors.right: parent.right
+                        y: 40
+                        height: 32
+                        verticalAlignment: Text.AlignVCenter
+                        text: "Size " + Math.round(placer.size * 100) + "%"
+                        color: theme.text
+                        font.family: theme.font
+                        font.pixelSize: 12
+                    }
                     Row {
                         spacing: 4
                         ActionButton { text: "−90°"; pad: 16; enabledLook: nudges.on; Accessible.name: "Turn 90 degrees left"; onClicked: placer.nudgeTurn(-90) }
@@ -405,7 +428,7 @@ Item {
                     primary: true
                     minWidth: 140
                     enabledLook: actionsRow.on && (page.changed || page.sel.state !== "placed")
-                    onClicked: bridge.placeRoute(page.sel.session, page.sel.trial, placer.x0, placer.y0, placer.psi)
+                    onClicked: bridge.placeRoute(page.sel.session, page.sel.trial, placer.x0, placer.y0, placer.psi, placer.size)
                 }
             }
         }
