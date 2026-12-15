@@ -45,7 +45,15 @@ def _status_line(snap: object) -> str:
     m = snap.match  # type: ignore[attr-defined]
     t = m.terror
     cue = m.cues[-1].cue if m.cues else "-"
+    # finds of this trial (worked on / marked with F9 F10): how many, and how many have a place on the map
+    found = {
+        k: (sum(1 for d in m.discovered if d.kind == k), sum(1 for d in m.discovered if d.kind == k and d.pin))
+        for k in ("generator", "exit_gate")
+    }
+    finds = " ".join(f"{k}={n}({p} placed)" for k, (n, p) in found.items())
+    display = getattr(m.pose, "display", "") if m.pose else ""
     return (
+        f"marks={getattr(m, 'mark_seq', 0)} found: {finds} display={display or '-'} "
         f"state={m.match_state.value} map={m.map.id if m.map else None} "
         f"pose={m.pose.status.value if m.pose else None} gens={m.gens_remaining}"
         f"{'' if m.gens_counter_seen else '?'} gates_powered={m.gates_powered} "

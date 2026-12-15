@@ -268,17 +268,33 @@ Window {
         RefLegend {
             id: legend
             objectName: "paneRefLegend"
-            visible: canvas.refShown && !pane.loading
+            visible: canvas.refShown && !pane.loading && !markChip.visible  // a key's answer gets the whole line
             k: pane.k
             anchors { right: parent.right; rightMargin: pane.u(16); verticalCenter: footer.verticalCenter }
+        }
+
+        // finds of this trial that are not drawn (no position earned yet): one glyph each + "noted", at the
+        // end of the hint line like the reference legend - never on the map, never a place
+        NotedTally {
+            id: tally
+            objectName: "paneNoted"
+            readonly property var n: bridge.noted || ({})
+            gens: n.generator || 0
+            gates: n.exit_gate || 0
+            k: pane.k
+            visible: gens + gates > 0 && !pane.loading && !pane.idle && !markChip.visible
+            anchors { right: legend.visible ? legend.left : parent.right; verticalCenter: footer.verticalCenter
+                      rightMargin: legend.visible ? pane.u(12) : pane.u(16) }
         }
 
         Text {
             id: footer
             objectName: "paneHint"
-            anchors { left: parent.left; right: legend.visible ? legend.left : parent.right; bottom: parent.bottom; leftMargin: pane.u(16)
-                      rightMargin: legend.visible ? pane.u(12) : pane.u(16); bottomMargin: pane.u(10) }
+            anchors { left: parent.left; right: tally.visible ? tally.left : legend.visible ? legend.left : parent.right
+                      bottom: parent.bottom; leftMargin: pane.u(16)
+                      rightMargin: tally.visible || legend.visible ? pane.u(12) : pane.u(16); bottomMargin: pane.u(10) }
             height: pane.u(16)
+            visible: !markChip.visible  // one line: a key's confirmation takes it for a moment
             verticalAlignment: Text.AlignVCenter
             text: pane.hint()
             color: pane.gates ? theme.gate : theme.textDim
@@ -286,6 +302,64 @@ Window {
             font.pixelSize: pane.u(11)
             font.weight: pane.gates ? Font.DemiBold : Font.Normal
             elide: Text.ElideRight
+        }
+
+        // F9 / F10 / F8 answered at once, for ~2 s (bridge.hud.markFlash): which key it was, in the marker's
+        // shape, and where the find is shown - "on the map", or "shown once you're located" while the pane
+        // shows no dot. It replaces the hint line for that moment; the glyph pops once per press.
+        Item {
+            id: markChip
+            objectName: "paneMark"
+            readonly property string kind: pane.hud.markFlash || ""
+            readonly property string where: pane.hud.markWhere || ""
+            readonly property int seq: pane.hud.markSeq || 0
+            visible: kind !== "" && !pane.loading
+            anchors { left: footer.left; right: footer.right; verticalCenter: footer.verticalCenter }
+            height: footer.height
+            onSeqChanged: if (visible) markPop.restart()
+            onVisibleChanged: if (visible) markPop.restart()
+
+            MarkGlyph {
+                id: markGlyph
+                kind: markChip.kind || "note"
+                g: pane.u(10)
+                anchors.verticalCenter: parent.verticalCenter
+                transformOrigin: Item.Center
+                SequentialAnimation {
+                    id: markPop
+                    NumberAnimation { target: markGlyph; property: "scale"; from: 1.0; to: 1.35; duration: 90; easing.type: Easing.OutQuad }
+                    NumberAnimation { target: markGlyph; property: "scale"; to: 1.0; duration: 150; easing.type: Easing.InOutQuad }
+                }
+            }
+            Text {
+                id: markText
+                objectName: "paneMarkText"
+                x: markGlyph.width + pane.u(8)
+                height: parent.height
+                verticalAlignment: Text.AlignVCenter
+                text: markChip.kind === "generator" ? "Generator noted"
+                    : markChip.kind === "exit_gate" ? "Exit gate noted"
+                    : markChip.kind === "note" ? "Moment noted" : ""
+                color: theme.text
+                font.family: theme.font
+                font.pixelSize: pane.u(11)
+                font.weight: Font.DemiBold
+            }
+            Text {
+                objectName: "paneMarkDetail"
+                x: Math.ceil(markText.x + markText.contentWidth)
+                width: Math.max(0, markChip.width - x)
+                height: parent.height
+                verticalAlignment: Text.AlignVCenter
+                text: markChip.where === "map" ? " — on the map"
+                    : markChip.where === "route" ? " — on your route"
+                    : markChip.where === "later" ? " — shown once you're located"
+                    : markChip.where === "unknown" ? " — counted, no position for it" : ""
+                color: theme.textDim
+                font.family: theme.font
+                font.pixelSize: pane.u(11)
+                elide: Text.ElideRight
+            }
         }
     }
 }

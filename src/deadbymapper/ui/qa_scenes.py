@@ -71,12 +71,19 @@ SCENES = (
     "switch_mid",
     "switch_after",
     "window_area",
+    # F9 / F10 answered on the pane (m10/mark-feedback): an outline-only map under an AREA display - the
+    # confirmation of the last press, then the tally of what is noted but not drawn; and a dot with the
+    # marked finds drawn
+    "area_marks",
+    "area_tally",
+    "dot_marks",
     "routes_detail",
     "maps_arena",
     "maps_partial",
     "live_min",
 )
 ARENA = "test_realm.test_arena"
+THOMPSON = "coldwind_farm.thompson_house"  # a real outline-only map: no generator / gate spots
 # route frame -> map for the scripted routes: map = R(35 deg) @ r + (20, 75)
 ROUTE_TRUE = (20.0, 75.0, 35.0)
 PANE_TITLE = "DeadByMapper - Minimap"
@@ -533,6 +540,20 @@ class Director:
             )
         )
 
+    def marks(self, map_id: str, display: str, spots: list[tuple[str, float, float]], **kw: Any) -> None:
+        """A fresh trial on ``map_id``; at each spot the pose of the moment (``display``) and the player's
+        key: ("generator" | "exit_gate" | "note", x, y). An exit gate is pressed five times, as the owner did."""
+        from deadbymapper.core.events import MatchState, MatchStateChanged, Role, UserMapOverride, UserMark
+
+        self.pub(MatchStateChanged(ts_ns=self.now(), state=MatchState.MENU))
+        self.pub(MatchStateChanged(ts_ns=self.now(), state=MatchState.IN_MATCH, role=Role.SURVIVOR))
+        self.pub(UserMapOverride(ts_ns=self.now(), map_id=map_id))
+        for kind, x, y in spots:
+            self.governed(display, x, y, **kw)
+            for _ in range(5 if kind == "exit_gate" else 1):
+                self.app.bus.publish(UserMark(ts_ns=self.now(), kind=kind))
+            time.sleep(0.05)
+
     def underlay(self) -> None:
         from deadbymapper.config.paths import overlays_dir
         from deadbymapper.core.events import (
@@ -711,6 +732,15 @@ def main(argv: list[str] | None = None) -> int:
             pane_ctl.pane.resize(570, 678)
         director.governed("area", 40.0, 62.0, regions=((40.0, 62.0, 10.0, 0.5), (78.0, 22.0, 14.0, 0.3)))
 
+    def marks(map_id: str, display: str, spots: list[tuple[str, float, float]], **kw: Any) -> Callable[[], None]:
+        def go() -> None:
+            bridge.setPaneWindow("overlay")
+            bridge.setPaneMode("auto")
+            bridge.setMapCallouts("clock")
+            director.marks(map_id, display, spots, **kw)
+
+        return go
+
     def routes_detail() -> None:
         from deadbymapper.core.events import MatchState, MatchStateChanged
 
@@ -770,13 +800,33 @@ def main(argv: list[str] | None = None) -> int:
         "switch_mid": (switch_mid, ("pane",)),
         "switch_after": (lambda: None, ("pane",)),
         "window_area": (window_area, ("pane",)),
+        "area_marks": (
+            marks(
+                THOMPSON,
+                "area",
+                [
+                    ("generator", 30.0, 90.0),
+                    ("generator", 52.0, 60.0),
+                    ("generator", 88.0, 96.0),
+                    ("exit_gate", 70.0, 16.0),
+                ],
+                regions=((70.0, 20.0, 14.0, 0.5), (36.0, 70.0, 18.0, 0.3)),
+                reason="not sure yet",
+            ),
+            ("pane",),
+        ),
+        "area_tally": (lambda: None, ("pane",)),
+        "dot_marks": (
+            marks(ARENA, "dot", [("generator", 42.0, 30.0), ("exit_gate", 92.0, 30.0)], locked=True, heading=90.0),
+            ("pane",),
+        ),
         "routes_detail": (routes_detail, ("dashboard",)),
         "maps_arena": (maps_sel(ARENA), ("dashboard",)),
         # a real outline-only map with the layout diagram's (unverified) buildings: reference styling
         "maps_partial": (maps_sel("crotus_prenn_asylum.father_campbells_chapel"), ("dashboard",)),
         "live_min": (live_min, ("dashboard",)),
     }
-    delays = {"switch_mid": 0.18}
+    delays = {"switch_mid": 0.18, "area_marks": 0.6, "area_tally": 2.0, "dot_marks": 0.6}
     try:
         for name in SCENES:  # fixed order: the scenes are one trial's timeline
             step, wins = steps[name]

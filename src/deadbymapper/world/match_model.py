@@ -68,6 +68,10 @@ DISCOVERABLE = {
 }
 SIGHTABLE = frozenset({"generator", "exit_gate"})  # ObjectSighted kinds worth remembering
 DISCOVERY_MERGE_M = 6.0  # same kind within this distance (route frame) = the same object again
+MARKABLE = frozenset({"generator", "exit_gate"})  # F9 / F10 marks that are a find (F8 "note" is not)
+# A mark made while the route has no position at all (no pose yet) cannot be merged by distance: presses
+# of the same key this close together are the same object (the owner pressed F10 five times in 1.3 s).
+UNLOCATED_MERGE_S = 10.0
 # Poses that place the route on the map: an estimate (the best placement so far) or a lock.
 _ESTIMATE_STATUSES = (PoseStatus.SEARCHING, PoseStatus.CONVERGING, PoseStatus.LOST)
 CUE_HISTORY = 8
@@ -174,7 +178,11 @@ class DiscoveredView:
     drift accumulated since (the owner's trial on Toba Landing, 2026-11-10: the estimate changed
     placement 29 times, and through the final pose three of five generators lay outside the map).
     ``pin``: how good the placement was - 0 none, 1 an estimate, 2 a lock. A pin only ever moves when
-    the player comes back to the object, or once when the first lock arrives (see ``_pin_all``)."""
+    the player comes back to the object, or once when the first lock arrives (see ``_pin_all``).
+
+    ``located`` False: a hotkey mark made before the route had any position (no pose yet). It counts -
+    the pane says it was noted - but it has no place, so it is never pinned, merged by distance or drawn.
+    ``marked``: the player said so with a key (F9 / F10), at least once."""
 
     kind: str  # "generator" | "exit_gate" | "hook" | "chest" | "totem"
     rx: float
@@ -186,6 +194,8 @@ class DiscoveredView:
     mx: float | None = None
     my: float | None = None
     pin: int = 0
+    located: bool = True
+    marked: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -221,6 +231,12 @@ class MatchSnapshot:
     # What the player has found this trial, in ROUTE coordinates (see DiscoveredView). The UI maps
     # them through the current pose hypothesis exactly like the trail.
     discovered: tuple[DiscoveredView, ...] = ()
+    # The player's last hotkey mark IN A TRIAL (F9 generator, F10 exit gate, F8 note): ``mark_seq`` counts
+    # them (the pane confirms every press), ``mark_find`` is the index in ``discovered`` the mark went to
+    # (-1 for a note).
+    mark_seq: int = 0
+    mark_kind: str = ""
+    mark_find: int = -1
 
 
 class MatchModel:
@@ -364,7 +380,7 @@ class MatchModel:
                 self._last_trail_t = e.ts_ns
                 changes["trail"] = tuple(self._trail)
         quality = pose_pin_quality(e)
-        if quality and any(d.pin == 0 or (quality == 2 and d.pin == 1) for d in self._discovered):
+        if quality and any(d.located and (d.pin == 0 or (quality == 2 and d.pin == 1)) for d in self._discovered):
             self._pin_all(e, quality)
             changes["discovered"] = tuple(self._discovered)
         self._publish(**changes)
@@ -382,7 +398,7 @@ class MatchModel:
         first lock arrives - move the finds that were pinned under a mere estimate to where the lock
         says they are. A find pinned under a lock is never moved by a later pose."""
         for i, d in enumerate(self._discovered):
-            if d.pin == 0 or (quality == 2 and d.pin == 1):
+            if d.located and (d.pin == 0 or (quality == 2 and d.pin == 1)):
                 xy = self._pin_point(d.rx, d.ry, pose)
                 if xy is not None:
                     self._discovered[i] = replace(d, mx=round(xy[0], 2), my=round(xy[1], 2), pin=quality)
@@ -440,14 +456,17 @@ class MatchModel:
 
     def _discover(self, kind: str, rx: float, ry: float, ts_ns: int, how: str) -> int:
         """Add or refresh a discovered object; returns its index. Objects of one kind closer than
-        DISCOVERY_MERGE_M are the same object seen again (a touch upgrades a sighting)."""
+        DISCOVERY_MERGE_M are the same object seen again (a touch upgrades a sighting). ``how``: "seen"
+        (recognised on screen), "touched" (worked on) or "marked" (the player's F9 / F10: they stand at
+        it - drawn like a touch)."""
         pose = self._snap.pose
         quality = pose_pin_quality(pose)
         xy = self._pin_point(rx, ry, pose) if quality else None
+        marked = how == "marked"
         for i, d in enumerate(self._discovered):
-            if d.kind == kind and math.hypot(d.rx - rx, d.ry - ry) < DISCOVERY_MERGE_M:
+            if d.located and d.kind == kind and math.hypot(d.rx - rx, d.ry - ry) < DISCOVERY_MERGE_M:
                 state = d.state if how == "seen" else ("completed" if d.state == "completed" else "touched")
-                again = replace(d, state=state, visits=d.visits + 1, last_ns=ts_ns)
+                again = replace(d, state=state, visits=d.visits + 1, last_ns=ts_ns, marked=d.marked or marked)
                 if xy is not None and how != "seen" and quality >= d.pin:
                     # back at it: where the player stands now is the newest word on where it is
                     again = replace(again, mx=round(xy[0], 2), my=round(xy[1], 2), pin=quality)
@@ -455,7 +474,22 @@ class MatchModel:
                 self._publish(discovered=tuple(self._discovered))
                 return i
         pinned = (None, None, 0) if xy is None else (round(xy[0], 2), round(xy[1], 2), quality)
-        self._discovered.append(DiscoveredView(kind, round(rx, 2), round(ry, 2), how, 1, ts_ns, ts_ns, *pinned))
+        state = "touched" if marked else how
+        self._discovered.append(
+            DiscoveredView(kind, round(rx, 2), round(ry, 2), state, 1, ts_ns, ts_ns, *pinned, marked=marked)
+        )
+        self._publish(discovered=tuple(self._discovered))
+        return len(self._discovered) - 1
+
+    def _discover_unlocated(self, kind: str, ts_ns: int) -> int:
+        """A mark made before the route has any position: counted, never placed. Presses of the same key
+        within UNLOCATED_MERGE_S are one object."""
+        for i, d in enumerate(self._discovered):
+            if not d.located and d.kind == kind and ts_ns - d.last_ns < UNLOCATED_MERGE_S * 1e9:
+                self._discovered[i] = replace(d, visits=d.visits + 1, last_ns=ts_ns)
+                self._publish(discovered=tuple(self._discovered))
+                return i
+        self._discovered.append(DiscoveredView(kind, 0.0, 0.0, "touched", 1, ts_ns, ts_ns, located=False, marked=True))
         self._publish(discovered=tuple(self._discovered))
         return len(self._discovered) - 1
 
@@ -467,8 +501,21 @@ class MatchModel:
         self._active_discovery = None
 
     def _on_hotkey_mark(self, e: UserMark) -> None:
-        # F9/F10: the player says "I'm at one" - confirm it spawned, but do not start an interaction
-        # (we don't know when it ends, so gen-counter completions are not attributed to it).
+        # F9/F10: the player says "I'm at one". In a trial it is a FIND where they stand, like a generator
+        # worked on (merged with one within DISCOVERY_MERGE_M), whatever the map knows - an outline-only map
+        # has no spots to confirm, and the press must still count and be answered (2026-12-14). It does not
+        # start an interaction (we don't know when it ends: gen-counter completions are not attributed to it).
+        if self._snap.match_state == MatchState.IN_MATCH:
+            find = -1
+            if e.kind in MARKABLE:
+                rel = self._rel_pose()
+                find = (
+                    self._discover(e.kind, rel[0], rel[1], e.ts_ns, "marked")
+                    if rel is not None
+                    else self._discover_unlocated(e.kind, e.ts_ns)
+                )
+            self._publish(mark_seq=self._snap.mark_seq + 1, mark_kind=e.kind, mark_find=find)
+        # A map with spots and a LOCKED / CONVERGING pose: confirm the spot spawned / the gate is found.
         if e.kind == "generator":
             self._touch_nearest_gen()
         elif e.kind == "exit_gate":

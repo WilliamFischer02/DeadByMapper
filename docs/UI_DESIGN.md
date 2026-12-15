@@ -34,7 +34,8 @@ there is only ever one live copy (`core/single_instance.py`, `bridge.dashboardFo
   - powered exit-gate rings breathe (1.4 s) until the trial ends;
   - the gens-left number pops once (240 ms) when it drops;
   - the status pip breathes while loading or locating;
-  - a switch of the shown placement cross-fades ONCE (400 ms; see "Position display" below).
+  - a switch of the shown placement cross-fades ONCE (400 ms; see "Position display" below);
+  - the glyph of a key's confirmation pops once per press (240 ms; see "Your keys answer at once").
   Nothing else moves. After the trial nothing moves at all.
 - **Honest states.** BREADCRUMB, NO FIX, ESTIMATE, LOCATING and LOCKED look different. A "locked-looking"
   dot that is wrong is the worst possible bug (the false-lock rate is benchmarked).
@@ -75,6 +76,8 @@ there is only ever one live copy (`core/single_instance.py`, `bridge.dashboardFo
 | Survivors | 4 pips after the status word | `textDim` | only once someone is lost; hollow = lost |
 | Recording (learn mode) | 6 px dot after the map name | `rec` | only while picture + sound are recorded |
 | Alternative positions | thin rings, tap to confirm | `player` at 35 % | only while SEARCHING/CONVERGING |
+| Noted, not on the map | footer, right of the hint: one 9 px diamond per generator, one gate bar per gate, then "noted" | `gen` / `gate`, word `textDim` | only while a find of this trial is not drawn; counted by repetition (never a second number), max 7 each then "+" |
+| Key confirmation (F9 / F10 / F8) | footer for 2 s: diamond / gate bar / flag + "Generator noted" (DemiBold `text`) + where it is shown (`textDim`) | `gen` / `gate` / `player` | replaces the whole footer line (hint, tally, legend) for that moment |
 | Generator you worked on | 12 px diamond inside a 20 px white diamond keyline ("yours") | `gen` / `genDone`, keyline `player` | seen = hollow; worked on = solid; completed = green + tick |
 | Exit gate you found | the gate bar on a dark 24x14 badge with a gate-blue border; upright on an east/west wall | `gate` | seen or touched = badge; gates powered = 30x18 badge + breathing gate ring |
 | Chest / totem / hook you found | 8 px outline: square / triangle / T, dark keyline | `minor` | quiet: never animated, never ringed |
@@ -99,6 +102,17 @@ the dot. The remembered exit gate is the player's stated pain point ("I forget w
 the gates are"), so it is the one found object that gets emphasis: a badge, not a bare bar, and the
 moment the gates are powered it grows and gets the powered-gate ring, and the hint line says
 "Exit gates powered — head to the gate you found".
+
+**Your keys answer at once** (2026-12-14: on an outline-only map under an AREA display the owner pressed
+F9 six times and F10 five times and nothing on the pane changed). Every F9 / F10 in a trial is a find
+where the player stands - like a generator worked on, merged with one within 6 m (five F10 presses are one
+gate; a mark at the generator being repaired is that generator) - and F8 is a note. The footer confirms each
+press for `bridge.MARK_FLASH_S` (2 s): "Generator noted" / "Exit gate noted" / "Moment noted", then where:
+"— on the map" (a dot: the find is pinned and drawn as above), "— on your route" (breadcrumb view),
+"— shown once you're located" (no dot earned: the find is NOT drawn - an area is not a place, review 8),
+"— counted, no position for it" (pressed before the route had any position). After it, while finds are not
+drawn, the footer keeps a tally right of the hint ("◆◆◆ ▬ noted", `bridge.noted`); it never says where.
+Nothing outlives the trial: finds reset at the next trial start (and with the map, `MapCleared`).
 
 The palette is Okabe-Ito based. Keep the map layer desaturated (`mapFill`, `structFill`) so the
 semantic markers pop. Tokens live in `ui/theme.py` only, and QML never hard-codes a colour.
@@ -326,7 +340,8 @@ The dashboard may be denser, but still uses the same tokens and type ramp:
   shortcut to the switch, one press left the minimap Off for good while the dashboard was hidden). It
   is the only key that is part of normal use.
 - **Fallback hotkeys** work without touching the pane - generators and gates are logged by
-  themselves when you work on them; these are for when detection misses one:
+  themselves when you work on them; these are for when detection misses one. Each press is answered on
+  the pane's footer at once ("Your keys answer at once" above):
   - F9 = I'm at a generator;
   - F10 = I'm at an exit gate;
   - F8 = note this moment.
@@ -346,7 +361,9 @@ routes_placed (fake placement backend), learning, calibrate / calibrate_learned 
 maps, underlay, window (the pane as a 570x678 window, k = 1.5), crumbs (breadcrumb + finds),
 detail_clock / detail_zones / detail_off (map detail), dot / none / area1 / area2 / area3 (governed
 display), switch_mid (mid cross-fade) / switch_after, window_area (window, zones, two regions),
-routes_detail, maps_arena / maps_partial (Maps page diagram; a real outline-only map with reference
+area_marks / area_tally (F9 / F10 on an outline-only map under an
+area display: the confirmation, then the tally), dot_marks (a dot, the marked finds drawn), routes_detail,
+maps_arena / maps_partial (Maps page diagram; a real outline-only map with reference
 buildings), live_min (the 960 x 680 dashboard).
 `scripts/qa_screens.ps1` runs both at 1 / 1.5 / 2. Composites over game frames are the player's
 private screen: qa/ only, never git. Look at them with your image tool, compare them against

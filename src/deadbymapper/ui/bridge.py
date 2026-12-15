@@ -13,6 +13,7 @@ import itertools
 import logging
 import math
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -103,6 +104,8 @@ AUTO_PANE_MODES = frozenset({"loading", "match", "review"})  # "auto": loading s
 DPC_MIN = 0.001
 DPC_MAX = 2.0
 ROUTES_LIMIT = 20
+# F9 / F10 / F8: how long the pane confirms a press ("Generator noted"), long enough for one glance.
+MARK_FLASH_S = 2.0
 DISCOVERED_KINDS = ("generator", "exit_gate", "chest", "totem", "hook")
 # A find this close to one of the map's own generator / gate spots IS that object: it is drawn on the
 # spot (one marker, not two side by side), and a gate takes the spot's wall orientation.
@@ -276,7 +279,15 @@ def discovered_view(items: Any, pose: Any, gens: Any = (), gates: Any = ()) -> d
     be placed yet (a mapped trial without a fix: never draw a guessed spot). On the map, a find next
     to one of the map's generator / gate spots is drawn ON that spot (``gens`` / ``gates``: the
     match's GenView / GateView); ``facing`` is the gate's wall orientation, -1 when unknown."""
-    items = [d for d in (items or ()) if getattr(d, "kind", "") in DISCOVERED_KINDS]
+    # ``i``: the find's index in the snapshot (what is drawn vs. noted only, ``noted_view``). A mark made
+    # before the route had any position (``located`` False) has no place to be drawn at.
+    indexed = [
+        (n, d)
+        for n, d in enumerate(items or ())
+        if getattr(d, "kind", "") in DISCOVERED_KINDS and getattr(d, "located", True)
+    ]
+    items = [d for _n, d in indexed]
+    index = {id(d): n for n, d in indexed}
     if not items:
         return {"frame": "none", "items": []}
     if pose is not None and pose.relative:
@@ -324,9 +335,48 @@ def discovered_view(items: Any, pose: Any, gens: Any = (), gates: Any = ()) -> d
                 "visits": _i(d.visits),
                 "facing": facing,
                 "approx": approx,
+                "i": index[id(d)],
             }
         )
     return {"frame": frame, "items": out}
+
+
+NOTED_KINDS = ("generator", "exit_gate")  # what the pane's "noted" tally counts
+
+
+def drawn_finds(view: dict[str, Any], has_map: bool) -> set[int]:
+    """Indices of the finds the pane DRAWS for ``view`` (discovered_view): on the map (frame "map"), or
+    in the breadcrumb view, which only exists on a map without geometry. A route-frame find on a map WITH
+    geometry (no fix yet) is not drawn anywhere: a guessed spot would read as knowledge."""
+    frame = view.get("frame", "none")
+    if frame == "map" or (frame == "route" and not has_map):
+        return {int(it["i"]) for it in view.get("items", ()) if "i" in it}
+    return set()
+
+
+def noted_view(items: Any, drawn: set[int]) -> dict[str, int]:
+    """The pane's tally: generators and exit gates found or marked this trial that are NOT drawn (no
+    position earned yet, or no position at all). It never says where they are."""
+    out = dict.fromkeys(NOTED_KINDS, 0)
+    for n, d in enumerate(items or ()):
+        kind = getattr(d, "kind", "")
+        if kind in out and n not in drawn:
+            out[kind] += 1
+    return out
+
+
+def mark_where(items: Any, find: int, drawn: set[int], frame: str) -> str:
+    """Where the find a hotkey mark went to is shown, for the confirmation: "map" (drawn on the map),
+    "route" (in the breadcrumb view), "later" (noted; drawn once the position is known), "unknown" (made
+    before the route had any position: it will never be placed), "" (a note, or nothing to say)."""
+    items = tuple(items or ())
+    if find < 0 or find >= len(items):
+        return ""
+    if not getattr(items[find], "located", True):
+        return "unknown"
+    if find in drawn:
+        return "map" if frame == "map" else "route"
+    return "later"
 
 
 def _point_in_polygon(x: float, y: float, poly: list[tuple[float, float]]) -> bool:
@@ -816,6 +866,7 @@ class AppBridge(QObject):
     dashboardChanged = Signal()
     calibrationChanged = Signal()
     discoveredChanged = Signal()
+    notedChanged = Signal()
     routesChanged = Signal()
     mapDetailChanged = Signal()  # mapCallouts / mapTiles
 
@@ -857,6 +908,7 @@ class AppBridge(QObject):
             "learn": {},
             "calibration": {},
             "discovered": {"frame": "none", "items": []},
+            "noted": dict.fromkeys(NOTED_KINDS, 0),
             "routes": {"state": "idle", "items": [], "waiting": 0, "detail": ""},
         }
         self._click_through = app.mode != "demo" and app.settings.ui.click_through
@@ -871,6 +923,10 @@ class AppBridge(QObject):
         self._route: list[dict[str, float]] = []
         self._cue_key: tuple[str, int] | None = None
         self._cue_seq = 0
+        # hotkey marks: confirm only presses made while this bridge runs (never one from before it)
+        self._mark_seen = app.snapshot().match.mark_seq
+        self._mark_until = 0.0
+        self._drawn: set[int] = set()
         self._underlay_map = "\0"  # map id the underlay was last resolved for (never a real id)
         self._pickable_maps = self._pickable()  # the registry is static for the app's lifetime
         self._tick = 0
@@ -956,7 +1012,11 @@ class AppBridge(QObject):
         )
         self._set("player", self._player(snap), self.playerChanged)
         self._set("regions", regions_view(m.pose), self.regionsChanged)
-        if self._tick % 3 == 0:
+        new_mark = m.mark_seq != self._mark_seen
+        if new_mark:
+            self._mark_seen = m.mark_seq
+            self._mark_until = time.monotonic() + MARK_FLASH_S
+        if self._tick % 3 == 0 or new_mark:
             self._set("trail", self._route_view() if mode == "review" else self._trail(m), self.trailChanged)
             pose = m.pose
             if pose is not None and pose.relative:
@@ -964,7 +1024,10 @@ class AppBridge(QObject):
                 self._set("crumbs", [{"x": _f(x, 0.0, 2), "y": _f(y, 0.0, 2)} for _t, x, y in path], self.crumbsChanged)
             elif self._s["crumbs"]:
                 self._set("crumbs", [], self.crumbsChanged)
-            self._set("discovered", discovered_view(m.discovered, pose, m.gens, m.gates), self.discoveredChanged)
+            view = discovered_view(m.discovered, pose, m.gens, m.gates)
+            self._set("discovered", view, self.discoveredChanged)
+            self._drawn = drawn_finds(view, bool(self._s["map"].get("w")) and bool(self._s["map"].get("h")))
+            self._set("noted", noted_view(m.discovered, self._drawn), self.notedChanged)
         if self._tick % 6 == 0:
             p = m.pose
             hyp = []
@@ -993,6 +1056,7 @@ class AppBridge(QObject):
         )
         self._set("terror", terror, self.terrorChanged)
         top = m.strategy.ranking[0] if m.strategy and m.strategy.ranking else None
+        flashing = time.monotonic() < self._mark_until and m.match_state == MatchState.IN_MATCH
         if m.match_state == MatchState.IN_MATCH:
             self._last_elapsed = _i(_f(m.match_elapsed_s))  # kept after the trial for the "Last trial" card
         last = m.cues[-1] if m.cues else None
@@ -1020,6 +1084,12 @@ class AppBridge(QObject):
                 "ambiguous": list(snap.ambiguous_maps),
                 "trialManual": bool(m.manual_trial),
                 "inTrial": m.match_state == MatchState.IN_MATCH,
+                # the last F9 / F10 / F8 press, confirmed on the pane for MARK_FLASH_S ("" = nothing to show)
+                "markSeq": _i(m.mark_seq),
+                "markFlash": m.mark_kind if flashing else "",
+                "markWhere": mark_where(m.discovered, m.mark_find, self._drawn, self._s["discovered"]["frame"])
+                if flashing
+                else "",
             },
             self.hudChanged,
         )
@@ -1258,6 +1328,8 @@ class AppBridge(QObject):
     quitting = Property(bool, lambda self: getattr(self, "_quitting", False), notify=quittingChanged)
     calibration = Property("QVariantMap", lambda self: self._s["calibration"], notify=calibrationChanged)
     discovered = Property("QVariantMap", lambda self: self._s["discovered"], notify=discoveredChanged)
+    # finds of this trial the pane does NOT draw (no position earned yet): {"generator": n, "exit_gate": m}
+    noted = Property("QVariantMap", lambda self: self._s["noted"], notify=notedChanged)
     routes = Property("QVariantMap", lambda self: self._s["routes"], notify=routesChanged)
     dpcMin = Property(float, lambda self: DPC_MIN, constant=True)
     dpcMax = Property(float, lambda self: DPC_MAX, constant=True)
