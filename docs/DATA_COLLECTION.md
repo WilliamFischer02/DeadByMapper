@@ -24,8 +24,16 @@ uv run python -m deadbymapper --learn      # or the dashboard's Normal | Learn s
 - Ground truth typed in by a person goes to `knowledge/labels/<session>.<owner>.json`
   (`learning/labels.py`), never into the repo.
 
-The scripted sessions below predate learn mode. They are still valid for custom games with bots,
+The scripted sessions below predate learn mode. They are still valid for custom games,
 where rituals bother nobody (S3's walk-in is the only way to calibrate heartbeat DISTANCE tiers).
+
+**What a Custom Game can and cannot do (the owner, 2026-12-14):** bots fill the other three SURVIVOR
+slots; **there is no bot killer** - the lobby offers no such option. A Custom Game played as survivor
+therefore needs a second person as the killer (a friend, "KYF"). Alone, the choices are a public match
+(S9 - the default from now on) or playing the killer against survivor bots, which shows the killer HUD the
+app has never seen and measures the KILLER's turn rate, not the survivor's. Every script below that says
+"Custom Game" means "with a friend as killer"; none of them is required - S9 replaces S6 and S8, and the
+turn rate is learned from ordinary play (the laptop's was, from two public trials).
 
 ## Recording a session
 ```
@@ -99,7 +107,7 @@ The editor overlays the marks on the authored map.
 
 Normal play, recorded, on verified maps. Press F8 whenever the dot is visibly wrong.
 
-**S6 - First recording at a new resolution / aspect ratio (laptop, 2560x1600, ~3 min, Custom Game with bots)**
+**S6 - First recording at a new resolution / aspect ratio (~3 min, Custom Game with a friend as killer; DONE for 2560x1600 by two public trials)**
 
 One short session that shows every screen the HUD readers need, so the layout question
 (docs/MAP_DETECTION.md "Other aspect ratios") is answered in one look.
@@ -126,7 +134,7 @@ English (write down anything you changed). Only one DeadByMapper running.
      cannot be changed during a trial, skip this and record the two turn sessions at 87 and 103 you
      planned anyway - say which is which);
    - (optional) one slow full camera circle, about 4 s.
-6. Leave the trial (Esc -> Leave Game, or let the bot killer finish it) and wait 10 s on the **end
+6. Leave the trial (Esc -> Leave Game) and wait 10 s on the **end
    screen** (MATCH RESULT / CONTINUE). Back to the main menu, wait 5 s, close the dashboard (X).
 7. Put an empty file named `keep` into the new session folder
    (`%LOCALAPPDATA%\DeadByMapper\recordings\<stamp>\keep`) so the digest never prunes its picture.
@@ -148,7 +156,7 @@ regions by hand into `calibration/hud_2560x1600_100.json` (`regions`, client fra
 The FOV step: if the generator's width in pixels differs by ~1.3x between FOV 87 and 103, the key DOES
 change the survivor camera (tan 51.5 / tan 43.5 = 1.32); if it stays, it does not.
 
-**S7 - Mouse turn-rate calibration (any PC you play on, ~6 min, Custom Game with a bot killer far away)**
+**S7 - Mouse turn-rate calibration (any PC you play on, ~6 min, Custom Game with a friend as killer who stays away)**
 
 Why: the app learns degrees-per-mouse-count from play, but three clean measurements differ by up to
 11 % and nobody knows why (docs/research/2026-12-14/4_mouse_sensitivity.md: Unreal's mouse smoothing is
@@ -183,7 +191,8 @@ turns out to matter, switching it off in `Input.ini` is your own decision and yo
 
 Real maps have an outline and a reference layout but no generator or hook spots: those are learned from
 YOUR trials, and only from trials whose route has been placed on the map. Play two or three learn-mode
-trials on the same map (Custom Game lets you choose it), repair at least three generators in each, open
+trials on the same map (a Custom Game with a friend as killer lets you choose it; in public matches it
+takes as many matches as the game needs to give you one map twice - S9), repair at least three generators in each, open
 a gate if you can. Afterwards: dashboard -> **Routes** -> pick the trial -> drag / rotate the route until
 the generators you repaired sit where you remember them -> save. Ten minutes of this does more for
 positioning than any amount of tuning: each placed trial becomes learned generator spots, and every later
