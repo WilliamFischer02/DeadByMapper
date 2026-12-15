@@ -188,9 +188,7 @@ def cannot_have_ended(items: list[dict[str, Any]], start_ns: int, t_ns: int) -> 
     if status is None or counter is None:
         return False
     powered = any(
-        i.get("kind") == "cue"
-        and str(i.get("cue")) in GATE_CUES
-        and start_ns <= int(i.get("t_ns", -1) or -1) <= t_ns
+        i.get("kind") == "cue" and str(i.get("cue")) in GATE_CUES and start_ns <= int(i.get("t_ns", -1) or -1) <= t_ns
         for i in items
     )
     return status.get("status") in LIVING and int(counter.get("remaining", 0) or 0) > 0 and not powered
