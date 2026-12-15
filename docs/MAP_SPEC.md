@@ -34,7 +34,21 @@ Synthetic test map: `data/maps/_test/test_arena.json`. Index: `data/maps/_index.
 - `hatches[]`, `survivor_spawns[]`: optional priors.
 - `aliases[]`: the map name exactly as the game prints it in every language you play in (OCR matches
   these). `log_ids[]`: tokens the log uses for this map (filled after M3 log probing).
-- `floors[]`: `ground` plus e.g. `upper`; every candidate/structure names its floor.
+- `floors[]`: `ground` plus e.g. `upper`, listed **bottom to top**; every candidate/structure names its floor.
+  All floors share ONE frame: (x, y) is the same place on every floor, so a staircase joins the same spot.
+  Optional per floor (defaults keep single-floor maps unchanged): `bounds_polygon_m` (this floor's walkable
+  outline), `holes_m` (areas inside it that are not walkable on this floor - a void over the hall, the courtyard
+  seen from above), `size_tiles_reported` (published area of this floor), `source`, `verified` (false until an
+  in-game check). On a multi-floor map the map-level `bounds_polygon_m` / `width_m` / `height_m` are the
+  FOOTPRINT - the union of the floors, the bbox of all of them. That is what the localizer, the map-layout
+  learner and the pane read today: a 2-D outline that contains every place a player can stand on any floor (a
+  necessary condition, never a wrong exclusion; it does not know floors).
+- `connectors[]` (multi-floor maps): `id`, `kind` (`stairs` | `drop` | `hole`), `lower` and `upper` ends (each
+  `floor`, `pos_m` = where a player stands on that floor entering / leaving it, optional `polygon_m` = its
+  footprint on that floor), `direction` (`both` | `down`; a drop or hole must be `down` = upper -> lower only),
+  `sigma_m`, `source`, `verified`, `note`. Validation: both floors exist and differ, `lower` is below `upper` in
+  the floor order, every point inside the map bbox. Connectors come only from a source that SHOWS them; none is
+  ever inferred.
 - `overlay`: personal reference image (`image`: file name in the overlays folder, never committed),
   `px_to_m` (pixel -> metre affine, `x_m = a*px + b*py + c`, `y_m = d*px + e*py + f`), `opacity`,
   `source` (attribution shown in the UI) and `calibrated` (false until an in-game check confirmed the

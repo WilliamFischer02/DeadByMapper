@@ -41,9 +41,52 @@ class Source(_Base):
 
 
 class Floor(_Base):
+    """One level of a map. ``MapData.floors`` lists them BOTTOM TO TOP, and every floor uses the map's one frame:
+    (x, y) is the same place on every floor, so a staircase connects the same spot on both ends.
+
+    The per-floor fields are optional: a single-floor map keeps ``floors = [ground]`` and the map-level
+    ``bounds_polygon_m``. On a multi-floor map the map-level bounds are the FOOTPRINT (union of the floors) - the
+    honest 2-D outline for anything that does not know floors yet."""
+
     id: str
     name: str
     z_m: float | None = None
+    bounds_polygon_m: list[Vec] | None = Field(
+        None, min_length=3, description="This floor's walkable outline in the shared map frame."
+    )
+    holes_m: list[list[Vec]] = Field(
+        default_factory=list,
+        description="Areas inside this floor's outline that are not walkable on it (a void, a courtyard below).",
+    )
+    size_tiles_reported: float | None = Field(None, description="Published area of this floor, 8x8 m tiles.")
+    source: str | None = Field(None, description="Where the outline comes from and how it was registered.")
+    verified: bool = Field(False, description="True only after an in-game check of this floor's outline.")
+
+
+ConnectorKind = Literal["stairs", "drop", "hole"]
+
+
+class ConnectorEnd(_Base):
+    floor: str
+    pos_m: Vec = Field(description="Where a player stands on this floor when entering / leaving the connector.")
+    polygon_m: list[Vec] | None = Field(None, min_length=3, description="Footprint on this floor, if drawn.")
+
+
+class Connector(_Base):
+    """A way between two floors. ``lower`` is on the lower floor, ``upper`` on the upper one (by floor order).
+
+    ``stairs`` are walked both ways; a ``drop`` (ledge) or ``hole`` (opening in the floor) is one-way DOWN, from
+    ``upper`` to ``lower``. Positions come from a published picture until an in-game check (``verified``)."""
+
+    id: str
+    kind: ConnectorKind
+    lower: ConnectorEnd
+    upper: ConnectorEnd
+    direction: Literal["both", "down"] = "both"
+    sigma_m: float = Field(2.0, gt=0, description="Positional uncertainty of the ends.")
+    source: str | None = None
+    verified: bool = False
+    note: str | None = None
 
 
 class SpawnCandidate(_Base):
@@ -160,7 +203,13 @@ class MapData(_Base):
     width_m: float | None = Field(None, gt=0)
     height_m: float | None = Field(None, gt=0)
     bounds_polygon_m: list[Vec] | None = None
-    floors: list[Floor] = Field(default_factory=lambda: [Floor(id="ground", name="Ground")])
+    floors: list[Floor] = Field(
+        default_factory=lambda: [Floor(id="ground", name="Ground")],
+        description="Bottom to top. All floors share the map frame.",
+    )
+    connectors: list[Connector] = Field(
+        default_factory=list, description="Stairs / drops / holes between floors (multi-floor maps only)."
+    )
     structures: list[Structure] = Field(default_factory=list)
     tile_slots: list[TileSlot] = Field(default_factory=list)
     generators: list[SpawnCandidate] = Field(default_factory=list)
@@ -185,6 +234,9 @@ class MapData(_Base):
     @model_validator(mode="after")
     def _validate(self) -> MapData:
         floor_ids = {f.id for f in self.floors}
+        if len(floor_ids) != len(self.floors):
+            raise ValueError(f"{self.id}: duplicate floor id")
+        self._validate_floors()
         seen: set[str] = set()
         groups: list[list[SpawnCandidate]] = [
             self.generators,
@@ -233,7 +285,56 @@ class MapData(_Base):
                         raise ValueError(f"{self.id}: candidate {c.id!r} at {c.pos_m} is outside the map bbox")
         return self
 
+    def _validate_floors(self) -> None:
+        order = {f.id: i for i, f in enumerate(self.floors)}
+        outlined = [f for f in self.floors if f.bounds_polygon_m is not None]
+        if outlined and self.bounds_polygon_m is None:
+            raise ValueError(f"{self.id}: per-floor outlines need the map-level footprint (bounds_polygon_m)")
+        tol = 2.0
+        W, H = self.width_m, self.height_m
+
+        def in_bbox(p: Vec) -> bool:
+            return W is None or H is None or (-tol <= p[0] <= W + tol and -tol <= p[1] <= H + tol)
+
+        for f in outlined:
+            for p in [*(f.bounds_polygon_m or []), *(q for hole in f.holes_m for q in hole)]:
+                if not in_bbox(p):
+                    raise ValueError(f"{self.id}: floor {f.id!r} point {p} is outside the map bbox")
+        ids: set[str] = set()
+        for c in self.connectors:
+            if c.id in ids:
+                raise ValueError(f"{self.id}: duplicate connector id {c.id!r}")
+            ids.add(c.id)
+            for end in (c.lower, c.upper):
+                if end.floor not in order:
+                    raise ValueError(f"{self.id}: connector {c.id!r} references unknown floor {end.floor!r}")
+                for p in [end.pos_m, *(end.polygon_m or [])]:
+                    if not in_bbox(p):
+                        raise ValueError(f"{self.id}: connector {c.id!r} point {p} is outside the map bbox")
+            if c.lower.floor == c.upper.floor:
+                raise ValueError(f"{self.id}: connector {c.id!r} must join two different floors")
+            if order[c.lower.floor] > order[c.upper.floor]:
+                raise ValueError(
+                    f"{self.id}: connector {c.id!r}: 'lower' must be on a floor below 'upper' (floors bottom to top)"
+                )
+            if c.kind in ("drop", "hole") and c.direction != "down":
+                raise ValueError(f"{self.id}: connector {c.id!r}: a {c.kind} is one-way (direction 'down')")
+
     # ------------------------------------------------------------------ helpers
+    @property
+    def is_multi_floor(self) -> bool:
+        return len(self.floors) > 1
+
+    def floor_index(self, floor_id: str) -> int:
+        """0 = the lowest floor. Raises KeyError for an unknown floor."""
+        for i, f in enumerate(self.floors):
+            if f.id == floor_id:
+                return i
+        raise KeyError(floor_id)
+
+    def connectors_on(self, floor_id: str) -> list[Connector]:
+        return [c for c in self.connectors if floor_id in (c.lower.floor, c.upper.floor)]
+
     @property
     def has_geometry(self) -> bool:
         return self.bounds_polygon_m is not None and self.width_m is not None and self.height_m is not None
