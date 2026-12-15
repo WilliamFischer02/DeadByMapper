@@ -1,0 +1,828 @@
+"""Watching a trial back on the Routes page (outside trials only).
+
+What it shows, all on the trial's own clock (seconds since the trial started):
+    * the trial's TIMED route - ``trial_tracks`` evidence integrated at the same turn rate the route list
+      draws it with (``localization.layout_learning.map_trials`` -> ``TrialData.aligned_dpc``), so the
+      cursor walks exactly the drawn line;
+    * where the player was at any moment (position + camera heading in the route frame, or no heading
+      while downed / carried / hooked - the camera is not the player's then);
+    * the moments worth jumping to: the player's hotkey marks (session events), generator / gate / heal
+      stops (``trial_tracks``), own status spans, generators done and gates powered (``trial_timeline``);
+    * the stored learn video of the TRIAL SPAN only.
+
+PRIVACY (hard rule): frames outside [start_ns, end_ns] of the trial are never decoded. Lobby and
+scoreboard frames show the other players' names unmasked; inside a trial the recorder blacked out the
+name column before the frame was stored. Nothing here reads text from a frame, and frames never leave
+the process (an image provider hands them to the scene graph).
+
+Threads: ``PlaybackLoader`` and ``TrialPlayer`` are PLAIN objects. A worker thread must never hold a
+QObject (CLAUDE.md: the last reference dropped on a worker destroys the bridge and its timers there).
+The bridge polls them from its refresh timer; ``FrameProvider`` (a QObject owned by the QML engine)
+only reads ``FrameStore``.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import math
+import threading
+import time
+from bisect import bisect_right
+from collections import OrderedDict
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+log = logging.getLogger(__name__)
+
+PATH_STEP_M = 0.75  # drawn polyline: a point every 0.75 m walked (the list's route uses 1 m)
+PATH_MAX_POINTS = 1500  # ... at most (a long trial thins evenly); each point carries its trial time
+FRAME_CACHE = 8  # decoded frames kept (about 3 MB each at 1280x800): scrubbing back and forth is instant
+GRAB_MAX = 15  # a forward jump up to this many frames decodes through; a longer one seeks (GOP ~12)
+MIN_FRAME_S = 1.0 / 30.0  # never publish frames faster than the dashboard refreshes
+SPEEDS = (1.0, 2.0, 4.0, 8.0)
+GATE_AT_WALL_M = 4.0  # an exit-gate mark within this of the outer wall "sits at the wall"
+OUTSIDE_TOL_M = 1.0  # a route point less than this outside the outline counts as inside (wall hugging)
+STEP_PAST_S = 0.6  # "previous event" skips one that is just behind the playhead (else it sticks there)
+
+# Own statuses: what the indicator says, and whose camera it is. The camera is the player's only while
+# healthy or injured (CLAUDE.md: carried / hooked turn it without the mouse; downed is excluded as well).
+STATUS_WORD = {
+    "downed": "Downed",
+    "carried": "Carried",
+    "hooked": "On the hook",
+    "in_locker": "In a locker",
+    "dead": "Dead",
+    "escaped": "Escaped",
+}
+SPAN_STATUSES = ("downed", "carried", "hooked")
+STOP_WORD = {
+    "generator": "Generator",
+    "exit_gate": "Exit gate",
+    "heal": "Healing",
+    "hook": "Unhooking",
+    "mend": "Mending",
+    "cleanse": "Totem",
+    "chest": "Chest",
+    "interact?": "Working on something",
+}
+MARK_WORD = {"generator": "Your generator mark", "exit_gate": "Your exit gate mark", "note": "Your note"}
+
+
+# =========================================================================== data
+@dataclass
+class PlaybackData:
+    """One trial, ready to watch back. Times are trial seconds; positions are route-frame metres."""
+
+    key: str
+    session: str
+    trial: int
+    map_id: str
+    start_ns: int
+    end_ns: int
+    t: np.ndarray  # (N,) sample times
+    x: np.ndarray
+    y: np.ndarray
+    cam: np.ndarray  # (N,) camera heading, degrees clockwise from the route frame's up
+    statuses: list[tuple[float, str]]  # own status changes (t, value), sorted
+    path: list[tuple[float, float, float]]  # drawn polyline (x, y, t)
+    stops: list[dict[str, Any]] = field(default_factory=list)
+    marks: list[dict[str, Any]] = field(default_factory=list)
+    ticks: list[dict[str, Any]] = field(default_factory=list)  # every moment worth jumping to, by time
+    spans: list[dict[str, Any]] = field(default_factory=list)
+    suggestions: list[dict[str, Any]] = field(default_factory=list)
+    session_dir: Path | None = None
+    frames: list[tuple[int, int, int]] = field(default_factory=list)  # in-span (segment, index, ts_ns)
+    video_note: str = ""  # why there is no (or not all) video, in words; "" = all there
+    frame_w: int = 0
+    frame_h: int = 0
+
+    @property
+    def duration(self) -> float:
+        return max(0.0, (self.end_ns - self.start_ns) / 1e9)
+
+    @property
+    def path_t(self) -> np.ndarray:
+        return np.array([p[2] for p in self.path], dtype=np.float64)
+
+
+def fmt_time(t: float) -> str:
+    s = max(0, int(t))
+    return f"{s // 60}:{s % 60:02d}"
+
+
+def status_at(statuses: list[tuple[float, str]], t: float) -> str:
+    """Own status at trial time ``t`` (sample-and-hold; "" before the first reading)."""
+    k = bisect_right([s[0] for s in statuses], t) - 1
+    return statuses[k][1] if k >= 0 else ""
+
+
+def in_span_frames(index: list[tuple[int, int, int]], start_ns: int, end_ns: int) -> list[tuple[int, int, int]]:
+    """The recorded frames inside the trial span - the ONLY frames playback may ever decode."""
+    return [f for f in index if start_ns <= f[2] <= end_ns]
+
+
+def thin_timed(
+    x: np.ndarray, y: np.ndarray, t: np.ndarray, step_m: float = PATH_STEP_M
+) -> list[tuple[float, float, float]]:
+    """Drawn polyline with times: a point every ``step_m`` walked (first and last always kept)."""
+    n = len(t)
+    if n == 0:
+        return []
+    keep = [0]
+    lx, ly = float(x[0]), float(y[0])
+    for i in range(1, n - 1):
+        if math.hypot(float(x[i]) - lx, float(y[i]) - ly) >= step_m:
+            keep.append(i)
+            lx, ly = float(x[i]), float(y[i])
+    if n > 1:
+        keep.append(n - 1)
+    if len(keep) > PATH_MAX_POINTS:
+        idx = np.linspace(0, len(keep) - 1, PATH_MAX_POINTS).round().astype(int)
+        keep = [keep[i] for i in idx]
+    return [(round(float(x[i]), 2), round(float(y[i]), 2), round(float(t[i]), 2)) for i in keep]
+
+
+def cursor_at(data: PlaybackData, t: float, path_t: np.ndarray | None = None) -> dict[str, Any]:
+    """Where the player was at trial time ``t``: route-frame position (interpolated), the camera heading
+    (-1 while the camera is not the player's), a word for that state, and ``i`` = the index of the last
+    drawn path point at or before ``t`` (the walked part of the line ends there)."""
+    n = len(data.t)
+    t = min(max(float(t), 0.0), data.duration)
+    if n == 0:
+        return {"t": round(t, 2), "i": -1, "x": 0.0, "y": 0.0, "heading": -1.0, "note": "", "known": False}
+    j = int(np.clip(np.searchsorted(data.t, t, side="right") - 1, 0, n - 1))
+    if j < n - 1 and data.t[j + 1] > data.t[j]:
+        f = (t - float(data.t[j])) / float(data.t[j + 1] - data.t[j])
+        f = min(max(f, 0.0), 1.0)
+        x = float(data.x[j]) + f * float(data.x[j + 1] - data.x[j])
+        y = float(data.y[j]) + f * float(data.y[j + 1] - data.y[j])
+    else:
+        x, y = float(data.x[j]), float(data.y[j])
+    st = status_at(data.statuses, t)
+    foreign = st in STATUS_WORD
+    heading = -1.0 if foreign else round(float(data.cam[j]) % 360.0, 1)
+    pt = data.path_t if path_t is None else path_t
+    i = int(np.searchsorted(pt, t, side="right") - 1) if len(pt) else -1
+    return {
+        "t": round(t, 2),
+        "i": max(i, 0) if len(pt) else -1,
+        "x": round(x, 2),
+        "y": round(y, 2),
+        "heading": heading,
+        "note": STATUS_WORD.get(st, ""),
+        "known": True,
+    }
+
+
+def step_target(ticks: list[dict[str, Any]], t: float, direction: int) -> float | None:
+    """The time of the previous (direction < 0) or next event from ``t``; None when there is none."""
+    times = sorted(float(k["t"]) for k in ticks)
+    if direction < 0:
+        before = [x for x in times if x < t - STEP_PAST_S]
+        return before[-1] if before else (0.0 if t > STEP_PAST_S else None)
+    after = [x for x in times if x > t + 0.05]
+    return after[0] if after else None
+
+
+# =========================================================================== loading
+def _read_marks(session_dir: Path, start_ns: int, end_ns: int) -> list[tuple[int, str]]:
+    """(ts_ns, kind) of the player's hotkey marks inside the trial. A cheap scan: only lines that name
+    the event type are parsed (a session's events file is tens of MB)."""
+    path = session_dir / "events.jsonl"
+    out: list[tuple[int, str]] = []
+    if not path.exists():
+        return out
+    try:
+        with path.open("r", encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                if '"UserMark"' not in line:
+                    continue
+                try:
+                    rec = json.loads(line)
+                except ValueError:
+                    continue
+                ts = int(rec.get("ts_ns", -1))
+                if rec.get("type") == "UserMark" and start_ns <= ts <= end_ns:
+                    out.append((ts, str(rec.get("kind", "note"))))
+    except OSError:
+        log.warning("could not read the marks of %s", session_dir.name, exc_info=True)
+    return out
+
+
+def _video(session_dir: Path | None, start_ns: int, end_ns: int) -> tuple[list[tuple[int, int, int]], str, int, int]:
+    """In-span frames whose segment file is still on disk, a note in words, and the frame size."""
+    if session_dir is None or not session_dir.is_dir():
+        return [], "The recording of this trial is gone — only what was learned from it is kept.", 0, 0
+    from ..recording.media import read_frames_index
+
+    try:
+        index = read_frames_index(session_dir)
+    except (OSError, ValueError):
+        index = []
+    frames = in_span_frames(index, start_ns, end_ns)
+    if not frames:  # pruning deletes the .mp4 files and keeps frames.idx: no index lines = never recorded
+        return [], "No video was recorded for this trial.", 0, 0
+    segs = {f[0] for f in frames}
+    present = {s for s in segs if (session_dir / f"frames_{s:03d}.mp4").exists()}
+    kept = [f for f in frames if f[0] in present]
+    if not kept:
+        return [], "The video of this trial was deleted to stay within the footage budget.", 0, 0
+    note = "" if len(present) == len(segs) else "Part of this trial's video is missing."
+    w = h = 0
+    try:
+        import cv2
+
+        cap = cv2.VideoCapture(str(session_dir / f"frames_{kept[0][0]:03d}.mp4"))
+        try:
+            w, h = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        finally:
+            cap.release()
+    except Exception:  # no decoder: placement still works from the events
+        log.warning("could not open the video of %s", session_dir.name, exc_info=True)
+        return [], "The video of this trial cannot be opened on this PC.", 0, 0
+    return kept, note, w, h
+
+
+def load_playback(store: Any, recordings_root: Path, session: str, trial: int) -> PlaybackData:
+    """Everything the Routes page needs to watch one trial back. Raises LookupError when the trial has
+    no stored route (not digested yet, or its evidence was rebuilt)."""
+    from ..localization.layout_learning import map_trials, trial_data_from_track
+
+    doc = store.evidence_doc("trial_tracks", session) or {}
+    track = next(
+        (
+            it
+            for it in doc.get("items", [])
+            if isinstance(it, dict) and it.get("kind") == "track" and int(it.get("trial", -1)) == int(trial)
+        ),
+        None,
+    )
+    if track is None:
+        raise LookupError(f"no stored route for {session}#{trial}")
+    key = f"{session}#{int(trial)}"
+    map_id = str(track.get("map_id") or "")
+    td = None
+    if map_id:
+        td = next((x for x in map_trials(store, map_id) if x.key == key), None)
+    if td is None:
+        td = trial_data_from_track({**track, "_session": session}, store.section("mouse_yaw"), session=session)
+    if td is None:
+        raise LookupError(f"the route of {key} is empty")
+    dpc = float(td.aligned_dpc)
+    r = td.route(dpc)
+    start_ns, end_ns = int(track["start_ns"]), int(track["end_ns"])
+    t = np.asarray(r.t_s, dtype=np.float64)
+    x, y = np.asarray(r.x, dtype=np.float64), np.asarray(r.y, dtype=np.float64)
+    cam = np.asarray(td.samples.yaw, dtype=np.float64) * dpc
+    statuses = sorted((float(a), str(b)) for a, b in td.statuses)
+    duration = (end_ns - start_ns) / 1e9
+
+    def at(ts: float) -> tuple[float, float]:
+        j = int(np.clip(np.searchsorted(t, ts, side="right") - 1, 0, max(len(t) - 1, 0)))
+        return (round(float(x[j]), 2), round(float(y[j]), 2)) if len(t) else (0.0, 0.0)
+
+    stops: list[dict[str, Any]] = []
+    n_gen = 0
+    for s in sorted(td.stops, key=lambda s: float(s.get("t0_s", 0.0))):
+        what = str(s.get("what", ""))
+        if what in ("", "idle"):
+            continue
+        t0 = float(s.get("t0_s", 0.0))
+        secs = max(float(s.get("t1_s", t0)) - t0, 0.0)
+        px, py = at(t0)
+        n = 0
+        if what == "generator":
+            n_gen += 1
+            n = n_gen
+        word = STOP_WORD.get(what, what.replace("_", " ").capitalize())
+        stops.append(
+            {
+                "t": round(t0, 2),
+                "x": px,
+                "y": py,
+                "what": what,
+                "n": n,
+                "secs": round(secs, 1),
+                "label": f"{word} · {secs:.0f} s",
+            }
+        )
+
+    session_dir = recordings_root / session
+    marks = []
+    for ts, kind in _read_marks(session_dir, start_ns, end_ns):
+        tm = (ts - start_ns) / 1e9
+        px, py = at(tm)
+        marks.append({"t": round(tm, 2), "x": px, "y": py, "kind": kind, "label": MARK_WORD.get(kind, "Your mark")})
+
+    spans: list[dict[str, Any]] = []
+    for k, (t0, st) in enumerate(statuses):
+        if st not in SPAN_STATUSES:
+            continue
+        t1 = statuses[k + 1][0] if k + 1 < len(statuses) else duration
+        if t1 > t0:
+            spans.append({"t0": round(t0, 2), "t1": round(min(t1, duration), 2), "kind": st, "label": STATUS_WORD[st]})
+
+    cues: list[dict[str, Any]] = []
+    tl = store.evidence_doc("trial_timeline", session) or {}
+    last_left: int | None = None
+    for it in sorted(
+        (i for i in tl.get("items", []) if isinstance(i, dict)),
+        key=lambda i: int(i.get("t_ns", i.get("t0_ns", 0)) or 0),
+    ):
+        ts = int(it.get("t_ns", -1) or -1)
+        if not start_ns <= ts <= end_ns:
+            continue
+        tm = round((ts - start_ns) / 1e9, 2)
+        if it.get("kind") == "gen_counter":
+            left = int(it.get("remaining", -1))
+            if last_left is not None and 0 <= left < last_left:
+                word = "Generator done" + (f" · {left} left" if left > 0 else " · the last one")
+                cues.append({"t": tm, "kind": "gen_done", "label": word})
+            last_left = left if left >= 0 else last_left
+        elif it.get("kind") == "cue" and it.get("cue") == "exit_gates_powered":
+            cues.append({"t": tm, "kind": "gates_powered", "label": "Exit gates powered"})
+        elif it.get("kind") == "cue" and it.get("cue") == "exit_gate_opened":
+            cues.append({"t": tm, "kind": "gate_opened", "label": "An exit gate opened"})
+
+    ticks: list[dict[str, Any]] = []
+    for s in stops:
+        ticks.append({"t": s["t"], "kind": "stop_" + s["what"], "label": s["label"], "n": s["n"]})
+    for m in marks:
+        ticks.append({"t": m["t"], "kind": "mark_" + m["kind"], "label": m["label"], "n": 0})
+    for sp in spans:
+        ticks.append({"t": sp["t0"], "kind": "status_" + sp["kind"], "label": sp["label"], "n": 0})
+    for c in cues:
+        ticks.append({"t": c["t"], "kind": c["kind"], "label": c["label"], "n": 0})
+    ticks.sort(key=lambda k: k["t"])
+
+    # The offline alignment's other candidate placements, at the SAME shape (turn rate) as drawn here:
+    # starting points only - the page never applies one without the player pressing save.
+    suggestions: list[dict[str, Any]] = []
+    b = td.batch or {}
+    if b and abs(float(b.get("dpc", dpc)) / dpc - 1.0) < 1e-3:
+        for m in b.get("modes", [])[:4]:
+            try:
+                mx, my, mpsi, mass = (float(v) for v in m[:4])
+            except (TypeError, ValueError):
+                continue
+            suggestions.append(
+                {"x0": round(mx, 2), "y0": round(my, 2), "psi": round(mpsi % 360.0, 1), "mass": round(mass, 3)}
+            )
+
+    frames, note, fw, fh = _video(session_dir, start_ns, end_ns)
+    return PlaybackData(
+        key=key,
+        session=session,
+        trial=int(trial),
+        map_id=map_id,
+        start_ns=start_ns,
+        end_ns=end_ns,
+        t=t,
+        x=x,
+        y=y,
+        cam=cam,
+        statuses=statuses,
+        path=thin_timed(x, y, t),
+        stops=stops,
+        marks=marks,
+        ticks=ticks,
+        spans=spans,
+        suggestions=suggestions,
+        session_dir=session_dir if frames else None,
+        frames=frames,
+        video_note=note,
+        frame_w=fw,
+        frame_h=fh,
+    )
+
+
+def suggestion_word(mass: float) -> str:
+    return "fairly sure" if mass >= 0.5 else "a rough guess" if mass >= 0.15 else "a wild guess"
+
+
+def playback_view(data: PlaybackData) -> dict[str, Any]:
+    """The QML side of a loaded trial (plain types only)."""
+    return {
+        "state": "ready",
+        "key": data.key,
+        "duration": round(data.duration, 2),
+        "hasVideo": bool(data.frames),
+        "videoNote": data.video_note,
+        "aspect": round(data.frame_h / data.frame_w, 4) if data.frame_w > 0 and data.frame_h > 0 else 0.625,
+        "path": [{"x": p[0], "y": p[1], "t": p[2]} for p in data.path],
+        "stops": data.stops,
+        "marks": data.marks,
+        "ticks": data.ticks,
+        "spans": data.spans,
+        "suggestions": [{**s, "word": suggestion_word(s["mass"])} for s in data.suggestions],
+    }
+
+
+class PlaybackLoader:
+    """Loads one trial off the Qt thread (file I/O, integration). Plain object; results are polled."""
+
+    def __init__(self, knowledge: Any) -> None:
+        self.knowledge = knowledge
+        self._lock = threading.Lock()
+        # per key: two loads may overlap (a quick change of selection) and must not overwrite each other
+        self._results: dict[str, tuple[PlaybackData | None, str]] = {}
+
+    def run(self, key: str, session: str, trial: int, recordings_root: Path) -> None:
+        try:
+            data: PlaybackData | None = load_playback(self.knowledge, recordings_root, session, trial)
+            detail = ""
+        except LookupError:
+            data, detail = None, "This trial's route is not stored yet — it appears once the trial is learned."
+        except (ImportError, AttributeError, NotImplementedError):
+            data, detail = None, "Watching back arrives with the next update."
+        except Exception:
+            log.exception("could not load %s for watching back", key)
+            data, detail = None, "Could not open this trial for watching back."
+        with self._lock:
+            self._results[key] = (data, detail)
+
+    def take(self, key: str) -> tuple[PlaybackData | None, str] | None:
+        """The result for ``key`` once it is there; results for other keys are dropped (stale)."""
+        with self._lock:
+            got = self._results.pop(key, None)
+            if got is not None:
+                self._results.clear()
+            return got
+
+
+# =========================================================================== video
+class FrameStore:
+    """The newest decoded frame, shared by the decoder thread (writes) and the image provider (reads)."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._img: Any = None
+        self.seq = 0
+        self.k = -1  # index (into the player's in-span frames) of the frame held
+
+    def publish(self, img: Any, k: int) -> None:
+        with self._lock:
+            self._img = img
+            self.k = k
+            self.seq += 1
+
+    def image(self) -> Any:
+        with self._lock:
+            return self._img
+
+    def clear(self) -> None:
+        with self._lock:
+            self._img = None
+            self.k = -1
+            self.seq += 1
+
+
+def _qimage(bgr: np.ndarray) -> Any:
+    from PySide6.QtGui import QImage
+
+    a = np.ascontiguousarray(bgr)
+    h, w = a.shape[:2]
+    return QImage(a.data, w, h, 3 * w, QImage.Format.Format_BGR888).copy()  # copy: owns its pixels
+
+
+class TrialPlayer:
+    """The playback clock of one trial and, when it has video, the thread that decodes it.
+
+    The clock runs with or without video (scrubbing along the route works from the events alone).
+    Paused = the decoder sleeps on a condition (no CPU). Only frames of the trial span are in
+    ``frames``; nothing else can be decoded. Plain object - holds no QObject."""
+
+    def __init__(self, store: FrameStore) -> None:
+        self.store = store
+        self._cv = threading.Condition()
+        self._thread: threading.Thread | None = None
+        self._stop = False
+        self._open = False
+        self.duration = 0.0
+        self._frames: list[tuple[int, int, int]] = []
+        self._ts: list[int] = []
+        self._dir: Path | None = None
+        self._start_ns = 0
+        self._pos0 = 0.0
+        self._wall0 = time.monotonic()
+        self._playing = False
+        self._speed = 1.0
+        self._want = -1  # frame index the clock asks for (decoder input)
+        self.failed = False  # a frame could not be decoded (file gone mid-way)
+
+    # ---------------------------------------------------------------- clock (any thread)
+    @property
+    def is_open(self) -> bool:
+        return self._open
+
+    def open(self, data: PlaybackData, at: float = 0.0) -> None:
+        self.close()
+        with self._cv:
+            self._open = True
+            self._stop = False
+            self.failed = False
+            self.duration = data.duration
+            self._frames = list(data.frames)
+            self._ts = [f[2] for f in self._frames]
+            self._dir = data.session_dir
+            self._start_ns = data.start_ns
+            self._pos0 = min(max(at, 0.0), self.duration)
+            self._wall0 = time.monotonic()
+            self._playing = False
+        if self._frames and self._dir is not None:
+            self._thread = threading.Thread(target=self._loop, name="ui.playback", daemon=True)
+            self._thread.start()
+
+    def close(self) -> None:
+        with self._cv:
+            self._stop = True
+            self._open = False
+            self._playing = False
+            self._cv.notify_all()
+        th, self._thread = self._thread, None
+        if th is not None and th is not threading.current_thread():
+            th.join(timeout=2.0)
+        self.store.clear()
+
+    def _pos_locked(self) -> float:
+        if not self._playing:
+            return self._pos0
+        p = self._pos0 + (time.monotonic() - self._wall0) * self._speed
+        if p >= self.duration:
+            self._pos0, self._playing = self.duration, False
+            return self.duration
+        return p
+
+    def state(self) -> tuple[float, bool, float]:
+        with self._cv:
+            return self._pos_locked(), self._playing, self._speed
+
+    def position(self) -> float:
+        return self.state()[0]
+
+    def set_playing(self, on: bool) -> None:
+        with self._cv:
+            p = self._pos_locked()
+            if on and p >= self.duration - 0.05:
+                p = 0.0  # play at the end starts over
+            self._pos0, self._wall0 = p, time.monotonic()
+            self._playing = bool(on) and self._open and self.duration > 0
+            self._cv.notify_all()
+
+    def set_speed(self, speed: float) -> None:
+        with self._cv:
+            self._pos0, self._wall0 = self._pos_locked(), time.monotonic()
+            self._speed = min(SPEEDS, key=lambda s: abs(s - float(speed)))
+            self._cv.notify_all()
+
+    def seek(self, t: float) -> None:
+        with self._cv:
+            self._pos0 = min(max(float(t), 0.0), self.duration)
+            self._wall0 = time.monotonic()
+            self._cv.notify_all()
+
+    def frame_for(self, t: float) -> int:
+        """Index of the frame on screen at trial time ``t`` (the last one recorded at or before it)."""
+        if not self._ts:
+            return -1
+        k = bisect_right(self._ts, self._start_ns + int(t * 1e9)) - 1
+        return min(max(k, 0), len(self._ts) - 1)
+
+    # ---------------------------------------------------------------- decoder (its own thread)
+    def _loop(self) -> None:
+        import cv2
+
+        cv2.setNumThreads(1)  # the owner may be playing: one core at most, usually far less
+        cap: Any = None
+        cap_seg = -1
+        next_i = -1
+        cache: OrderedDict[int, Any] = OrderedDict()
+        last_pub = 0.0
+        try:
+            while True:
+                with self._cv:
+                    if self._stop:
+                        return
+                    k = self.frame_for(self._pos_locked())
+                    if k == self.store.k or k < 0:
+                        if self._playing and k + 1 < len(self._ts):
+                            due = (self._ts[k + 1] - self._start_ns) / 1e9 - self._pos_locked()
+                            self._cv.wait(min(max(due / self._speed, 0.004), 0.1))
+                        else:
+                            self._cv.wait()
+                        continue
+                wait = MIN_FRAME_S - (time.monotonic() - last_pub)
+                if wait > 0:
+                    with self._cv:
+                        self._cv.wait(wait)  # a seek or close wakes it early
+                    continue
+                img = cache.get(k)
+                if img is None:
+                    seg, i, _ts = self._frames[k]
+                    if seg != cap_seg:
+                        if cap is not None:
+                            cap.release()
+                        assert self._dir is not None
+                        cap = cv2.VideoCapture(str(self._dir / f"frames_{seg:03d}.mp4"))
+                        cap_seg, next_i = seg, 0
+                    if i < next_i or i - next_i > GRAB_MAX:
+                        cap.set(cv2.CAP_PROP_POS_FRAMES, i)
+                        next_i = i
+                    while next_i < i and cap.grab():
+                        next_i += 1
+                    ok, bgr = cap.read()
+                    next_i = i + 1
+                    if not ok or bgr is None:
+                        self.failed = True
+                        with self._cv:  # nothing to show for this frame: wait for the clock to move on
+                            if self.frame_for(self._pos_locked()) == k and not self._stop:
+                                self._cv.wait(0.2)
+                        continue
+                    img = _qimage(bgr)
+                    cache[k] = img
+                    while len(cache) > FRAME_CACHE:
+                        cache.popitem(last=False)
+                else:
+                    cache.move_to_end(k)
+                self.store.publish(img, k)
+                last_pub = time.monotonic()
+        except Exception:
+            log.exception("trial playback stopped")
+            self.failed = True
+        finally:
+            if cap is not None:
+                cap.release()  # the file is free again (the media pruner can delete it)
+
+
+def make_frame_provider(store: FrameStore) -> Any:
+    """A QQuickImageProvider serving the newest frame (``image://routeframe/<seq>``). The engine owns it;
+    it only reads ``store``."""
+    from PySide6.QtCore import QSize
+    from PySide6.QtGui import QImage
+    from PySide6.QtQuick import QQuickImageProvider
+
+    class FrameProvider(QQuickImageProvider):
+        def __init__(self) -> None:
+            super().__init__(QQuickImageProvider.ImageType.Image)
+
+        def requestImage(self, _id: str, size: QSize, _requested: QSize) -> QImage:
+            img = store.image()
+            if img is None:
+                img = QImage(2, 2, QImage.Format.Format_RGB888)
+                img.fill(0)
+            if size is not None:
+                size.setWidth(img.width())
+                size.setHeight(img.height())
+            return img
+
+    return FrameProvider()
+
+
+# =========================================================================== placement check
+def _transform(pts: np.ndarray, x0: float, y0: float, psi: float) -> np.ndarray:
+    if len(pts) == 0:
+        return pts.reshape(0, 2)
+    c, s = math.cos(math.radians(psi)), math.sin(math.radians(psi))
+    return np.stack([c * pts[:, 0] - s * pts[:, 1] + x0, s * pts[:, 0] + c * pts[:, 1] + y0], axis=1)
+
+
+def _inside(poly: np.ndarray, p: np.ndarray) -> np.ndarray:
+    """Even-odd point-in-polygon for many points (vectorised ray casting)."""
+    if len(p) == 0:
+        return np.zeros(0, dtype=bool)
+    x, y = p[:, 0][:, None], p[:, 1][:, None]
+    x1, y1 = poly[:, 0][None, :], poly[:, 1][None, :]
+    x2, y2 = np.roll(poly[:, 0], -1)[None, :], np.roll(poly[:, 1], -1)[None, :]
+    cross = (y1 > y) != (y2 > y)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        xi = x1 + (y - y1) * (x2 - x1) / (y2 - y1)
+    return (np.count_nonzero(cross & (x < xi), axis=1) % 2) == 1
+
+
+def _wall(poly: np.ndarray, p: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Distance from each point to the outline, and the nearest outline point."""
+    if len(p) == 0:
+        return np.zeros(0), np.zeros((0, 2))
+    a = poly[None, :, :]
+    b = np.roll(poly, -1, axis=0)[None, :, :]
+    q = p[:, None, :]
+    ab = b - a
+    denom = np.maximum((ab**2).sum(-1), 1e-12)
+    u = np.clip(((q - a) * ab).sum(-1) / denom, 0.0, 1.0)
+    c = a + u[..., None] * ab
+    d = np.sqrt(((q - c) ** 2).sum(-1))
+    j = d.argmin(axis=1)
+    rows = np.arange(len(p))
+    return d[rows, j], c[rows, j]
+
+
+def outline_of(mp: Any) -> np.ndarray:
+    """The map's outline (metres): its bounds polygon, else its box. Empty without geometry."""
+    if mp is None:
+        return np.zeros((0, 2))
+    pts = list(getattr(mp, "bounds_polygon_m", None) or [])
+    if len(pts) >= 3:
+        return np.asarray(pts, dtype=np.float64)
+    w, h = float(getattr(mp, "width_m", 0) or 0), float(getattr(mp, "height_m", 0) or 0)
+    if w <= 0 or h <= 0:
+        return np.zeros((0, 2))
+    return np.array([[0.0, 0.0], [w, 0.0], [w, h], [0.0, h]])
+
+
+def _runs(mask: np.ndarray) -> list[list[int]]:
+    out: list[list[int]] = []
+    start = -1
+    for i, v in enumerate(mask.tolist()):
+        if v and start < 0:
+            start = i
+        elif not v and start >= 0:
+            out.append([max(start - 1, 0), i])  # include the neighbours: the segment that crosses the wall
+            start = -1
+    if start >= 0:
+        out.append([max(start - 1, 0), len(mask) - 1])
+    return out
+
+
+def _plural(n: int, one: str, many: str) -> str:
+    return one if n == 1 else many
+
+
+def placement_check(
+    outline: np.ndarray,
+    gens: np.ndarray,
+    gates: np.ndarray,
+    path: np.ndarray,
+    x0: float,
+    y0: float,
+    psi: float,
+) -> dict[str, Any]:
+    """How a placement sits on the map, at a glance: generator stops inside the outline, how far the
+    exit-gate mark is from the outer wall (gates are in the outer wall), which parts of the route leave
+    the outline - and ONE plain-language line that sums it up. Inputs are route-frame metres."""
+    if len(outline) < 3:
+        return {"line": "", "level": "none", "outside": [], "gate": None, "gensIn": 0, "gens": 0}
+    g = _transform(np.asarray(gens, dtype=np.float64).reshape(-1, 2), x0, y0, psi)
+    e = _transform(np.asarray(gates, dtype=np.float64).reshape(-1, 2), x0, y0, psi)
+    p = _transform(np.asarray(path, dtype=np.float64).reshape(-1, 2), x0, y0, psi)
+    gens_in = int(_inside(outline, g).sum())
+    parts: list[str] = []
+    level = "ok"
+    if len(g):
+        parts.append(
+            f"{gens_in} of {len(g)} generator {_plural(len(g), 'stop is', 'stops are')} inside the map"
+            if len(g) > 1
+            else ("the generator stop is inside the map" if gens_in else "the generator stop is outside the map")
+        )
+        if gens_in < len(g):
+            level = "warn"
+    gate = None
+    if len(e):
+        d, near = _wall(outline, e)
+        ins = _inside(outline, e)
+        w = int(np.argmax(np.where(ins, d, d + 1e6)))  # the worst one: outside first, then the farthest
+        dist = float(d[w])
+        gate = {
+            "x": round(float(e[w, 0]), 2),
+            "y": round(float(e[w, 1]), 2),
+            "wx": round(float(near[w, 0]), 2),
+            "wy": round(float(near[w, 1]), 2),
+            "d": round(dist, 1),
+            "inside": bool(ins[w]),
+            "atWall": dist <= GATE_AT_WALL_M,
+        }
+        what = "the exit gate mark" if len(e) == 1 else "an exit gate mark"
+        if dist <= GATE_AT_WALL_M:
+            parts.append(f"{what} is at the outer wall" if len(e) == 1 else "the exit gate marks are at the outer wall")
+        elif not ins[w]:
+            parts.append(f"{what} is {dist:.0f} m outside the map")
+            level = "warn"
+        else:
+            parts.append(f"{what} is {dist:.0f} m from the outer wall")
+            level = "warn"
+    outside: list[list[int]] = []
+    if len(p):
+        ins_p = _inside(outline, p)
+        d, _near = _wall(outline, p)
+        out_mask = ~ins_p & (d > OUTSIDE_TOL_M)
+        outside = _runs(out_mask)
+        frac = float(out_mask.mean())
+        if frac > 0.02:
+            parts.append(
+                "most of the route is outside the outline" if frac > 0.5 else "part of the route leaves the outline"
+            )
+            level = "warn"
+    if not parts:
+        return {"line": "", "level": "none", "outside": outside, "gate": gate, "gensIn": gens_in, "gens": len(g)}
+    line = "; ".join(parts)
+    return {
+        "line": line[0].upper() + line[1:] + ".",
+        "level": level,
+        "outside": outside,
+        "gate": gate,
+        "gensIn": gens_in,
+        "gens": int(len(g)),
+    }

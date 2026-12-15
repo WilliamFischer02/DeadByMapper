@@ -34,6 +34,18 @@ from ..core.events import (
 )
 from ..learning.view import LearnView
 from ..world.map_model import MapData
+from .playback import (
+    FrameStore,
+    PlaybackData,
+    PlaybackLoader,
+    TrialPlayer,
+    cursor_at,
+    make_frame_provider,
+    outline_of,
+    placement_check,
+    playback_view,
+    step_target,
+)
 
 log = logging.getLogger(__name__)
 
@@ -104,6 +116,9 @@ AUTO_PANE_MODES = frozenset({"loading", "match", "review"})  # "auto": loading s
 DPC_MIN = 0.001
 DPC_MAX = 2.0
 ROUTES_LIMIT = 20
+# Footage budget (settings.learn.keep_media_gb) offered on the Learning page. Older trials keep what was
+# learned from them; only their video and sound go (learning/digest.prune_media, after the next digest).
+FOOTAGE_GB = (10.0, 20.0, 30.0, 50.0)
 # F9 / F10 / F8: how long the pane confirms a press ("Generator noted"), long enough for one glance.
 MARK_FLASH_S = 2.0
 DISCOVERED_KINDS = ("generator", "exit_gate", "chest", "totem", "hook")
@@ -869,6 +884,13 @@ class AppBridge(QObject):
     notedChanged = Signal()
     routesChanged = Signal()
     mapDetailChanged = Signal()  # mapCallouts / mapTiles
+    # watching a trial back (Routes page): the loaded trial, the playhead, play state, frame, cursor
+    playbackChanged = Signal()
+    playPosChanged = Signal()
+    playStateChanged = Signal()  # playing / playSpeed / playAllowed
+    playFrameChanged = Signal()
+    playCursorChanged = Signal()
+    keepMediaChanged = Signal()
 
     def __init__(self, app: App, *, refresh_hz: float = 30.0) -> None:
         super().__init__()
@@ -889,6 +911,23 @@ class AppBridge(QObject):
         self._pane_toggles_seen = app.snapshot().pane_toggles  # in-game minimap key: act on NEW presses only
         self._prev_mode = "idle"
         self._routes = RoutesJob(app.knowledge, app.registry)
+        # Watching a trial back: plain objects only (workers never hold this QObject). The decoder runs
+        # only while the Routes page is visible, a trial is loaded and no trial is being played.
+        self.frame_store = FrameStore()
+        self._trial_player = TrialPlayer(self.frame_store)
+        self._pb_loader = PlaybackLoader(app.knowledge)
+        self._pb_key = ""
+        self._pb_data: PlaybackData | None = None
+        self._pb_path_t: Any = None
+        self._pb_active = False  # the Routes page is on screen
+        self._play_pos = 0.0
+        self._playing = False
+        self._play_speed = 1.0
+        self._play_frame = 0
+        self._play_allowed = True
+        self._frame_provider = False
+        self._check_geo: dict[str, Any] = {}
+        self._keep_media = _f(app.settings.learn.keep_media_gb, 10.0)
         self._s: dict[str, Any] = {
             "mode": "idle",
             "link": {},
@@ -910,6 +949,8 @@ class AppBridge(QObject):
             "discovered": {"frame": "none", "items": []},
             "noted": dict.fromkeys(NOTED_KINDS, 0),
             "routes": {"state": "idle", "items": [], "waiting": 0, "detail": ""},
+            "playback": {"state": "none", "key": ""},
+            "playCursor": {},
         }
         self._click_through = app.mode != "demo" and app.settings.ui.click_through
         self._ct = False  # effective click-through (see _update_click_through)
@@ -976,7 +1017,9 @@ class AppBridge(QObject):
         self._set("calibration", calibration_view_dict(snap.calibration), self.calibrationChanged)
         routes = self._routes.take()
         if routes is not None:
+            self._check_geo.clear()  # the placement check reads the routes' stops
             self._set("routes", routes, self.routesChanged)
+        self._poll_playback(mode)
         self._set("link", self._link(snap), self.linkChanged)
         self._set("chips", self._chips(snap), self.chipsChanged)
         self._set("map", self._map(snap), self.mapChanged)
@@ -1331,6 +1374,17 @@ class AppBridge(QObject):
     # finds of this trial the pane does NOT draw (no position earned yet): {"generator": n, "exit_gate": m}
     noted = Property("QVariantMap", lambda self: self._s["noted"], notify=notedChanged)
     routes = Property("QVariantMap", lambda self: self._s["routes"], notify=routesChanged)
+    playback = Property("QVariantMap", lambda self: self._s["playback"], notify=playbackChanged)
+    playPos = Property(float, lambda self: self._play_pos, notify=playPosChanged)
+    playing = Property(bool, lambda self: self._playing, notify=playStateChanged)
+    playSpeed = Property(float, lambda self: self._play_speed, notify=playStateChanged)
+    # False while a trial is loading or running: watching back waits (Routes is only ever outside a trial)
+    playAllowed = Property(bool, lambda self: self._play_allowed, notify=playStateChanged)
+    playFrame = Property(int, lambda self: self._play_frame, notify=playFrameChanged)  # 0 = no frame
+    playCursor = Property("QVariantMap", lambda self: self._s["playCursor"], notify=playCursorChanged)
+    frameProvider = Property(bool, lambda self: self._frame_provider, notify=playFrameChanged)
+    keepMediaGb = Property(float, lambda self: self._keep_media, notify=keepMediaChanged)
+    footageOptions = Property("QVariantList", lambda self: list(FOOTAGE_GB), constant=True)
     dpcMin = Property(float, lambda self: DPC_MIN, constant=True)
     dpcMax = Property(float, lambda self: DPC_MAX, constant=True)
     isDemo = Property(bool, lambda self: self._app.mode == "demo", constant=True)
@@ -1582,6 +1636,184 @@ class AppBridge(QObject):
         ]
         return {"map": map_view(mp), "underlay": overlay_view(mp, overlays_dir()), "gens": gens, "gates": gates}
 
+    # ---- watching a trial back (Routes page). Loading and decoding run off the Qt thread in plain
+    # objects; this side only polls them (refresh) and forwards the player's wishes.
+    def install_frame_provider(self, engine: Any) -> None:
+        """Serve playback frames to QML as ``image://routeframe/<n>`` (call once, before Main.qml loads)."""
+        engine.addImageProvider("routeframe", make_frame_provider(self.frame_store))
+        self._frame_provider = True
+        self.playFrameChanged.emit()
+
+    @Slot(str, int)
+    def openPlayback(self, session: str, trial: int) -> None:
+        """Load a trial for watching back (the Routes page's selection). Cheap when it is the loaded one."""
+        if not session:
+            return
+        key = f"{session}#{int(trial)}"
+        if key == self._pb_key and self._s["playback"].get("state") != "unavailable":
+            return  # loaded or loading (an unavailable one is tried again: it may be learned by now)
+        from ..config.paths import recordings_dir
+
+        self._trial_player.close()
+        self._pb_key, self._pb_data, self._pb_path_t = key, None, None
+        self._check_geo.pop(key, None)
+        self._play_pos, self._playing, self._play_speed = 0.0, False, 1.0
+        self.playPosChanged.emit()
+        self.playStateChanged.emit()
+        self._set("playCursor", {}, self.playCursorChanged)
+        self._set("playback", {"state": "loading", "key": key}, self.playbackChanged)
+        self._run(self._pb_loader.run, key, session, int(trial), recordings_dir(), name="ui.playback.load")
+
+    @Slot(bool)
+    def setPlaybackActive(self, on: bool) -> None:
+        """The Routes page is on screen (True) or not: nothing decodes while nobody can see it."""
+        self._pb_active = bool(on)
+        self._sync_player()
+
+    @Slot()
+    def closePlayback(self) -> None:
+        self._pb_active = False
+        self._sync_player()
+
+    @Slot(bool)
+    def setPlaying(self, on: bool) -> None:
+        if self._trial_player.is_open:
+            self._trial_player.set_playing(bool(on))
+            self._poll_player()
+
+    @Slot()
+    def togglePlaying(self) -> None:
+        self.setPlaying(not self._playing)
+
+    @Slot(float)
+    def setPlaySpeed(self, speed: float) -> None:
+        if self._trial_player.is_open:
+            self._trial_player.set_speed(_f(speed, 1.0))
+            self._poll_player()
+
+    @Slot(float)
+    def seekPlayback(self, t: float) -> None:
+        v = _f(t, float("nan"))
+        if self._trial_player.is_open and math.isfinite(v):
+            self._trial_player.seek(v)
+            self._poll_player()
+
+    @Slot(int)
+    def stepPlayback(self, direction: int) -> None:
+        """To the previous (direction < 0) or next event on the trial's timeline."""
+        if self._pb_data is None or not self._trial_player.is_open:
+            return
+        t = step_target(self._pb_data.ticks, self._trial_player.position(), int(direction))
+        if t is not None:
+            self.seekPlayback(t)
+
+    @Slot(str, float, float, float, result="QVariantMap")
+    def checkPlacement(self, key: str, x0: float, y0: float, psi_deg: float) -> dict[str, Any]:
+        """How a placement sits on the map right now (the page asks while the route is moved): generator
+        stops inside, the exit-gate mark's distance to the outer wall, the parts of the drawn route that
+        leave the outline (index runs into the drawn path) and one plain-language line."""
+        vals = (_f(x0, float("nan")), _f(y0, float("nan")), _f(psi_deg, float("nan")))
+        geo = self._placement_geo(key) if all(math.isfinite(v) for v in vals) else None
+        if geo is None:
+            return {"line": "", "level": "none", "outside": [], "gate": {}, "gensIn": 0, "gens": 0}
+        res = placement_check(*geo, *vals)
+        res["gate"] = res["gate"] or {}  # QML: an empty map, never a null
+        return res
+
+    def _placement_geo(self, key: str) -> Any:
+        geo = self._check_geo.get(key)
+        if geo is not None:
+            return geo
+        import numpy as np
+
+        item = next((r for r in self._s["routes"].get("items", []) if r.get("key") == key), None)
+        if item is None:
+            return None
+        outline = outline_of(self._registry_map(str(item.get("mapId", ""))))
+        data = self._pb_data if self._pb_data is not None and self._pb_data.key == key else None
+        if data is not None:  # the timed route: exactly the line the page draws, and the player's marks
+            path = [(p[0], p[1]) for p in data.path]
+            gens = [(s["x"], s["y"]) for s in data.stops if s["what"] == "generator"]
+            gates = [(s["x"], s["y"]) for s in data.stops if s["what"] == "exit_gate"]
+            gates += [(m["x"], m["y"]) for m in data.marks if m["kind"] == "exit_gate"]
+        else:
+            path = [(p["x"], p["y"]) for p in item.get("route", [])]
+            gens = [(s["x"], s["y"]) for s in item.get("stops", []) if s.get("what") == "generator"]
+            gates = [(s["x"], s["y"]) for s in item.get("stops", []) if s.get("what") == "exit_gate"]
+        geo = (outline, np.array(gens, dtype=float), np.array(gates, dtype=float), np.array(path, dtype=float))
+        self._check_geo[key] = geo
+        return geo
+
+    def _sync_player(self) -> None:
+        """Open the decoder when it may run (page on screen, a trial loaded, no trial in progress),
+        close it otherwise - a closed player holds no file and no thread."""
+        want = self._pb_active and self._play_allowed and self._pb_data is not None
+        if want and not self._trial_player.is_open:
+            assert self._pb_data is not None
+            self._trial_player.open(self._pb_data, at=self._play_pos)
+            self._trial_player.set_speed(self._play_speed)
+        elif not want and self._trial_player.is_open:
+            self._trial_player.close()
+        self._poll_player()
+
+    def _poll_playback(self, mode: str) -> None:
+        if self._pb_key and self._pb_data is None:
+            got = self._pb_loader.take(self._pb_key)
+            if got is not None:
+                data, detail = got
+                self._pb_data = data
+                self._check_geo.pop(self._pb_key, None)
+                if data is None:
+                    self._set(
+                        "playback",
+                        {"state": "unavailable", "key": self._pb_key, "detail": detail},
+                        self.playbackChanged,
+                    )
+                else:
+                    self._pb_path_t = data.path_t
+                    self._set("playback", playback_view(data), self.playbackChanged)
+                self._sync_player()
+        allowed = mode == "idle"
+        if allowed != self._play_allowed:
+            self._play_allowed = allowed
+            self.playStateChanged.emit()
+            self._sync_player()
+        elif self._trial_player.is_open:
+            self._poll_player()
+
+    def _poll_player(self) -> None:
+        if self._trial_player.is_open:
+            pos, playing, speed = self._trial_player.state()
+        else:
+            pos, playing, speed = self._play_pos, False, self._play_speed
+        pos = round(pos, 2)
+        if pos != self._play_pos:
+            self._play_pos = pos
+            self.playPosChanged.emit()
+        if (playing, speed) != (self._playing, self._play_speed):
+            self._playing, self._play_speed = playing, speed
+            self.playStateChanged.emit()
+        frame = self.frame_store.seq if self._trial_player.is_open and self.frame_store.image() is not None else 0
+        if frame != self._play_frame:
+            self._play_frame = frame
+            self.playFrameChanged.emit()
+        if self._pb_data is not None:
+            self._set("playCursor", cursor_at(self._pb_data, pos, self._pb_path_t), self.playCursorChanged)
+
+    # ---- footage budget (Learning page): settings.learn.keep_media_gb, applied by the next digest's prune
+    @Slot(float)
+    def setKeepMediaGb(self, gb: float) -> None:
+        v = _f(gb, float("nan"))
+        if not math.isfinite(v) or not 1.0 <= v <= 1000.0 or v == self._keep_media:
+            return
+        self._keep_media = v
+        self._app.settings.learn.keep_media_gb = v
+        digest = getattr(self._app, "digest", None)
+        if digest is not None and hasattr(digest, "keep_media_gb"):
+            digest.keep_media_gb = v  # the running learn service prunes against it from its next digest on
+        self.request_save()  # written from the app's settings in memory, never by editing the file
+        self.keepMediaChanged.emit()
+
     def _routes_job(self, action: Any) -> None:
         if not self._routes.begin(is_action=action is not None):
             return  # a refresh is already on its way
@@ -1605,7 +1837,10 @@ class AppBridge(QObject):
             log.exception("could not save the UI settings")
 
     def flush(self) -> None:
-        """Write pending settings now (app shutdown)."""
+        """Write pending settings now (app shutdown). Also stops a trial playback (its decoder thread
+        and open video file)."""
+        self._pb_active = False
+        self._trial_player.close()
         if self._save_timer.isActive():
             self._save_timer.stop()
             self._save_settings()

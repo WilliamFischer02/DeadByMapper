@@ -71,6 +71,7 @@ def run_ui(app: App, *, screenshot_dir: Path | None = None, screenshot_delay_ms:
     engine.rootContext().setContextProperty("bridge", bridge)
     engine.rootContext().setContextProperty("theme", theme(app.settings.ui.palette))
     engine.warnings.connect(lambda ws: [log.warning("QML: %s", w.toString()) for w in ws])
+    bridge.install_frame_provider(engine)  # Routes page: watching a trial back
     engine.load(QUrl.fromLocalFile(str(qml_dir() / "Main.qml")))
     roots = engine.rootObjects()
     if not roots:
