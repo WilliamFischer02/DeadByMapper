@@ -220,6 +220,20 @@ class ScreenClassifier:
             tuple(self._cand_regions[m][n] for m in models for n in NAME_REGIONS if n in self._cand_regions[m])
         )
 
+    def alternatives(self, region: str) -> tuple[Region, ...]:
+        """While the region's layout group is open: its box under each candidate layout - the one in use
+        (the group's preference) first - then the union of them. Empty once decided (and at 16:9)."""
+        union = self.union_regions.get(region)
+        if union is None:
+            return ()
+        first = self.regions.get(region)
+        boxes = [first] if first is not None else []
+        for regs in self._cand_regions.values():
+            r = regs.get(region)
+            if r is not None and all((r.x, r.y, r.w, r.h) != (b.x, b.y, b.w, b.h) for b in boxes):
+                boxes.append(r)
+        return (*boxes, union)
+
     @property
     def layout_decided(self) -> bool:
         """Every layout group decided (at 16:9: always, once a frame was seen)."""

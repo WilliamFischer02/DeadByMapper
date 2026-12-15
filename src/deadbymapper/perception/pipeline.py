@@ -211,6 +211,7 @@ class PerceptionPipeline:
         self.progress.region = union.get("progress_label") or regs["progress_label"]
         self.progress.layout = c.layout
         self.title.region = union.get("intro_map_title") or regs["intro_map_title"]
+        self.title.alt_regions = c.alternatives("intro_map_title")  # each candidate's own box while open
         if self.heart is not None:
             self.heart.region = regs["heart_search"]
 

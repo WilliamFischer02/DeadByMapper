@@ -26,6 +26,7 @@ from ..core.events import MapCandidate, MapSource
 from ..world.map_registry import MapRegistry, normalize_name
 from .screen_text import TextSpotter
 
+GOOD_READ = 0.9  # a title read this good ends the search through alternative boxes
 REALM_MIN = 70.0  # rapidfuzz score below which a read realm line contradicts the candidate
 
 
@@ -65,6 +66,11 @@ class MapTitleReader:
         hz: float = 4.0,
     ) -> None:
         self.region = region
+        # While the HUD layout is still open (another aspect ratio, the first trial there): the title box
+        # of each candidate layout, the likeliest first, then the union. Each is read on its own and the
+        # best read counts. Through the union alone the title of the owner's first 16:10 trials scored
+        # 0.69-0.71 in replay - and the layout is only decided once the HUD is up, AFTER the title.
+        self.alt_regions: tuple[Region, ...] = ()
         self.spotter = spotter
         self.registry = registry
         self.source = source
@@ -79,9 +85,30 @@ class MapTitleReader:
         if ts_ns - self._last_ns < self.period_ns:
             return []
         self._last_ns = ts_ns
-        title, realm = split_title(self.spotter.lines(image_bgr, self.region))
-        if not title:
+        out: list[MapCandidate] = []
+        best: TitleRead | None = None
+        any_title = False
+        for region in self.alt_regions or (self.region,):
+            title, got, read = self._read(image_bgr, ts_ns, region)
+            any_title = any_title or bool(title)
+            if got and (not out or got[0].confidence > out[0].confidence):
+                out, best = got, read
+            if got and got[0].confidence >= GOOD_READ:
+                break  # as good as a title read gets: the other boxes cannot add anything
+        if not any_title:
             return []
+        self.reads.append(best or TitleRead(ts_ns, "", "", None, 0.0, None))
+        # the best candidate plus close runners-up (so MapIdentifier can raise MapAmbiguous); far
+        # runners-up would only add noise to its votes
+        return [c for c in out if out and c.confidence >= out[0].confidence - 0.05]
+
+    def _read(
+        self, image_bgr: np.ndarray, ts_ns: int, region: Region
+    ) -> tuple[str, list[MapCandidate], TitleRead | None]:
+        """One title box: (the title line, the candidates it matches, the best read)."""
+        title, realm = split_title(self.spotter.lines(image_bgr, region))
+        if not title:
+            return "", [], None
         out: list[MapCandidate] = []
         best: TitleRead | None = None
         for m in self.registry.match_title(title):
@@ -103,7 +130,4 @@ class MapTitleReader:
                 best = TitleRead(
                     ts_ns, m.matched_alias, self.registry.get(m.map_id).realm if ok else "", m.map_id, m.score, ok
                 )
-        self.reads.append(best or TitleRead(ts_ns, "", "", None, 0.0, None))
-        # the best candidate plus close runners-up (so MapIdentifier can raise MapAmbiguous); far
-        # runners-up would only add noise to its votes
-        return [c for c in out if out and c.confidence >= out[0].confidence - 0.05]
+        return title, out, best

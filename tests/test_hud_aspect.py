@@ -703,3 +703,53 @@ def test_a_letterboxed_trial_hud_is_in_match_and_decided_within_seconds(registry
     assert set(labels) == {"in_match"}
     assert pipe.classifier.arbiter.decided == "box" and decided_at is not None and decided_at <= 5.0
     assert pipe.gens.value == 5
+
+
+def test_the_title_is_read_through_each_candidate_box_while_the_layout_is_open():
+    """The owner's first 16:10 trials in replay: through the union box the title scored about 0.7 and the
+    trial had no map - the layout is decided from the HUD, which appears after the title. Each candidate's
+    own box is read and the best read counts; at 16:9 and once decided there are no alternatives."""
+    from deadbymapper.capture.regions import load_regions
+    from deadbymapper.perception.map_title import MapTitleReader
+    from deadbymapper.perception.ocr import OcrResult
+    from deadbymapper.perception.screen_text import TextSpotter
+    from deadbymapper.perception.state_classifier import ScreenClassifier
+    from deadbymapper.world.map_registry import MapRegistry
+
+    class ByHeight:
+        """Reads the title cleanly only through a crop of one exact height (one candidate's box)."""
+
+        def __init__(self) -> None:
+            self.good_h = -1
+            self.calls = 0
+
+        def read(self, crop):
+            self.calls += 1
+            if crop.shape[0] == self.good_h:
+                return [OcrResult("THE THOMPSON HOUSE", 1.0), OcrResult("COLDWIND FARM", 1.0)]
+            return [OcrResult("THE THOMPSON HOUSE 4 LEAVE", 1.0)]
+
+    ocr = ByHeight()
+    spotter = TextSpotter(ocr)
+    clf = ScreenClassifier(load_regions(), spotter)
+    clf.configure(1280, 720)
+    assert clf.alternatives("intro_map_title") == ()  # 16:9: one layout, nothing to try
+    clf.configure(1280, 800)
+    alts = clf.alternatives("intro_map_title")
+    assert (
+        len(alts) >= 3
+        and alts[0] == clf.regions["intro_map_title"]
+        and alts[-1] == clf.union_regions["intro_map_title"]
+    )
+    frame = np.zeros((800, 1280, 3), np.uint8)
+    reader = MapTitleReader(alts[-1], spotter, MapRegistry.load())
+    ocr.good_h = alts[1].to_pixels(1280, 800)[3]
+    assert ocr.good_h not in (alts[0].to_pixels(1280, 800)[3], alts[-1].to_pixels(1280, 800)[3])
+    weak = reader.update(frame, 1_000_000_000)  # the union alone: a longer line, a weaker match
+    assert not weak or weak[0].confidence < 0.9
+    reader.alt_regions = alts
+    ocr.calls = 0
+    good = reader.update(frame, 2_000_000_000)
+    assert good and good[0].map_id == "coldwind_farm.thompson_house" and good[0].confidence >= 0.99
+    assert ocr.calls == 2  # the first box, then the one that reads cleanly - and no further
+    assert reader.reads[-1].map_id == "coldwind_farm.thompson_house"
