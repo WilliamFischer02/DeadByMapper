@@ -404,7 +404,8 @@ The dashboard may be denser, but still uses the same tokens and type ramp:
   the pane's footer at once ("Your keys answer at once" above):
   - F9 = I'm at a generator;
   - F10 = I'm at an exit gate;
-  - F8 = note this moment.
+  - F8 = note this moment;
+  - F6 = I'm changing floor here (stairs / a drop; "Floor change noted", a step glyph; never a find).
 - No key toggles the pane yet: any new observed key needs the player's explicit OK (FAIR_PLAY).
 
 ## Visual QA workflow for agents

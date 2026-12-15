@@ -79,7 +79,12 @@ STOP_WORD = {
     "chest": "Chest",
     "interact?": "Working on something",
 }
-MARK_WORD = {"generator": "Your generator mark", "exit_gate": "Your exit gate mark", "note": "Your note"}
+MARK_WORD = {
+    "generator": "Your generator mark",
+    "exit_gate": "Your exit gate mark",
+    "note": "Your note",
+    "floor_change": "You changed floor",
+}
 
 
 # =========================================================================== data

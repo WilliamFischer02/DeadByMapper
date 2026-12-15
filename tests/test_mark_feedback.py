@@ -406,3 +406,25 @@ def test_the_toast_answers_on_the_map_restarts_on_a_second_press_and_avoids_the_
     assert toast.property("y") + toast.property("height") < canvas.property("y") + canvas.property("ppy") - 10
     assert warnings == []
     del engine
+
+
+def test_f6_is_the_floor_change_mark_a_label_that_is_answered_and_never_a_find():
+    """The owner's key for "I am changing floor here" (2026-12-14): F6 -> UserMark("floor_change"). The
+    pane answers it like a note; it is no find, and the localizer does nothing with it yet."""
+    from deadbymapper.core.events import KeyEvent
+    from deadbymapper.input.hotkeys import HotkeyMapper
+    from deadbymapper.input.keymap import MARK_KINDS, VK, KeyMap
+    from deadbymapper.world.match_model import MARKABLE
+
+    assert "floor_change" in MARK_KINDS and "floor_change" not in MARKABLE
+    model, bus = _model()
+    marks: list[UserMark] = []
+    bus.subscribe(UserMark, marks.append)
+    HotkeyMapper(KeyMap.load()).attach(bus)
+    before = model.snapshot()
+    bus.publish(KeyEvent(ts_ns=2, vk=VK["F6"], down=True))
+    bus.publish(KeyEvent(ts_ns=3, vk=VK["F6"], down=False))
+    assert [m.kind for m in marks] == ["floor_change"]
+    snap = model.snapshot()
+    assert snap.mark_seq == before.mark_seq + 1 and snap.mark_kind == "floor_change" and snap.mark_find == -1
+    assert len(snap.discovered) == len(before.discovered)  # not a find

@@ -29,7 +29,8 @@ def _gate(foreground: dict[str, int | None], now: dict[str, float]) -> InputGate
 
 def test_allowed_keys_cover_movement_modifiers_and_hotkeys_only():
     allowed = KeyMap.load().allowed_vks()
-    names = ("W", "A", "S", "D", "LSHIFT", "RSHIFT", "LCONTROL", "SPACE", "E", "ESCAPE", "TAB", "F7", "F8", "F9", "F10")
+    names = ("W", "A", "S", "D", "LSHIFT", "RSHIFT", "LCONTROL", "SPACE", "E", "ESCAPE", "TAB")
+    names = (*names, "F6", "F7", "F8", "F9", "F10")
     for name in names:
         assert VK[name] in allowed, name
     for vk in (ord("P"), ord("Q"), ord("1"), 0x0D, VK["LBUTTON"]):  # text keys, Enter, mouse buttons
@@ -39,9 +40,12 @@ def test_allowed_keys_cover_movement_modifiers_and_hotkeys_only():
 def test_the_observed_key_set_is_exactly_the_documented_one():
     """Widening what the app observes while the game is focused needs the user's explicit OK
     (docs/FAIR_PLAY.md, docs/DECISIONS.md). This test is the tripwire: a new key fails it, and whoever
-    adds the key must be able to point at that OK. F7 (minimap) was added on request on 2026-11-10."""
+    adds the key must be able to point at that OK. F7 (minimap) was added on request on 2026-11-10; F6
+    (floor change) on 2026-12-14 - asked whether F9 / F10 at a staircase may mean "floor change" or a new
+    key is wanted, the owner answered "find a different f key"."""
     km = KeyMap.load()
     assert {VK_NAME[vk]: kind for vk, kind in km.hotkeys.items()} == {
+        "F6": "floor_change",
         "F7": "minimap",
         "F8": "note",
         "F9": "generator",
@@ -63,7 +67,7 @@ def test_the_observed_key_set_is_exactly_the_documented_one():
         "ESCAPE",
         "TAB",
     }
-    assert {VK_NAME[vk] for vk in km.allowed_vks()} == game | {"F7", "F8", "F9", "F10"}
+    assert {VK_NAME[vk] for vk in km.allowed_vks()} == game | {"F6", "F7", "F8", "F9", "F10"}
 
 
 def test_the_minimap_key_runs_its_command_and_never_becomes_a_mark():

@@ -50,7 +50,7 @@ uv run python -m deadbymapper --record          # dev
   - they are never committed (git-ignored);
   - they are never uploaded;
   - they are deleted whenever the user wants.
-- Only gated input is recorded: movement/action keys and app hotkeys (F7 minimap, F8/F9/F10 marks), and only while DBD is
+- Only gated input is recorded: movement/action keys and app hotkeys (F7 minimap, F6/F8/F9/F10 marks), and only while DBD is
   foreground (docs/FAIR_PLAY.md, "Not a keylogger").
 - First look at a session:
   `uv run python tools/recording_info.py <session> --marks`.
@@ -61,6 +61,7 @@ uv run python -m deadbymapper --record          # dev
 | **F9** | `generator` | you start repairing a generator (also gives the localizer a fix) |
 | **F10** | `exit_gate` | you are at an exit gate switch |
 | **F8** | `note` | anything worth a look later: "dot is wrong now", "chase starts", "killer at 20 m" |
+| **F6** | `floor_change` | you are changing floor: press it ON the staircase (or as you drop). Maps with two floors only. A label for now - it teaches where the stairs are and when the floor changed; the app does not track the floor yet |
 
 ## Standard scripts (copy, adjust, and send the user ONE script per session)
 

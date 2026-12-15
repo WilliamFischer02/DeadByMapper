@@ -350,7 +350,8 @@ Window {
                     anchors.verticalCenter: parent.verticalCenter
                     text: toast.kind === "generator" ? "Generator noted"
                         : toast.kind === "exit_gate" ? "Exit gate noted"
-                        : toast.kind === "note" ? "Moment noted" : ""
+                        : toast.kind === "note" ? "Moment noted"
+                        : toast.kind === "floor_change" ? "Floor change noted" : ""
                     color: theme.text
                     font.family: theme.font
                     font.pixelSize: pane.u(15)
@@ -435,7 +436,8 @@ Window {
                 verticalAlignment: Text.AlignVCenter
                 text: markChip.kind === "generator" ? "Generator noted"
                     : markChip.kind === "exit_gate" ? "Exit gate noted"
-                    : markChip.kind === "note" ? "Moment noted" : ""
+                    : markChip.kind === "note" ? "Moment noted"
+                        : markChip.kind === "floor_change" ? "Floor change noted" : ""
                 color: theme.text
                 font.family: theme.font
                 font.pixelSize: pane.tu(11)

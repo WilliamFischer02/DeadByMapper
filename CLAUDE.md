@@ -141,8 +141,9 @@ quit, tell me the folder name." Recordings land in `%LOCALAPPDATA%\DeadByMapper\
 - Particle-filter "stuck" handling must be a shared gate, not per-particle coin flips (biases speed).
 - Raw Input INPUTSINK is system-wide: never bypass `InputGate` (input/privacy.py) - it is what keeps
   `--record` from logging keystrokes typed in other apps.
-- The observed key set (game binds + F7 minimap, F8/F9/F10 marks) is pinned by a test in
-  `tests/test_input_privacy.py`; a new key needs the user's explicit OK first (F7 has it, 2026-11-10).
+- The observed key set (game binds + F7 minimap, F8/F9/F10 marks, F6 floor change) is pinned by a test in
+  `tests/test_input_privacy.py`; a new key needs the user's explicit OK first (F7 has it, 2026-11-10; F6,
+  2026-12-14: "I am changing floor here", a label only until the localizer has a floor state).
   F7 is a command (`HotkeyMapper(commands=...)` -> `App.request_pane_toggle`), never a `UserMark`.
   It shows / hides the pane for NOW (`bridge._key_show`) and never changes the saved `pane_mode`: as a
   shortcut to the switch, one press left the owner without a minimap for six trials (2026-11-10).

@@ -25,6 +25,7 @@ Card {
         if (bridge.gateHotkey) out.push(bridge.gateHotkey + " exit gate")
         if (bridge.noteHotkey) out.push(bridge.noteHotkey + " note")
         var fallback = out.length ? "Fallback keys if detection misses one: " + out.join(" · ") : ""
+        if (bridge.floorHotkey) fallback += (fallback ? ". " : "") + bridge.floorHotkey + " on stairs: you are changing floor"
         var toggle = bridge.paneHotkey ? bridge.paneHotkey + " in the game shows or hides the minimap. " : ""
         return toggle + fallback
     }
