@@ -460,9 +460,18 @@ def test_an_escape_may_leave_the_map_through_the_outer_wall():
 
     drawn = [(float(i), 0.0, float(i)) for i in range(10)]
     tick = {"t": 5.0, "kind": "gates_powered"}
-    assert exit_from(SimpleNamespace(statuses=[], ticks=[tick], path=drawn)) == 5
-    assert exit_from(SimpleNamespace(statuses=[(9.0, "dead")], ticks=[tick], path=drawn)) == -1
-    assert exit_from(SimpleNamespace(statuses=[], ticks=[{"t": 1.0, "kind": "mark_generator"}], path=drawn)) == -1
+
+    def leave(ticks, statuses=(), counter=()):
+        return exit_from(SimpleNamespace(statuses=list(statuses), ticks=ticks, path=drawn, counter=list(counter)))
+
+    assert leave([tick]) == 5
+    assert leave([tick], statuses=[(9.0, "dead")]) == -1
+    assert leave([{"t": 1.0, "kind": "mark_generator"}]) == -1
+    f10 = {"t": 2.0, "kind": "mark_exit_gate"}  # pressed at a switch long before the gates have power
+    assert leave([f10, tick]) == 5
+    assert leave([f10], counter=[(1.0, 3)]) == -1
+    assert leave([f10], counter=[(1.0, 3), (7.0, 0)]) == 7  # the counter at 0 is power
+    assert leave([f10]) == 2  # the counter was never read: the mark is all there is
 
 
 # ---------------------------------------------------------------------------------------- GUI
