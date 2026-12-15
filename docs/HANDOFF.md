@@ -26,7 +26,9 @@ needs a floor state first.
   after the gates had power, not when the player died, at most `EXIT_TAIL_M` = 25 m, an assumption).
 - `m11/placement` merged (`abc760e`, 984 passed, 2 skipped): LOCKED needs a confirmed placement. **Its 0.00 % false-LOCKED under
   `--realism` did not survive fresh seeds** (5000-5099: 4.07 % with the rule, 4.66 % without; authored 5000-5049: 0.00 %):
-  the threshold was chosen on the seeds it was scored on. Choose on one set of seeds, score ONCE on another.
+  the threshold was chosen on the seeds it was scored on. Choose on one set of seeds, score ONCE on another. Per run it is
+  ONE wrong run of 26 locked (33.5 m off, heading 156 deg off, a rotated twin; 95 % interval about 0.1-20 %): too few to say whether
+  the rule helps at all. The other 25 stay within 4 m.
 - `m12/camera` merged (`docs/research/2026-12-15/1_camera_and_falls.md`, 4.94 trial-hours): the HOOK is a hard cut (15 of 15
   held out, 1.34 s before the HUD says hooked), the pickup is not (holds ~2 s, then swings behind the killer), the unhook
   jumps (9 of 10). The hooked camera is CLAMPED: mouse counts while hooked are not a heading. Heading after a carry:
