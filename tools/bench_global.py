@@ -74,6 +74,8 @@ class RunMetrics:
     k_err: float | None = None  # |turn scale estimate - truth| at the end
     offmap: int = 0  # map-frame poses off the walkable area (must be 0)
     disp: DisplayMetrics | None = None
+    # round 5: the map-frame estimate (dot OR area centre) from 5 to 60 s after a gate switch visit
+    gate_errs: list[float] | None = None
 
 
 @dataclass
@@ -247,11 +249,20 @@ def replay(
             false += err > 5.0
             if tl is None:
                 tl, dl = t, walked_at[key]
+    gate_t = [r[1] for r in res.realism_log if r[0] == "gate"]
+    gate_errs: list[float] | None = None
+    if gate_t:
+        gate_errs = []
+        for p in poses:
+            t = p.ts_ns / 1e9
+            key = round(t * 60)
+            if gate_t[0] + 5.0 <= t <= gate_t[0] + 60.0 and key in truth:
+                gate_errs.append(math.inf if p.relative else math.hypot(p.x - truth[key][0], p.y - truth[key][1]))
     k_err = abs(loc.turn_scale().k - dpc_true / dpc_believed) if dpc_believed > 0 else None
     first_gen = res.interaction_times[0] if res.interaction_times else None
     dm = display_metrics(poses, truth, first_gen_t=first_gen, loc=loc, realism_log=res.realism_log)
     dm.pub_ms = list(getattr(loc, "publish_ms", []) or [])
-    return RunMetrics(t5, d5, tl, dl, locked, false, err, tick_ms, _settled(ok_t), k_err, offmap, dm)
+    return RunMetrics(t5, d5, tl, dl, locked, false, err, tick_ms, _settled(ok_t), k_err, offmap, dm, gate_errs)
 
 
 def _settled(ok_t: list[tuple[float, bool]], frac: float = 0.8, min_span_s: float = 10.0) -> float | None:
@@ -287,10 +298,17 @@ def summarize(name: str, runs: list[RunMetrics], seeds: int) -> list[str]:
     kerr = [r.k_err for r in runs if r.k_err is not None]
     kcol = f"{100 * np.median(kerr):.1f} %" if kerr else "-"
     offmap = sum(r.offmap for r in runs)
+    ge = [e for r in runs for e in (r.gate_errs or [])]
+    gcol = ""
+    if any(r.gate_errs is not None for r in runs):
+        fin_e = [e for e in ge if math.isfinite(e)]
+        within = sum(1 for e in ge if e < 10.0) / max(len(ge), 1)
+        gmed = float(np.median(fin_e)) if fin_e else float("nan")
+        gcol = f" gate+5..60 s: estimate within 10 m {within:.0%}, median {gmed:.0f} m |"
     return [
         f"| {name} | {len(t5)}/{seeds}: {med(t5)} s / {med(d5)} m | {len(ts)}/{seeds}: {med(ts)} s "
         f"| {len(tl)}/{seeds}: {med(tl)} s / {med(dl)} m | {false / max(locked, 1):.2%} ({false}/{locked}) "
-        f"| {fin}/{seeds} | {kcol} | {offmap} | {cost} |"
+        f"| {fin}/{seeds} | {kcol} | {offmap} | {cost} |{gcol}"
     ]
 
 
@@ -420,6 +438,14 @@ def main() -> int:
     ap.add_argument("--start", choices=("", "wall", "tree"), default="", help="trial scenario: how the trial starts")
     ap.add_argument("--wall-first", action="store_true", help="the app assumes the 'outer wall first' habit")
     ap.add_argument("--anchor", action="store_true", help="a virtual heading anchor (moon) in the sky")
+    ap.add_argument("--marks", action="store_true", help="trial scenario: F9 at every repair, F10 at gate switches")
+    ap.add_argument(
+        "--no-perceive", action="store_true", help="trial scenario: no InteractionObserved (marks are all the app gets)"
+    )
+    ap.add_argument("--gate-at", type=float, default=None, help="trial scenario: visit a gate switch at this time")
+    ap.add_argument(
+        "--wrong-gate-at", type=float, default=None, help="trial scenario: a FALSE F10 (mid-map) after this time"
+    )
     ap.add_argument(
         "--realism",
         nargs="*",
@@ -447,7 +473,11 @@ def main() -> int:
         f"{turn} speed<=+-{args.err:.0%}  (times: median [p25-p75] of the runs that got there)"
     )
     if args.scenario == "trial":
-        print(f"scenario=trial spots={args.spots} carry_at={args.carry_at} gate={args.gate} start={args.start!r}")
+        print(
+            f"scenario=trial spots={args.spots} carry_at={args.carry_at} gate={args.gate} start={args.start!r} "
+            f"marks={args.marks} perceive={not args.no_perceive} gate_at={args.gate_at} "
+            f"wrong_gate_at={args.wrong_gate_at}"
+        )
     if args.dpc_scale is not None:
         print(f"believed deg/count = {args.dpc_scale} x true (told rel sigma {args.turn_sigma or 0.069})")
     print(f"wall_first={args.wall_first} anchor={args.anchor} realism={realism}")
@@ -472,7 +502,16 @@ def main() -> int:
             if realism is not None:
                 sim_kw["realism"] = realism
             if args.scenario == "trial":
-                plan_kw = {"start": args.start} if args.start else {}
+                plan_kw: dict[str, object] = {"start": args.start} if args.start else {}
+                # round-5 knobs only when used, so this bench also runs against older code (before tables)
+                if args.marks:
+                    plan_kw["marks"] = True
+                if args.no_perceive:
+                    plan_kw["perceive"] = False
+                if args.gate_at is not None:
+                    plan_kw["gate_at_s"] = args.gate_at
+                if args.wrong_gate_at is not None:
+                    plan_kw["wrong_gate_mark_at_s"] = args.wrong_gate_at
                 plan = TrialPlan(duration_s=args.duration, carry_at_s=args.carry_at, end_at_gate=args.gate, **plan_kw)
                 res = run_trial_scenario(
                     truth, seed=seed, plan=plan, deg_per_count_true=DPC, run_speed=4.0 * (1 + e_speed),

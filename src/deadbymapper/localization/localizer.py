@@ -140,6 +140,19 @@ WALL_WEIGHT = 1.0
 DISPLAY_GOVERNOR = True
 ROUTE_SINCE_S = 40.0  # route_points default: the trail of the last ~40 s ...
 ROUTE_MAX_POINTS = 160  # ... in at most this many points
+# Round 5 (2026-12-14, lane m10/marks-to-lock): the player's own marks on maps WITHOUT candidates.
+# F10 "I am at an exit gate switch" = the outline band (outline.gate_here_*), exactly like a perceived gate
+# interaction; before, a mark only fed the candidate path and was dropped on outline-only maps.
+MARK_GATE_ON_OUTLINE = True
+# F9 "I am at a generator" = a repair start for the turn-scale loop closure (turn_scale.repair: same / different
+# generator mixture), de-duplicated with a perceived repair within LANDMARK_DEDUPE_S.
+MARK_GEN_CLOSURE = True
+# A generator worked on (F9 or the repair label) = the player stands INSIDE the outline by a capsule
+# (outline.gen_inside_*). Weak; see docs/LOCALIZATION.md round 5 for the bench that decides the switch.
+GEN_INSIDE_FIELD = False
+MARK_CONFIDENCE = 0.9  # a hotkey mark's weight (as before round 5); the gate / inside likelihoods are mixtures anyway
+GATE_SAME_M = 10.0  # gate evidence within this much breadcrumb distance of an earlier one = the same gate visit
+GEN_SAME_M = 5.0  # generator evidence this close to an earlier one = the same generator (turn_scale.SAME_VISIT_M)
 
 
 class Localizer:
@@ -720,6 +733,9 @@ class Localizer:
         self._route_basis = None
         self._last_repair_ns: int | None = None
         self._carries: list[tuple[float, float]] = []  # (route length, radius) of each carry this trial
+        self._gate_at: list[tuple[float, float]] = []  # breadcrumb points where gate evidence was applied
+        self._gen_at: list[tuple[float, float]] = []  # ... and generator-inside evidence
+        self.diag_marks: dict[str, int] = dict.fromkeys(("gate_applied", "gate_same", "gen_applied", "gen_same"), 0)
 
     def _on_status(self, e: PlayerStatusObserved) -> None:
         if e.status == PlayerStatus.CARRIED and self.player_status != PlayerStatus.CARRIED:
@@ -737,6 +753,7 @@ class Localizer:
                 self.pf.lose_heading()  # the killer's walk turned the camera by an unknown amount
             self.turn.add_break(radius)
             self._carries.append((self.rel_len, radius))
+            self._gate_at, self._gen_at = [], []  # the breadcrumb frame broke: "same place" is unknown now
             if self.feed is not None:
                 self.feed.carry(radius)
                 self._grid_readout_t = -1e9
@@ -761,19 +778,34 @@ class Localizer:
                 self.interacting = None
             return
         self.interacting = e.kind
-        if e.kind in (InteractionKind.GENERATOR, InteractionKind.EXIT_GATE) and self.in_match:
+        self._work_at(e.kind, e.ts_ns, e.confidence)
+
+    def _work_at(self, kind: InteractionKind, ts_ns: int, confidence: float, *, mark: bool = False) -> None:
+        """The player works on (or, ``mark``: says he stands at) a generator / an exit gate. One path for
+        the perceived interaction and the hotkey mark, so both are de-duplicated against each other."""
+        if kind in (InteractionKind.GENERATOR, InteractionKind.EXIT_GATE) and self.in_match:
             self._anchor_estimate()
-        if e.kind == InteractionKind.GENERATOR and self.in_match:
-            self._repair_closure(e.ts_ns)
-            if self.turn.last_was_return and self.feed is not None:
+        if kind == InteractionKind.GENERATOR and self.in_match:
+            returned = False
+            if not mark or MARK_GEN_CLOSURE:
+                self._repair_closure(ts_ns)
+                returned = self.turn.last_was_return
+            if GEN_INSIDE_FIELD and self.gens is None:
+                self._outline_gen(ts_ns, confidence)
+            if returned and self.feed is not None:
                 # Back at a generator repaired before: the spot evidence was applied then. Applying it
                 # again treats one object as two independent observations - with an UNLEARNED generator
                 # that made the outline grid confidently wrong (bench_global --spots: 23-56 % false
                 # LOCKED before this guard).
                 return
-        if e.kind == InteractionKind.EXIT_GATE and self.gates is None:
-            self._outline_gate(e.ts_ns, e.confidence)
-        self._landmark(e.kind, e.ts_ns, e.confidence)
+        if (
+            kind == InteractionKind.EXIT_GATE
+            and self.gates is None
+            and self.in_match
+            and (not mark or MARK_GATE_ON_OUTLINE)
+        ):
+            self._outline_gate(ts_ns, confidence)
+        self._landmark(kind, ts_ns, confidence)
 
     def _anchor_estimate(self) -> None:
         """The player works on a generator or a gate: from here on the pane shows the best placement
@@ -798,6 +830,13 @@ class Localizer:
         if last is not None and abs(ts_ns - last) < s_to_ns(LANDMARK_DEDUPE_S):
             return
         self._last_landmark_ns[InteractionKind.EXIT_GATE] = ts_ns
+        if self._seen_here(self._gate_at, GATE_SAME_M):
+            # the same gate again (five F10 presses, a resumed opening, a second visit): one object is one
+            # observation - counting it twice would let a single (possibly wrong) gate reading dominate
+            self.diag_marks["gate_same"] += 1
+            return
+        self._gate_at.append((self.rel_x, self.rel_y))
+        self.diag_marks["gate_applied"] += 1
         w = max(0.2, min(1.0, confidence))
         yaw_deg = self.input.snapshot().yaw_counts * self.dpc
         if self.feed is not None:
@@ -806,6 +845,28 @@ class Localizer:
             self._grid_agree = (-1e9, 0.0)
         if self.pf is not None:
             self.pf.update(w * self.outline.gate_here_particles(self.pf.x, self.pf.y))
+            self.pf.maybe_resample()
+
+    def _seen_here(self, where: list[tuple[float, float]], radius_m: float) -> bool:
+        return any(math.hypot(self.rel_x - x, self.rel_y - y) <= radius_m for x, y in where)
+
+    def _outline_gen(self, ts_ns: int, confidence: float) -> None:
+        """A generator worked on, on a map without generator candidates: the player stands inside the
+        outline (GEN_INSIDE_FIELD; outline.gen_inside_*). Once per generator visit."""
+        if self.outline is None or self.occ is None or self._seen_here(self._gen_at, GEN_SAME_M):
+            if self.outline is not None:
+                self.diag_marks["gen_same"] += 1
+            return
+        self._gen_at.append((self.rel_x, self.rel_y))
+        self.diag_marks["gen_applied"] += 1
+        w = max(0.2, min(1.0, confidence))
+        yaw_deg = self.input.snapshot().yaw_counts * self.dpc
+        if self.feed is not None:
+            self.feed.field(self.outline.gen_inside_grid, w, yaw_deg)
+            self._grid_readout_t = -1e9
+            self._grid_agree = (-1e9, 0.0)
+        if self.pf is not None:
+            self.pf.update(w * self.outline.gen_inside_particles(self.pf.x, self.pf.y))
             self.pf.maybe_resample()
 
     def _on_sighted(self, e: ObjectSighted) -> None:
@@ -866,9 +927,7 @@ class Localizer:
     def _on_mark(self, e: UserMark) -> None:
         kind = {"generator": InteractionKind.GENERATOR, "exit_gate": InteractionKind.EXIT_GATE}.get(e.kind)
         if kind is not None:
-            if self.in_match:
-                self._anchor_estimate()
-            self._landmark(kind, e.ts_ns, 0.9)
+            self._work_at(kind, e.ts_ns, MARK_CONFIDENCE, mark=True)
 
     def _landmark(self, kind: InteractionKind, ts_ns: int, confidence: float) -> None:
         lm = {InteractionKind.GENERATOR: self.gens, InteractionKind.EXIT_GATE: self.gates}.get(kind)
