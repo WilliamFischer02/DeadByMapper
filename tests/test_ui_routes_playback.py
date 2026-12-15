@@ -314,6 +314,39 @@ def test_the_name_column_is_blacked_out_again_on_every_frame_shown():
                 assert not img[y0:y1, x0:x1].any(), (w, h, hud)
 
 
+def test_the_name_mask_is_small_when_the_trials_hud_scale_is_known(tmp_path, monkeypatch):
+    """The owner, 2026-12-15: "a big black box blocking about 30 % of the screen" - the mask for EVERY HUD
+    scale. The session's meta says which one was played; only without it does the whole range count."""
+    from deadbymapper.capture.regions import privacy_mask_rects
+    from deadbymapper.gamelink import game_config
+    from deadbymapper.perception.screen_text import NAME_REGIONS
+    from deadbymapper.ui.playback import name_mask_rects, recorded_hud_scales
+
+    def session(name, hud):
+        d = tmp_path / name
+        d.mkdir()
+        settings = {} if hud is None else {"HudScaleFactor": hud}
+        (d / "meta.json").write_text(json.dumps({"game_settings": settings}), encoding="utf-8")
+        return d
+
+    now = {"HudScaleFactor": "100"}
+    monkeypatch.setattr(game_config, "read_perception_settings", lambda *_a, **_k: now)
+    a, b, c = session("2026-01-01_100000", "100"), session("2026-01-01_110000", "100"), session("2026-01-02", "80")
+    assert recorded_hud_scales(a) == pytest.approx((0.95, 1.0, 1.05))
+    changed = recorded_hud_scales(b)  # the next session was played at 80 %: the change may fall into this one
+    assert min(changed) <= 0.75 + 1e-6 and max(changed) >= 1.05 - 1e-6 and 0.9 in changed
+    assert max(recorded_hud_scales(c)) >= 1.05 - 1e-6  # the newest: the game's settings now (100 %)
+    for hud in (None, "abc", "0", "400"):  # not known for certain: the whole range
+        d = session(f"2026-01-03_{hud}", hud)
+        assert recorded_hud_scales(d) == ()
+    assert recorded_hud_scales(tmp_path / "missing") == ()
+    for w, h in ((1280, 720), (1280, 800)):
+        small, wide = name_mask_rects(w, h, recorded_hud_scales(a)), name_mask_rects(w, h)
+        assert sum(r[2] * r[3] for r in small) < 0.1 < sum(r[2] * r[3] for r in wide)
+        for sx, sy, sw, sh in privacy_mask_rects(NAME_REGIONS, w, h, 1.0):  # still all the recorder masks
+            assert any(x <= sx and y <= sy and x + rw >= sx + sw and y + rh >= sy + sh for x, y, rw, rh in small)
+
+
 def test_a_pruned_video_still_opens_from_the_events(store, tmp_path):
     from deadbymapper.ui.playback import load_playback
 
@@ -366,11 +399,11 @@ def test_the_placement_check_sums_up_in_one_line():
     from deadbymapper.ui.playback import placement_check
 
     box = np.array([[0.0, 0.0], [100.0, 0.0], [100.0, 80.0], [0.0, 80.0]])
-    gens = np.array([[10.0, 10.0], [20.0, 20.0], [200.0, 0.0]])
+    gens = np.array([[10.0, 10.0], [20.0, 20.0], [200.0, 10.0]])
     gates = np.array([[0.0, 30.0]])
     path = np.array([[x, 10.0] for x in range(0, 200, 5)], dtype=float)
     res = placement_check(box, gens, gates, path, 0.0, 0.0, 0.0)
-    assert res["line"].startswith("2 of 3 generator stops are inside the map")
+    assert res["line"].startswith("The route is larger than the map - make it smaller; 2 of 3 generator stops")
     assert "the exit gate mark is at the outer wall" in res["line"] and res["level"] == "warn"
     assert "part of the route leaves the outline" in res["line"]
     assert res["outside"] and res["outside"][0][1] == len(path) - 1  # the run that leaves, up to the end
@@ -380,6 +413,8 @@ def test_the_placement_check_sums_up_in_one_line():
     turned = placement_check(box, np.array([[10.0, 0.0]]), np.zeros((0, 2)), np.zeros((0, 2)), 50.0, 40.0, 90.0)
     assert turned["line"] == "The generator stop is inside the map." and turned["level"] == "ok"
     assert placement_check(np.zeros((0, 2)), gens, gates, path, 0, 0, 0)["line"] == ""
+    small = placement_check(box, gens, gates, path, 0.0, 0.0, 0.0, 0.4)  # the same route, sized down
+    assert small["gensIn"] == 3 and small["outside"] == [] and "larger than the map" not in small["line"]
 
 
 # ---------------------------------------------------------------------------------------- GUI
@@ -567,3 +602,68 @@ def test_the_footage_budget_is_saved_by_the_app_and_reaches_the_pruner(qt, live)
         assert load_settings().learn.keep_media_gb == 30.0
     finally:
         bridge.flush()
+
+
+@pytest.mark.gui
+def test_the_route_can_be_sized_with_visible_buttons_and_the_size_is_saved(qt, live, monkeypatch):
+    """The owner, 2026-12-15: "I can turn it, but if there are scale controls they are not visible"."""
+    import dataclasses
+
+    from PySide6.QtCore import QMetaObject, QObject, QUrl
+    from PySide6.QtQml import QQmlApplicationEngine
+
+    from deadbymapper.config.paths import qml_dir
+    from deadbymapper.learning import placement
+    from deadbymapper.ui.bridge import AppBridge
+    from deadbymapper.ui.theme import theme
+
+    routes = [dataclasses.replace(_route_item(), dpc=0.1324)]
+    saved = []
+
+    def place(_store, session, trial, x0, y0, psi, *, scale=1.0, dpc=None):
+        saved.append((session, trial, x0, y0, psi, scale, dpc))
+        routes[0] = dataclasses.replace(routes[0], placed=(x0, y0, psi), scale=scale)
+
+    monkeypatch.setattr(placement, "trial_routes", lambda _s, _r, *, limit=20: list(routes))
+    monkeypatch.setattr(placement, "place_trial", place)
+    bridge = AppBridge(live)
+    engine = QQmlApplicationEngine()
+    warnings: list[str] = []
+    engine.warnings.connect(lambda ws: warnings.extend(w.toString() for w in ws))
+    engine.rootContext().setContextProperty("bridge", bridge)
+    engine.rootContext().setContextProperty("theme", theme())
+    bridge.install_frame_provider(engine)
+    engine.load(QUrl.fromLocalFile(str(qml_dir() / "Main.qml")))
+    try:
+        dash = _window(qt, "DeadByMapper")
+        dash.setProperty("page", "routes")
+        assert _wait(qt, bridge, lambda: len(bridge.routes.get("items", [])) == 1)
+        placer, button = dash.findChild(QObject, "routePlacer"), dash.findChild(QObject, "sizeDownBig")
+        readout = dash.findChild(QObject, "sizeReadout")
+        assert _wait(qt, bridge, lambda: placer.property("hasMap"))
+        assert button.property("visible") and readout.property("text") == "Size 100%"
+        before = (placer.property("cmx"), placer.property("cmy"))
+        QMetaObject.invokeMethod(button, "clicked")
+        QMetaObject.invokeMethod(button, "clicked")
+        _pump(qt, bridge, 3)
+        assert placer.property("size") == pytest.approx(0.8) and readout.property("text") == "Size 80%"
+        # about the route's middle (no video here): the middle stays where it was
+        assert (placer.property("cmx"), placer.property("cmy")) == pytest.approx(before, abs=0.01)
+        x0, y0, psi = (placer.property(k) for k in ("x0", "y0", "psi"))
+        QMetaObject.invokeMethod(dash.findChild(QObject, "placeRoute"), "clicked")
+        assert _wait(qt, bridge, lambda: bool(saved) and bridge.routes["items"][0]["state"] == "placed")
+        assert saved[0] == (
+            SID,
+            0,
+            pytest.approx(x0),
+            pytest.approx(y0),
+            pytest.approx(psi),
+            pytest.approx(0.8),
+            0.1324,
+        )
+        _pump(qt, bridge, 5)
+        assert placer.property("size") == pytest.approx(0.8)  # shown as saved
+        assert warnings == []
+    finally:
+        bridge.flush()
+        del engine

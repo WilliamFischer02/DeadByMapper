@@ -318,7 +318,8 @@ an indicator of the player's position along the route based on the timecode of t
   the wheel (Shift 1 degree) or -90 / -5 / +5 / +90; arrows 1 m (Shift 5 m). While "you" is on the map
   turning is ABOUT "you" (pause on a frame that shows a landmark, move the route until "you" sits
   on it, then turn the rest into place), otherwise about the route's middle, which stays inside the
-  map box. Undo / redo (Ctrl+Z / Ctrl+Y, one step per gesture), Reset, and the offline alignment's
+  map box. Size: a row of -10 / -2 / +2 / +10 % under the turn row with the value beside it (keys + / -,
+  Ctrl + wheel; 40 - 200 %, same pivot as a turn). Undo / redo (Ctrl+Z / Ctrl+Y, one step per gesture), Reset, and the offline alignment's
   candidates as starting points ("Suggestion 2 of 4 · a rough guess"), never saved by themselves.
 - **One summary line** (`bridge.checkPlacement`, plain words): "3 of 5 generator stops are inside
   the map; the exit gate mark is 9 m from the outer wall." / "... part of the route leaves the

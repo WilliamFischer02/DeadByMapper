@@ -2,8 +2,8 @@ import QtQuick
 import QtQuick.Shapes
 
 // One trial's route on its map, to be dragged and turned into place (Routes page, outside trials).
-// The route is in its own frame (origin = spawn, metres, +y down); its placement is (x0, y0, psi):
-//     map = R(psi) @ route_point + (x0, y0)      (R clockwise in the y-down frame, learning/placement.py)
+// The route is in its own frame (origin = spawn, metres, +y down); its placement is (x0, y0, psi, size):
+//     map = size * R(psi) @ route_point + (x0, y0)   (R clockwise in the y-down frame, learning/placement.py)
 //
 // Watching back (`pb` = bridge.playback of THIS route): the drawn line is the timed route, walked up to
 // the playhead in full ink and dim after it; "you" (the pane's own player marker, with the camera's
@@ -14,7 +14,8 @@ import QtQuick.Shapes
 // middle. The centroid is clamped to the map box, so the route can never be lost off the map.
 //
 // Input: drag (anywhere off the line) = move; the round handle / Q E (Shift: 5 deg) / [ ] / the wheel
-// (Shift: 1 deg) = turn; arrows = 1 m (Shift: 5 m); Ctrl+Z / Ctrl+Y = undo / redo; Space = play.
+// (Shift: 1 deg) = turn; + / - (Shift: 10 %) or Ctrl + wheel = size, about the same pivot; arrows = 1 m
+// (Shift: 5 m); Ctrl+Z / Ctrl+Y = undo / redo; Space = play.
 FocusScope {
     id: rp
     property var route: ({})
@@ -26,6 +27,9 @@ FocusScope {
     property real x0: 0
     property real y0: 0
     property real psi: 0
+    property real size: 1         // size of the route on the map (1 = as measured)
+    readonly property real sizeMin: 0.4
+    readonly property real sizeMax: 2.0
     signal edited()
     signal seekRequested(real t)
     signal playToggleRequested()
@@ -45,11 +49,11 @@ FocusScope {
     readonly property real rad: psi * Math.PI / 180
     readonly property real cosr: Math.cos(rad)
     readonly property real sinr: Math.sin(rad)
-    function mx(x, y) { return cosr * x - sinr * y + x0 }
-    function my(x, y) { return sinr * x + cosr * y + y0 }
+    function mx(x, y) { return size * (cosr * x - sinr * y) + x0 }
+    function my(x, y) { return size * (sinr * x + cosr * y) + y0 }
     readonly property real cmx: mx(cx, cy)
     readonly property real cmy: my(cx, cy)
-    // the route's reach from the pivot (metres): sizes the turn handle's arm
+    // the route's reach from the pivot (route metres): sizes the turn handle's arm
     readonly property real reach: {
         var r = 0
         for (var i = 0; i < pts.length; ++i)
@@ -64,7 +68,7 @@ FocusScope {
     property double lastMark: 0
     readonly property bool canUndo: undoStack.length > 0
     readonly property bool canRedo: redoStack.length > 0
-    function snapshot() { return { x0: x0, y0: y0, psi: psi } }
+    function snapshot() { return { x0: x0, y0: y0, psi: psi, size: size } }
     function mark(coalesce) {
         var now = Date.now()
         if (coalesce && now - lastMark < 700) { lastMark = now; return }
@@ -75,7 +79,7 @@ FocusScope {
         undoStack = u
         redoStack = []
     }
-    function restore(s) { x0 = s.x0; y0 = s.y0; psi = s.psi; edited() }
+    function restore(s) { x0 = s.x0; y0 = s.y0; psi = s.psi; size = s.size; edited() }
     function undo() {
         if (!undoStack.length) return
         var u = undoStack.slice(), r = redoStack.slice()
@@ -97,6 +101,7 @@ FocusScope {
         x0 = start ? start.x0 : 0
         y0 = start ? start.y0 : 0
         psi = start ? start.psi : 0
+        size = start && start.scale > 0 ? start.scale : 1
         clampCentroid()
         undoStack = []
         redoStack = []
@@ -105,6 +110,7 @@ FocusScope {
     function setPlacement(s) {
         mark(false)
         x0 = s.x0; y0 = s.y0; psi = ((s.psi % 360) + 360) % 360
+        size = 1  // suggestions are made at the measured size
         clampCentroid()
         edited()
     }
@@ -118,9 +124,19 @@ FocusScope {
         var Px = mx(pvx, pvy), Py = my(pvx, pvy)
         var p = Math.round((((deg % 360) + 360) % 360) * 10) / 10
         var c = Math.cos(p * Math.PI / 180), s = Math.sin(p * Math.PI / 180)
-        x0 = Px - (c * pvx - s * pvy)
-        y0 = Py - (s * pvx + c * pvy)
+        x0 = Px - size * (c * pvx - s * pvy)
+        y0 = Py - size * (s * pvx + c * pvy)
         psi = p
+        clampCentroid()
+        edited()
+    }
+    // the size, about the same pivot as a turn: what "you" stand on stays under "you"
+    function sizeTo(k) {
+        var Px = mx(pvx, pvy), Py = my(pvx, pvy)
+        var n = Math.min(Math.max(Math.round(k * 100) / 100, sizeMin), sizeMax)
+        x0 = Px - n * (cosr * pvx - sinr * pvy)
+        y0 = Py - n * (sinr * pvx + cosr * pvy)
+        size = n
         clampCentroid()
         edited()
     }
@@ -134,11 +150,12 @@ FocusScope {
     // buttons and keys: one undo step per gesture
     function nudge(dxm, dym) { mark(true); moveBy(dxm, dym) }
     function nudgeTurn(d) { mark(true); turnBy(d) }
+    function nudgeSize(d) { mark(true); sizeTo(size + d) }
 
     activeFocusOnTab: true
     clip: true
     Accessible.role: Accessible.Graphic
-    Accessible.name: "Route on the map. Arrow keys move it, Q and E turn it, Control Z undoes."
+    Accessible.name: "Route on the map. Arrow keys move it, Q and E turn it, plus and minus change its size, Control Z undoes."
     Keys.onLeftPressed: (e) => nudge(e.modifiers & Qt.ShiftModifier ? -5 : -1, 0)
     Keys.onRightPressed: (e) => nudge(e.modifiers & Qt.ShiftModifier ? 5 : 1, 0)
     Keys.onUpPressed: (e) => nudge(0, e.modifiers & Qt.ShiftModifier ? -5 : -1)
@@ -152,6 +169,8 @@ FocusScope {
         else if (e.key === Qt.Key_E) { nudgeTurn(big ? 5 : 1); e.accepted = true }
         else if (e.key === Qt.Key_BracketLeft) { nudgeTurn(-5); e.accepted = true }
         else if (e.key === Qt.Key_BracketRight) { nudgeTurn(5); e.accepted = true }
+        else if (e.key === Qt.Key_Plus || e.key === Qt.Key_Equal) { nudgeSize(big ? 0.1 : 0.01); e.accepted = true }
+        else if (e.key === Qt.Key_Minus || e.key === Qt.Key_Underscore) { nudgeSize(big ? -0.1 : -0.01); e.accepted = true }
         else if (e.key === Qt.Key_Space) { playToggleRequested(); e.accepted = true }
     }
 
@@ -322,7 +341,11 @@ FocusScope {
                 mode = 0
             }
             onExited: over = ""
-            onWheel: (w) => rp.nudgeTurn((w.angleDelta.y > 0 ? 1 : -1) * (w.modifiers & Qt.ShiftModifier ? 1 : 5))
+            onWheel: (w) => {
+                var up = w.angleDelta.y > 0 ? 1 : -1
+                if (w.modifiers & Qt.ControlModifier) rp.nudgeSize(up * 0.02)
+                else rp.nudgeTurn(up * (w.modifiers & Qt.ShiftModifier ? 1 : 5))
+            }
         }
 
         // the map's own candidate spots (hollow, faint): a well-placed route's stops sit on them
@@ -489,7 +512,7 @@ FocusScope {
         readonly property real pivX: base.px(rp.mx(rp.pvx, rp.pvy))
         readonly property real pivY: base.py(rp.my(rp.pvx, rp.pvy))
         readonly property real armPx: {
-            var want = Math.min(Math.max(rp.reach * base.s * 0.6 + 20, 56), 140)
+            var want = Math.min(Math.max(rp.reach * rp.size * base.s * 0.6 + 20, 56), 140)
             var cx = pivX, cy = pivY, dx = Math.sin(rp.rad), dy = -Math.cos(rp.rad), m = 16
             var t = want
             if (dx > 1e-6) t = Math.min(t, (width - m - cx) / dx)

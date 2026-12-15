@@ -391,3 +391,10 @@ quit, tell me the folder name." Recordings land in `%LOCALAPPDATA%\DeadByMapper\
   ran before `mouse_yaw` and built the first routes of a new setup with the placeholder turn rate.
 - The pruner must survive a video that is open (the Routes page plays it): a file in use is kept, the
   session is not marked, the ledger is written for what IS gone.
+- A stored alignment carries the turn rate of the day it was made, and the Routes page draws the route with it:
+  one made at the placeholder drew Thompson House 358 m wide on a 112 m map after the real rate was known
+  (2026-12-15). Anything derived from a learned number and stored must be checked against today's number when
+  read (`TrialData.batch_is_stale`). "Too large" on that page: look at the rate before the size.
+- A privacy mask that is wider than it must be is a bug too: the all-HUD-scales box hid 27 % of the player's own
+  picture. Mask for what the session's meta says was played, and for everything only when that is unknown
+  (`playback.recorded_hud_scales`).

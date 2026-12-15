@@ -15,6 +15,24 @@ what's next, what we need from the user. Details go in DECISIONS.md, ROADMAP.md 
 
 ---
 
+## 2026-12-15 - m11 fix round - the owner's first look at the Routes page: black box, no size control, a route three times too large
+Branch `m11/route-size`. NOT in the installed exe (`a6e948b`).
+- **The route three times too large was a stale turn rate, not a size.** Thompson House of 2026-12-14 (`164517#1`)
+  still had the batch alignment made at the 0.045 placeholder; the page shapes the route with the alignment's rate:
+  358 x 271 m on a 112 x 112 m map, 3 of 9 generator stops inside. At the learned 0.1324: 9 of 9 inside at the
+  start position. `TrialData.batch_is_stale` (more than 3 sigma of today's rate, at least 15 %) drops such an
+  alignment in `map_trials`, for drawing AND learning. The digest replaces it when it reaches the session.
+- **Size control** on the Routes page: -10 / -2 / +2 / +10 %, the value beside them, keys + / -, Ctrl + wheel;
+  40 - 200 %, about the same pivot as a turn, undoable. Saved in the alignment label (`scale`), used by
+  `Alignment.apply`. A placement is saved with the turn rate it was DRAWN with (`TrialRoute.dpc`); before, placing a
+  placed route again saved the batch's rate. The summary line says when the route is larger than the map.
+- **The black box**: the playback mask covered every HUD scale 0.5 - 1.5 (27 % of the picture at 16:10). It is now
+  placed for the HUD scale in the session's meta, widened to the next session's (a change during the trial), and
+  the whole range only when that is unknown: 7 % on all 29 recorded sessions (box of both name regions, padded).
+- The page stays side by side down to the smallest window (stacked, the map was a 78 px strip).
+- Open: turn-rate control on the page ("stretch turns"): size cannot repair a route whose TURNS are off. Toba Landing's
+  saved placement (2026-11-10) is of a route larger than its map: place it again or remove it.
+
 ## 2026-12-14 (night) - Round 6 (m11) - watch a trial back while placing its route, minimap size, dashboard stays open, two-floor maps as data; review 10
 **State:** main = this commit (local, NOT pushed). Tests: see the commit message of the review-10 fixes.
 **Installed exe on the laptop = `a6e948b`** (built 2026-12-14 22:21 with the app closed:

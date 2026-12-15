@@ -52,6 +52,8 @@ class TrialRoute:
     suggestion_confidence: float = 0.0
     placed: tuple[float, float, float] | None = None  # the player's placement, if any
     auto_placed: bool = False  # True: learning already uses this trial through a confident automatic alignment
+    scale: float = 1.0  # the size the player gave the route: map = scale * R(psi) @ route + (x0, y0)
+    dpc: float | None = None  # turn rate this route is drawn with; handed back with the placement
 
 
 def trial_routes(store: KnowledgeStore, registry: MapRegistry, *, limit: int = 20) -> list[TrialRoute]:
@@ -61,11 +63,21 @@ def trial_routes(store: KnowledgeStore, registry: MapRegistry, *, limit: int = 2
     return routes_for_placement(store, registry, limit=limit)
 
 
-def place_trial(store: KnowledgeStore, session: str, trial: int, x0: float, y0: float, psi_deg: float) -> None:
+def place_trial(
+    store: KnowledgeStore,
+    session: str,
+    trial: int,
+    x0: float,
+    y0: float,
+    psi_deg: float,
+    *,
+    scale: float = 1.0,
+    dpc: float | None = None,
+) -> None:
     """Record the player's placement and re-learn the map layout from all evidence."""
     from ..localization.layout_learning import apply_placement
 
-    apply_placement(store, session, trial, (float(x0), float(y0), float(psi_deg) % 360.0))
+    apply_placement(store, session, trial, (float(x0), float(y0), float(psi_deg) % 360.0), scale=scale, dpc=dpc)
 
 
 def unplace_trial(store: KnowledgeStore, session: str, trial: int) -> None:

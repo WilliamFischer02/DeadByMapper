@@ -15,7 +15,7 @@ the lobby, the loading screen, the scoreboard at the end of the span (the span e
 reading), the Esc menu, nor anything after the player's own death or escape (the result screen, then
 other players). Those screens print the other players' names where the recorder's mask is not. Inside
 the trial the recorder blacked out the name column before the frame was stored, and playback blacks it
-out again on every frame it shows (``name_mask_rects``: every candidate layout, the largest HUD scale).
+out again on every frame it shows (``name_mask_rects``: every candidate layout, at the trial's HUD scale).
 A seek may decode a few frames ahead of the one asked for; none of them is shown. Nothing here reads
 text from a frame, and frames never leave the process (an image provider hands them to the scene
 graph).
@@ -57,6 +57,8 @@ EDGE_AFTER_S = 1.0  # and open this long after the trial picture is back
 END_SLACK_S = 15.0  # the end screen's first reading may come this long after the span's end (a trial ended
 #                     by the Esc-menu rule or a dark fade): still the evidence that the picture stopped
 REOPEN_AFTER = ("menu",)  # the only non-trial state after which the trial picture may be shown again
+TOO_LARGE = 1.05  # a route longer than the map's longest diagonal by this much cannot lie inside it
+MASK_HUD_STEP = 0.05  # margin around a known HUD scale
 MASK_HUD_SCALES = tuple(round(0.5 + 0.05 * n, 2) for n in range(21))  # 0.5 .. 1.5, what app._mask_hud_scale allows
 GATE_AT_WALL_M = 4.0  # an exit-gate mark within this of the outer wall "sits at the wall"
 OUTSIDE_TOL_M = 1.0  # a route point less than this outside the outline counts as inside (wall hugging)
@@ -220,19 +222,55 @@ def frames_in_windows(index: list[tuple[int, int, int]], windows: list[tuple[int
     return [f for f in index if any(a <= f[2] <= b for a, b in windows)]
 
 
-def name_mask_rects(width: int, height: int) -> tuple[tuple[float, float, float, float], ...]:
+def recorded_hud_scales(session_dir: Path) -> tuple[float, ...]:
+    """The HUD scales a session can have been played at, or () when that is not known for certain.
+
+    The scale is the game's own setting, written into the session's meta when it starts; a change made
+    DURING the trial (Esc menu) shows in the next session's meta - or, for the newest session, in the
+    game's settings file now. Everything from the smaller to the larger one counts."""
+
+    def scale_of(settings: Any) -> float:
+        v = float(settings["HudScaleFactor"]) / 100.0
+        if not MASK_HUD_SCALES[0] <= v <= MASK_HUD_SCALES[-1]:
+            raise ValueError(f"HUD scale {v}")
+        return v
+
+    def scale_in(folder: Path) -> float:
+        return scale_of(json.loads((folder / "meta.json").read_text(encoding="utf-8"))["game_settings"])
+
+    try:
+        own = scale_in(session_dir)
+        later = sorted(p.name for p in session_dir.parent.iterdir() if p.is_dir() and p.name > session_dir.name)
+        if later:
+            after = scale_in(session_dir.parent / later[0])
+        else:
+            from ..gamelink.game_config import read_perception_settings
+
+            after = scale_of(read_perception_settings())
+    except Exception:  # no meta, no setting, an odd value: not known
+        return ()
+    lo, hi = min(own, after) - MASK_HUD_STEP, max(own, after) + MASK_HUD_STEP
+    between = [s for s in MASK_HUD_SCALES if lo - 1e-6 <= s <= hi + 1e-6]
+    return tuple(sorted({own, after, *between}))
+
+
+def name_mask_rects(
+    width: int, height: int, hud_scales: tuple[float, ...] = ()
+) -> tuple[tuple[float, float, float, float], ...]:
     """Where other players' names can stand in a trial frame of this size, as client fractions: per name
-    region the BOUNDING BOX of its place under every candidate HUD layout at every HUD scale the recorder
-    can have used (0.5 - 1.5: the column moves with the scale, so two scales do not cover the ones
-    between - review 10b), padded. Blacked out again on every frame shown (the stored file should
-    already be black there - an older build's may not be). Too much black is harmless, a name is not."""
+    region the BOUNDING BOX of its place under every candidate HUD layout at each of ``hud_scales``
+    (``recorded_hud_scales``), padded. Without them: every scale the recorder can have used (0.5 - 1.5:
+    the column moves with the scale, so two scales do not cover the ones between - review 10b). That box
+    covers a quarter of the picture, so it is the fallback, not the rule (the owner, 2026-12-15).
+    Blacked out again on every frame shown (the stored file should already be black there - an older
+    build's may not be)."""
     try:
         from ..capture.regions import privacy_mask_rects
         from ..perception.screen_text import NAME_REGIONS
 
         pad = 0.01
         boxes: list[list[float]] = []
-        for hud in MASK_HUD_SCALES:
+        for hud in hud_scales or MASK_HUD_SCALES:
             for n, (x, y, w, h) in enumerate(privacy_mask_rects(NAME_REGIONS, width, height, hud)):
                 if n == len(boxes):
                     boxes.append([x, y, x + w, y + h])
@@ -514,7 +552,7 @@ def load_playback(store: Any, recordings_root: Path, session: str, trial: int) -
 
     windows = safe_video_windows([i for i in tl.get("items", []) if isinstance(i, dict)], start_ns, end_ns)
     frames, note, fw, fh = _video(session_dir, start_ns, end_ns, windows)
-    mask = name_mask_rects(fw, fh) if frames else ()
+    mask = name_mask_rects(fw, fh, recorded_hud_scales(session_dir)) if frames else ()
     if frames and not mask:
         frames, note = [], "The video of this trial cannot be shown on this PC."
     return PlaybackData(
@@ -869,10 +907,10 @@ def make_frame_provider(store: FrameStore) -> Any:
 
 
 # =========================================================================== placement check
-def _transform(pts: np.ndarray, x0: float, y0: float, psi: float) -> np.ndarray:
+def _transform(pts: np.ndarray, x0: float, y0: float, psi: float, scale: float = 1.0) -> np.ndarray:
     if len(pts) == 0:
         return pts.reshape(0, 2)
-    c, s = math.cos(math.radians(psi)), math.sin(math.radians(psi))
+    c, s = scale * math.cos(math.radians(psi)), scale * math.sin(math.radians(psi))
     return np.stack([c * pts[:, 0] - s * pts[:, 1] + x0, s * pts[:, 0] + c * pts[:, 1] + y0], axis=1)
 
 
@@ -937,6 +975,14 @@ def _plural(n: int, one: str, many: str) -> str:
     return one if n == 1 else many
 
 
+def _span(p: np.ndarray) -> float:
+    """The largest extent of a point set in any direction (5 degree steps), metres."""
+    if len(p) < 2:
+        return 0.0
+    a = np.radians(np.arange(0.0, 180.0, 5.0))
+    return float(np.ptp(p @ np.stack([np.cos(a), np.sin(a)]), axis=0).max())
+
+
 def placement_check(
     outline: np.ndarray,
     gens: np.ndarray,
@@ -945,18 +991,22 @@ def placement_check(
     x0: float,
     y0: float,
     psi: float,
+    scale: float = 1.0,
 ) -> dict[str, Any]:
     """How a placement sits on the map, at a glance: generator stops inside the outline, how far the
     exit-gate mark is from the outer wall (gates are in the outer wall), which parts of the route leave
     the outline - and ONE plain-language line that sums it up. Inputs are route-frame metres."""
     if len(outline) < 3:
         return {"line": "", "level": "none", "outside": [], "gate": None, "gensIn": 0, "gens": 0}
-    g = _transform(np.asarray(gens, dtype=np.float64).reshape(-1, 2), x0, y0, psi)
-    e = _transform(np.asarray(gates, dtype=np.float64).reshape(-1, 2), x0, y0, psi)
-    p = _transform(np.asarray(path, dtype=np.float64).reshape(-1, 2), x0, y0, psi)
+    g = _transform(np.asarray(gens, dtype=np.float64).reshape(-1, 2), x0, y0, psi, scale)
+    e = _transform(np.asarray(gates, dtype=np.float64).reshape(-1, 2), x0, y0, psi, scale)
+    p = _transform(np.asarray(path, dtype=np.float64).reshape(-1, 2), x0, y0, psi, scale)
     gens_in = int(_inside(outline, g).sum())
     parts: list[str] = []
     level = "ok"
+    if _span(p) > TOO_LARGE * _span(np.asarray(outline, dtype=np.float64)):
+        parts.append("the route is larger than the map - make it smaller")  # no move or turn can fit it
+        level = "warn"
     if len(g):
         parts.append(
             f"{gens_in} of {len(g)} generator {_plural(len(g), 'stop is', 'stops are')} inside the map"
