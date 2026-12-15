@@ -409,6 +409,16 @@ The dashboard may be denser, but still uses the same tokens and type ramp:
   - F6 = I'm changing floor here (stairs / a drop; "Floor change noted", a step glyph; never a find).
 - No key toggles the pane yet: any new observed key needs the player's explicit OK (FAIR_PLAY).
 
+## 3-D map (SCAFFOLD, off, unreachable - docs/research/2026-12-15/3_map3d.md)
+`ui/map3d/` builds a 3-D scene from the map data (our own low-poly models, no assets) and draws it in the 2-D
+scene graph (`Map3DView.qml`, oblique projection: the floor plan is exactly the 2-D map, height goes up-right).
+Cut-away: inside a building the roof and everything above the player's level are hidden and the storey on view
+is cut open to its 1.2 m wall band; on stairs the upper floor appears at 0.58 / disappears at 0.42 of the flight;
+a floor that is not known is its own state (every floor a ghost outline, a thing of unknown floor a plumb line).
+Reference material is dashed and unfilled. No page shows it and no setting reaches it (`ENABLED = False`, pinned
+by tests/test_map3d.py); the full version keeps the marker language above as its overlay. Prototype renders:
+`uv run python -m deadbymapper.ui.map3d.proto --out <dir>`.
+
 ## Visual QA workflow for agents
 ```
 uv run python -m deadbymapper --demo --screenshot qa/screens/<name> --screenshot-delay 45
