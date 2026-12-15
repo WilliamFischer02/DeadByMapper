@@ -7,7 +7,9 @@ What it shows, all on the trial's own clock (seconds since the trial started):
     * where the player was at any moment (position + camera heading in the route frame, or no heading
       while downed / carried / hooked - the camera is not the player's then);
     * the moments worth jumping to: the player's hotkey marks (session events), generator / gate / heal
-      stops (``trial_tracks``), own status spans, generators done and gates powered (``trial_timeline``);
+      stops (``trial_tracks``), own status spans, generators done and gates powered (``trial_timeline``),
+      and what the player did at places - pallets dropped, vaults, out of the basement (``PlaceObserved`` in
+      the session events; ``places_from_acts``: the live pane's rules);
     * the stored learn video of the TRIAL SPAN only.
 
 PRIVACY (hard rule): only the player's own trial picture is ever SHOWN (``safe_video_windows``): not
@@ -115,6 +117,8 @@ class PlaybackData:
     path: list[tuple[float, float, float]]  # drawn polyline (x, y, t)
     stops: list[dict[str, Any]] = field(default_factory=list)
     marks: list[dict[str, Any]] = field(default_factory=list)
+    # what the player did at places (places_from_acts): {t, x, y, kind: pallet | vault | basement, visits}
+    places: list[dict[str, Any]] = field(default_factory=list)
     ticks: list[dict[str, Any]] = field(default_factory=list)  # every moment worth jumping to, by time
     spans: list[dict[str, Any]] = field(default_factory=list)
     suggestions: list[dict[str, Any]] = field(default_factory=list)
@@ -393,28 +397,113 @@ def step_target(ticks: list[dict[str, Any]], t: float, direction: int) -> float 
 
 
 # =========================================================================== loading
-def _read_marks(session_dir: Path, start_ns: int, end_ns: int) -> list[tuple[int, str]]:
-    """(ts_ns, kind) of the player's hotkey marks inside the trial. A cheap scan: only lines that name
-    the event type are parsed (a session's events file is tens of MB)."""
+def _read_session_events(
+    session_dir: Path, start_ns: int, end_ns: int
+) -> tuple[list[tuple[int, str]], list[dict[str, Any]]]:
+    """The player's hotkey marks ``(ts_ns, kind)`` and what they did at places (``PlaceObserved`` records:
+    a pallet dropped, a vault, out of the basement) inside the trial, from the session's events. One cheap
+    pass: only lines that name one of the two event types are parsed (a session's events file is tens of
+    MB). A session recorded before places were detected simply has none."""
     path = session_dir / "events.jsonl"
-    out: list[tuple[int, str]] = []
+    marks: list[tuple[int, str]] = []
+    places: list[dict[str, Any]] = []
     if not path.exists():
-        return out
+        return marks, places
     try:
         with path.open("r", encoding="utf-8", errors="replace") as fh:
             for line in fh:
-                if '"UserMark"' not in line:
+                is_mark, is_place = '"UserMark"' in line, '"PlaceObserved"' in line
+                if not (is_mark or is_place):
                     continue
                 try:
                     rec = json.loads(line)
-                except ValueError:
+                    ts = int(rec.get("ts_ns", -1))
+                    if is_mark and rec.get("type") == "UserMark" and start_ns <= ts <= end_ns:
+                        marks.append((ts, str(rec.get("kind", "note"))))
+                    elif is_place and rec.get("type") == "PlaceObserved":
+                        act = int(rec.get("act_ns", 0) or 0) or ts  # 0 = unknown: the publication time
+                        if start_ns <= act <= end_ns:
+                            places.append(
+                                {"act_ns": act, "kind": str(rec.get("kind", "")), "detail": str(rec.get("detail", ""))}
+                            )
+                except (ValueError, TypeError, AttributeError):
                     continue
-                ts = int(rec.get("ts_ns", -1))
-                if rec.get("type") == "UserMark" and start_ns <= ts <= end_ns:
-                    out.append((ts, str(rec.get("kind", "note"))))
     except OSError:
-        log.warning("could not read the marks of %s", session_dir.name, exc_info=True)
-    return out
+        log.warning("could not read the events of %s", session_dir.name, exc_info=True)
+    return marks, places
+
+
+def _read_marks(session_dir: Path, start_ns: int, end_ns: int) -> list[tuple[int, str]]:
+    """(ts_ns, kind) of the player's hotkey marks inside the trial."""
+    return _read_session_events(session_dir, start_ns, end_ns)[0]
+
+
+PLACE_WORD = {
+    "pallet": "You dropped a pallet",
+    "pallet_stun": "You dropped a pallet · it stunned the killer",
+    "vault": "You vaulted · a window or a pallet",
+    "vault_pallet": "You vaulted · at the pallet you dropped",
+    "basement": "Out of the basement · its stairs are near here",
+}
+
+
+def places_from_acts(
+    acts: list[dict[str, Any]], start_ns: int, at: Any
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """What the player did at places, for the watched route: the places to draw (route-frame metres) and one
+    timeline moment per act. The same rules as the live pane (``world.match_model._on_place``):
+
+    * every drop is a NEW pallet (a pallet falls once), except one drop reported twice (``PALLET_REPEAT_S``);
+    * a vault within ``VAULT_MERGE_M`` of a pallet the player dropped EARLIER is a visit to that pallet;
+      anywhere else it is a "vault" spot - a window or a fallen pallet, nobody knows which: never a pallet;
+      vaults this close together are one spot;
+    * the basement: its stairs are up to ~15 m back along the route, at the route ``BASEMENT_LEAD_S`` before
+      the line - ONE area per trial, never a point.
+
+    ``acts``: ``_read_session_events`` places; ``at(t_s)`` -> (x, y) on the route at trial time ``t_s``."""
+    from ..world.match_model import BASEMENT_LEAD_S, PALLET_REPEAT_S, VAULT_MERGE_M
+
+    places: list[dict[str, Any]] = []
+    ticks: list[dict[str, Any]] = []
+    for a in sorted(acts, key=lambda a: int(a["act_ns"])):
+        kind = a.get("kind", "")
+        t_act = (int(a["act_ns"]) - start_ns) / 1e9
+        if kind == "pallet_dropped":
+            if any(p["kind"] == "pallet" and abs(t_act - p["t"]) < PALLET_REPEAT_S for p in places):
+                continue
+            x, y = at(t_act)
+            places.append({"t": round(t_act, 2), "x": x, "y": y, "kind": "pallet", "visits": 1})
+            word = PLACE_WORD["pallet_stun" if "stun" in str(a.get("detail", "")) else "pallet"]
+            ticks.append({"t": round(t_act, 2), "kind": "place_pallet", "label": word, "n": 0})
+        elif kind == "vaulted":
+            x, y = at(t_act)
+            near = [
+                (math.hypot(p["x"] - x, p["y"] - y), i)
+                for i, p in enumerate(places)
+                if p["kind"] == "pallet" and p["t"] < t_act
+            ]
+            if near and min(near)[0] <= VAULT_MERGE_M:
+                places[min(near)[1]]["visits"] += 1
+                word = PLACE_WORD["vault_pallet"]
+            else:
+                same = [
+                    (math.hypot(p["x"] - x, p["y"] - y), i)
+                    for i, p in enumerate(places)
+                    if p["kind"] == "vault" and math.hypot(p["x"] - x, p["y"] - y) < VAULT_MERGE_M
+                ]
+                if same:
+                    places[min(same)[1]]["visits"] += 1
+                else:
+                    places.append({"t": round(t_act, 2), "x": x, "y": y, "kind": "vault", "visits": 1})
+                word = PLACE_WORD["vault"]
+            ticks.append({"t": round(t_act, 2), "kind": "place_vault", "label": word, "n": 0})
+        elif kind == "basement_exit":
+            t_at = max(t_act - BASEMENT_LEAD_S, 0.0)
+            ticks.append({"t": round(t_at, 2), "kind": "place_basement", "label": PLACE_WORD["basement"], "n": 0})
+            if not any(p["kind"] == "basement" for p in places):  # a map has one basement
+                x, y = at(t_at)
+                places.append({"t": round(t_at, 2), "x": x, "y": y, "kind": "basement", "visits": 1})
+    return places, ticks
 
 
 def _video(
@@ -522,11 +611,13 @@ def load_playback(store: Any, recordings_root: Path, session: str, trial: int) -
         )
 
     session_dir = recordings_root / session
+    mark_events, acts = _read_session_events(session_dir, start_ns, end_ns)
     marks = []
-    for ts, kind in _read_marks(session_dir, start_ns, end_ns):
+    for ts, kind in mark_events:
         tm = (ts - start_ns) / 1e9
         px, py = at(tm)
         marks.append({"t": round(tm, 2), "x": px, "y": py, "kind": kind, "label": MARK_WORD.get(kind, "Your mark")})
+    places, place_ticks = places_from_acts(acts, start_ns, at)
 
     spans: list[dict[str, Any]] = []
     for k, (t0, st) in enumerate(statuses):
@@ -567,6 +658,7 @@ def load_playback(store: Any, recordings_root: Path, session: str, trial: int) -
         ticks.append({"t": sp["t0"], "kind": "status_" + sp["kind"], "label": sp["label"], "n": 0})
     for c in cues:
         ticks.append({"t": c["t"], "kind": c["kind"], "label": c["label"], "n": 0})
+    ticks.extend(place_ticks)
     ticks.sort(key=lambda k: k["t"])
 
     # The offline alignment's other candidate placements, at the SAME shape (turn rate) as drawn here:
@@ -604,6 +696,7 @@ def load_playback(store: Any, recordings_root: Path, session: str, trial: int) -
         path=thin_timed(x, y, t),
         stops=stops,
         marks=marks,
+        places=places,
         ticks=ticks,
         spans=spans,
         suggestions=suggestions,
@@ -633,6 +726,8 @@ def playback_view(data: PlaybackData) -> dict[str, Any]:
         "path": [{"x": p[0], "y": p[1], "t": p[2]} for p in data.path],
         "stops": data.stops,
         "marks": data.marks,
+        # drawing order: the basement area under everything, then vault spots, then pallets
+        "places": sorted(data.places, key=lambda p: ("basement", "vault", "pallet").index(p["kind"])),
         "ticks": data.ticks,
         "spans": data.spans,
         "suggestions": [{**s, "word": suggestion_word(s["mass"])} for s in data.suggestions],

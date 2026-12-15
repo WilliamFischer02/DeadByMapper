@@ -378,18 +378,35 @@ Window {
             readonly property var n: bridge.noted || ({})
             gens: n.generator || 0
             gates: n.exit_gate || 0
+            pallets: n.pallet || 0
             k: pane.k
-            visible: gens + gates > 0 && !pane.loading && !pane.idle && !markChip.visible && !pane.small
+            visible: gens + gates + pallets > 0 && !pane.loading && !pane.idle && !markChip.visible && !pane.small
             anchors { right: legend.visible ? legend.left : parent.right; verticalCenter: footer.verticalCenter
                       rightMargin: legend.visible ? pane.u(12) : pane.u(16) }
+        }
+
+        // what the player did at places, while such a marker is DRAWN: its glyph + a word, right of the hint -
+        // only when the hint keeps enough room (the guidance line wins; on a full footer this gives way first)
+        PlaceLegend {
+            id: placeLegend
+            objectName: "panePlaceLegend"
+            readonly property Item rightOf: tally.visible ? tally : legend.visible ? legend : null
+            readonly property real room: (rightOf ? rightOf.x : pane.width - pane.u(16)) - pane.u(16) - pane.u(12)
+            kinds: canvas.placesShown
+            k: pane.k
+            visible: kinds.length > 0 && !pane.loading && !pane.idle && !markChip.visible && !pane.small
+                     && room - width - pane.u(12) >= pane.u(170)
+            anchors { right: rightOf ? rightOf.left : parent.right; verticalCenter: footer.verticalCenter
+                      rightMargin: rightOf ? pane.u(12) : pane.u(16) }
         }
 
         Text {
             id: footer
             objectName: "paneHint"
-            anchors { left: parent.left; right: tally.visible ? tally.left : legend.visible ? legend.left : parent.right
+            anchors { left: parent.left
+                      right: placeLegend.visible ? placeLegend.left : tally.visible ? tally.left : legend.visible ? legend.left : parent.right
                       bottom: parent.bottom; leftMargin: pane.u(16)
-                      rightMargin: tally.visible || legend.visible ? pane.u(12) : pane.u(16); bottomMargin: pane.u(10) }
+                      rightMargin: placeLegend.visible || tally.visible || legend.visible ? pane.u(12) : pane.u(16); bottomMargin: pane.u(10) }
             height: pane.u(16)
             visible: !markChip.visible  // one line: a key's confirmation takes it for a moment
             verticalAlignment: Text.AlignVCenter

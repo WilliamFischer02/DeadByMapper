@@ -9,6 +9,15 @@ import QtQuick.Shapes
 //              HERE". Once the gates are powered the badge grows and a gate ring breathes around it
 //              (the powered-gate motion, docs/UI_DESIGN.md); calm after the trial.
 //   chest / totem / hook  small, quiet outlines in `minor`: a square, a triangle, a T.
+//   What the player DID at a place (PlaceObserved) - quieter than generators and gates (a trial can hold
+//   15+ vaults), never animated, never ringed, drawn UNDER the objectives:
+//   pallet     a pallet the player dropped: a yellow board lying flat (PlaceGlyph) - "this one is down".
+//   vault      a vault spot: a window OR a fallen pallet, nobody knows which - a small grey hop arc, never
+//              drawn like the pallet.
+//   basement   its stairs are near here (up to ~15 m): a flat AREA (`areaPx` radius) with a dotted rim and a
+//              stairs glyph + "Basement" on its top edge - not in the middle, which is ON the route, where the
+//              player's pallets and vaults are; ALWAYS approximate, never a point. The word gives way on the
+//              smallest pane (`small`) and when the area is too small to hold it.
 // Centred on (x, y): width/height 0, children drawn around the origin. `k` = window-mode scale.
 Item {
     id: dm
@@ -21,9 +30,74 @@ Item {
     // found while the position was only an ESTIMATE: the spot is approximate, so the marker is dimmed
     // (it turns solid when the player comes back to it under a lock, or when the first lock arrives)
     property bool approx: false
-    opacity: approx ? 0.5 : 1.0
+    property real areaPx: 0        // basement: the area's radius on screen (px, already clamped)
+    property real hair: 1          // basement: its rim is one device pixel
+    property bool small: false     // basement: no word, the glyph only
+    readonly property bool isArea: kind === "basement"
+    // the basement IS the approximate form (an area): its soft fill and rim say so, its label stays legible
+    opacity: approx && !isArea ? 0.5 : 1.0
     width: 0
     height: 0
+
+    // ---------------------------------------------------------------- basement (an area, never a point)
+    Item {
+        id: base
+        visible: dm.isArea
+        readonly property real r: Math.max(dm.areaPx, 10 * dm.k)
+        Shape {
+            x: -base.r; y: -base.r
+            width: 2 * base.r; height: 2 * base.r
+            ShapePath {
+                fillColor: theme.basementFill
+                strokeColor: theme.basementEdge
+                strokeWidth: dm.hair
+                strokeStyle: ShapePath.DashLine
+                dashPattern: [1, 2.5]
+                PathAngleArc {
+                    centerX: base.r; centerY: base.r
+                    radiusX: base.r - dm.hair / 2; radiusY: base.r - dm.hair / 2
+                    startAngle: 0; sweepAngle: 360
+                }
+            }
+        }
+        // stairs glyph + word on a quiet dark backing, like the map's other words
+        Rectangle {
+            id: baseTag
+            objectName: "basementLabel"
+            readonly property bool worded: !dm.small && 2 * base.r >= baseRow.wordW + 16 * dm.k
+            readonly property int pad: Math.round(4 * dm.k)
+            width: 2 * Math.round((baseRow.width + 2 * pad) / 2)
+            height: 2 * Math.round(9 * dm.k)
+            x: -width / 2; y: Math.round(-base.r - height / 2)
+            radius: Math.min(4 * dm.k, height / 2)
+            color: theme.mapLabelBackQuiet
+            Row {
+                id: baseRow
+                readonly property real wordW: glyph.width + spacing + word.implicitWidth
+                x: baseTag.pad
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: Math.round(4 * dm.k)
+                PlaceGlyph { id: glyph; kind: "basement"; g: Math.round(10 * dm.k); anchors.verticalCenter: parent.verticalCenter }
+                Text {
+                    id: word
+                    visible: baseTag.worded
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "Basement"
+                    color: theme.textDim
+                    font.family: theme.font
+                    font.pixelSize: Math.max(10, Math.round(10 * dm.k))
+                }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- vault spot / dropped pallet
+    PlaceGlyph {
+        visible: dm.kind === "vault" || dm.kind === "pallet"
+        kind: dm.kind
+        g: dm.kind === "pallet" ? 2 * Math.round(5 * dm.k) : 2 * Math.round(4 * dm.k)
+        x: -width / 2; y: -height / 2
+    }
 
     // ---------------------------------------------------------------- generator
     Item {

@@ -174,7 +174,7 @@ def test_noted_counts_only_what_the_pane_does_not_draw():
     view = discovered_view(snap.discovered, snap.pose)
     assert view == {"frame": "none", "items": []}  # nothing at a map position
     drawn = drawn_finds(view, has_map=True)
-    assert noted_view(snap.discovered, drawn) == {"generator": 2, "exit_gate": 1}
+    assert noted_view(snap.discovered, drawn) == {"generator": 2, "exit_gate": 1, "pallet": 0}
     assert mark_where(snap.discovered, snap.mark_find, drawn, view["frame"]) == "later"
     # a dot: each find is pinned through it and drawn; the tally only counts what is not drawn
     bus.publish(
@@ -186,7 +186,7 @@ def test_noted_counts_only_what_the_pane_does_not_draw():
     view = discovered_view(snap.discovered, snap.pose)
     assert view["frame"] == "map" and len(view["items"]) == 3
     drawn = drawn_finds(view, has_map=True)
-    assert noted_view(snap.discovered, drawn) == {"generator": 0, "exit_gate": 0}
+    assert noted_view(snap.discovered, drawn) == {"generator": 0, "exit_gate": 0, "pallet": 0}
     assert mark_where(snap.discovered, snap.mark_find, drawn, "map") == "map"
     # a breadcrumb view on a map WITH geometry does not exist: those finds are noted, not drawn
     crumbs = {"frame": "route", "items": [{"i": 0}, {"i": 1}]}
@@ -299,7 +299,7 @@ def test_the_pane_confirms_every_press_and_counts_what_it_cannot_draw(qt, live, 
     # one line: the confirmation takes the whole of it for a moment (hint, tally and legend give way)
     assert hint.property("visible") is False and tally.property("visible") is False
     assert find("paneRefLegend").property("visible") is False
-    assert _wait(qt, bridge, lambda: bridge.noted == {"generator": 0, "exit_gate": 1})
+    assert _wait(qt, bridge, lambda: bridge.noted == {"generator": 0, "exit_gate": 1, "pallet": 0})
     assert bridge.discovered["items"] == [] and _discovered_markers(pane) == []
     # the confirmation goes; the tally stays while the gate is not drawn
     assert _wait(qt, bridge, lambda: chip.property("visible") is False)
@@ -327,7 +327,7 @@ def test_the_pane_confirms_every_press_and_counts_what_it_cannot_draw(qt, live, 
             display="dot",
         ),
     )
-    assert _wait(qt, bridge, lambda: bridge.noted == {"generator": 0, "exit_gate": 0})
+    assert _wait(qt, bridge, lambda: bridge.noted == {"generator": 0, "exit_gate": 0, "pallet": 0})
     assert _wait(qt, bridge, lambda: tally.property("visible") is False and len(_discovered_markers(pane)) == 1)
     _publish(app, UserMark(ts_ns=now(), kind="generator"))
     assert _wait(qt, bridge, lambda: find("paneMarkText").property("text") == "Generator noted")

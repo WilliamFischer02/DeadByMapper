@@ -8,6 +8,8 @@ import QtQuick.Shapes
 //   stop_*           small grey dot (heal, unhook ...)  status_carried  half-height bar
 //   gen_done         green diamond with a tick          status_hooked   full bar
 //   gates_powered    gate bar on a gate-blue ring       gate_opened     hollow gate bar
+//   place_pallet     the dropped-pallet board           place_vault     the vault arc (window or pallet)
+//   place_basement   the stairs-down glyph              (PlaceGlyph: the pane's own markers)
 Item {
     id: tg
     property string kind: ""
@@ -15,12 +17,19 @@ Item {
     width: g
     height: g
     readonly property bool isMark: kind.indexOf("mark_") === 0
+    readonly property bool isPlace: kind.indexOf("place_") === 0
 
     MarkGlyph {
         visible: tg.isMark
         anchors.fill: parent
         g: tg.g
         kind: tg.kind.substring(5)
+    }
+    PlaceGlyph {
+        visible: tg.isPlace
+        anchors.fill: parent
+        g: tg.g
+        kind: tg.kind.substring(6)
     }
     GenMarker {
         visible: tg.kind === "stop_generator" || tg.kind === "gen_done"

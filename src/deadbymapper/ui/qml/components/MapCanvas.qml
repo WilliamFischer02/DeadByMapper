@@ -34,6 +34,25 @@ Item {
     property bool legendInside: !live
     property var regions: live ? (bridge.regions || []) : []
     readonly property var disc: live ? bridge.discovered : ({ frame: "none", items: [] })
+    // what the player did at places (drawn under the objectives) vs. the things they found (over them)
+    readonly property var placeKinds: ["pallet", "vault", "basement"]
+    readonly property var placeItems: (disc.items || []).filter(function (it) { return placeKinds.indexOf(it.kind) >= 0 })
+    readonly property var findItems: (disc.items || []).filter(function (it) { return placeKinds.indexOf(it.kind) < 0 })
+    // place kinds drawn right now (the pane's footer legend names them)
+    readonly property var placesShown: {
+        if (!(live && !idle && !loading)) return []
+        var drawn = (disc.frame === "map" && hasMap && !relative) || (disc.frame === "route" && relative && !hasMap)
+        if (!drawn) return []
+        var out = []
+        for (var i = 0; i < placeItems.length; ++i)
+            if (out.indexOf(placeItems[i].kind) < 0) out.push(placeItems[i].kind)
+        return out
+    }
+    // the basement's radius on screen: its metres, clamped (always visible as an area, never the whole map)
+    // ... and never past the canvas edge (vector shapes are not clipped by every backend)
+    function areaPx(rm, x, y) {
+        return Math.max(10 * k, Math.min(Number(rm || 0) * s, 0.35 * Math.min(width, height), x, y, width - x, height - y))
+    }
     readonly property bool hasMap: (mapData.w || 0) > 0 && (mapData.h || 0) > 0
     readonly property real mapW: hasMap ? mapData.w : 96
     readonly property real mapH: hasMap ? mapData.h : 96
@@ -434,15 +453,44 @@ Item {
         }
     }
 
-    // "reference layout" legend (dashboard maps; the pane puts it in its footer, the map is too full)
+    // "reference layout" legend (dashboard maps; the pane puts it in its footer, the map is too full), with
+    // the places the host draws on top of this map (`hostPlaces`, the Routes page: pallet / vault / basement)
+    property var hostPlaces: []
     Item {
         objectName: "refLegend"
-        visible: cv.legendInside && cv.refShown
+        visible: cv.legendInside && (cv.refShown || cv.hostPlaces.length > 0)
         width: legendRow.width + 12; height: Math.round(18 * cv.k)
         x: Math.round(cv.ox + cv.mapW * cv.s) - width - 4
         y: Math.round(cv.oy + cv.mapH * cv.s) - Math.round(22 * cv.k)
         Rectangle { anchors.fill: parent; radius: 4; color: theme.mapLabelBack }
-        RefLegend { id: legendRow; x: 6; anchors.verticalCenter: parent.verticalCenter; k: cv.k }
+        Row {
+            id: legendRow
+            x: 6
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: Math.round(10 * cv.k)
+            PlaceLegend { objectName: "mapPlaceLegend"; visible: cv.hostPlaces.length > 0; kinds: cv.hostPlaces; k: cv.k }
+            RefLegend { visible: cv.refShown; k: cv.k }
+        }
+    }
+
+    // ------------------------------------------------------------ what you did at places this trial
+    // A pallet you dropped, a vault spot, the basement area (bridge.discovered, kinds in placeKinds): UNDER
+    // the objectives - quieter than generators and gates, and never covering them. Same frame rules as the
+    // finds below; the basement is always an approximate area.
+    Repeater {
+        objectName: "placeMarkers"
+        model: cv.disc.frame === "map" && cv.hasMap && !cv.relative && !cv.loading ? cv.placeItems : []
+        DiscoveredMarker {
+            x: Math.round(cv.px(modelData.x)); y: Math.round(cv.py(modelData.y))
+            kind: modelData.kind
+            discState: modelData.state
+            approx: modelData.approx === true
+            areaPx: cv.areaPx(modelData.r, x, y)
+            hair: cv.hair
+            small: cv.small
+            calm: cv.review
+            k: cv.k
+        }
     }
 
     // ------------------------------------------------------------ objectives
@@ -472,7 +520,7 @@ Item {
     // Mapped through the current pose like the trail; only drawn when the pose places them on the map
     // (frame "map"). Breadcrumb trials draw them in the breadcrumb view below instead.
     Repeater {
-        model: cv.disc.frame === "map" && cv.hasMap && !cv.relative && !cv.loading ? cv.disc.items : []
+        model: cv.disc.frame === "map" && cv.hasMap && !cv.relative && !cv.loading ? cv.findItems : []
         DiscoveredMarker {
             x: Math.round(cv.px(modelData.x)); y: Math.round(cv.py(modelData.y))
             kind: modelData.kind
@@ -621,14 +669,18 @@ Item {
                 PathPolyline { path: crumbs.toPath(bridge.crumbs) }
             }
         }
-        // things found this trial, in the same route frame as the breadcrumb
+        // things found / done this trial, in the same route frame as the breadcrumb (places under finds)
         Repeater {
-            model: cv.disc.frame === "route" ? cv.disc.items : []
+            model: cv.disc.frame === "route" ? cv.placeItems.concat(cv.findItems) : []
             DiscoveredMarker {
                 x: Math.round(crumbs.width / 2 + (modelData.x - cv.player.x) * crumbs.k)
                 y: Math.round(crumbs.height / 2 + (modelData.y - cv.player.y) * crumbs.k)
                 kind: modelData.kind
                 discState: modelData.state
+                approx: modelData.approx === true
+                areaPx: Math.max(10 * cv.k, Math.min(Number(modelData.r || 0) * crumbs.k, 0.35 * Math.min(crumbs.width, crumbs.height), x, y, crumbs.width - x, crumbs.height - y))
+                hair: cv.hair
+                small: cv.small
                 powered: cv.gatesPowered && !cv.review
                 calm: cv.review
                 k: cv.k

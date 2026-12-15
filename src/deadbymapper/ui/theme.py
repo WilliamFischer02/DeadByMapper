@@ -67,7 +67,11 @@ OKABE_ITO = {
     "gate": "#56B4E9",  # sky blue - exit gate (bar on the edge)
     "hatch": "#CC79A7",  # purple   - hatch (ring)
     "danger": "#E5484D",  # terror radius ring
-    "minor": "#A7B0BC",  # chests / totems / hooks you found: small, quiet outlines (shape-coded)
+    "minor": "#A7B0BC",  # chests / totems / hooks you found, vault spots: small, quiet outlines (shape-coded)
+    # the basement (its stairs are near here, up to ~15 m): an AREA in the `minor` hue, flat (no fade, unlike
+    # the player's own "somewhere in here"), dotted rim, a stairs glyph + word in it - never a point
+    "basementFill": "#1AA7B0BC",  # `minor` 10 %
+    "basementEdge": "#A6A7B0BC",  # dotted rim, `minor` 65 %
     # derived alpha variants (#AARRGGBB) - keep the hue of their base token
     "dangerFill": "#21E5484D",  # killer band fill, 13 %
     "dangerFillChase": "#33E5484D",  # killer band fill in chase, 20 %
