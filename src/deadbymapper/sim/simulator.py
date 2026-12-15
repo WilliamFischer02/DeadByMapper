@@ -33,6 +33,7 @@ from ..core.events import (
     TerrorRadiusObserved,
     Tick,
     TrSource,
+    UserMark,
 )
 from ..core.geometry import angle_diff_deg, heading_of, wrap_deg
 from ..input.keymap import VK
@@ -436,10 +437,15 @@ class SurvivorSim:
                 self._turn(st, max(-4.0, min(4.0, err)))
             self._step(st, False, 0.0)
 
-    def repair(self, st: TruthState, seconds: float) -> None:
-        self.emit(InteractionObserved(ts_ns=self._ts(), kind=InteractionKind.GENERATOR, active=True))
+    def repair(self, st: TruthState, seconds: float, *, perceive: bool = True, mark: bool = False) -> None:
+        if mark:  # the owner presses F9 as he starts (a second or so in)
+            self.idle(st, 0.8)
+            self.emit(UserMark(ts_ns=self._ts(), kind="generator"))
+        if perceive:
+            self.emit(InteractionObserved(ts_ns=self._ts(), kind=InteractionKind.GENERATOR, active=True))
         self.idle(st, seconds, look_around=self.cfg.look_around_while_repairing)
-        self.emit(InteractionObserved(ts_ns=self._ts(), kind=InteractionKind.GENERATOR, active=False))
+        if perceive:
+            self.emit(InteractionObserved(ts_ns=self._ts(), kind=InteractionKind.GENERATOR, active=False))
 
 
 def gen_standoff_point(sim: SurvivorSim, gen_xy: Point, from_xy: Point, standoff: float = 1.0) -> Point:
@@ -593,6 +599,16 @@ class TrialPlan:
     # OUTER wall, bump into it, follow it ~25 m toward the first generator; "tree": bump into something the
     # map does not have (a tree) in the middle of the map instead.
     start: str = ""
+    # Round 5 - the owner's hotkey marks (2026-12-14 trial 2: F9 at every generator, F10 at a gate, no HUD read):
+    marks: bool = False  # UserMark("generator") at every repair start, UserMark("exit_gate") at a gate switch
+    perceive: bool = True  # emit InteractionObserved for repairs / the gate (False: marks are all the app gets)
+    gate_at_s: float | None = None  # mid-trial: walk to the nearest exit gate, stand at its switch 3 s, go on
+    # a FALSE F10 (pressed by mistake) at the first moment after this time when the player is >= 15 m inside
+    # the outline - the evidence path's own false-LOCKED row
+    wrong_gate_mark_at_s: float | None = None
+
+
+WRONG_MARK_MIN_IN_M = 15.0
 
 
 def nearest_on_outline(m: MapData, x: float, y: float) -> tuple[Point, float, float]:
@@ -768,14 +784,38 @@ def run_trial_scenario(
         sim.walk_to(st, target, arrive_m=0.35, timeout_s=60.0)
         times.append(sim.t)
         visited.append(gid)
-        sim.repair(st, seconds)
+        sim.repair(st, seconds, perceive=plan.perceive, mark=plan.marks)
 
-    # walk_to drives _step; sightings hook into it through this wrapper
+    def at_gate(opened: bool) -> None:
+        """Walk to the nearest exit gate's switch; F10 there (marks), open it (perceived, ``opened``)."""
+        g = min(gates, key=lambda c: math.hypot(c.pos_m[0] - st.x, c.pos_m[1] - st.y))
+        sim.walk_to(st, sim.planner.nearest_free(g.pos_m), arrive_m=1.0, timeout_s=90.0)
+        sim.realism_log.append(("gate", sim.t, st.x, st.y))
+        if plan.marks:
+            sim.idle(st, 0.6)
+            sim.emit(UserMark(ts_ns=sim._ts(), kind="exit_gate"))
+        if opened and plan.perceive:
+            sim.emit(InteractionObserved(ts_ns=sim._ts(), kind=InteractionKind.EXIT_GATE, active=True))
+        sim.idle(st, 4.0 if opened else 3.0)
+        if opened and plan.perceive:
+            sim.emit(InteractionObserved(ts_ns=sim._ts(), kind=InteractionKind.EXIT_GATE, active=False))
+
+    wrong_due = plan.wrong_gate_mark_at_s
+
+    # walk_to drives _step; sightings (and a false F10) hook into it through this wrapper
     orig_step = sim._step
 
     def step_and_sight(s: TruthState, moving: bool, speed: float, *, blocked: bool = False) -> None:
+        nonlocal wrong_due
         orig_step(s, moving, speed, blocked=blocked)
         sight()
+        if wrong_due is not None and sim.t >= wrong_due:
+            q = nearest_on_outline(m, s.x, s.y)
+            inside = sim.occ.is_walkable_pt(s.x, s.y)
+            if inside and q[2] >= WRONG_MARK_MIN_IN_M:
+                sim.emit(UserMark(ts_ns=sim._ts(), kind="exit_gate"))
+                sim.realism_log.append(("wrong_gate_mark", sim.t, s.x, s.y))
+                wrong_due = None
 
     sim._step = step_and_sight  # type: ignore[method-assign]
     if plan.start == "wall" and todo:
@@ -784,10 +824,15 @@ def run_trial_scenario(
     elif plan.start == "tree":
         _start_at_tree(sim, st)
     pending_return: str | None = None
+    gate_visited = plan.gate_at_s is None or not gates
     while sim.t < plan.duration_s and (todo or pending_return):
         if not carried and plan.carry_at_s is not None and sim.t >= plan.carry_at_s:
             carried = True
             carry_event()
+            continue
+        if not gate_visited and plan.gate_at_s is not None and sim.t >= plan.gate_at_s:
+            gate_visited = True
+            at_gate(opened=False)
             continue
         if pending_return is not None and rng.random() < 0.8:
             gid, pending_return = pending_return, None
@@ -805,11 +850,14 @@ def run_trial_scenario(
         else:
             repair_at(gid, float(rng.uniform(*plan.repair_s)))
     if plan.end_at_gate and gates:
-        g = min(gates, key=lambda c: math.hypot(c.pos_m[0] - st.x, c.pos_m[1] - st.y))
-        sim.walk_to(st, sim.planner.nearest_free(g.pos_m), arrive_m=1.0, timeout_s=90.0)
-        sim.emit(InteractionObserved(ts_ns=sim._ts(), kind=InteractionKind.EXIT_GATE, active=True))
-        sim.idle(st, 4.0)
-        sim.emit(InteractionObserved(ts_ns=sim._ts(), kind=InteractionKind.EXIT_GATE, active=False))
+        if not plan.marks and plan.perceive:  # the round-2..4 event stream, kept bit-for-bit
+            g = min(gates, key=lambda c: math.hypot(c.pos_m[0] - st.x, c.pos_m[1] - st.y))
+            sim.walk_to(st, sim.planner.nearest_free(g.pos_m), arrive_m=1.0, timeout_s=90.0)
+            sim.emit(InteractionObserved(ts_ns=sim._ts(), kind=InteractionKind.EXIT_GATE, active=True))
+            sim.idle(st, 4.0)
+            sim.emit(InteractionObserved(ts_ns=sim._ts(), kind=InteractionKind.EXIT_GATE, active=False))
+        else:
+            at_gate(opened=True)
     sim._step = orig_step  # type: ignore[method-assign]
     return _result(sim, ids[:7], visited, times)
 

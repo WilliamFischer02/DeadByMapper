@@ -66,6 +66,10 @@ class TrialAlignment:
 
 
 Checkpoint = Callable[[], None]
+# A per-hypothesis log-likelihood at a route sample: (sample index, fn(grid, rel point, heading offset) -> (H, P)
+# log array[, weight]) - e.g. outline.OutlineFields.gate_here_grid at an exit-gate stop (round 5).
+FieldFn = Callable[[StartPoseGrid, tuple[float, float], float], NDArray[np.floating]]
+Fields = list[tuple[int, FieldFn] | tuple[int, FieldFn, float]]
 
 
 def anchor_plan(route: Route, reanchor_m: float = REANCHOR_M) -> tuple[list[int], dict[int, float], dict[int, float]]:
@@ -104,6 +108,20 @@ def _stops_by_index(stops: list[tuple[int, LandmarkSet]] | None) -> dict[int, li
     return out
 
 
+def _fields_by_index(fields: Fields | None) -> dict[int, list[tuple[FieldFn, float]]]:
+    out: dict[int, list[tuple[FieldFn, float]]] = {}
+    for item in fields or []:
+        i, fn = int(item[0]), item[1]
+        w = float(item[2]) if len(item) > 2 else 1.0  # type: ignore[misc]
+        out.setdefault(i, []).append((fn, w))
+    return out
+
+
+def _apply_fields(g: StartPoseGrid, rel: tuple[float, float], fns: list[tuple[FieldFn, float]]) -> None:
+    for fn, w in fns:
+        g.apply_loglik(w * np.asarray(fn(g, rel, 0.0), dtype=np.float32))
+
+
 def forward_pass(
     occ: Occupancy,
     outside: NDArray[np.float32] | None,
@@ -113,15 +131,17 @@ def forward_pass(
     p_unknown: float | None = None,
     snapshots: bool = False,
     checkpoint: Checkpoint | None = None,
+    fields: Fields | None = None,
 ) -> tuple[StartPoseGrid, dict[int, NDArray[np.float32]]]:
     xy = np.stack([route.x, route.y], axis=1)
     anchors, carry_fwd, _ = anchor_plan(route)
     anchor_set = set(anchors[1:])
     lms = _stops_by_index(landmarks)
+    fls = _fields_by_index(fields)
     g = _grid(occ, outside)
     g.anchor_rel = (float(xy[0, 0]), float(xy[0, 1]))
     g.anchor_len = 0.0
-    snaps: dict[int, NDArray[np.float32]] = {0: g.logp.astype(np.float32)} if snapshots else {}
+    snaps: dict[int, NDArray[np.float32]] = {}
     area = occ.free_area_m2
     nxt = 0.0
     for i in range(len(xy)):
@@ -133,6 +153,12 @@ def forward_pass(
                 checkpoint()
         for lm in lms.get(i, ()):
             g.add_landmark((float(xy[i, 0]), float(xy[i, 1])), L, lm, p_unknown=p_unknown, area_m2=area)
+        if i in fls:
+            _apply_fields(g, (float(xy[i, 0]), float(xy[i, 1])), fls[i])
+        if i == 0 and snapshots:
+            # the start's forward snapshot holds what happened AT the first sample (the reverse pass adds
+            # those terms only after its own read-out at the start, like at every other anchor)
+            snaps[0] = g.logp.astype(np.float32)
         if i in anchor_set:
             g.reanchor((float(xy[i, 0]), float(xy[i, 1])), L)
             if i in carry_fwd:
@@ -164,6 +190,7 @@ def smooth(
     landmarks: list[tuple[int, LandmarkSet]] | None = None,
     p_unknown: float | None = None,
     checkpoint: Checkpoint | None = None,
+    fields: Fields | None = None,
 ) -> tuple[list[Mode], list[StopFix], StartPoseGrid, F64]:
     """Forward + reverse pass for one route: start-pose modes, the smoothed map position of every
     stop (taken from the anchor nearest to it along the route, following the start mode's branch),
@@ -172,11 +199,13 @@ def smooth(
     n = len(xy)
     anchors, _, carry_rev = anchor_plan(route)
     _, fsnaps = forward_pass(
-        occ, outside, route, landmarks=landmarks, p_unknown=p_unknown, snapshots=True, checkpoint=checkpoint
-    )
+        occ, outside, route, landmarks=landmarks, p_unknown=p_unknown, snapshots=True, checkpoint=checkpoint,
+        fields=fields,
+    )  # fmt: skip
     total = float(route.length[-1])
     rev_len = total - route.length
     lms = _stops_by_index(landmarks)
+    fls = _fields_by_index(fields)
     area = occ.free_area_m2
     g = _grid(occ, outside)
     g.anchor_rel = (float(xy[-1, 0]), float(xy[-1, 1]))
@@ -199,6 +228,8 @@ def smooth(
                 checkpoint()
         for lm in lms.get(i, ()):
             g.add_landmark((float(xy[i, 0]), float(xy[i, 1])), L, lm, p_unknown=p_unknown, area_m2=area)
+        if i in fls:
+            _apply_fields(g, (float(xy[i, 0]), float(xy[i, 1])), fls[i])
     # the last anchor (route end) is never reanchored to in reverse: its smoothed posterior is f alone
     smoothed[n - 1] = fsnaps[n - 1].astype(np.float64)
     o = (float(xy[0, 0]), float(xy[0, 1]))
@@ -269,6 +300,8 @@ def align_trial(
     landmarks_at: Callable[[Route], list[tuple[int, LandmarkSet]]] | None = None,
     p_unknown: float | None = None,
     checkpoint: Checkpoint | None = None,
+    fields_at: Callable[[Route], Fields] | None = None,
+    k_values: list[float] | None = None,
 ) -> TrialAlignment | None:
     """Align one finished trial. ``route_at(k)`` integrates the route with deg/count x k; ``stops``
     are (sample index, kind) whose map positions are wanted; ``landmarks_at(route)`` optionally adds
@@ -282,7 +315,8 @@ def align_trial(
         if len(r.length) < 2 or r.length[-1] < 2 * STEP_M:
             return None
         lm = landmarks_at(r) if landmarks_at else None
-        g, _ = forward_pass(occ, outside, r, landmarks=lm, p_unknown=p_unknown, checkpoint=checkpoint)
+        fl = fields_at(r) if fields_at else None
+        g, _ = forward_pass(occ, outside, r, landmarks=lm, p_unknown=p_unknown, checkpoint=checkpoint, fields=fl)
         ev.append((k, g.log_evidence - 0.5 * ((k - 1.0) / sig) ** 2))
         n_points = g.n_points
     e = np.array([v for _, v in ev])
@@ -296,8 +330,9 @@ def align_trial(
     near = float(np.sum(pk[max(ib - 1, 0) : ib + 2]))
     r = route_at(k_best)
     lm = landmarks_at(r) if landmarks_at else None
+    fl = fields_at(r) if fields_at else None
     modes, fixes, _, start_logp = smooth(
-        occ, outside, r, stops, landmarks=lm, p_unknown=p_unknown, checkpoint=checkpoint
+        occ, outside, r, stops, landmarks=lm, p_unknown=p_unknown, checkpoint=checkpoint, fields=fl
     )
     if not modes:  # flat posterior: no opinion, but the posterior itself still helps joint learning
         h, j = np.unravel_index(int(np.argmax(start_logp)), start_logp.shape)

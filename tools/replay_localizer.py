@@ -348,6 +348,12 @@ def main() -> int:
     ap.add_argument("--dpc", type=float, default=DEFAULT_DPC, help="deg per mouse count")
     ap.add_argument("--rel-sigma", type=float, default=DEFAULT_REL_SIGMA, help="its relative sigma (0 = none)")
     ap.add_argument("--map", default=None, help="map id (when the session lacks it)")
+    ap.add_argument(
+        "--map-file",
+        type=Path,
+        default=None,
+        help="a MapData JSON that replaces the registry's map of the same id (what-if: e.g. spots as if learned)",
+    )
     ap.add_argument("--trial", type=int, default=None, help="only this trial index")
     ap.add_argument("--wall-first", action="store_true", help="the player's 'outer wall first' habit is switched on")
     ap.add_argument("--live", action="store_true", help="also summarise the PoseEstimates the live app recorded")
@@ -381,6 +387,13 @@ def main() -> int:
         print("no trial windows (neither recorded match states nor timeline evidence)")
         return 1
     reg = MapRegistry.load()
+    if args.map_file is not None:
+        from deadbymapper.world.map_model import MapData
+
+        alt = MapData.model_validate(json.loads(args.map_file.read_text(encoding="utf-8")))
+        reg = MapRegistry({**{m.id: m for m in reg.all()}, alt.id: alt})
+        n_g, n_e = len(alt.generators), len(alt.exit_gates)
+        print(f"  map {alt.id} from {args.map_file} (what-if): {n_g} generator / {n_e} gate spots")
     s0 = events[0].ts_ns
     rs = args.rel_sigma if args.rel_sigma > 0 else None
     print(
@@ -415,7 +428,7 @@ def main() -> int:
         print(
             f"         turn scale k {ts.k:.3f} +- {ts.sigma:.3f}, closures {ts.closures} "
             f"(log: {loc.turn.closure_log}), anchor closures {getattr(loc.turn, 'anchor_closures', 0)}, "
-            f"diag {getattr(loc, 'diag', {})}"
+            f"diag {getattr(loc, 'diag', {})} marks {getattr(loc, 'diag_marks', {})}"
         )
         mt = np.array([m for _, m in loc.misfit_trace]) if loc.misfit_trace else None  # type: ignore[attr-defined]
         if mt is not None:

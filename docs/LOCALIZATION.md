@@ -238,6 +238,8 @@ Round 2 (2026-11-10) changes, each measured:
 | `KBANK_DROP_W` / after | 1e-3 / 60 m | drop slices the outline has ruled out (CPU) |
 | `KBANK_SLICES_PER_TICK` | 2 | spreads the bank's grid work over ticks (p99) |
 | `GATE_STAND_IN_M` / sigma | 1.8 / 1.5 m (**assumption**) | where the player's root is while opening a gate |
+| `OUTLINE_ERR_M` -> `GATE_SIGMA_M` | 2.0 m -> hypot(1.5, 2.0) = 2.5 m (round 5, **assumption**) | the wiki outline is traced at the wall's centre line on a 4 m vertex grid; the gate band adds both |
+| `GATE_HIT` | 0.85, rest uniform over 30 m | one gate reading moves the odds by at most ~3.3 nats - never a veto |
 | `SIGHT_SIGMA_M` + `SIGHT_RANGE_FRAC` | 2 m + 15 % | projected range from the picture is rough |
 | `EXPECTED_GEN_SPOTS` | 14 (**assumption**) | coverage of a LEARNED spot set -> `p_unknown = 1 - learned/14` (clip 0.1..0.9) |
 
@@ -654,6 +656,110 @@ the UI lane draws `bridge.regions`.
 - The heading-jump rate and size (`HEADING_JUMP_P`, `HEADING_JUMP_SIGMA_DEG`) are the heading audit's
   ranges, not fits; `tools/heading_audit.py` on Ormond and Mother's would give the per-trial jump list.
 - `route_points`, the bridge keys and today's QML were checked by unit tests only, never on the real pane.
+
+## Round 5 (2026-12-14, lane `m10/marks-to-lock`): the owner's marks on outline maps, placing trial 2
+**The gap that was closed:** on outline-only maps `Localizer._on_mark` handed F9 / F10 to `_landmark`, which
+does nothing without spots - the owner's six generator marks and five gate presses on Thompson House
+(`2026-12-14_164517`, trial 2, where the 16:10 HUD was unread so marks were ALL the app had) were dropped.
+Marks and perceived interactions now share `_work_at`:
+- **F10 / a perceived gate = "the player is at the outer wall"** (`OutlineFields.gate_here_*`, the round-2
+  band): the band's sigma now adds the outline's own error, `GATE_SIGMA_M = hypot(1.5, OUTLINE_ERR_M = 2.0)`
+  = 2.5 m; the band stays a mixture with a uniform (`GATE_HIT` 0.85), so one reading moves the odds by at most
+  ~3.3 nats. One gate counts ONCE: presses / a perceived open within `GATE_SAME_M` = 10 m of an earlier gate
+  reading (same breadcrumb frame, reset at a carry) are skipped (`diag_marks["gate_same"]`); the 3 s
+  mark-vs-interaction de-dup stays. Switch `MARK_GATE_ON_OUTLINE` (**on**). Layout `exit_gate_hints`
+  (`fixed: false`) are NOT used.
+- **F9 = a generator stop**: feeds the turn-scale loop closures like a perceived repair
+  (`MARK_GEN_CLOSURE`, **on**); "different generators" keep the closure mixture's ~12 m separation. Note:
+  under a RIGID placement the distance between two marks is invariant, so "marks > 8 m apart are distinct
+  generators" says nothing about where the route is - it matters for closures (turn scale) and for spot
+  clustering only.
+- **"A generator is inside the outline with clearance"** (`OutlineFields.gen_inside_*`, `GEN_INSIDE_CLEAR_M`
+  0.9 m, blurred by `OUTLINE_ERR_M`, floor `GEN_INSIDE_FLOOR` 0.1 = at most ln 10 nats; once per generator,
+  `GEN_SAME_M` 5 m). Switch `GEN_INSIDE_FIELD` (**off**: see the bench - a stop is a route point, and every
+  route point already pays the outline cost; it moves the first fix earlier but shows more wrong dots).
+  Nothing from the tile grid is used: the grid says where tiles CAN be, and its building / shack boxes are
+  unverified (`fixed: false`); at most a soft prior after a placed route confirms one.
+- `batch_align.forward_pass / smooth / align_trial` take `fields` (per-hypothesis log-likelihoods at route
+  samples, e.g. the gate band) and `align_trial` an explicit `k_values` list. Fixed on the way: a term AT the
+  first route sample fell between the passes and never reached the smoothed start posterior.
+- Simulator: `TrialPlan(marks, perceive, gate_at_s, wrong_gate_mark_at_s)` - F9 after each repair, F10 at a
+  gate switch, one FALSE F10 at least `WRONG_MARK_MIN_IN_M` = 15 m inside the map; the default event stream is
+  unchanged (test). `tools/bench_global.py --marks --no-perceive --gate-at S --wrong-gate-at S` and a column
+  "estimate within 10 m, 5-60 s after the gate".
+
+| constant | value | why |
+|---|---|---|
+| `OUTLINE_ERR_M` | 2.0 m (**assumption**) | wiki tile diagrams traced at the wall centre line, vertices on a 4 m grid, area exact |
+| `GATE_SIGMA_M` | 2.5 m | stance at the switch (1.5 m) and outline error, independent |
+| `GATE_SAME_M` / `GEN_SAME_M` | 10 m / 5 m | a gate is ~8 m wide (five presses at one switch); generators are >= 12 m apart |
+| `MARK_CONFIDENCE` | 0.9 | a key press is deliberate but can be a mistake (the band's uniform carries the rest) |
+| `GEN_INSIDE_CLEAR_M` / `GEN_INSIDE_FLOOR` | 0.9 m / 0.1 | a generator's footprint keeps the player off the wall; never a veto |
+
+### Round 5 benches (paired: "before" = this code with `MARK_GATE_ON_OUTLINE=0 MARK_GEN_CLOSURE=0`, same seeds)
+`bench_global --scenario trial --realism --marks --no-perceive --gate-at 100 --carry-at 160 --gate --duration
+240` (20 seeds; the app gets marks only, like trial 2):
+| row | map | first within 5 m | FALSE-LOCKED | turn-scale error at end | estimate within 10 m, 5-60 s after the gate (median) | dot shown > 20 m wrong |
+|---|---|---|---|---|---|---|
+| marks | test_arena_nolm | 11 -> 12 / 20 | **1 / 20 trials (107 -> 69 samples), both** | 4.0 -> 2.9 % | 14 -> 18 % (40 -> 39 m) | 3 / 20 trials, both |
+| | azarov_like | 8 -> 7 / 20 | 0 | 4.6 -> 3.3 % | 3 -> 3 % (46 -> 47 m) | no dot |
+| | azarov_like_structures | 10 -> 11 / 20 | 0 | 4.6 -> 3.7 % | 7 -> 8 % (42 -> 41 m) | 1 / 20, both |
+| + a FALSE F10 at 60 s | test_arena_nolm | 11 -> 12 | 1 / 20 (107 -> 80), both | 4.0 -> 2.9 % | 14 -> 20 % (40 -> 36 m) | 3 / 20, both |
+| | azarov_like | 8 -> 11 | 0 | 4.6 -> 3.3 % | 3 -> 3 % | no dot |
+| | azarov_like_structures | 10 -> 11 | 0 | 4.6 -> 3.7 % | 7 -> 4 % (42 -> 57 m) | 1 / 20, both |
+| marks + `GEN_INSIDE_FIELD` | test_arena_nolm | 12 -> 13 (median 107 -> 69 s) | 0 (chance: the same seed) | 2.9 % | 15 % | 3 / 20 (1440 samples vs 1381) |
+| | azarov_like | 7 -> 10 (189 -> 98 s) | 0 | 3.3 % | 1 % | no dot |
+| | azarov_like_structures | 11 -> 10 | 0 | 3.7 % | 7 % | **2 / 20 (105 vs 60 samples)** |
+
+The wrong mark never produced a LOCKED. **The false LOCKED is NOT from the marks, and it is in the BEFORE
+column too:** seed 3002 on the square `test_arena_nolm` (4-fold symmetric outline), heading jumps of +17 / +9 /
++10 deg in the first minute, LOCKED at 126 s (before) / 148 s (after) 72 m wrong with the heading 88 deg off -
+the open round-4 problem (full realism, no heading-consistency veto) showing up in a marks-only trial with no
+perceived interaction. Next: the heading-consistency veto before LOCKED (round-4 next step). The existing
+row `--scenario trial --carry-at 120 --gate` (perceived gate, wider `GATE_SIGMA_M`): identical in every
+column except "within 5 m at the end" on test_arena_nolm 5 -> 4 / 20. `bench_localization` (50 seeds,
+authored): identical accuracy (10/22/72/96 %, median 1.13 m, p90 1.69 m, FALSE-LOCKED 0.00 %, first LOCKED
+51 s), 1.18 -> 0.93 ms/tick (load).
+
+### Trial 2 (Thompson House) placed offline - NOT unique
+Scratch tools (not in the repo): route from the recorded input, `batch_align` with the outline, the gate
+band at the first F10 and the generator-inside fields at the F9s, turn scales 1.10-1.35 x 0.1056.
+- **The carried turn rate is ~20-25 % low on the laptop.** Two revisits of ONE generator each, confirmed in
+  the recorded picture (F9 at 65.6 / 144.8 s, and 257.2 / 509.8 s), close at k = 1.249 +- 0.057 and 1.232 +-
+  0.076: **k = 1.237 +- 0.046 -> 0.131 deg/count** (carried: 0.1056 +- 8.2 %). The outline alone agrees
+  (evidence flat over k 1.175-1.25, falling fast below 1.15), and so does trial 1 on another map (no marks,
+  outline only: k >= 1.25). The live k bank replayed with the marks reaches k 1.210 +- 0.028 from three
+  closures; at 0.1306 the two true closures close within 2.9 / 8.3 m and the third (false) one disappears.
+  The input lane's prior / `mouse_yaw` should hear this (FOV 87 on the laptop).
+- Posterior over (x, y, psi, k) with the closure k prior, gate + generator fields: four families -
+  start (29, 19) psi 140 (0.24), (81, 26) psi 264 (0.18), (69, 89) psi 340 (0.14), (36, 21) psi 168 (0.11);
+  starts 7-70 m apart, rotations up to 200 deg apart. The gate band reshuffles them (it is capped) but does
+  not decide; the generator-inside fields change nothing (every family already has all six inside).
+- The pictures break part of the tie: g634 is a DIFFERENT generator (on a balcony) from g66/g145, and
+  g66/g145 and g257/g510 are one generator each. Families (29, 19) and (69, 89) put g634 within 5 / 1 m of
+  g66; family (36, 21) puts the g257/g510 pair 10 m apart - all inconsistent. Only family "(81, 26) psi 264"
+  (k 1.25, the closure value; pairs 3 / 4.5 m) is consistent with the pictures, and it puts g634 inside the
+  layout's main-building box - but its gate mark lands 16 m inside the outline. The gate frame shows a dark wall with brick pillars at 2 generators left
+  (gates unpowered): whether it was a gate is not certain.
+- Family "(69, 89) psi 340" puts the gate mark 2 m from the layout's east gate hint (96, 63) - a coincidence
+  worth one more trial, not evidence (the hints are unverified).
+- **No automatic placement is proposed:** the top family holds 0.24. A rule worth enabling later: accept
+  only when the top family holds >= 0.8, leads the runner-up >= 5 : 1 under BOTH a flat and the closure k
+  prior, every confirmed same / different generator pair agrees, and the route's misfit stays < 1 nat / 160
+  m - with its own false-LOCKED bench row before it learns anything.
+- What-if (circular: the spots come from this very trial): with family (81, 26) or (29, 19) written into a
+  scratch copy of the map as learned spots, replaying trial 2 gives SEARCHING for 777 s, never CONVERGING or
+  LOCKED, no dot (5 learned spots -> `p_unknown` 0.64; the dead-reckoned route still drifts). Even
+  self-consistent spots do not buy a lock from one trial.
+- Trial 1 (Mother's Dwelling, no marks): six families, the heaviest 0.24; a single perceived generator.
+
+Replays (`tools/replay_localizer.py`, 0.1056 +- 8.2 %, before -> after): Mother's unchanged (no marks);
+Thompson: `gate_applied` 0 -> 1, closures 0 -> 3, k 1.164 -> 1.210, SEARCHING 776 -> 777 s, LOCKED 0 both,
+display: area for the whole trial, no dot, jumps 0 both. ms/tick 0.29 both.
+
+**Not verified:** the outline error (2 m is an assumption), whether the F10 frame shows a gate, carries in
+trial 2 (the HUD was unread: a carry turns the camera without counts and would bend the route), anything on
+the real pane.
 
 ## Simulator benchmarks (2026-11-10, round 2; before = round-1 code 4f5c871 with the same simulator and bench)
 Outline columns: runs (of 20) whose dot was ever within 5 m of the truth, median [p25-p75] time when
