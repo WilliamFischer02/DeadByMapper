@@ -12,6 +12,11 @@ import "components"
 //   window  - a normal, resizable window (another monitor): solid, square corners, and the chrome
 //             scales by `k` (quarter steps, text re-laid out at the new size - never a bitmap zoom)
 //             while the map fills the rest.
+// Overlay size (settings.ui.pane_size, the dashboard's SIZE switch): the controller sets the window to
+// one of five quarter steps (0.75x - 1.75x of 380 x 452) and `k` follows the window's own width, so
+// everything scales through u(). Boxes off 1x land on EVEN logical px (whole device px at 150 / 200 %).
+// Text never goes below 10 px; the smallest step (0.75x) drops what would not stay legible: the map's
+// callout numbers / words and tile letters, and the footer's reference legend and "noted" tally.
 Window {
     id: pane
     width: theme.paneW
@@ -35,8 +40,11 @@ Window {
     }
 
     readonly property bool windowed: bridge.paneWindow === "window"
-    readonly property real k: windowed ? Math.max(1, Math.min(3, Math.floor(Math.min(width / theme.paneW, height / theme.paneH) * 4) / 4)) : 1
-    function u(v) { return Math.round(v * k) }
+    readonly property real k: windowed ? Math.max(1, Math.min(3, Math.floor(Math.min(width / theme.paneW, height / theme.paneH) * 4) / 4))
+                                       : Math.max(0.75, Math.min(1.75, Math.round(width / theme.paneW * 4) / 4))
+    function u(v) { return k === 1 ? v : 2 * Math.round(v * k / 2) }
+    function tu(v) { return Math.max(u(v), 10) }  // text: never below 10 px
+    readonly property bool small: k < 1
 
     readonly property var pl: bridge.player
     readonly property var hud: bridge.hud
@@ -170,7 +178,7 @@ Window {
                 text: (bridge.map.name || (pane.loading ? "Loading into trial" : "Map unknown")).toUpperCase()
                 color: theme.text
                 font.family: theme.font
-                font.pixelSize: pane.u(12)
+                font.pixelSize: pane.tu(12)
                 font.weight: Font.DemiBold
                 font.letterSpacing: 1.1 * pane.k
             }
@@ -206,7 +214,7 @@ Window {
                 text: pane.statusText()
                 color: theme.textDim
                 font.family: theme.font
-                font.pixelSize: pane.u(11)
+                font.pixelSize: pane.tu(11)
                 font.letterSpacing: 0.8 * pane.k
             }
             // survivors: 4 pips, a hollow ring per survivor lost. Only once someone is lost (calm).
@@ -259,6 +267,8 @@ Window {
             objectName: "mapCanvas"
             x: pane.vx; y: pane.vy; width: pane.vw; height: pane.vh
             k: pane.k
+            small: pane.small
+            callouts: pane.small ? "off" : (bridge.mapCallouts || "clock")
             glass: pane.glass
             opacity: pane.loading ? 0.6 : 1.0
         }
@@ -354,7 +364,7 @@ Window {
         RefLegend {
             id: legend
             objectName: "paneRefLegend"
-            visible: canvas.refShown && !pane.loading && !markChip.visible  // a key's answer gets the whole line
+            visible: canvas.refShown && !pane.loading && !markChip.visible && !pane.small  // a key's answer gets the whole line
             k: pane.k
             anchors { right: parent.right; rightMargin: pane.u(16); verticalCenter: footer.verticalCenter }
         }
@@ -368,7 +378,7 @@ Window {
             gens: n.generator || 0
             gates: n.exit_gate || 0
             k: pane.k
-            visible: gens + gates > 0 && !pane.loading && !pane.idle && !markChip.visible
+            visible: gens + gates > 0 && !pane.loading && !pane.idle && !markChip.visible && !pane.small
             anchors { right: legend.visible ? legend.left : parent.right; verticalCenter: footer.verticalCenter
                       rightMargin: legend.visible ? pane.u(12) : pane.u(16) }
         }
@@ -385,7 +395,7 @@ Window {
             text: pane.hint()
             color: pane.gates ? theme.gate : theme.textDim
             font.family: theme.font
-            font.pixelSize: pane.u(11)
+            font.pixelSize: pane.tu(11)
             font.weight: pane.gates ? Font.DemiBold : Font.Normal
             elide: Text.ElideRight
         }
@@ -428,7 +438,7 @@ Window {
                     : markChip.kind === "note" ? "Moment noted" : ""
                 color: theme.text
                 font.family: theme.font
-                font.pixelSize: pane.u(11)
+                font.pixelSize: pane.tu(11)
                 font.weight: Font.DemiBold
             }
             Text {
@@ -443,7 +453,7 @@ Window {
                     : markChip.where === "unknown" ? " — counted, no position for it" : ""
                 color: theme.textDim
                 font.family: theme.font
-                font.pixelSize: pane.u(11)
+                font.pixelSize: pane.tu(11)
                 elide: Text.ElideRight
             }
         }

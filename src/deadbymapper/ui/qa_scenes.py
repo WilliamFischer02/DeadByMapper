@@ -615,6 +615,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--scenes", nargs="*", default=list(SCENES), choices=SCENES)
     ap.add_argument("--frames", nargs="*", type=Path, default=[], help="game screenshots for see-through composites")
     ap.add_argument("--opacity", type=float, default=None, help="override settings.ui.pane_opacity")
+    ap.add_argument("--pane-size", type=int, default=None, help="override settings.ui.pane_size (270 ... 630)")
     args = ap.parse_args(argv)
     _env()
 
@@ -647,6 +648,8 @@ def main(argv: list[str] | None = None) -> int:
     from deadbymapper.ui.pane_window import install_pane_window
 
     pane_ctl = install_pane_window(qapp, bridge, app.settings.ui)
+    if args.pane_size is not None:
+        bridge.setPaneSize(args.pane_size)  # the overlay takes it at once (pane_window.resize)
 
     def pump(seconds: float) -> None:
         end = time.monotonic() + seconds

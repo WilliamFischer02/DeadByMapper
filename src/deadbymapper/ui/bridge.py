@@ -34,6 +34,7 @@ from ..core.events import (
 )
 from ..learning.view import LearnView
 from ..world.map_model import MapData
+from .pane_window import PANE_SIZE_STEPS, snap_pane_size
 from .playback import (
     FrameStore,
     PlaybackData,
@@ -877,6 +878,7 @@ class AppBridge(QObject):
     underlayChanged = Signal()
     learnChanged = Signal()
     paneOpacityChanged = Signal()
+    paneSizeChanged = Signal()  # settings.ui.pane_size (overlay size step)
     paneChanged = Signal()  # paneMode / paneWindow / paneVisible
     dashboardChanged = Signal()
     calibrationChanged = Signal()
@@ -955,6 +957,7 @@ class AppBridge(QObject):
         self._click_through = app.mode != "demo" and app.settings.ui.click_through
         self._ct = False  # effective click-through (see _update_click_through)
         self._pane_opacity = clamp_opacity(app.settings.ui.pane_opacity)
+        self._pane_size = snap_pane_size(app.settings.ui.pane_size)
         self._save_timer = QTimer(self)
         self._save_timer.setSingleShot(True)
         self._save_timer.setInterval(SETTINGS_SAVE_DELAY_MS)
@@ -1358,6 +1361,8 @@ class AppBridge(QObject):
     paneOpacity = Property(float, lambda self: self._pane_opacity, notify=paneOpacityChanged)
     paneOpacityMin = Property(float, lambda self: PANE_OPACITY_MIN, constant=True)
     paneOpacityMax = Property(float, lambda self: PANE_OPACITY_MAX, constant=True)
+    paneSize = Property(int, lambda self: self._pane_size, notify=paneSizeChanged)
+    paneSizeSteps = Property("QVariantList", lambda self: list(PANE_SIZE_STEPS), constant=True)
     pickableMaps = Property("QVariantList", lambda self: self._pickable_maps, constant=True)
     # Window mode is a normal window: interactions are simply on (click-through is an overlay thing).
     # Click-through is an overlay-in-a-trial thing: a window simply takes clicks, and outside trials
@@ -1455,6 +1460,18 @@ class AppBridge(QObject):
         self._app.settings.ui.pane_opacity = v
         self.paneOpacityChanged.emit()
         self._save_timer.start()  # restarts while the slider moves: one write per drag
+
+    @Slot(int)
+    def setPaneSize(self, value: int) -> None:
+        """Dashboard size switch: snaps to a step, the overlay takes it at once (ui/pane_window.py
+        keeps its anchored corner on the screen), saved to settings.json shortly after by the app."""
+        v = snap_pane_size(value)
+        if v == self._pane_size:
+            return
+        self._pane_size = v
+        self._app.settings.ui.pane_size = v
+        self.paneSizeChanged.emit()
+        self._save_timer.start()
 
     # ---- the pane: when it is shown and as what
     @Slot(str)

@@ -22,6 +22,7 @@ Item {
 
     property bool live: true
     property real k: 1
+    property bool small: false  // the smallest pane: no map text but the scale bar (tile letters, structure labels)
     property real glass: bridge.paneOpacity
     property var mapData: bridge.map
     property var under: bridge.underlay
@@ -342,7 +343,7 @@ Item {
     // ------------------------------------------------------------ detail labels (under every marker)
     // letters on structures and reference squares: under the tiles switch, only where they fit
     Repeater {
-        model: cv.hasMap && cv.tiles ? (cv.mapData.structures || []) : []
+        model: cv.hasMap && cv.tiles && !cv.small ? (cv.mapData.structures || []) : []
         MapLabel {
             readonly property var bb: cv.bboxCentre(modelData.points)
             visible: (modelData.label || "") !== "" && (!cv.live || modelData.fixed !== false || cv.tiles)
@@ -357,7 +358,7 @@ Item {
         }
     }
     Repeater {
-        model: cv.showTiles && cv.tilePx >= 24 * cv.k ? (cv.tg.refs || []) : []
+        model: cv.showTiles && !cv.small && cv.tilePx >= 24 * cv.k ? (cv.tg.refs || []) : []
         MapLabel {
             visible: modelData.letter !== ""
             x: Math.round(cv.px(modelData.x)); y: Math.round(cv.py(modelData.y))
@@ -429,7 +430,7 @@ Item {
             text: "8 m"
             color: theme.textDim
             font.family: theme.font
-            font.pixelSize: Math.round(10 * cv.k)
+            font.pixelSize: Math.max(10, Math.round(10 * cv.k))  // the one text on the pane's map: always legible
         }
     }
 

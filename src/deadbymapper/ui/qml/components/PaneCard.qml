@@ -7,6 +7,7 @@ import QtQuick.Controls.Basic
 //   MAP   Clock | Zones | Off  - callout labels on the map (clock numbers around the edge, 3 x 3 zones)
 //   TILES On | Off             - the 16 m tile lattice + the reference layout (dashed, one arrangement)
 //   OPACITY                    - how see-through the overlay is (a window is solid)
+//   SIZE  S | M | L | XL | XXL - the overlay's size (0.75x - 1.75x, M = the default; a window is resized by hand)
 // plus the fallback keys, worded as fallbacks: generators and gates are detected by themselves.
 Card {
     id: pc
@@ -154,6 +155,24 @@ Card {
                     border.color: slider.activeFocus ? theme.focusRing : theme.onLight
                     Behavior on color { ColorAnimation { duration: 150 } }
                 }
+            }
+        }
+        // overlay size: five steps, words not pixels (a window is resized by dragging its edges)
+        Row {
+            spacing: 0
+            Label { width: 48; height: 28; text: "SIZE" }
+            SegmentedSwitch {
+                objectName: "paneSizeSwitch"
+                readonly property var steps: bridge.paneSizeSteps || [270, 360, 450, 540, 630]
+                height: 28
+                accessibleName: "Overlay size, small to largest"
+                segW: 28  // five words in the width of the MAP row (the narrowest dashboard, 960 x 680)
+                enabled: !pc.windowed
+                opacity: pc.windowed ? 0.5 : 1.0
+                activeFocusOnTab: !pc.windowed
+                options: ["S", "M", "L", "XL", "XXL"]
+                current: steps.indexOf(bridge.paneSize)
+                onPicked: (i) => bridge.setPaneSize(steps[i])
             }
         }
         Item { width: 1; height: 2 }

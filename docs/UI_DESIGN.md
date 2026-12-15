@@ -200,6 +200,19 @@ guidance > next gen.
   under the grid and structures. A missing file means no underlay, silently. Only a file NAME is read
   from map data. Never bundled.
 - Corner radius 14 px; 1 px hairline border.
+- **Size** (`settings.ui.pane_size`, the Minimap card's SIZE switch S | M | L | XL | XXL, applied live,
+  saved by the app): five quarter steps, 0.75x - 1.75x of 380 x 452 (284 x 340 ... 664 x 792; 360 = M =
+  the default). Quarter steps, not a free slider: the chrome scales through `pane.u()` (boxes off 1x
+  land on even logical px, so whole device px at 150 / 200 %) and text is re-laid out at the new size,
+  never a bitmap zoom. The size is the controller's (`ui/pane_window.py`): a change keeps the corner
+  the pane is anchored to (the screen corner nearest its centre: top-right for the default spot),
+  pushes it fully onto its screen, and a step that does not fit the screen is lowered to the largest
+  that does. A spot the player chose follows its corner; the default spot stays "not placed". The
+  window form is resized by hand and ignores the switch.
+- **Smallest step drops what would not stay legible** (text never below 10 px): the map's callout
+  numbers / words, tile letters and structure labels, and the footer's "reference, may differ" legend
+  and "noted" tally. The scale bar (the only text on the map) stays at 10 px; markers keep their
+  shapes; the footer hint line elides.
 
 ### When and as what (`settings.ui.pane_mode`, `settings.ui.pane_window`)
 - **Auto** (default): shown from the loading screen to the scoreboard. **On**: always (to position it,
