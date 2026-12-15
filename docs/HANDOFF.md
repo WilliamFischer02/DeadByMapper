@@ -34,7 +34,12 @@ needs a floor state first.
   jumps (9 of 10). The hooked camera is CLAMPED: mouse counts while hooked are not a heading. Heading after a carry:
   unknown. No fall could be verified: no stagger model. The cut detector (7 of 14 hooks found, 25 other hits per
   trial-hour) is built and NOT wired: the HUD status already says who drives the camera.
-- Running: `m12/motion` (exit tail live + offline, wrong LOCKED / wrong dot, carry + hook heading), `m12/map3d` (scaffold, OFF), `m12/places` (pallets, vaults, stairs,
+- `m12/map3d` merged: 3-D map SCAFFOLD (`ui/map3d/`, `Map3DView.qml`, `ENABLED = False`, nothing reaches it;
+  `docs/research/2026-12-15/3_map3d.md`). Drawn by our own projection in the 2-D scene graph; all models are our own code.
+  Qt Quick 3D is GPLv3 / commercial only and does not render in the software backend: not used. Floors switch at 0.42 /
+  0.58 of the stairs. Needs: a floor state in the localizer, storeys per building and stair directions in the map data,
+  found pallets / stairs, and a redraw cheap enough for a turning map (a rebuild costs 25-70 ms today).
+- Running: `m12/motion` (exit tail live + offline, wrong LOCKED / wrong dot, carry + hook heading), `m12/places` (pallets, vaults, stairs,
   basement).
 - Next: events
   for what the studies can carry, pane markers, one build.
