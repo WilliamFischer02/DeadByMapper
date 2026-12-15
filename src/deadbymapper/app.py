@@ -583,6 +583,11 @@ class App:
                 meta["game_settings"] = read_perception_settings()
             except Exception:
                 log.debug("could not read the game's settings for the session meta", exc_info=True)
+            from .input.os_pointer import read_pointer_settings
+
+            pointer = read_pointer_settings()  # evidence only (input/os_pointer.py): used by nothing
+            if pointer:
+                meta["os_pointer"] = pointer
         if learn:
             meta["media"] = {
                 "video_fps": self.settings.learn.video_fps,

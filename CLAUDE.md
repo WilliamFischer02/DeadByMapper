@@ -123,8 +123,8 @@ Everything is replayable: record events -> replay -> same outputs.
 
 ## 7. Hardware-in-the-loop (you cannot run DBD - the user can)
 Things only the user can do: run the game, play custom games/KYF, enable in-game options, look at the
-screen. When you need ground truth, ask with an exact script, e.g. "Start a Custom Game on Coal Tower
-with bots, run `uv run python -m deadbymapper --record`, press F9 at each generator you touch, play 3 min,
+screen. When you need ground truth, ask with an exact script, e.g. "In your next public match, with
+Learn mode on, press F9 at each generator you touch, F10 at a gate switch, play it out,
 quit, tell me the folder name." Recordings land in `%LOCALAPPDATA%\DeadByMapper\recordings\`
 (docs/DATA_COLLECTION.md). Batch your asks: one session should serve several lanes.
 
@@ -367,3 +367,9 @@ quit, tell me the folder name." Recordings land in `%LOCALAPPDATA%\DeadByMapper\
   session must check its video still exists.
 - The installed exe takes Learn mode from the owner's settings (`learn.enabled`), the repo run from
   `--learn`: "I played and nothing was learned" starts with that switch.
+- There is NO bot killer in a Custom Game (bots fill survivor slots only; the owner, 2026-12-14). Every
+  script that said "Custom Game with bots" as survivor was unrunnable alone. Ask for public matches
+  (docs/DATA_COLLECTION.md S9) unless the owner says a friend plays killer - and never write a game
+  feature into a script that nobody has seen on screen.
+- The owner's footage budget on the laptop is 30 GB (`learn.keep_media_gb`, their call, 2026-12-14);
+  beyond it video is deleted and only evidence stays. No `keep` files unless they ask.

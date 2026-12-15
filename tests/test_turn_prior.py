@@ -349,3 +349,27 @@ def test_two_known_regimes_never_meet_through_an_old_key():
     found = tp.find_learned_entry(by, THIS_PC)
     assert found is not None and found[0] in (key_a, OLD_KEY_87)
     assert 0.106 < found[1]["deg_per_count"] < 0.110  # A's own trials (and the old one), not B's 0.104
+
+
+def test_this_pcs_pointer_speed_is_recorded_as_evidence_and_scales_nothing(monkeypatch):
+    """The laptop turns 22 % more per raw count than the desktop and nobody knows why. The pointer speed
+    is written into the session meta of both PCs so the question answers itself - and used by nothing."""
+    import sys
+
+    from deadbymapper.app import App
+    from deadbymapper.config.settings import Settings
+    from deadbymapper.input import os_pointer
+
+    got = os_pointer.read_pointer_settings()
+    if sys.platform == "win32":
+        assert 1 <= int(got["speed"]) <= 20 and got.get("enhance_precision", "off") in ("on", "off")
+    else:
+        assert got == {}
+    assert os_pointer.SPEED_FACTOR[10] == 1.0 and os_pointer.SPEED_FACTOR[8] == 0.75
+    monkeypatch.setattr(os_pointer, "read_pointer_settings", lambda: {"speed": "8", "enhance_precision": "off"})
+    monkeypatch.setattr(App, "_build_live", lambda self: None)
+    app = App("live", Settings())
+    assert app._session_meta()["os_pointer"] == {"speed": "8", "enhance_precision": "off"}
+    assert "os_pointer" not in tp.KEY_FIELDS and "speed" not in tp.KEY_FIELDS  # not part of any settings key
+    monkeypatch.setattr(os_pointer, "read_pointer_settings", dict)
+    assert "os_pointer" not in app._session_meta()
