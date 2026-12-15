@@ -6,6 +6,7 @@ import QtQuick.Shapes
 //   generator  solid orange diamond with a dark keyline
 //   exit_gate  the gate bar: a gate-blue bar on a dark keyline
 //   note       a flag (F8 "note this moment"), `player` ink
+//   floor_change  three steps going up (F6 "I am changing floor here"), `player` ink
 // `g` = the glyph box in px (square); centred in it. Vector only: crisp at every scale.
 Item {
     id: mg
@@ -59,6 +60,24 @@ Item {
             PathLine { x: mg.g - 0.5; y: mg.g * 0.28 }
             PathLine { x: mg.g * 0.25 + 0.75; y: mg.g * 0.56 }
             PathLine { x: mg.g * 0.25 + 0.75; y: 0.5 }
+        }
+    }
+    Shape {
+        visible: mg.kind === "floor_change"
+        anchors.fill: parent
+        preferredRendererType: Shape.CurveRenderer
+        ShapePath {
+            strokeColor: theme.player
+            strokeWidth: 1.5
+            fillColor: "transparent"
+            capStyle: ShapePath.FlatCap
+            joinStyle: ShapePath.MiterJoin
+            startX: 0.5; startY: mg.g - 0.75
+            PathLine { x: mg.g / 3; y: mg.g - 0.75 }
+            PathLine { x: mg.g / 3; y: mg.g * 0.6 }
+            PathLine { x: mg.g * 2 / 3; y: mg.g * 0.6 }
+            PathLine { x: mg.g * 2 / 3; y: mg.g * 0.25 }
+            PathLine { x: mg.g - 0.5; y: mg.g * 0.25 }
         }
     }
 }

@@ -36,7 +36,8 @@ If yes, DeadByMapper may *organise and visualise* it. If no, it is out of scope,
   around it** (BLOCK in review). The log tail only notices "not text", publishes nothing and reports
   `disabled`. A plain-text log (older/other builds) may be read with shared access, lobby rules still apply.
 - Our own windows (always-on-top, click-through) drawn by our own process.
-- App hotkeys (F7 show / hide the minimap, F9 generator / F10 exit gate / F8 note) observed from the same
+- App hotkeys (F7 show / hide the minimap, F9 generator / F10 exit gate / F8 note / F6 "I am changing
+  floor", the last on the owner's request of 2026-12-14) observed from the same
   gated Raw Input stream: never consumed, never blocked, only while the game is foreground; choose keys the
   game does not use. F7 changes only what DeadByMapper's own window shows (it is a shortcut to the
   Auto / On / Off switch) and was added on the user's explicit request (2026-11-10, docs/DECISIONS.md).

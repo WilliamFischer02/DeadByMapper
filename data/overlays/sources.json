@@ -2372,7 +2372,7 @@
         "title": "The Game - Map Layout outline (TheGameOutline_LowerFloor.png)",
         "author": "Dead by Daylight Wiki contributors",
         "licence": "Wiki page text CC BY-NC-SA 3.0 unless otherwise noted; outline images are community-made map diagrams of BHVR's game (see the File: page for the uploader). Personal reference only.",
-        "primary": false,
+        "primary": true,
         "sha256": "3bbe079f5e89638469708e9d513cdd74f9ac41182bf19a73f4dce7ccf21eb26e",
         "fetched": "2026-11-09",
         "size_px": [
@@ -4355,7 +4355,7 @@
         "title": "Midwich Elementary School - Map Layout outline (MidwichElementarySchoolOutline_LowerFloor.png)",
         "author": "Dead by Daylight Wiki contributors",
         "licence": "Wiki page text CC BY-NC-SA 3.0 unless otherwise noted; outline images are community-made map diagrams of BHVR's game (see the File: page for the uploader). Personal reference only.",
-        "primary": false,
+        "primary": true,
         "sha256": "a25f9df4c743de9cb9fb0fd46f46f8096b8f6884c4897af707119528839e9b34",
         "fetched": "2026-11-09",
         "size_px": [

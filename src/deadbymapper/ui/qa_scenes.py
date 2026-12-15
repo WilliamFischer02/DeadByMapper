@@ -188,11 +188,13 @@ def install_fake_placement(routes: list[Any]) -> list[tuple[str, int, Any]]:
     def trial_routes(_store: Any, _registry: Any, *, limit: int = 20) -> list[Any]:
         return list(routes[:limit])
 
-    def place_trial(_store: Any, session: str, trial: int, x0: float, y0: float, psi: float) -> None:
+    def place_trial(
+        _store: Any, session: str, trial: int, x0: float, y0: float, psi: float, *, scale: float = 1.0, dpc: Any = None
+    ) -> None:
         calls.append((session, trial, (x0, y0, psi)))
         for i, r in enumerate(routes):
             if (r.session, r.trial) == (session, trial):
-                routes[i] = dataclasses.replace(r, placed=(x0, y0, psi % 360.0))
+                routes[i] = dataclasses.replace(r, placed=(x0, y0, psi % 360.0), scale=scale)
 
     def unplace_trial(_store: Any, session: str, trial: int) -> None:
         calls.append((session, trial, None))
@@ -615,6 +617,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--scenes", nargs="*", default=list(SCENES), choices=SCENES)
     ap.add_argument("--frames", nargs="*", type=Path, default=[], help="game screenshots for see-through composites")
     ap.add_argument("--opacity", type=float, default=None, help="override settings.ui.pane_opacity")
+    ap.add_argument("--pane-size", type=int, default=None, help="override settings.ui.pane_size (270 ... 630)")
     args = ap.parse_args(argv)
     _env()
 
@@ -647,6 +650,8 @@ def main(argv: list[str] | None = None) -> int:
     from deadbymapper.ui.pane_window import install_pane_window
 
     pane_ctl = install_pane_window(qapp, bridge, app.settings.ui)
+    if args.pane_size is not None:
+        bridge.setPaneSize(args.pane_size)  # the overlay takes it at once (pane_window.resize)
 
     def pump(seconds: float) -> None:
         end = time.monotonic() + seconds

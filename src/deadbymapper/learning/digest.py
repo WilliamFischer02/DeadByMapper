@@ -34,6 +34,7 @@ from .store import KnowledgeStore
 log = logging.getLogger(__name__)
 
 MEDIA_SUFFIXES = (".mp4", ".wav")
+PRUNING_SUFFIX = ".pruning"  # a media file renamed aside by the pruner, about to be deleted
 HARD_CEILING_FACTOR = 2.0  # above this multiple of the media budget even undigested sessions are pruned
 KEEP_MARKER = "keep"  # a file with this name in a session folder: never prune or discard this session
 # Timeline items that do not mean a trial was played (see labels.py); every other kind does.
@@ -432,6 +433,24 @@ def media_bytes(root: Path | None = None) -> int:
     return sum(p.stat().st_size for p in root.glob("*/*") if p.suffix in MEDIA_SUFFIXES)
 
 
+def _finish_prune(d: Path) -> None:
+    """A prune that was ENDED half way (the worker can end at any line). Media files still under their own
+    name = it was still renaming: put the others back, the session is whole again. None left = all had
+    moved and the deleting had begun: finish that."""
+    aside = list(d.glob("*" + PRUNING_SUFFIX))
+    if not aside:
+        return
+    renaming = any(p.suffix in MEDIA_SUFFIXES for p in d.glob("*"))
+    for p in aside:
+        try:
+            if renaming:
+                p.rename(p.with_name(p.name.removesuffix(PRUNING_SUFFIX)))
+            else:
+                p.unlink(missing_ok=True)
+        except OSError:
+            log.info("left-over %s is still in use", p.name)
+
+
 def prune_media(
     store: KnowledgeStore,
     keep_gb: float,
@@ -451,6 +470,8 @@ def prune_media(
     budget = int(keep_gb * 1e9)
     # Kept sessions are the player's own business: they neither count against the budget nor are pruned.
     sessions = sorted(p for p in root.iterdir() if p.is_dir() and not _kept(p))
+    for d in sessions:
+        _finish_prune(d)
     total = sum(p.stat().st_size for d in sessions for p in d.glob("*") if p.suffix in MEDIA_SUFFIXES)
     pruned: list[str] = []
     if total <= budget:
@@ -458,33 +479,59 @@ def prune_media(
     ledger = store.ledger()
 
     def drop(d: Path) -> int:
+        """Delete a session's media - ALL of it or none. A file somebody holds open (the Routes page
+        playing it back: the decoder does not share delete) cannot go, and a session left with one
+        segment and no sound would look like media to a later re-extraction (a full timeline replaced
+        by a fragment's - review 10b). So every file is first RENAMED aside (a rename needs the same
+        access as a delete and can be undone); only when all of them moved are they deleted. A session
+        that stays is not marked; the next digest tries again."""
+        files = [p for p in d.glob("*") if p.suffix in MEDIA_SUFFIXES]
+        moved: list[tuple[Path, Path]] = []
+        try:
+            for p in files:
+                aside = p.with_name(p.name + PRUNING_SUFFIX)
+                p.rename(aside)
+                moved.append((p, aside))
+        except OSError:
+            log.info("media of %s is in use - kept for now", d.name)
+            for p, aside in reversed(moved):
+                try:
+                    aside.rename(p)
+                except OSError:
+                    log.warning("could not put %s back", p.name, exc_info=True)
+            return 0
         freed = 0
-        for p in d.glob("*"):
-            if p.suffix in MEDIA_SUFFIXES:
-                freed += p.stat().st_size
-                p.unlink(missing_ok=True)
+        for _p, aside in moved:
+            try:
+                size = aside.stat().st_size
+                aside.unlink(missing_ok=True)
+                freed += size
+            except OSError:  # (it carries the prune suffix: no learner takes it for media; swept next time)
+                log.info("could not delete %s yet", aside.name)
         pruned.append(d.name)
         if d.name in ledger["sessions"]:
-            ledger["sessions"][d.name]["media"] = False
+            ledger["sessions"][d.name]["media"] = False  # informational: readers ask the disk (_has_media)
         return freed
 
-    for d in sessions:
-        if total <= budget:
-            break
-        if d.name in protect or not _has_media(d) or needs_digest(d, store, learners) or being_written(d):
-            continue  # never delete media a learner has not seen yet
-        total -= drop(d)
-    # A zero budget means "keep no digested media", not "delete what was never learned from".
-    ceiling = int(HARD_CEILING_FACTOR * budget) if budget > 0 else total
-    for d in sessions:
-        if total <= ceiling:
-            break
-        if d.name in protect or d.name in pruned or not _has_media(d) or being_written(d):
-            continue
-        log.warning("raw media over the hard ceiling: dropping undigested session %s", d.name)
-        total -= drop(d)
-    if pruned:
-        store.write_ledger(ledger)
+    try:
+        for d in sessions:
+            if total <= budget:
+                break
+            if d.name in protect or not _has_media(d) or needs_digest(d, store, learners) or being_written(d):
+                continue  # never delete media a learner has not seen yet
+            total -= drop(d)
+        # A zero budget means "keep no digested media", not "delete what was never learned from".
+        ceiling = int(HARD_CEILING_FACTOR * budget) if budget > 0 else total
+        for d in sessions:
+            if total <= ceiling:
+                break
+            if d.name in protect or d.name in pruned or not _has_media(d) or being_written(d):
+                continue
+            log.warning("raw media over the hard ceiling: dropping undigested session %s", d.name)
+            total -= drop(d)
+    finally:
+        if pruned:  # whatever went IS gone, also when a later session raised
+            store.write_ledger(ledger)
     return pruned
 
 

@@ -76,6 +76,7 @@ REASON_CARRIED = "carried"
 REASON_UNSURE = "not sure yet"
 REASON_ALIKE = "two places look alike"
 REASON_SETTLING = "settling"
+REASON_FLOORS = "this map has two floors"  # the localizer's cap on multi-floor maps (never a dot yet)
 
 
 @dataclass(frozen=True, slots=True)

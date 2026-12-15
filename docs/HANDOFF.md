@@ -15,6 +15,133 @@ what's next, what we need from the user. Details go in DECISIONS.md, ROADMAP.md 
 
 ---
 
+## 2026-12-15 - m11 fix round - the owner's first look at the Routes page: black box, no size control, a route three times too large
+Branch `m11/route-size`. NOT in the installed exe (`a6e948b`).
+- **The route three times too large was a stale turn rate, not a size.** Thompson House of 2026-12-14 (`164517#1`)
+  still had the batch alignment made at the 0.045 placeholder; the page shapes the route with the alignment's rate:
+  358 x 271 m on a 112 x 112 m map, 3 of 9 generator stops inside. At the learned 0.1324: 9 of 9 inside at the
+  start position. `TrialData.batch_is_stale` (more than 3 sigma of today's rate, at least 15 %) drops such an
+  alignment in `map_trials`, for drawing AND learning. The digest replaces it when it reaches the session.
+- **Size control** on the Routes page: -10 / -2 / +2 / +10 %, the value beside them, keys + / -, Ctrl + wheel;
+  40 - 200 %, about the same pivot as a turn, undoable. Saved in the alignment label (`scale`), used by
+  `Alignment.apply`. A placement is saved with the turn rate it was DRAWN with (`TrialRoute.dpc`); before, placing a
+  placed route again saved the batch's rate. The summary line says when the route is larger than the map.
+- **The black box**: the playback mask covered every HUD scale 0.5 - 1.5 (27 % of the picture at 16:10). It is now
+  placed for the HUD scale in the session's meta, widened to the next session's (a change during the trial), and
+  the whole range only when that is unknown: 7 % on all 29 recorded sessions (box of both name regions, padded).
+- The page stays side by side down to the smallest window (stacked, the map was a 78 px strip).
+- **Review 10c** (range `3a92e34..a6e948b` and this branch): PASS WITH FIXES, no fair-play violation. Fixed: after a
+  `menu` the video comes back only when the player's own forward key shows they walked on (`walked_on`; a scoreboard
+  misread as the menu + SPECTATE reads the same; never reopening would have cost the Midwich trial 14 minutes); an HUD scale change recorded in the session = the whole-range mask, and the recorder masks the new place
+  too (`MediaRecorder.add_mask`); staleness compares `dpc_base`, not the corrected rate; a placement is saved with
+  the rate of the drawn line; a prune that was ended half way is undone or finished (`_finish_prune`); a broken
+  frame no longer holds playback for a second; batches around the placeholder teach no turn rate.
+  Open from 10c: a stale batch is dropped but not re-made without a version bump; a MANUAL placement with a
+  disproved rate is not flagged; whether DBD writes the HUD scale to its ini at once (not checked); sessions recorded
+  before `GameSettingsObserved` existed cannot show a change that was taken back.
+- Open: turn-rate control on the page ("stretch turns"): size cannot repair a route whose TURNS are off. Toba Landing's
+  saved placement (2026-11-10) is of a route larger than its map: place it again or remove it.
+
+## 2026-12-14 (night) - Round 6 (m11) - watch a trial back while placing its route, minimap size, dashboard stays open, two-floor maps as data; review 10
+**State:** main = this commit (local, NOT pushed). Tests: see the commit message of the review-10 fixes.
+**Installed exe on the laptop = `a6e948b`** (built 2026-12-14 22:21 with the app closed:
+`packaging\build.ps1 -SkipTests`, smoke test exit 0, 275.9 MB; the owner's settings untouched). It has the
+fixes for reviews 10 and 10b and the F6 key (960 passed, 2 skipped). The 10b fixes themselves are not
+re-reviewed. (`3a92e34`, 21:52, was installed for half an hour in between.)
+
+**The owner asked for** (while playing seven more public trials with the installed build): watch a trial back
+while placing its route, with "you" on the map at the video's timecode; a well-developed placement UI; 30 GB
+of footage, beyond that only data; an adjustable minimap size; the dashboard must NOT close during a trial;
+maps without an outline (Midwich ...) should get two floors and a way to know the floor.
+
+**Changed:**
+- **Routes page** (`ui/playback.py`, `RoutesPage.qml`, `TrialPlayback.qml`, `PlayScrubber.qml`, `RoutePlacer.qml`):
+  the stored learn video next to the map; the pane's own player marker at the route point of the video's time
+  (bright up to the playhead, works before placement and while dragging); linked both ways; timeline with the
+  owner's marks, stops, status spans, cues. Placement: drag, turn handle, keyboard, undo / redo, suggestions,
+  one summary line. No "stretch turns" control: it cannot be SAVED honestly until `placement.place_trial` and
+  `layout_learning.apply_placement` take a turn scale.
+- **What playback may show** (review 10, `playback.safe_video_windows`): only the player's own trial picture.
+  The trial span ENDS on a frame already read as the scoreboard (two end readings), so the picture is cut 3 s
+  before the first reading of any non-trial screen, never shown through an Esc menu, never after the own
+  `dead` / `escaped`, and not at all without a timeline. The name column is blacked out again on every frame
+  shown (every candidate layout, largest HUD scale). One decoder thread, a generation counter against a stale
+  decoder, checked seeks; loading a trial waits while a trial runs; nothing decodes for a minimised dashboard.
+- **Minimap card**: SIZE S / M / L / XL / XXL (`ui.pane_size`, `ui/pane_window.py`: keeps its screen corner,
+  stays on screen); TRIAL "Dashboard stays | Minimap only" (`ui.dashboard_in_trial`, default stays).
+- **Learning page**: FOOTAGE KEPT 10 / 20 / 30 / 50 GB, worded as what it deletes. The owner's laptop is at 30.
+  The pruner keeps a file that is in use and marks only what is gone.
+- **`trial_tracks` v4**: a session's routes use its own measured turn rate (`uses = ("mouse_yaw",)`, closures
+  first, plausibility checked), then the seed / carried prior - the owner's first laptop routes were built
+  with the 0.04 placeholder (a third of the true 0.132), so their suggested placements were noise. The app's
+  worker re-extracts every session's routes (and `map_layout`) once.
+- **Floors as data** (`world/map_model.py` `Floor` outlines + `Connector`, `tools/import_floors.py`): Midwich
+  Elementary School and The Game are `partial` with two floors in ONE frame, stairs / drops, all
+  `verified: false`; the map-level outline is the footprint. Seven maps stay `stub` (three RPD variants,
+  Underground Complex, Forgotten Ruins' dungeon, Trickster's Delusion, Hartshorne Mall): no honest scale or no
+  registered second floor. `docs/research/2026-12-14/6_floors.md`.
+- **Two-floor maps at runtime** (review 10): `localizer.MULTI_FLOOR_AREA_ONLY` - an area at most, never a dot,
+  never LOCKED; `map_layout` aligns and learns nothing there by itself ("waiting_for": "floors"). Midwich's
+  scale is in doubt (route spans 77 m on a 64 m footprint) and says so in its notes.
+- `input/os_pointer.py`: the OS pointer speed in the session meta (evidence only; it does NOT explain the
+  laptop's faster turn rate: desktop 10 / 20, laptop 8 / 20).
+
+**Review 10: PASS WITH FIXES**, no fair-play violation. Must-fix 1-4 applied (scoreboard at the end of the
+span, spectating, display-time name mask, two-floor guard + Midwich note) and next-round 5-12 as well (stale
+decoder, pruner on a file in use, budget wording, loading during a trial, minimised window, decoder threads,
+checked seeks, plausible closures). Open: 13 (the perceived gate within 3 s of an F10 never tops the mark up:
+`localizer.py` returns at the landmark de-duplication before the top-up - errs safe), 14 (`import_floors`
+names the upper-floor drawing only in `floors[].source`; `--preview` may write into the repo; The Game's
+underlay is the lower floor while its gates are upstairs).
+
+**Review 10b (of the fixes, after the build): PASS WITH FIXES**, no fair-play violation, the two-floor guard
+and the decoder's generation logic hold. Two holes were left in `safe_video_windows` and are closed in the
+commit `a6e948b` (installed): (1) pressing SPECTATE on the scoreboard starts a
+second "trial" that begins with `in_match` right after `post_match` - other players' cameras, played back;
+now a span must have BEGUN ON SCREEN (intro, or directly after a loading screen) and only an Esc `menu` may
+reopen a window. (2) With no closing state (no OCR, the app closed mid-trial) the window stayed open to the
+span's end; now a window with no evidence of its end is not shown. Also: the display mask is the bounding box
+over HUD scales 0.5 - 1.5 (two scales did not cover the ones between), a broken frame is not retried five
+times a second, the pruner moves a session's media aside before deleting (all or nothing), `map_layout` v3.
+On the 16 digested trials: 15 keep their video (last frame shown 3 s before the span's end, more after a
+late menu); only `2026-11-10_155752` (opened on a menu, no loading screen before it) loses it. The own `dead` / `escaped` never cut anything on real data (it is read from the result screen, at the
+span's end). Open from 10b: the 3 s margin is not measured against real scoreboards (`perception_probe`: last
+`in_match` reading vs first `tally`); a spectate "trial" still reaches `mouse_yaw` / `trial_tracks` (the
+pipeline starts it); the match model's `_nearest_gen` / `_associate_gate` accept CONVERGING without asking
+the display (moot until a two-floor map has spots); a playback load already running when a trial starts is
+not cancelled; `RoutesPage.onScreen` has no test.
+
+**F6 = "I am changing floor here"** (`UserMark` `floor_change`, the owner's OK: "find a different f key"):
+a label, answered on the pane, on the Routes timeline; nothing else uses it yet. Installed with `a6e948b`.
+
+**The owner's seven new trials** (`2026-12-14_194422` ... `_205553`, installed `a93c120`, 30 fps throughout):
+map titles 6 of 7 at >= 0.93; generator counter read in all (two trials to 0, gates powered and opened read);
+own status incl. downed / carried / hooked in all; 14 generator marks, no gate mark; display "area" on the four
+outline maps, nothing on the three stubs; never a dot; **no outcome read in any** (MATCH RESULT at 16:10 is
+still open). Not identified: **Raccoon City Police Station** - the three variants score 0.93 / 0.91 / 0.88 on
+one title line, so none wins. Not analysed further (video untouched while the owner played).
+
+**Not verified:** anything on a real display (Routes page, pane sizes, the dashboard staying open, the toast).
+The spectate screen and the Esc menu have never been looked at - playback simply never shows them.
+
+**Positioning lane (`m11/placement`, not merged):** heading breaks in the batch alignment, a LOCKED tenure
+veto, strict automatic placement (built, OFF). Its first veto lost most correct locks (8 of 50 against 29 of
+50); it is reworking it. Merge only with final bench numbers.
+
+**Next (in order):**
+1. The owner looks at the Routes page, the pane sizes and the dashboard staying open on the real display;
+   re-review of the review-10 fixes.
+2. Merge `m11/placement` when its numbers hold (false-LOCKED 0.00 %, locks back to ~25 of 50).
+3. Turn scale in a saved placement ("stretch turns"), then the owner places the Thompson House route.
+4. MATCH RESULT at 16:10; the RPD title (three names on one line).
+5. Floors: a floor state in the localizer + a false-LOCKED row before `MULTI_FLOOR_AREA_ONLY` goes; a floor
+   switch on the pane; the vertical-flow study on recorded stairs; the Midwich corridor timing (owner).
+6. Review 9 leftovers (`_pin_all`, false-F9 row) and review 10 items 13, 14.
+
+**Needs from the user:** close the app for the rebuild; whether F9 / F10 at a staircase may mean "floor
+change" or a new key is wanted (a new key needs their explicit OK); whether the mark pill was seen.
+
+
 ## 2026-12-14 (evening) - Round 5 (m10) - the owner's first two laptop trials: marks visible and counted, the HUD read at 16:10, the laptop's turn rate learned; review 9; exe installed on the laptop
 **State:** main = `a93c120` + this note (local commits, NOT pushed); 910 passed, 2 skipped, ruff clean.
 **Installed exe on the laptop = `a93c120`** (`packaging\build.ps1 -SkipTests`, smoke test exit 0, 275.8 MB,

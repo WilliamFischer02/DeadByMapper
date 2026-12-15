@@ -289,7 +289,9 @@ def test_trial_tracks_learner_extracts_routes_and_input_only_stops(tmp_path, are
     items = ln.extract(SessionData(d), LearnerContext(store))
     assert len(items) == 1
     it = items[0]
-    assert it["map_id"] == arena.id and it["dpc_source"] == "placeholder"
+    # nothing learned, no mouse_yaw evidence: the shipped seed for these settings, never the placeholder
+    assert it["map_id"] == arena.id and it["dpc_source"] == "seed"
+    assert it["dpc_used"] == pytest.approx(0.109, abs=0.001)
     inter = [s for s in it["stops"] if s["what"] == "interact?"]
     assert len(inter) == 2
     assert TrackSamples.from_json(it["samples"]).t_ms.size > 100
@@ -564,3 +566,34 @@ def test_outline_grid_never_discards_the_truth_and_never_locks_wrong():
     k = int(round(psi_true / (g.psi[1] - g.psi[0]))) % g.psi.size
     near = np.hypot(x[:, k] - tx, y[:, k] - ty) <= 4.0
     assert near.any() and float(np.max(g.logp[near, k])) >= -5.0
+
+
+def test_a_sessions_routes_use_its_own_closures_before_anything_carried(tmp_path):
+    """The owner's first laptop trials were integrated with the placeholder (0.04; the truth was 0.132):
+    nothing was learned for those settings and mouse_yaw ran after trial_tracks. Now mouse_yaw runs first
+    (``uses``) and the session's own picture closures decide; flow-only evidence is second choice."""
+    from types import SimpleNamespace
+
+    from deadbymapper.learning.learner import LearnerContext
+    from deadbymapper.learning.learners import trial_tracks as tt
+    from deadbymapper.learning.store import KnowledgeStore
+
+    def S():
+        return sess
+
+    sess = SimpleNamespace(id="s1", game_settings={"SurvivorMouseSensitivity": "50", "FieldOfView": "87"})
+
+    assert "mouse_yaw" in tt.TrialTracksLearner.uses and tt.TrialTracksLearner.version >= 4
+    store = KnowledgeStore(tmp_path / "kb")
+    ctx = LearnerContext(store)
+    dpc, src = tt._session_dpc(S(), ctx)  # nothing known here: the seed carried to FOV 87
+    assert src == "seed" and 0.10 < dpc < 0.11
+    flow = {"kind": "yaw_estimate", "deg_per_count": 0.0972, "closure_deg_per_count": None}
+    store.write_evidence("mouse_yaw", "s1", 5, [flow])
+    assert tt._session_dpc(S(), ctx) == (pytest.approx(0.0972), "this_session")
+    closed = {"kind": "yaw_estimate", "deg_per_count": 0.1324, "closure_deg_per_count": 0.1324}
+    store.write_evidence("mouse_yaw", "s1", 5, [flow, closed])
+    assert tt._session_dpc(S(), ctx) == (pytest.approx(0.1324), "this_session")  # not the median with the flow
+    sess.game_settings = {}  # no config was read and nothing measured: only then the placeholder
+    store.write_evidence("mouse_yaw", "s1", 5, [])
+    assert tt._session_dpc(S(), ctx) == (tt.PLACEHOLDER_DPC, "placeholder")

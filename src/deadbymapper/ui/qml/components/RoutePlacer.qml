@@ -2,45 +2,117 @@ import QtQuick
 import QtQuick.Shapes
 
 // One trial's route on its map, to be dragged and turned into place (Routes page, outside trials).
-// The route is in its own frame (origin = spawn, metres, +y down); its placement is (x0, y0, psi):
-//     map = R(psi) @ route_point + (x0, y0)      (R clockwise in the y-down frame, learning/placement.py)
-// Turning happens about the route's centroid (what the eye expects), and the centroid is clamped to
-// the map's box, so the route can never be lost off the map.
-// Input: drag anywhere = move; the round handle = turn; wheel = turn 5 degrees (Shift: 1);
-// keyboard (when focused): arrows move 1 m (Shift: 5 m), [ and ] turn 5 degrees.
+// The route is in its own frame (origin = spawn, metres, +y down); its placement is (x0, y0, psi, size):
+//     map = size * R(psi) @ route_point + (x0, y0)   (R clockwise in the y-down frame, learning/placement.py)
+//
+// Watching back (`pb` = bridge.playback of THIS route): the drawn line is the timed route, walked up to
+// the playhead in full ink and dim after it; "you" (the pane's own player marker, with the camera's
+// heading) sits where the player was at that moment and follows the placement live while it is moved.
+// Linked both ways: click the line or a stop / mark to watch from there, drag "you" along the line to
+// scrub. While "you" is shown, turning happens about "you" (pause on a frame that shows a landmark,
+// move the route until "you" sits on it, then turn the rest into place); otherwise about the route's
+// middle. The centroid is clamped to the map box, so the route can never be lost off the map.
+//
+// Input: drag (anywhere off the line) = move; the round handle / Q E (Shift: 5 deg) / [ ] / the wheel
+// (Shift: 1 deg) = turn; + / - (Shift: 10 %) or Ctrl + wheel = size, about the same pivot; arrows = 1 m
+// (Shift: 5 m); Ctrl+Z / Ctrl+Y = undo / redo; Space = play.
 FocusScope {
     id: rp
     property var route: ({})
     property var view: ({})
+    property var pb: ({})         // bridge.playback when it belongs to this route
+    property var cursor: ({})     // bridge.playCursor
+    property var check: ({})      // bridge.checkPlacement for the current placement
+    property bool notPlaced: false
     property real x0: 0
     property real y0: 0
     property real psi: 0
+    property real size: 1         // size of the route on the map (1 = as measured)
+    readonly property real sizeMin: 0.4
+    readonly property real sizeMax: 2.0
     signal edited()
+    signal seekRequested(real t)
+    signal playToggleRequested()
 
-    readonly property var pts: route && route.route ? route.route : []
+    readonly property bool timed: !!pb && pb.state === "ready" && (pb.path || []).length > 1
+    readonly property var pts: timed ? pb.path : (route && route.route ? route.route : [])
+    readonly property var stopList: timed ? (pb.stops || []) : (route && route.stops ? route.stops : [])
+    readonly property var markList: timed ? (pb.marks || []) : []
+    readonly property bool hasCursor: timed && !!cursor && cursor.known === true
+    // "you" inside the drawn view (a route placed half off the map can carry "you" out of it)
+    readonly property bool youInView: hasCursor && ovl.inView(ovl.cux, ovl.cuy, 0)
     readonly property real cx: route && route.centroid ? route.centroid.x : 0
     readonly property real cy: route && route.centroid ? route.centroid.y : 0
+    // the turning pivot: "you" while watching back, else the route's middle
+    readonly property real pvx: youInView ? cursor.x : cx
+    readonly property real pvy: youInView ? cursor.y : cy
     readonly property real rad: psi * Math.PI / 180
     readonly property real cosr: Math.cos(rad)
     readonly property real sinr: Math.sin(rad)
-    function mx(x, y) { return cosr * x - sinr * y + x0 }
-    function my(x, y) { return sinr * x + cosr * y + y0 }
+    function mx(x, y) { return size * (cosr * x - sinr * y) + x0 }
+    function my(x, y) { return size * (sinr * x + cosr * y) + y0 }
     readonly property real cmx: mx(cx, cy)
     readonly property real cmy: my(cx, cy)
-    // the route's reach from its centroid (metres): sizes the turn handle's arm
+    // the route's reach from the pivot (route metres): sizes the turn handle's arm
     readonly property real reach: {
         var r = 0
         for (var i = 0; i < pts.length; ++i)
-            r = Math.max(r, Math.hypot(pts[i].x - cx, pts[i].y - cy))
+            r = Math.max(r, Math.hypot(pts[i].x - pvx, pts[i].y - pvy))
         return r
     }
     readonly property bool hasMap: base.hasMap
+
+    // ---- undo / redo: one entry per gesture (a drag, a button, a burst of keys)
+    property var undoStack: []
+    property var redoStack: []
+    property double lastMark: 0
+    readonly property bool canUndo: undoStack.length > 0
+    readonly property bool canRedo: redoStack.length > 0
+    function snapshot() { return { x0: x0, y0: y0, psi: psi, size: size } }
+    function mark(coalesce) {
+        var now = Date.now()
+        if (coalesce && now - lastMark < 700) { lastMark = now; return }
+        lastMark = now
+        var u = undoStack.slice()
+        u.push(snapshot())
+        if (u.length > 100) u.shift()
+        undoStack = u
+        redoStack = []
+    }
+    function restore(s) { x0 = s.x0; y0 = s.y0; psi = s.psi; size = s.size; edited() }
+    function undo() {
+        if (!undoStack.length) return
+        var u = undoStack.slice(), r = redoStack.slice()
+        r.push(snapshot())
+        var s = u.pop()
+        undoStack = u; redoStack = r; lastMark = 0
+        restore(s)
+    }
+    function redo() {
+        if (!redoStack.length) return
+        var u = undoStack.slice(), r = redoStack.slice()
+        u.push(snapshot())
+        var s = r.pop()
+        undoStack = u; redoStack = r; lastMark = 0
+        restore(s)
+    }
 
     function place(start) {
         x0 = start ? start.x0 : 0
         y0 = start ? start.y0 : 0
         psi = start ? start.psi : 0
+        size = start && start.scale > 0 ? start.scale : 1
         clampCentroid()
+        undoStack = []
+        redoStack = []
+    }
+    // a starting point picked by the player (a suggestion): undoable, never saved by itself
+    function setPlacement(s) {
+        mark(false)
+        x0 = s.x0; y0 = s.y0; psi = ((s.psi % 360) + 360) % 360
+        size = 1  // suggestions are made at the measured size
+        clampCentroid()
+        edited()
     }
     function clampCentroid() {
         if (!base.hasMap) return
@@ -49,12 +121,23 @@ FocusScope {
         y0 += ny - cmy
     }
     function turnTo(deg) {
-        var Cx = cmx, Cy = cmy
+        var Px = mx(pvx, pvy), Py = my(pvx, pvy)
         var p = Math.round((((deg % 360) + 360) % 360) * 10) / 10
         var c = Math.cos(p * Math.PI / 180), s = Math.sin(p * Math.PI / 180)
-        x0 = Cx - (c * cx - s * cy)
-        y0 = Cy - (s * cx + c * cy)
+        x0 = Px - size * (c * pvx - s * pvy)
+        y0 = Py - size * (s * pvx + c * pvy)
         psi = p
+        clampCentroid()
+        edited()
+    }
+    // the size, about the same pivot as a turn: what "you" stand on stays under "you"
+    function sizeTo(k) {
+        var Px = mx(pvx, pvy), Py = my(pvx, pvy)
+        var n = Math.min(Math.max(Math.round(k * 100) / 100, sizeMin), sizeMax)
+        x0 = Px - n * (cosr * pvx - sinr * pvy)
+        y0 = Py - n * (sinr * pvx + cosr * pvy)
+        size = n
+        clampCentroid()
         edited()
     }
     function turnBy(d) { turnTo(psi + d) }
@@ -64,18 +147,31 @@ FocusScope {
         clampCentroid()
         edited()
     }
+    // buttons and keys: one undo step per gesture
+    function nudge(dxm, dym) { mark(true); moveBy(dxm, dym) }
+    function nudgeTurn(d) { mark(true); turnBy(d) }
+    function nudgeSize(d) { mark(true); sizeTo(size + d) }
 
     activeFocusOnTab: true
     clip: true
     Accessible.role: Accessible.Graphic
-    Accessible.name: "Route on the map. Arrow keys move it, brackets turn it."
-    Keys.onLeftPressed: (e) => moveBy(e.modifiers & Qt.ShiftModifier ? -5 : -1, 0)
-    Keys.onRightPressed: (e) => moveBy(e.modifiers & Qt.ShiftModifier ? 5 : 1, 0)
-    Keys.onUpPressed: (e) => moveBy(0, e.modifiers & Qt.ShiftModifier ? -5 : -1)
-    Keys.onDownPressed: (e) => moveBy(0, e.modifiers & Qt.ShiftModifier ? 5 : 1)
+    Accessible.name: "Route on the map. Arrow keys move it, Q and E turn it, plus and minus change its size, Control Z undoes."
+    Keys.onLeftPressed: (e) => nudge(e.modifiers & Qt.ShiftModifier ? -5 : -1, 0)
+    Keys.onRightPressed: (e) => nudge(e.modifiers & Qt.ShiftModifier ? 5 : 1, 0)
+    Keys.onUpPressed: (e) => nudge(0, e.modifiers & Qt.ShiftModifier ? -5 : -1)
+    Keys.onDownPressed: (e) => nudge(0, e.modifiers & Qt.ShiftModifier ? 5 : 1)
     Keys.onPressed: (e) => {
-        if (e.key === Qt.Key_BracketLeft) { turnBy(-5); e.accepted = true }
-        else if (e.key === Qt.Key_BracketRight) { turnBy(5); e.accepted = true }
+        var big = (e.modifiers & Qt.ShiftModifier) !== 0
+        var ctrl = (e.modifiers & Qt.ControlModifier) !== 0
+        if (ctrl && e.key === Qt.Key_Z) { if (big) redo(); else undo(); e.accepted = true }
+        else if (ctrl && e.key === Qt.Key_Y) { redo(); e.accepted = true }
+        else if (e.key === Qt.Key_Q) { nudgeTurn(big ? -5 : -1); e.accepted = true }
+        else if (e.key === Qt.Key_E) { nudgeTurn(big ? 5 : 1); e.accepted = true }
+        else if (e.key === Qt.Key_BracketLeft) { nudgeTurn(-5); e.accepted = true }
+        else if (e.key === Qt.Key_BracketRight) { nudgeTurn(5); e.accepted = true }
+        else if (e.key === Qt.Key_Plus || e.key === Qt.Key_Equal) { nudgeSize(big ? 0.1 : 0.01); e.accepted = true }
+        else if (e.key === Qt.Key_Minus || e.key === Qt.Key_Underscore) { nudgeSize(big ? -0.1 : -0.01); e.accepted = true }
+        else if (e.key === Qt.Key_Space) { playToggleRequested(); e.accepted = true }
     }
 
     Rectangle {
@@ -101,22 +197,155 @@ FocusScope {
         anchors.fill: base
         visible: base.hasMap
         function toX(x, y) { return base.px(rp.mx(x, y)) }
+        // markers are drawn only inside the view (never over the rest of the page)
+        function inView(x, y, m) { return x >= -m && y >= -m && x <= width + m && y <= height + m }
         function toY(x, y) { return base.py(rp.my(x, y)) }
 
-        // drag anywhere to move; the wheel turns
+        // canvas pixels of every drawn route point (one pass per change of placement or route)
+        readonly property var routePath: {
+            var out = []
+            for (var i = 0; i < rp.pts.length; ++i)
+                out.push(Qt.point(toX(rp.pts[i].x, rp.pts[i].y), toY(rp.pts[i].x, rp.pts[i].y)))
+            return out
+        }
+        // "you" on the canvas
+        readonly property real cux: rp.hasCursor ? toX(rp.cursor.x, rp.cursor.y) : 0
+        readonly property real cuy: rp.hasCursor ? toY(rp.cursor.x, rp.cursor.y) : 0
+        readonly property int ci: rp.hasCursor ? Math.min(Math.max(rp.cursor.i, 0), routePath.length - 1) : routePath.length - 1
+        // walked up to "you" in full ink, the rest dim; without a cursor the whole line is drawn as walked
+        readonly property var walkedPath: {
+            if (!rp.hasCursor) return routePath
+            var out = routePath.slice(0, ci + 1)
+            out.push(Qt.point(cux, cuy))
+            return out
+        }
+        readonly property var restPath: {
+            if (!rp.hasCursor) return []
+            var out = [Qt.point(cux, cuy)]
+            return out.concat(routePath.slice(ci + 1))
+        }
+        // a segment cut to the view (Liang-Barsky): nothing is ever drawn outside the map box
+        function cut(x1, y1, x2, y2) {
+            var t0 = 0, t1 = 1, dx = x2 - x1, dy = y2 - y1
+            var p = [-dx, dx, -dy, dy], q = [x1, width - x1, y1, height - y1]
+            for (var i = 0; i < 4; ++i) {
+                if (p[i] === 0) { if (q[i] < 0) return null; continue }
+                var r = q[i] / p[i]
+                if (p[i] < 0) { if (r > t1) return null; t0 = Math.max(t0, r) }
+                else { if (r < t0) return null; t1 = Math.min(t1, r) }
+            }
+            return { x1: x1 + t0 * dx, y1: y1 + t0 * dy, x2: x1 + t1 * dx, y2: y1 + t1 * dy }
+        }
+        // a polyline cut to the view: the pieces inside it (a route placed half off the map is drawn
+        // only where the map is - never over the rest of the page, whatever the scene graph backend)
+        function clip(pts) {
+            var out = [], cur = []
+            for (var i = 0; i + 1 < pts.length; ++i) {
+                var c = cut(pts[i].x, pts[i].y, pts[i + 1].x, pts[i + 1].y)
+                if (c === null) { if (cur.length > 1) out.push(cur); cur = []; continue }
+                if (!cur.length) cur.push(Qt.point(c.x1, c.y1))
+                cur.push(Qt.point(c.x2, c.y2))
+                if (c.x2 !== pts[i + 1].x || c.y2 !== pts[i + 1].y) { if (cur.length > 1) out.push(cur); cur = [] }
+            }
+            if (cur.length > 1) out.push(cur)
+            return out
+        }
+        function clipAll(list) {
+            var out = []
+            for (var k = 0; k < list.length; ++k) out = out.concat(clip(list[k]))
+            return out
+        }
+        readonly property var routeClip: clip(routePath)
+        readonly property var walkedClip: clip(walkedPath)
+        readonly property var restClip: clip(restPath)
+        // parts of the line outside the outline (bridge.checkPlacement index runs into the drawn path)
+        readonly property var outsidePaths: {
+            var runs = rp.check && rp.check.outside ? rp.check.outside : []
+            var out = []
+            for (var r = 0; r < runs.length; ++r) {
+                var seg = routePath.slice(Math.max(runs[r][0], 0), Math.min(runs[r][1], routePath.length - 1) + 1)
+                if (seg.length > 1) out.push(seg)
+            }
+            return clipAll(out)
+        }
+        function nearest(x, y) {
+            var best = -1, bd = 1e9
+            for (var i = 0; i < routePath.length; ++i) {
+                var dx = routePath[i].x - x, dy = routePath[i].y - y
+                var d = dx * dx + dy * dy
+                if (d < bd) { bd = d; best = i }
+            }
+            return { i: best, d: Math.sqrt(bd) }
+        }
+        // a stop or a mark under the pointer: its trial time, else -1
+        function hitMoment(x, y) {
+            if (!rp.timed) return -1
+            var best = -1, bd = 9
+            for (var i = 0; i < rp.stopList.length; ++i) {
+                var s = rp.stopList[i], d = Math.hypot(toX(s.x, s.y) - x, toY(s.x, s.y) - y)
+                if (d < bd) { bd = d; best = s.t }
+            }
+            for (var j = 0; j < rp.markList.length; ++j) {
+                var m = rp.markList[j], dm = Math.hypot(toX(m.x, m.y) - x, toY(m.x, m.y) - 12 - y)
+                if (dm < bd) { bd = dm; best = m.t }
+            }
+            return best
+        }
+
+        // drag to move, click the line / a stop / a mark to watch from there, drag "you" to scrub
         MouseArea {
             id: mover
             anchors.fill: parent
+            hoverEnabled: true
             property real lx: 0
             property real ly: 0
-            cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
-            onPressed: (m) => { lx = m.x; ly = m.y; rp.forceActiveFocus() }
-            onPositionChanged: (m) => {
-                if (!pressed) return
-                rp.moveBy((m.x - lx) / base.s, (m.y - ly) / base.s)
-                lx = m.x; ly = m.y
+            property real px0: 0
+            property real py0: 0
+            property int mode: 0      // 0 idle, 1 moving, 2 scrubbing, 3 click-to-seek (until it moves)
+            property real pendingT: -1
+            property string over: ""  // what the pointer is over: "you" | "moment" | "line" | ""
+            cursorShape: mode === 1 ? Qt.ClosedHandCursor
+                       : over === "you" ? Qt.SizeAllCursor
+                       : over !== "" ? Qt.PointingHandCursor : Qt.OpenHandCursor
+            function hoverAt(x, y) {
+                if (rp.hasCursor && Math.hypot(x - ovl.cux, y - ovl.cuy) <= 12) return "you"
+                if (ovl.hitMoment(x, y) >= 0) return "moment"
+                if (rp.timed && ovl.nearest(x, y).d <= 6) return "line"
+                return ""
             }
-            onWheel: (w) => rp.turnBy((w.angleDelta.y > 0 ? 1 : -1) * (w.modifiers & Qt.ShiftModifier ? 1 : 5))
+            onPressed: (m) => {
+                rp.forceActiveFocus()
+                lx = m.x; ly = m.y; px0 = m.x; py0 = m.y
+                var what = hoverAt(m.x, m.y)
+                if (what === "you") { mode = 2; return }
+                if (what === "moment") { pendingT = ovl.hitMoment(m.x, m.y); mode = 3; return }
+                if (what === "line") { pendingT = rp.pts[ovl.nearest(m.x, m.y).i].t; mode = 3; return }
+                pendingT = -1
+                mode = 3  // a plain click on the map does nothing; a drag moves
+            }
+            onPositionChanged: (m) => {
+                if (!pressed) { over = hoverAt(m.x, m.y); return }
+                if (mode === 2) {
+                    var n = ovl.nearest(m.x, m.y)
+                    if (n.i >= 0) rp.seekRequested(rp.pts[n.i].t)
+                    return
+                }
+                if (mode === 3 && Math.hypot(m.x - px0, m.y - py0) > 4) { rp.mark(false); mode = 1 }
+                if (mode === 1) {
+                    rp.moveBy((m.x - lx) / base.s, (m.y - ly) / base.s)
+                    lx = m.x; ly = m.y
+                }
+            }
+            onReleased: {
+                if (mode === 3 && pendingT >= 0) rp.seekRequested(pendingT)
+                mode = 0
+            }
+            onExited: over = ""
+            onWheel: (w) => {
+                var up = w.angleDelta.y > 0 ? 1 : -1
+                if (w.modifiers & Qt.ControlModifier) rp.nudgeSize(up * 0.02)
+                else rp.nudgeTurn(up * (w.modifiers & Qt.ShiftModifier ? 1 : 5))
+            }
         }
 
         // the map's own candidate spots (hollow, faint): a well-placed route's stops sit on them
@@ -124,6 +353,7 @@ FocusScope {
             model: rp.view && rp.view.gens ? rp.view.gens : []
             GenMarker {
                 size: 10
+                visible: ovl.inView(x + 5, y + 5, 0)
                 x: Math.round(base.px(modelData.x) - 5); y: Math.round(base.py(modelData.y) - 5)
                 genState: "candidate"
                 opacity: 0.7
@@ -132,6 +362,7 @@ FocusScope {
         Repeater {
             model: rp.view && rp.view.gates ? rp.view.gates : []
             GateMarker {
+                visible: ovl.inView(x, y, 0)
                 x: Math.round(base.px(modelData.x)); y: Math.round(base.py(modelData.y))
                 gateState: "candidate"
                 facing: modelData.facing
@@ -139,7 +370,7 @@ FocusScope {
             }
         }
 
-        // the route
+        // the route: a dark keyline under all of it, the rest dim, the walked part in full ink
         Shape {
             anchors.fill: parent
             preferredRendererType: Shape.CurveRenderer
@@ -149,27 +380,45 @@ FocusScope {
                 fillColor: "transparent"
                 capStyle: ShapePath.RoundCap
                 joinStyle: ShapePath.RoundJoin
-                PathPolyline { path: ovl.routePath }
+                PathMultiline { paths: ovl.routeClip }
             }
             ShapePath {
-                strokeColor: theme.route
+                strokeColor: theme.trail
+                strokeWidth: 1.5
+                fillColor: "transparent"
+                capStyle: ShapePath.RoundCap
+                joinStyle: ShapePath.RoundJoin
+                PathMultiline { paths: ovl.restClip }
+            }
+            ShapePath {
+                strokeColor: rp.hasCursor ? theme.player : theme.route
                 strokeWidth: 2
                 fillColor: "transparent"
                 capStyle: ShapePath.RoundCap
                 joinStyle: ShapePath.RoundJoin
-                PathPolyline { path: ovl.routePath }
+                PathMultiline { paths: ovl.walkedClip }
             }
         }
-        readonly property var routePath: {
-            var out = []
-            for (var i = 0; i < rp.pts.length; ++i)
-                out.push(Qt.point(toX(rp.pts[i].x, rp.pts[i].y), toY(rp.pts[i].x, rp.pts[i].y)))
-            return out
+        // where the line leaves the outline: dashed amber over it (and named in the summary line)
+        Shape {
+            objectName: "routeOutside"
+            anchors.fill: parent
+            visible: ovl.outsidePaths.length > 0
+            preferredRendererType: Shape.CurveRenderer
+            ShapePath {
+                strokeColor: theme.warn
+                strokeWidth: 2
+                fillColor: "transparent"
+                strokeStyle: ShapePath.DashLine
+                dashPattern: [2, 2]
+                capStyle: ShapePath.FlatCap
+                PathMultiline { paths: ovl.outsidePaths }
+            }
         }
 
         // spawn (route origin): a hollow ring in `player`
         Rectangle {
-            visible: rp.pts.length > 0
+            visible: rp.pts.length > 0 && ovl.inView(x + 6, y + 6, 0)
             width: 12; height: 12; radius: 6
             x: Math.round(ovl.toX(0, 0) - 6); y: Math.round(ovl.toY(0, 0) - 6)
             color: theme.onLight
@@ -177,10 +426,40 @@ FocusScope {
             border.width: 2
         }
 
-        // stops, in the marker language: generator = diamond, exit gate = bar, others = small dot
+        // an exit-gate mark that is not at the outer wall: an amber ring and a dashed line to the wall
+        readonly property var gate: rp.check && rp.check.gate ? rp.check.gate : ({})
+        readonly property bool gateOff: gate.d !== undefined && gate.atWall === false
+        readonly property var gateSeg: gateOff ? cut(base.px(gate.x || 0), base.py(gate.y || 0), base.px(gate.wx || 0), base.py(gate.wy || 0)) : null
+        Shape {
+            anchors.fill: parent
+            visible: ovl.gateSeg !== null
+            ShapePath {
+                strokeColor: theme.warn
+                strokeWidth: 1
+                strokeStyle: ShapePath.DashLine
+                dashPattern: [3, 3]
+                fillColor: "transparent"
+                startX: ovl.gateSeg ? ovl.gateSeg.x1 : 0; startY: ovl.gateSeg ? ovl.gateSeg.y1 : 0
+                PathLine { x: ovl.gateSeg ? ovl.gateSeg.x2 : 0; y: ovl.gateSeg ? ovl.gateSeg.y2 : 0 }
+            }
+        }
+        Rectangle {
+            objectName: "gateWallHint"
+            visible: ovl.gateOff && ovl.inView(x + 12, y + 12, 0)
+            width: 24; height: 24; radius: 12
+            x: Math.round(base.px(ovl.gate.x || 0) - 12)
+            y: Math.round(base.py(ovl.gate.y || 0) - 12)
+            color: "transparent"
+            border.color: theme.warn
+            border.width: 1.5
+        }
+
+        // stops, in the marker language (generator = diamond, exit gate = bar, others = small dot);
+        // generator stops carry their visit order
         Repeater {
-            model: rp.route && rp.route.stops ? rp.route.stops : []
+            model: rp.stopList
             Item {
+                visible: ovl.inView(x, y, 0)
                 x: Math.round(ovl.toX(modelData.x, modelData.y)); y: Math.round(ovl.toY(modelData.x, modelData.y))
                 GenMarker {
                     visible: modelData.what === "generator"
@@ -200,14 +479,41 @@ FocusScope {
                     border.color: theme.onLight
                     border.width: 1
                 }
+                MapLabel {
+                    visible: (modelData.n || 0) > 0
+                    x: 11; y: -9
+                    text: modelData.n || ""
+                    px: 10
+                    bold: true
+                    badge: true
+                    ink: theme.text
+                }
+            }
+        }
+        // the player's own hotkey marks: a pin (pole + glyph on a dark badge) standing on the spot
+        Repeater {
+            model: rp.markList
+            Item {
+                visible: ovl.inView(x, y - 22, 0) && ovl.inView(x, y, 0)
+                x: Math.round(ovl.toX(modelData.x, modelData.y)); y: Math.round(ovl.toY(modelData.x, modelData.y))
+                Rectangle { x: 0; y: -8; width: 1; height: 8; color: theme.player }
+                Rectangle {
+                    x: -8; y: -22; width: 16; height: 16; radius: 8
+                    color: theme.mapLabelBack
+                    border.color: theme.hairlineStrong
+                    border.width: 1
+                    MarkGlyph { anchors.centerIn: parent; g: 9; kind: modelData.kind }
+                }
             }
         }
 
-        // turn handle: an arm from the centroid to a round grip, pointing along the route's "up"
+        // turn handle: an arm from the pivot to a round grip, pointing along the route's "up"
         // (shortened where needed so the grip never leaves the view)
+        readonly property real pivX: base.px(rp.mx(rp.pvx, rp.pvy))
+        readonly property real pivY: base.py(rp.my(rp.pvx, rp.pvy))
         readonly property real armPx: {
-            var want = Math.max(rp.reach * base.s + 20, 56)
-            var cx = base.px(rp.cmx), cy = base.py(rp.cmy), dx = Math.sin(rp.rad), dy = -Math.cos(rp.rad), m = 16
+            var want = Math.min(Math.max(rp.reach * rp.size * base.s * 0.6 + 20, 56), 140)
+            var cx = pivX, cy = pivY, dx = Math.sin(rp.rad), dy = -Math.cos(rp.rad), m = 16
             var t = want
             if (dx > 1e-6) t = Math.min(t, (width - m - cx) / dx)
             else if (dx < -1e-6) t = Math.min(t, (m - cx) / dx)
@@ -215,28 +521,52 @@ FocusScope {
             else if (dy < -1e-6) t = Math.min(t, (m - cy) / dy)
             return Math.max(28, t)
         }
-        readonly property real hx: base.px(rp.cmx) + Math.sin(rp.rad) * armPx
-        readonly property real hy: base.py(rp.cmy) - Math.cos(rp.rad) * armPx
+        readonly property real hx: pivX + Math.sin(rp.rad) * armPx
+        readonly property real hy: pivY - Math.cos(rp.rad) * armPx
+        readonly property var armSeg: width > 0 && height > 0 ? cut(pivX, pivY, hx, hy) : null
         Shape {
             anchors.fill: parent
+            visible: ovl.armSeg !== null
             ShapePath {
                 strokeColor: theme.textDim
                 strokeWidth: 1
                 strokeStyle: ShapePath.DashLine
                 dashPattern: [3, 3]
                 fillColor: "transparent"
-                startX: base.px(rp.cmx); startY: base.py(rp.cmy)
-                PathLine { x: ovl.hx; y: ovl.hy }
+                startX: ovl.armSeg ? ovl.armSeg.x1 : 0; startY: ovl.armSeg ? ovl.armSeg.y1 : 0
+                PathLine { x: ovl.armSeg ? ovl.armSeg.x2 : 0; y: ovl.armSeg ? ovl.armSeg.y2 : 0 }
             }
         }
         Rectangle {
-            x: Math.round(base.px(rp.cmx) - 3); y: Math.round(base.py(rp.cmy) - 3)
+            visible: !rp.youInView && ovl.inView(ovl.pivX, ovl.pivY, 0)
+            x: Math.round(ovl.pivX - 3); y: Math.round(ovl.pivY - 3)
             width: 6; height: 6; radius: 3
             color: theme.textDim
         }
+
+        // "you" at the playhead: the pane's player marker with the camera's heading. Downed / carried /
+        // hooked: no cone (the camera is not the player's) and a word saying so instead of a guess.
+        PlayerMarker {
+            id: you
+            objectName: "playbackYou"
+            visible: rp.youInView
+            x: ovl.cux; y: ovl.cuy
+            heading: rp.hasCursor && rp.cursor.heading >= 0 ? (rp.cursor.heading + rp.psi) % 360 : -1
+            sigmaPx: 0
+            poseStatus: "locked"
+        }
+        MapLabel {
+            visible: rp.youInView && (rp.cursor.note || "") !== "" && ovl.inView(x, y, 0)
+            x: Math.round(ovl.cux); y: Math.round(ovl.cuy - 20)
+            text: (rp.cursor.note || "") + " — heading unknown"
+            px: 10
+            ink: theme.text
+        }
+
         Rectangle {
             id: grip
             objectName: "routeTurnHandle"
+            visible: ovl.inView(ovl.hx, ovl.hy, 0) && ovl.width > 0
             width: 22; height: 22; radius: 11
             x: Math.round(ovl.hx - 11); y: Math.round(ovl.hy - 11)
             color: turner.pressed ? theme.pressed : turner.containsMouse ? theme.white : theme.player
@@ -262,14 +592,32 @@ FocusScope {
                 hoverEnabled: true
                 cursorShape: Qt.SizeAllCursor
                 preventStealing: true
-                onPressed: rp.forceActiveFocus()
+                onPressed: { rp.forceActiveFocus(); rp.mark(false) }
                 onPositionChanged: (m) => {
                     if (!pressed) return
                     var p = mapToItem(ovl, m.x, m.y)
-                    var dx = p.x - base.px(rp.cmx), dy = p.y - base.py(rp.cmy)
+                    var dx = p.x - ovl.pivX, dy = p.y - ovl.pivY
                     if (Math.hypot(dx, dy) < 8) return
                     rp.turnTo(Math.atan2(dx, -dy) * 180 / Math.PI)
                 }
+            }
+        }
+
+        // not placed yet: the route is only where it starts (suggestion or middle), say so
+        Rectangle {
+            visible: rp.notPlaced
+            x: 8; y: 8
+            height: 22
+            width: npTxt.implicitWidth + 16
+            radius: theme.radiusTiny
+            color: theme.mapLabelBack
+            Text {
+                id: npTxt
+                anchors.centerIn: parent
+                text: "Not placed on the map yet"
+                color: theme.textDim
+                font.family: theme.font
+                font.pixelSize: 11
             }
         }
     }

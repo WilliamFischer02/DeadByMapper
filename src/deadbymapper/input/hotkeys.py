@@ -3,7 +3,8 @@
 Two families (data/game/keybinds.default.json ``app_hotkeys``):
 
   * marks -> ``UserMark`` events: F9 "I'm at a generator", F10 "I'm at an exit gate", F8 "note this
-    moment". Marks give the localizer landmark fixes when perception misses an interaction, and label
+    moment", F6 "I am changing floor here" (stairs / a drop; a label only so far). Marks give the
+    localizer landmark fixes when perception misses an interaction, and label
     recordings with ground truth. In replay the recorded UserMark events are replayed as-is.
   * commands -> a callback, never an event of their own: F7 "show / hide the minimap" (added on the
     user's explicit request, 2026-11-10 - see docs/DECISIONS.md). A command changes what the app

@@ -16,11 +16,12 @@
     "menu": ["ESCAPE"],
     "match_details": ["TAB"]
   },
-  "_app_hotkeys_note": "DeadByMapper's own observe-only hotkeys (the key still reaches the game; nothing is blocked). F7 = show / hide the minimap (added on the user's explicit request, 2026-11-10), F9 = 'I'm at a generator now', F10 = 'I'm at an exit gate now', F8 = 'note this moment'. Pick keys the game does not use. Every key listed here is observed while the game is focused: never add one without the user's explicit OK.",
+  "_app_hotkeys_note": "DeadByMapper's own observe-only hotkeys (the key still reaches the game; nothing is blocked). F7 = show / hide the minimap (added on the user's explicit request, 2026-11-10), F9 = 'I'm at a generator now', F10 = 'I'm at an exit gate now', F8 = 'note this moment', F6 = 'I am changing floor here' (stairs / a drop; added on the user's explicit request, 2026-12-14). Pick keys the game does not use. Every key listed here is observed while the game is focused: never add one without the user's explicit OK.",
   "app_hotkeys": {
     "minimap": ["F7"],
     "generator": ["F9"],
     "exit_gate": ["F10"],
-    "note": ["F8"]
+    "note": ["F8"],
+    "floor_change": ["F6"]
   }
 }

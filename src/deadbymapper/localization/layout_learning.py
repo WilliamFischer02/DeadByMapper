@@ -84,6 +84,13 @@ AUTO_GEN_GAP_M = 12.0  # ASSUMPTION: distinct generators stand further apart (tu
 AUTO_SPOT_WEIGHT = 0.5
 AUTO_SPOT_SIGMA_M = 3.0
 AUTO_VERSION = 1
+# A stored batch alignment is only as good as the turn rate known when it was made: one further than this from
+# today's rate (in sigmas of it, at least STALE_DPC_MIN_REL) was shaped by a rate since disproved. The laptop's
+# first Thompson House trial was aligned at 0.045 deg/count (the placeholder) and drawn 358 x 271 m on a
+# 112 x 112 m map after 0.1324 had been learned (2026-12-15).
+STALE_DPC_SIGMAS = 3.0
+STALE_DPC_MIN_REL = 0.15
+PLACED_SCALE_RANGE = (0.4, 2.0)  # what the Routes page lets the player set (size of the route on the map)
 
 
 # =========================================================================== data
@@ -111,6 +118,7 @@ class TrialData:
     k_sigma: float = 0.05  # relative uncertainty of dpc
     statuses: list[tuple[float, str]] = field(default_factory=list)
     manual: tuple[float, float, float, float | None] | None = None  # player's (x0, y0, psi, dpc used)
+    manual_scale: float = 1.0  # the size the player gave the route (map = scale * R(psi) @ route + (x0, y0))
     batch: dict[str, Any] | None = None  # evidence item of the batch alignment
     start_logp: F64 | None = None  # (H, P) smoothed start-pose log posterior (map grid geometry)
     _routes: dict[float, Route] = field(default_factory=dict, repr=False)
@@ -144,6 +152,17 @@ class TrialData:
             return float(self.batch.get("dpc", self.dpc))
         return self.dpc
 
+    def batch_is_stale(self, batch: dict[str, Any]) -> bool:
+        """The alignment was made with a turn rate that today's knowledge rules out (STALE_DPC_*). The rate
+        it STARTED from counts (``dpc_base``): its own correction k is a measurement, not a mistake."""
+        try:
+            d = float(batch.get("dpc_base") or batch.get("dpc", self.dpc))
+        except (TypeError, ValueError):
+            return True
+        if not (d > 0.0 and self.dpc > 0.0):
+            return True
+        return abs(math.log(d / self.dpc)) > max(STALE_DPC_SIGMAS * self.k_sigma, STALE_DPC_MIN_REL)
+
 
 def stop_kind(what: str) -> tuple[str, float] | None:
     if what in KINDS:
@@ -161,10 +180,11 @@ class Alignment:
     conf: float
     source: str  # "manual" | "outline" | "outline+spots" | "joint (n trials)"
     dpc: float | None = None  # turn rate the route was integrated with for this alignment
+    scale: float = 1.0  # size of the route on the map (only the player's own placement changes it)
 
     def apply(self, rel: tuple[float, float]) -> tuple[float, float]:
         r = math.radians(self.psi)
-        c, s = math.cos(r), math.sin(r)
+        c, s = self.scale * math.cos(r), self.scale * math.sin(r)
         return self.x0 + c * rel[0] - s * rel[1], self.y0 + s * rel[0] + c * rel[1]
 
 
@@ -722,7 +742,7 @@ def learn_map(m: MapData, trials: list[TrialData], *, iterations: int = 2) -> La
     for td in trials:
         if td.manual is not None:
             x0, y0, psi, dpc = td.manual
-            al = Alignment(x0, y0, psi, 1.0, "manual", dpc or td.dpc)
+            al = Alignment(x0, y0, psi, 1.0, "manual", dpc or td.dpc, td.manual_scale)
             aligns[td.key] = al
             points[td.key] = _rigid_points(td, al)
         elif td.batch is not None:
@@ -919,14 +939,23 @@ def trial_data_from_track(
     )
 
 
-def alignment_labels(store: KnowledgeStore, session: str) -> dict[int, tuple[float, float, float, float | None]]:
-    """trial -> the player's (x0, y0, psi_deg, dpc) from EVERY label owner; the review screen wins."""
+def placed_scale(v: Any) -> float:
+    """A saved size, held to what the page offers; 1.0 for a label without one (or a broken one)."""
+    try:
+        s = float(v)
+    except (TypeError, ValueError):
+        return 1.0
+    return min(max(s, PLACED_SCALE_RANGE[0]), PLACED_SCALE_RANGE[1]) if math.isfinite(s) and s > 0.0 else 1.0
+
+
+def alignment_labels(store: KnowledgeStore, session: str) -> dict[int, tuple[float, float, float, float | None, float]]:
+    """trial -> the player's (x0, y0, psi_deg, dpc, scale) from EVERY label owner; the review screen wins."""
     from ..learning.placement import REVIEW_OWNER
 
     root = store.root / "labels"
     files = sorted([root / f"{session}.json", *root.glob(f"{session}.*.json")])
     files.sort(key=lambda p: p.name == f"{session}.{REVIEW_OWNER}.json")  # review last = wins
-    out: dict[int, tuple[float, float, float, float | None]] = {}
+    out: dict[int, tuple[float, float, float, float | None, float]] = {}
     for path in files:
         if not path.exists():
             continue
@@ -943,6 +972,7 @@ def alignment_labels(store: KnowledgeStore, session: str) -> dict[int, tuple[flo
                     float(it["y0"]),
                     float(it["psi_deg"]) % 360.0,
                     float(it["dpc"]) if it.get("dpc") else None,
+                    placed_scale(it.get("scale", 1.0)),
                 )
             except (KeyError, TypeError, ValueError):
                 continue
@@ -972,7 +1002,7 @@ def map_trials(store: KnowledgeStore, map_id: str, *, learner: str = "map_layout
         for e in store.evidence(learner)
         if e.get("kind") == "batch" and e.get("map_id") == map_id
     }
-    labels: dict[str, dict[int, tuple[float, float, float, float | None]]] = {}
+    labels: dict[str, dict[int, tuple[float, float, float, float | None, float]]] = {}
     out = []
     for t in store.evidence("trial_tracks"):
         if t.get("kind") != "track" or t.get("map_id") != map_id:
@@ -983,8 +1013,12 @@ def map_trials(store: KnowledgeStore, map_id: str, *, learner: str = "map_layout
         sess = str(t.get("_session", ""))
         if sess not in labels:
             labels[sess] = alignment_labels(store, sess)
-        td.manual = labels[sess].get(int(t.get("trial", 0)))
+        placed = labels[sess].get(int(t.get("trial", 0)))
+        if placed is not None:
+            td.manual, td.manual_scale = placed[:4], placed[4]
         td.batch = batches.get(td.key)
+        if td.batch is not None and td.batch_is_stale(td.batch):
+            td.batch = None  # made with a turn rate since disproved: neither its shape nor its place counts
         if td.batch is not None:
             td.start_logp = load_start_posterior(store, learner, sess, int(t.get("trial", 0)))
         out.append(td)
@@ -1006,6 +1040,7 @@ def layout_entry(m: MapData, trials: list[TrialData]) -> dict[str, Any]:
                 "y0": round(a.y0, 2),
                 "psi": round(a.psi, 2),
                 "dpc": a.dpc,
+                **({"scale": round(a.scale, 4)} if a.scale != 1.0 else {}),
             }
             for k, a in res.alignments.items()
         },
@@ -1092,15 +1127,26 @@ def routes_for_placement(store: KnowledgeStore, registry: MapRegistry, *, limit:
                 suggestion_confidence=round(min(max(conf, 0.0), 1.0), 3),
                 placed=(td.manual[0], td.manual[1], td.manual[2]) if td.manual is not None else None,
                 auto_placed=auto,
+                scale=td.manual_scale if td.manual is not None else 1.0,
+                dpc=dpc,
             )
         )
     return out
 
 
 def apply_placement(
-    store: KnowledgeStore, session: str, trial: int, placement: tuple[float, float, float] | None
+    store: KnowledgeStore,
+    session: str,
+    trial: int,
+    placement: tuple[float, float, float] | None,
+    *,
+    scale: float = 1.0,
+    dpc: float | None = None,
 ) -> None:
-    """Write (or remove, ``None``) the player's placement of one trial and re-learn that map now."""
+    """Write (or remove, ``None``) the player's placement of one trial and re-learn that map now.
+
+    ``scale``: the size the player gave the route. ``dpc``: the turn rate the route was DRAWN with on the
+    page (``TrialRoute.dpc``) - the placement is only true for that shape."""
     from ..learning.labels import write_manual_labels
     from ..learning.placement import REVIEW_OWNER
 
@@ -1123,8 +1169,8 @@ def apply_placement(
     )
     map_id = str(track.get("map_id")) if track is not None and track.get("map_id") else None
     if placement is not None:
-        dpc = None
-        if map_id is not None:
+        dpc = float(dpc) if dpc is not None and math.isfinite(float(dpc)) and float(dpc) > 0.0 else None
+        if dpc is None and map_id is not None:
             td = next((x for x in map_trials(store, map_id) if x.key == f"{session}#{trial}"), None)
             if td is not None:
                 td.manual = None  # the shape the route was SHOWN with before this placement
@@ -1138,6 +1184,7 @@ def apply_placement(
                 "y0": round(float(y0), 3),
                 "psi_deg": round(float(psi) % 360.0, 3),
                 "dpc": dpc,
+                "scale": round(placed_scale(scale), 4),
                 "placed_unix": round(time.time(), 1),
             }
         )

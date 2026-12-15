@@ -209,6 +209,59 @@ def test_a_better_learner_version_relearns_only_while_the_media_exists(tmp_path)
     assert dg.rebuild(store, [ln]) == {"bright": {"bright": 27.0}}  # rebuilt from evidence alone
 
 
+def test_a_video_in_use_is_kept_and_the_ledger_says_only_what_is_gone(tmp_path, monkeypatch):
+    """Review 10: the Routes page plays a session's video back while the pruner runs; Windows refuses
+    to delete the open file. The session then is NOT pruned (the ledger never claims more than the disk
+    holds), the sessions after it still are, and the next prune takes it."""
+    from pathlib import Path
+
+    root = tmp_path / "rec"
+    store = KnowledgeStore(tmp_path / "know")
+    ln = CountingLearner()
+    a = make_session(root, "a")
+    b = make_session(root, "b")
+    for d in (a, b):
+        dg.digest_session(d, store, [ln])
+    before = sorted(p.name for p in a.iterdir())
+    real = Path.rename
+    held = sorted(a.glob("*.mp4"))[-1]  # the segment the player has open (a rename needs delete access too)
+
+    def rename(self, target):
+        if self == held:
+            raise PermissionError(13, "in use", str(self))
+        return real(self, target)
+
+    monkeypatch.setattr(Path, "rename", rename)
+    assert dg.prune_media(store, keep_gb=0.0, learners=[ln], root=root) == ["b"]
+    # ALL of a's media is still there under its own names (never a session of one segment and no sound)
+    assert sorted(p.name for p in a.iterdir()) == before and not list(b.glob("*.mp4"))
+    sessions = store.ledger()["sessions"]
+    assert sessions["a"].get("media") is not False and sessions["b"]["media"] is False
+    monkeypatch.setattr(Path, "rename", real)
+    (a / ("frames_009.mp4" + dg.PRUNING_SUFFIX)).write_bytes(b"x")  # left by a prune that was killed
+    assert dg.prune_media(store, keep_gb=0.0, learners=[ln], root=root) == ["a"]
+    assert store.ledger()["sessions"]["a"]["media"] is False
+    assert not list(a.glob("*.mp4")) and not list(a.glob("*" + dg.PRUNING_SUFFIX))
+
+
+def test_a_prune_that_was_ended_half_way_is_undone_or_finished(tmp_path):
+    """Review 10c: the worker can be ended at any line. While it was still renaming, the session gets its
+    files back (never a fragment); once all had moved, the deleting is finished - also under the budget."""
+    root, store, ln = tmp_path / "rec", KnowledgeStore(tmp_path / "know"), CountingLearner()
+    a, b = make_session(root, "a"), make_session(root, "b")
+    for d in (a, b):
+        dg.digest_session(d, store, [ln])
+    before = sorted(p.name for p in a.iterdir())
+    media_a = [p for p in a.iterdir() if p.suffix in dg.MEDIA_SUFFIXES]
+    assert len(media_a) >= 2
+    media_a[0].rename(a / (media_a[0].name + dg.PRUNING_SUFFIX))
+    for p in [p for p in b.iterdir() if p.suffix in dg.MEDIA_SUFFIXES]:
+        p.rename(b / (p.name + dg.PRUNING_SUFFIX))
+    assert dg.prune_media(store, keep_gb=100.0, learners=[ln], root=root) == []
+    assert sorted(p.name for p in a.iterdir()) == before
+    assert not [p for p in b.iterdir() if p.suffix in (*dg.MEDIA_SUFFIXES, dg.PRUNING_SUFFIX)]
+
+
 def test_prune_never_touches_undigested_or_protected_sessions(tmp_path):
     root = tmp_path / "rec"
     store = KnowledgeStore(tmp_path / "know")

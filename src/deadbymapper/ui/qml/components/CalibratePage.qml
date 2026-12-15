@@ -272,7 +272,8 @@ Item {
                     { key: bridge.paneHotkey, what: "Show or hide the minimap" },
                     { key: bridge.genHotkey, what: "I'm at a generator (if detection misses it)" },
                     { key: bridge.gateHotkey, what: "I'm at an exit gate (if detection misses it)" },
-                    { key: bridge.noteHotkey, what: "Note this moment (find it in a recording)" }
+                    { key: bridge.noteHotkey, what: "Note this moment (find it in a recording)" },
+                    { key: bridge.floorHotkey, what: "I'm changing floor here (on stairs or at a drop)" }
                 ]
                 Row {
                     visible: !!modelData.key

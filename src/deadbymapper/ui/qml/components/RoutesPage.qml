@@ -1,11 +1,15 @@
 import QtQuick
 import QtQuick.Controls.Basic
 
-// Routes page (outside trials, entirely optional): put a recorded trial's route on its map once,
-// which teaches the app where the generators you worked on are. List on the left (newest first,
-// with who placed it), the map with the draggable route on the right.
-// Data: bridge.routes (from learning.placement.trial_routes, loaded off the Qt thread); a missing
-// backend is an honest "nothing to place yet", never an error.
+// Routes page (outside trials, entirely optional): watch a recorded trial back and put its route on
+// the map, which teaches the app where the generators you worked on are.
+// Left: recent trials (newest first, with who placed it). Right: the trial's video and its map SIDE BY
+// SIDE (stacked when narrow), one clock for both - "you" on the map sits where the player was at the
+// video's time and follows the placement while it is moved. Under them: one line that sums up how the
+// placement sits, and save / remove.
+// Data: bridge.routes (learning.placement.trial_routes, off the Qt thread), bridge.playback /
+// playPos / playCursor (ui/playback.py, off the Qt thread). A missing backend is an honest "nothing to
+// place yet", a pruned video an honest "the video was deleted" - never an error, never a dead end.
 Item {
     id: page
     readonly property var rs: bridge.routes || ({})
@@ -19,33 +23,66 @@ Item {
     }
     property var view: ({})
     property string loaded: ""   // key + start + state the placer was last set from
-    property bool dirty: false   // moved since it was last set
+    readonly property var pb: bridge.playback || ({})
+    readonly property bool pbMine: sel !== null && pb.key === sel.key
+    readonly property var pbSel: pbMine ? pb : ({})
+    property var check: ({})
+    property int sugIdx: -1      // the suggestion last picked (-1: none picked on this visit)
 
     function sync() {
         if (!sel) { loaded = ""; return }
         var sig = sel.key + "|" + JSON.stringify(sel.start) + "|" + sel.state
         if (sig === loaded) return
-        if (loaded.split("|")[0] !== sel.key)
+        if (loaded.split("|")[0] !== sel.key) {
             view = bridge.routeMap(sel.mapId)
+            sugIdx = -1
+        }
         loaded = sig
         placer.place(sel.start)
-        dirty = false
+        bridge.openPlayback(sel.session, sel.trial)
+        checkTimer.restart()
     }
     onSelChanged: sync()
+    // "on screen" = this page is the one shown AND its window is not minimised or hidden: nothing is
+    // decoded for a dashboard nobody can see
+    readonly property bool onScreen: visible && Window.visibility !== Window.Hidden
+                                     && Window.visibility !== Window.Minimized
     onVisibleChanged: if (visible) bridge.refreshRoutes()
+    onOnScreenChanged: bridge.setPlaybackActive(onScreen)
+    Component.onCompleted: bridge.setPlaybackActive(onScreen)
+    onPbSelChanged: checkTimer.restart()  // the timed route (and the marks) arrived: re-check
 
+    function angleDiff(a, b) { var d = Math.abs(((a - b) % 360 + 540) % 360 - 180); return d }
+    readonly property bool changed: sel !== null && (Math.abs(placer.x0 - sel.start.x0) > 0.05
+                                                     || Math.abs(placer.y0 - sel.start.y0) > 0.05
+                                                     || angleDiff(placer.psi, sel.start.psi) > 0.05
+                                                     || Math.abs(placer.size - sel.start.scale) > 0.002)
+    // placed / not placed / changed since save - in words, with a shape (PlacementTag)
+    readonly property string placeState: !sel ? ""
+        : changed ? "changed"
+        : sel.state === "placed" ? "placed"
+        : sel.state === "auto" ? "auto" : "waiting"
+
+    // the placement check is asked for after the hand stops for a moment (not on every pixel)
+    Timer {
+        id: checkTimer
+        interval: 60
+        onTriggered: page.check = page.sel ? bridge.checkPlacement(page.sel.key, placer.x0, placer.y0, placer.psi, placer.size) : ({})
+    }
+
+    function fmt(t) { var s = Math.max(0, Math.floor(t)); return Math.floor(s / 60) + ":" + (s % 60 < 10 ? "0" : "") + (s % 60) }
     function originLine() {
         if (!sel) return ""
-        if (sel.state === "placed") return "Placed by you. Drag or turn it to correct it, then place it again."
+        if (sel.state === "placed") return "Placed by you. Move it to correct it, then save again."
         if (sel.state === "auto") return "Placed automatically — learning already uses it. Correct it only if it is clearly off."
-        if (sel.origin === "suggestion") return "Pre-placed where the app thinks it fits (" + sel.confidenceWord + "). Drag to correct, turn with the handle or the wheel."
-        return "Starts in the middle of the map. Drag it to where you played, turn it with the handle or the wheel."
+        if (sel.origin === "suggestion") return "Starts where the app thinks it fits (" + sel.confidenceWord + "). Pause on a landmark, then move the route until you sit on it."
+        return "Starts in the middle of the map. Pause on a landmark, then move the route until you sit on it."
     }
 
     // ------------------------------------------------------------------ list of trials
     Card {
         id: listCard
-        width: Math.min(300, 2 * Math.floor(page.width * 0.16)); height: page.height  // even: crisp at 150 %
+        width: Math.max(200, Math.min(260, 2 * Math.floor(page.width * 0.12))); height: page.height  // even: crisp at 150 %
         eyebrow: "Recent trials"
         title: page.items.length ? page.items.length + (page.items.length === 1 ? " route" : " routes")
                                    + ((page.rs.waiting || 0) > 0 ? " · " + page.rs.waiting + " waiting" : "")
@@ -56,7 +93,7 @@ Item {
                 id: list
                 objectName: "routesList"
                 width: parent.width - theme.scrollBar - 8
-                height: parent.height
+                height: parent.height - whyTxt.height - 12
                 clip: true
                 spacing: 4
                 boundsBehavior: Flickable.StopAtBounds
@@ -104,48 +141,27 @@ Item {
                         height: 16
                         verticalAlignment: Text.AlignVCenter
                         elide: Text.ElideRight
-                        text: modelData.when + " · " + modelData.length + " · " + modelData.duration
+                        text: modelData.when + " · " + modelData.duration
                         color: theme.textDim
                         font.family: theme.font
                         font.pixelSize: 11
                     }
-                    // state tag: words + a shape (filled = placed by you, ring = automatic, hollow dashless = waiting)
-                    Rectangle {
+                    PlacementTag {
                         id: stateTag
-                        x: parent.width - width - 12; y: 9
-                        width: tagTxt.implicitWidth + 22; height: 18; radius: 9
-                        color: modelData.state === "placed" ? theme.badgeVerified : modelData.state === "auto" ? theme.badgeSynthetic : "transparent"
-                        border.width: modelData.state === "waiting" ? 1 : 0
-                        border.color: theme.hairlineStrong
-                        Rectangle {
-                            x: 8; y: 6; width: 6; height: 6; radius: 3
-                            color: modelData.state === "placed" ? theme.genDone : "transparent"
-                            border.width: modelData.state === "placed" ? 0 : 1.5
-                            border.color: modelData.state === "auto" ? theme.gate : theme.textDim
-                        }
-                        Text {
-                            id: tagTxt
-                            x: 18
-                            height: parent.height
-                            verticalAlignment: Text.AlignVCenter
-                            text: modelData.state === "placed" ? "Yours" : modelData.state === "auto" ? "Auto" : "Waiting"
-                            color: modelData.state === "waiting" ? theme.textDim : theme.text
-                            font.family: theme.font
-                            font.pixelSize: 11
-                            font.weight: Font.DemiBold
-                        }
+                        x: parent.width - width - 10; y: 9
+                        tagState: modelData.state
                     }
                     HoverHandler { id: rowHover; cursorShape: Qt.PointingHandCursor }
                     TapHandler { onTapped: { page.selKey = modelData.key; list.forceActiveFocus() } }
                 }
             }
-            ListFade { list: list; visible: list.visible && !list.atYEnd; width: list.width; y: parent.height - height }
-            SlimScrollBar { id: bar; x: parent.width - width; height: parent.height }
+            ListFade { list: list; visible: list.visible && !list.atYEnd; width: list.width; y: list.height - height }
+            SlimScrollBar { id: bar; x: parent.width - width; height: list.height }
 
             // empty / unavailable / loading / error: honest words, never a dead end
             Column {
                 visible: page.items.length === 0
-                anchors.centerIn: parent
+                anchors.centerIn: list
                 width: parent.width - 16
                 spacing: 6
                 Text {
@@ -171,114 +187,249 @@ Item {
                     lineHeight: 1.2
                 }
             }
+            Text {
+                id: whyTxt
+                y: parent.height - height
+                width: parent.width
+                wrapMode: Text.WordWrap
+                text: "Placing a route teaches the app where the generators you worked on are. Once or twice per map is enough."
+                color: theme.textMute
+                font.family: theme.font
+                font.pixelSize: 11
+                lineHeight: 1.15
+            }
         }
     }
 
-    // ------------------------------------------------------------------ the map
+    // ------------------------------------------------------------------ watch back + place
     Card {
-        id: mapCard
+        id: workCard
         x: listCard.width + 16; width: 2 * Math.floor((page.width - x) / 2); height: page.height
-        eyebrow: "Put the route on the map"
+        eyebrow: "Watch back and place"
         title: page.sel ? page.sel.mapName + " · " + page.sel.when : "Optional"
         actions: [
-            Text {
+            PlacementTag {
                 visible: page.sel !== null
-                height: 20
-                verticalAlignment: Text.AlignVCenter
-                text: page.sel ? page.sel.stateLabel : ""
-                color: theme.textDim
-                font.family: theme.font
-                font.pixelSize: 11
+                tagState: page.placeState
+                long: true
             }
         ]
 
-        Text {
-            id: why
-            width: parent.width
-            wrapMode: Text.WordWrap
-            text: "This teaches the app where the generators you worked on are. Once or twice per map is enough — after that it places routes by itself."
-            color: theme.textDim
-            font.family: theme.font
-            font.pixelSize: 13
-            lineHeight: 1.2
-        }
-        RoutePlacer {
-            id: placer
-            objectName: "routePlacer"
-            y: why.height + 12
-            width: parent.width
-            height: parent.height - y - controls.height - origin.height - 24
-            visible: page.sel !== null
-            route: page.sel || ({})
-            view: page.view
-            onEdited: page.dirty = true
-        }
-        Text {
-            visible: page.sel === null
-            y: why.height + 12
-            width: parent.width
-            height: placer.height
-            horizontalAlignment: Text.AlignHCenter
-            verticalAlignment: Text.AlignVCenter
-            wrapMode: Text.WordWrap
-            text: "A trial's route appears here once there is one. Nothing here is ever needed to play."
-            color: theme.textMute
-            font.family: theme.font
-            font.pixelSize: 13
-        }
-        Text {
-            id: origin
-            y: placer.y + placer.height + 8
-            width: parent.width
-            height: 16
-            verticalAlignment: Text.AlignVCenter
-            elide: Text.ElideRight
-            text: page.busy ? "Saving and re-learning the map…"
-                : (page.rs.detail || "") !== "" ? page.rs.detail
-                : page.originLine()
-            color: (page.rs.detail || "") !== "" && !page.busy ? theme.warn : theme.textMute
-            font.family: theme.font
-            font.pixelSize: 11
-        }
         Item {
-            id: controls
-            y: origin.y + origin.height + 8
-            width: parent.width
-            height: 32
-            readonly property bool on: page.sel !== null && placer.hasMap && !page.busy
-            Row {
-                spacing: 6
-                ActionButton { text: "−90°"; minWidth: 52; enabledLook: controls.on; Accessible.name: "Turn 90 degrees left"; onClicked: placer.turnBy(-90) }
-                ActionButton { text: "−5°"; minWidth: 48; enabledLook: controls.on; Accessible.name: "Turn 5 degrees left"; onClicked: placer.turnBy(-5) }
-                ActionButton { text: "+5°"; minWidth: 48; enabledLook: controls.on; Accessible.name: "Turn 5 degrees right"; onClicked: placer.turnBy(5) }
-                ActionButton { text: "+90°"; minWidth: 52; enabledLook: controls.on; Accessible.name: "Turn 90 degrees right"; onClicked: placer.turnBy(90) }
-                ActionButton {
-                    text: "Reset"
-                    enabledLook: controls.on && page.dirty
-                    onClicked: { page.loaded = ""; page.sync() }
+            id: body
+            anchors.fill: parent
+            readonly property int gap: 16
+            readonly property int bottomH: 18 + 8 + 32
+            readonly property int mainH: height - bottomH - 12
+            // side by side down to the smallest window (568 px here): stacked, the map would be a strip
+            readonly property bool wide: width >= 540
+            // map column: half the width, no wider than the height it can use (it is about square)
+            readonly property int mapW: wide ? Math.min(Math.floor((width - gap) / 2), mainH - 100) : width
+            readonly property int leftW: wide ? width - gap - mapW : width
+            readonly property int videoBlockH: wide ? mainH
+                : Math.min(Math.round(width * 0.625), Math.round(mainH * 0.36)) + 32 + 8 + 44 + 10
+
+            TrialPlayback {
+                id: playback
+                objectName: "trialPlayback"
+                visible: page.sel !== null
+                width: body.leftW
+                height: body.videoBlockH
+                pb: page.pbSel
+                showList: body.wide
+            }
+
+            Item {
+                id: mapCol
+                visible: page.sel !== null
+                x: body.wide ? body.leftW + body.gap : 0
+                y: body.wide ? 0 : body.videoBlockH + 12
+                width: body.mapW
+                height: body.wide ? body.mainH : body.mainH - y
+
+                RoutePlacer {
+                    id: placer
+                    objectName: "routePlacer"
+                    width: parent.width
+                    height: parent.height - caption.height - nudges.height - 16
+                    route: page.sel || ({})
+                    view: page.view
+                    pb: page.pbSel
+                    cursor: page.pbMine ? bridge.playCursor : ({})
+                    check: page.check
+                    notPlaced: page.sel !== null && page.sel.state === "waiting" && !page.changed
+                    onEdited: checkTimer.restart()
+                    onSeekRequested: (t) => bridge.seekPlayback(t)
+                    onPlayToggleRequested: bridge.togglePlaying()
+                }
+                // the map's clock: the same trial time as the video, and what "you" means right now
+                Text {
+                    id: caption
+                    objectName: "mapCaption"
+                    y: placer.height + 8
+                    width: parent.width
+                    height: 16
+                    verticalAlignment: Text.AlignVCenter
+                    elide: Text.ElideRight
+                    readonly property var cu: page.pbMine ? bridge.playCursor : ({})
+                    text: !page.pbMine || page.pb.state !== "ready" ? page.originLine()
+                        : page.fmt(bridge.playPos) + " · " + (cu.known === true && !placer.youInView
+                            ? "You are off the map at this moment — move the route"
+                            : (cu.note || "") !== ""
+                            ? cu.note + " — the camera is not yours, so the heading is not shown"
+                            : "You at this moment; the line you walked so far is bright")
+                    color: theme.textMute
+                    font.family: theme.font
+                    font.pixelSize: 11
+                }
+                Item {
+                    id: nudges
+                    y: caption.y + caption.height + 8
+                    width: parent.width
+                    height: 72
+                    readonly property bool on: page.sel !== null && placer.hasMap && !page.busy
+                    // size: the second row, with the value beside the buttons that change it
+                    Row {
+                        objectName: "sizeRow"
+                        y: 40
+                        spacing: 4
+                        ActionButton { objectName: "sizeDownBig"; text: "−10%"; pad: 16; enabledLook: nudges.on && placer.size > placer.sizeMin; Accessible.name: "Make the route 10 percent smaller"; onClicked: placer.nudgeSize(-0.1) }
+                        ActionButton { text: "−2%"; pad: 16; enabledLook: nudges.on && placer.size > placer.sizeMin; Accessible.name: "Make the route 2 percent smaller"; onClicked: placer.nudgeSize(-0.02) }
+                        ActionButton { text: "+2%"; pad: 16; enabledLook: nudges.on && placer.size < placer.sizeMax; Accessible.name: "Make the route 2 percent larger"; onClicked: placer.nudgeSize(0.02) }
+                        ActionButton { text: "+10%"; pad: 16; enabledLook: nudges.on && placer.size < placer.sizeMax; Accessible.name: "Make the route 10 percent larger"; onClicked: placer.nudgeSize(0.1) }
+                    }
+                    Text {
+                        objectName: "sizeReadout"
+                        anchors.right: parent.right
+                        y: 40
+                        height: 32
+                        verticalAlignment: Text.AlignVCenter
+                        text: "Size " + Math.round(placer.size * 100) + "%"
+                        color: theme.text
+                        font.family: theme.font
+                        font.pixelSize: 12
+                    }
+                    Row {
+                        spacing: 4
+                        ActionButton { text: "−90°"; pad: 16; enabledLook: nudges.on; Accessible.name: "Turn 90 degrees left"; onClicked: placer.nudgeTurn(-90) }
+                        ActionButton { text: "−5°"; pad: 16; enabledLook: nudges.on; Accessible.name: "Turn 5 degrees left"; onClicked: placer.nudgeTurn(-5) }
+                        ActionButton { text: "+5°"; pad: 16; enabledLook: nudges.on; Accessible.name: "Turn 5 degrees right"; onClicked: placer.nudgeTurn(5) }
+                        ActionButton { text: "+90°"; pad: 16; enabledLook: nudges.on; Accessible.name: "Turn 90 degrees right"; onClicked: placer.nudgeTurn(90) }
+                    }
+                    Row {
+                        anchors.right: parent.right
+                        spacing: 4
+                        IconButton { objectName: "undoPlacement"; glyph: "undo"; label: "Undo"; enabledLook: nudges.on && placer.canUndo; onClicked: placer.undo() }
+                        IconButton { objectName: "redoPlacement"; glyph: "redo"; label: "Redo"; enabledLook: nudges.on && placer.canRedo; onClicked: placer.redo() }
+                    }
                 }
             }
-        }
-        Row {
-            anchors.right: parent.right
-            y: controls.y
-            spacing: 6
-            ActionButton {
-                id: removeBtn
-                objectName: "removeRoute"
-                visible: page.sel !== null && page.sel.state === "placed"
-                text: "Remove"
-                enabledLook: controls.on
-                onClicked: bridge.unplaceRoute(page.sel.session, page.sel.trial)
+
+            Text {
+                visible: page.sel === null
+                width: parent.width
+                height: body.mainH
+                horizontalAlignment: Text.AlignHCenter
+                verticalAlignment: Text.AlignVCenter
+                wrapMode: Text.WordWrap
+                text: "A trial's route appears here once there is one. Nothing here is ever needed to play."
+                color: theme.textMute
+                font.family: theme.font
+                font.pixelSize: 13
             }
-            ActionButton {
-                id: placeBtn
-                objectName: "placeRoute"
-                text: "Place route"
-                primary: true
-                minWidth: 112
-                enabledLook: controls.on
-                onClicked: bridge.placeRoute(page.sel.session, page.sel.trial, placer.x0, placer.y0, placer.psi)
+
+            // ---------------------------------------------------------- how it sits, in one line
+            Text {
+                id: summary
+                objectName: "placementSummary"
+                visible: page.sel !== null
+                y: body.mainH + 12
+                width: parent.width
+                height: 18
+                verticalAlignment: Text.AlignVCenter
+                elide: Text.ElideRight
+                text: page.busy ? "Saving and re-learning the map…"
+                    : (page.rs.detail || "") !== "" ? page.rs.detail
+                    : (page.check.line || "") !== "" ? page.check.line
+                    : "Move the route inside the outline; this line tells you how it sits."
+                color: (page.rs.detail || "") !== "" && !page.busy ? theme.warn
+                     : page.check.level === "warn" ? theme.warn : theme.textDim
+                font.family: theme.font
+                font.pixelSize: 12
+            }
+
+            // ---------------------------------------------------------- actions
+            Item {
+                id: actionsRow
+                visible: page.sel !== null
+                y: summary.y + summary.height + 8
+                width: parent.width
+                height: 32
+                readonly property bool on: page.sel !== null && placer.hasMap && !page.busy
+                readonly property var sugs: page.pbSel.state === "ready" ? (page.pbSel.suggestions || []) : []
+                Row {
+                    id: leftActs
+                    spacing: 6
+                    ActionButton {
+                        id: removeBtn
+                        objectName: "removeRoute"
+                        visible: page.sel !== null && page.sel.state === "placed"
+                        text: "Remove placement"
+                        enabledLook: actionsRow.on
+                        onClicked: bridge.unplaceRoute(page.sel.session, page.sel.trial)
+                    }
+                    ActionButton {
+                        objectName: "resetPlacement"
+                        text: "Reset"
+                        enabledLook: actionsRow.on && page.changed
+                        Accessible.name: "Back to where it started"
+                        onClicked: { placer.mark(false); placer.place(page.sel.start); page.sugIdx = -1; checkTimer.restart() }
+                    }
+                }
+                // the offline alignment's candidate placements, as starting points (never saved by themselves)
+                Row {
+                    id: sugRow
+                    objectName: "suggestions"
+                    visible: actionsRow.sugs.length > 0 && width <= saveBtn.x - leftActs.width - 24
+                    x: leftActs.width + Math.round((saveBtn.x - leftActs.width - width) / 2)
+                    spacing: 4
+                    IconButton {
+                        glyph: "left"; label: "Previous suggestion"
+                        enabledLook: actionsRow.on
+                        onClicked: {
+                            var n = actionsRow.sugs.length
+                            page.sugIdx = page.sugIdx <= 0 ? n - 1 : page.sugIdx - 1
+                            placer.setPlacement(actionsRow.sugs[page.sugIdx])
+                        }
+                    }
+                    Text {
+                        height: 32
+                        verticalAlignment: Text.AlignVCenter
+                        text: page.sugIdx < 0 ? "Suggestions (" + actionsRow.sugs.length + ")"
+                            : "Suggestion " + (page.sugIdx + 1) + " of " + actionsRow.sugs.length + " · " + actionsRow.sugs[page.sugIdx].word
+                        color: theme.textDim
+                        font.family: theme.font
+                        font.pixelSize: 12
+                    }
+                    IconButton {
+                        glyph: "right"; label: "Next suggestion"
+                        enabledLook: actionsRow.on
+                        onClicked: {
+                            page.sugIdx = (page.sugIdx + 1) % actionsRow.sugs.length
+                            placer.setPlacement(actionsRow.sugs[page.sugIdx])
+                        }
+                    }
+                }
+                ActionButton {
+                    id: saveBtn
+                    objectName: "placeRoute"
+                    anchors.right: parent.right
+                    text: page.sel !== null && page.sel.state === "placed" ? "Save placement" : "Place route here"
+                    primary: true
+                    minWidth: 140
+                    enabledLook: actionsRow.on && (page.changed || page.sel.state !== "placed")
+                    onClicked: bridge.placeRoute(page.sel.session, page.sel.trial, placer.x0, placer.y0, placer.psi, placer.size)
+                }
             }
         }
     }

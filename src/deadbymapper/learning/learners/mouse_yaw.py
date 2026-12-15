@@ -817,6 +817,8 @@ def route_turn_estimates(store: KnowledgeStore) -> list[dict[str, Any]]:
         ks = float(b.get("k_sigma", 1.0))
         if ks > ROUTE_MAX_K_SIGMA or not b.get("dpc"):
             continue
+        if abs(float(b.get("dpc_base") or 0.0) - 0.04) < 1e-6:
+            continue  # searched around the uncalibrated placeholder: the real rate was never in its range
         key = settings.get(f"{b.get('_session')}#{b.get('trial')}")
         if key:
             dpc = float(b["dpc"])

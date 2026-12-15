@@ -408,6 +408,58 @@ def test_placement_backend_lists_places_and_unplaces(tmp_path, arena):
     assert store.section("map_layout")["by_map"][arena.id]["aligned"] == 1
 
 
+def test_a_placed_size_and_the_drawn_turn_rate_reach_the_learned_spots(tmp_path, arena):
+    """The size the player gives the route shrinks the learned spots about the placement's origin, and the
+    turn rate the page DREW the route with is the one saved - also when a placed route is placed again."""
+    store = KnowledgeStore(tmp_path / "kb")
+    registry = MapRegistry.load()
+    sid = "2026-11-09_100000"
+    res = run_gen_scenario(arena, n_visits=3, seed=7100, deg_per_count_true=DPC)
+    store.write_evidence("trial_tracks", sid, 2, [_track_item(res, 0, arena.id)])
+
+    def spots():
+        gens = store.section("map_layout")["by_map"][arena.id]["generators"]
+        return sorted((g["x"] - 40.0, g["y"] - 50.0) for g in gens)
+
+    shown = trial_routes(store, registry)[0]
+    assert shown.scale == 1.0 and shown.dpc == pytest.approx(DPC)
+    place_trial(store, sid, 0, 40.0, 50.0, 0.0)
+    full = spots()
+    place_trial(store, sid, 0, 40.0, 50.0, 0.0, scale=0.5, dpc=shown.dpc)
+    half = spots()
+    assert full and len(half) == len(full)
+    for (fx, fy), (hx, hy) in zip(full, half, strict=True):
+        assert (hx, hy) == pytest.approx((fx / 2, fy / 2), abs=0.1)
+    again = trial_routes(store, registry)[0]
+    assert again.scale == 0.5 and again.placed == (40.0, 50.0, 0.0)
+    place_trial(store, sid, 0, 40.0, 50.0, 0.0, dpc=DPC * 1.1)
+    assert trial_routes(store, registry)[0].dpc == pytest.approx(DPC * 1.1)
+    place_trial(store, sid, 0, 40.0, 50.0, 0.0, scale=50.0)  # held to what the page offers
+    assert trial_routes(store, registry)[0].scale == 2.0
+
+
+def test_an_alignment_made_with_a_disproved_turn_rate_neither_shapes_nor_places_the_route(tmp_path, arena):
+    """Thompson House on the laptop: aligned at 0.045 deg/count, learned since: 0.1324. The page drew the old
+    shape - 358 x 271 m on a 112 x 112 m map (2026-12-15)."""
+    registry = MapRegistry.load()
+    res = run_gen_scenario(arena, n_visits=3, seed=7100, deg_per_count_true=DPC)
+    sid = "2026-12-14_164517"
+    for n, (factor, stale) in enumerate(((0.34, True), (1.5, True), (1.08, False))):
+        store = KnowledgeStore(tmp_path / f"kb{n}")
+        store.write_evidence("trial_tracks", sid, 2, [_track_item(res, 0, arena.id)])
+        batch = {
+            "kind": "batch", "trial": 0, "map_id": arena.id, "x0": 30.0, "y0": 40.0, "psi": 10.0,
+            "conf": 0.56, "dpc": DPC * factor, "modes": [], "stops": [],
+        }  # fmt: skip
+        store.write_evidence("map_layout", sid, 3, [batch])
+        route = trial_routes(store, registry)[0]
+        assert route.dpc == pytest.approx(DPC if stale else DPC * factor)
+        assert (route.suggestion is None) is stale
+    # what the alignment itself corrected (k) is a measurement, not a disproved rate (review 10c)
+    store.write_evidence("map_layout", sid, 3, [{**batch, "dpc": DPC * 0.6, "dpc_base": DPC * 0.95}])
+    assert trial_routes(store, registry)[0].dpc == pytest.approx(DPC * 0.6)
+
+
 def test_placement_suggestion_comes_from_the_batch_alignment(tmp_path, arena):
     store = KnowledgeStore(tmp_path / "kb")
     s = "2026-11-10_120000"

@@ -9,8 +9,9 @@ FocusScope {
     property bool primary: false
     property bool enabledLook: true
     property int minWidth: 0
+    property int pad: 28  // horizontal padding around the label (compact rows use less)
     signal clicked()
-    width: Math.max(minWidth, Math.ceil(lbl.implicitWidth) + 28)
+    width: Math.max(minWidth, Math.ceil(lbl.implicitWidth) + pad)
     height: 32
     activeFocusOnTab: enabledLook
     Accessible.role: Accessible.Button

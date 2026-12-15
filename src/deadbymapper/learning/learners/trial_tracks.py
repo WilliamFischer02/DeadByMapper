@@ -19,11 +19,12 @@ from typing import Any
 import numpy as np
 
 from ...core.events import MotionObserved
+from ...input.turn_prior import load_seed, select_prior
 from ...localization.input_trace import InputTrace
 from ...localization.track import TRACK_HZ, find_stops, integrate, sample_trace
 from ..learner import LearnerContext
 from ..session import SessionData
-from .mouse_yaw import MIN_TRIAL_S, learned_yaw, settings_key, trial_windows
+from .mouse_yaw import MIN_TRIAL_S, learned_yaw, plausible_dpc, settings_key, trial_windows
 
 NAME = "trial_tracks"
 PLACEHOLDER_DPC = 0.04  # localizer.UNCALIBRATED_DEG_PER_COUNT; positions are re-integrated later anyway
@@ -31,12 +32,32 @@ TIMELINE_KINDS = {"generator", "exit_gate", "heal", "hook", "chest", "totem", "l
 
 
 def _session_dpc(session: SessionData, ctx: LearnerContext) -> tuple[float, str]:
+    """The turn rate a session's routes are integrated with, best first:
+
+    learned       the knowledge has an entry for the session's own game settings
+    this_session  the session's own ``mouse_yaw`` evidence (which runs first: ``uses``) - its picture
+                  CLOSURES if it has any (the flow-only estimate under-reads, 0.097 against 0.132 on the
+                  laptop), else the median of what it has
+    seed / carried  the prior the live app would start a trial with (``input/turn_prior.py``), wide
+    placeholder   nothing at all
+
+    The owner's first two laptop trials were integrated with the placeholder (0.04, a third of the true
+    0.132): nothing was learned for those settings yet, and ``mouse_yaw`` ran AFTER this learner in the
+    same digest. The batch alignment searches +- 25 % around this value, so their placement was noise."""
     got = learned_yaw(ctx.store, session.game_settings)
     if got is not None:
         return got[0], "learned"
     own = [e for e in ctx.store.evidence("mouse_yaw") if e.get("_session") == session.id and e.get("deg_per_count")]
-    if own:
-        return float(np.median([float(e["deg_per_count"]) for e in own])), "this_session"
+    closed = [float(e["closure_deg_per_count"]) for e in own if plausible_dpc(e.get("closure_deg_per_count"))]
+    if closed:
+        return float(np.median(closed)), "this_session"
+    flow = [float(e["deg_per_count"]) for e in own if plausible_dpc(e.get("deg_per_count"))]
+    if flow:  # (a rate no real setup can have is no measurement: review 10)
+        return float(np.median(flow)), "this_session"
+    by_settings = ctx.store.section("mouse_yaw").get("by_settings", {})
+    prior = select_prior(by_settings, session.game_settings, load_seed())
+    if prior.deg_per_count is not None:
+        return float(prior.deg_per_count), prior.source  # "carried" | "seed": k_sigma stays wide downstream
     return PLACEHOLDER_DPC, "placeholder"
 
 
@@ -90,8 +111,12 @@ def _flow_column(session: SessionData, start_ns: int, end_ns: int, t_ms: np.ndar
 
 class TrialTracksLearner:
     name = NAME
-    version = 3  # 3: timeline windows only (no match-state fallback when it exists), trials >= MIN_TRIAL_S
+    # 3: timeline windows only (no match-state fallback when it exists), trials >= MIN_TRIAL_S
+    # 4: the session's own turn rate first (mouse_yaw runs before this learner; closures before flow), then
+    #    the turn-rate prior, never the placeholder while anything is known
+    version = 4
     requires: tuple[str, ...] = ("trial_timeline",)
+    uses: tuple[str, ...] = ("mouse_yaw",)  # its fresh evidence of THIS session is this learner's turn rate
     needs_media = False
     title = "Routes walked"
 

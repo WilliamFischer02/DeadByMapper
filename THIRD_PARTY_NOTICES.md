@@ -58,6 +58,12 @@ IMAGES uploaded by wiki contributors; the wiki states CC BY-NC-SA for its conten
 and the licence of an individual image is on its file page (see `docs/MAP_SPEC.md` and each map's
 `sources`). No wiki image is in this repository. Note the NC term: this project is non-commercial.
 
+Multi-floor maps (Midwich Elementary School, The Game; `tools/import_floors.py`): each floor's outline, holes,
+stair / drop positions and exit-gate hints were derived as NUMBERS from the wiki's per-floor "Map Layout"
+drawings (e.g. `MidwichElementarySchoolOutline_LowerFloor.png`, `TheGameOutline_UpperFloor.png`), and the
+per-floor areas from the wiki's `Module:Datatable` (CC BY-NC-SA 3.0). Each map names them in `sources`, in
+`floors[].source` and in its `notes` paragraph after `[floor import]`.
+
 ## Turn-rate seed (`data/game/turn_rate_seed.json`)
 
 Measured on the project owner's own recordings. Its provenance text quotes one factual sentence from a

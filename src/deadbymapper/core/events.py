@@ -389,14 +389,15 @@ class UserMarkGenerator(Event):
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class UserMark(Event):
-    """Player hotkey annotation (input/hotkeys.py; F9 generator, F10 exit gate, F8 note by default).
+    """Player hotkey annotation (input/hotkeys.py; F9 generator, F10 exit gate, F8 note, F6 floor change
+    by default).
 
     Generator / exit-gate marks act as landmark fixes until perception detects interactions on its
     own (the localizer de-duplicates the two), and every mark doubles as a ground-truth label in
     recordings (docs/DATA_COLLECTION.md).
     """
 
-    kind: str  # "generator" | "exit_gate" | "note"
+    kind: str  # "generator" | "exit_gate" | "note" | "floor_change"
     note: str = ""
 
 

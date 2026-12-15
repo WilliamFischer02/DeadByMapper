@@ -40,6 +40,7 @@ VK = {
     "W": 0x57,
     "X": 0x58,
     "Z": 0x5A,
+    "F6": 0x75,
     "F7": 0x76,
     "F8": 0x77,
     "F9": 0x78,
@@ -78,7 +79,10 @@ class Action(enum.StrEnum):
 
 # DeadByMapper's own keys. Every one of them widens what the app observes while the game is focused,
 # so a new kind needs the user's explicit OK (docs/FAIR_PLAY.md "Not a keylogger", docs/DECISIONS.md).
-MARK_KINDS = ("generator", "exit_gate", "note")  # -> UserMark events (landmark fix + recording label)
+# "floor_change" (F6, the owner's OK of 2026-12-14: "find a different f key"): "I am changing floor here" -
+# pressed on a staircase or at a drop. For now a label only (where the stairs are, when the floor changed);
+# the localizer has no floor state yet and ignores it.
+MARK_KINDS = ("generator", "exit_gate", "note", "floor_change")  # -> UserMark events (fix / recording label)
 COMMAND_KINDS = ("minimap",)  # -> an app command, never an event of its own (F7: show / hide the minimap)
 HOTKEY_KINDS = (*MARK_KINDS, *COMMAND_KINDS)
 # Raw Input resolves generic modifiers to left/right codes; a binding to the generic code covers both.
