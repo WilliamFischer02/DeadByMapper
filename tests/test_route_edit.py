@@ -106,3 +106,12 @@ def test_a_locked_keyframe_stays_locked_when_saved():
     (b,) = re_.anchors_from([a.to_json()])
     assert b.locked and b.heading == 10.0
     assert not re_.anchors_from([{"t": 1.0, "kind": "point", "x": 0, "y": 0, "locked": "yes"}])[0].locked
+
+
+def test_the_players_word_about_a_wall_and_the_pages_snapping_are_kept_apart():
+    """A point snapped onto the published outline must not read as "the player confirmed the wall is here"."""
+    (a,) = re_.anchors_from([{"t": 1.0, "kind": "corner", "x": 0, "y": 0, "snapped": True}])
+    assert a.snapped and a.wall == ""
+    (b,) = re_.anchors_from([Anchor(1.0, "corner", 0.0, 0.0, wall="outer").to_json()])
+    assert b.wall == "outer" and not b.snapped
+    assert re_.anchors_from([{"t": 1.0, "kind": "corner", "x": 0, "y": 0, "wall": ["outer"]}])[0].wall == ""
