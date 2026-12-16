@@ -22,6 +22,7 @@ import numpy as np
 import pytest
 
 import deadbymapper.app as app_mod
+from deadbymapper import learn_capture
 from deadbymapper.app import App
 from deadbymapper.background_recorder import BackgroundRecorder, status_text
 from deadbymapper.capture.base import FrameMailbox
@@ -719,7 +720,7 @@ def test_the_recorders_video_gets_the_apps_name_mask(monkeypatch):
     app.start()
     try:
         assert app.media is not None
-        assert app.media.mask == app._stored_video_mask() and app.media.mask
+        assert app.media.mask == learn_capture.stored_video_mask() and app.media.mask
         assert app.media.mask_for is not None and app.media.mask_for(1280, 800)  # 16:10: a mask too
     finally:
         app.stop()

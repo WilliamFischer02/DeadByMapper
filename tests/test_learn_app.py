@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 import deadbymapper.app as app_mod
+from deadbymapper import learn_capture
 from deadbymapper.app import App
 from deadbymapper.capture.base import FrameMailbox
 from deadbymapper.capture.frame import Frame
@@ -691,17 +692,15 @@ def test_stored_video_is_never_left_unmasked(monkeypatch):
     import deadbymapper.capture.regions as regions_mod
     from deadbymapper.gamelink import game_config
 
-    monkeypatch.setattr(app_mod.App, "_build_live", _fake_live)
-    app = App("live", Settings())
     monkeypatch.setattr(game_config, "read_perception_settings", lambda *a, **k: {"HudScaleFactor": "100"})
-    normal = app._stored_video_mask()
+    normal = learn_capture.stored_video_mask()
     assert len(normal) == 1 and 0.05 < normal[0][0] < 0.15  # the measured name column
     monkeypatch.setattr(game_config, "read_perception_settings", lambda *a, **k: (_ for _ in ()).throw(OSError("ini")))
-    (wx, wy, ww, wh), (nx, ny, nw, nh) = app._stored_video_mask()[0], normal[0]
+    (wx, wy, ww, wh), (nx, ny, nw, nh) = learn_capture.stored_video_mask()[0], normal[0]
     assert wx <= nx and wy <= ny and wx + ww >= nx + nw and wy + wh >= ny + nh  # unreadable: every scale's place
     monkeypatch.setattr(regions_mod, "load_regions", lambda *a, **k: (_ for _ in ()).throw(ValueError("regions")))
-    assert app._stored_video_mask() == app_mod.DEFAULT_NAME_MASK
-    x, y, w, h = app_mod.DEFAULT_NAME_MASK[0]
+    assert learn_capture.stored_video_mask() == learn_capture.DEFAULT_NAME_MASK
+    x, y, w, h = learn_capture.DEFAULT_NAME_MASK[0]
     nx, ny, nw, nh = normal[0]
     assert x <= nx and y <= ny and x + w >= nx + nw and y + h >= ny + nh  # the fallback covers the real one
 
@@ -731,13 +730,11 @@ def test_stored_video_name_mask_follows_the_frame_aspect(tmp_path, monkeypatch):
     HUD layout (the game's layout there is not known for certain) and is never smaller than needed."""
     import numpy as np
 
-    from deadbymapper import app as app_mod
     from deadbymapper.capture.regions import candidate_layouts, load_regions
     from deadbymapper.recording.media import OFF_ASPECT_NAME_STRIP, MediaRecorder
 
-    app = app_mod.App.__new__(app_mod.App)
-    mask_for = app_mod.App._stored_video_mask_for(app)
-    base = app_mod.App._stored_video_mask(app)
+    mask_for = learn_capture.stored_video_mask_for()
+    base = learn_capture.stored_video_mask()
     assert mask_for(1280, 720) == base and mask_for(1920, 1080) == base
     wide = mask_for(1280, 800)
     names = load_regions()["survivor_names"]
@@ -775,17 +772,17 @@ def test_a_hud_scale_changed_during_a_session_masks_the_new_place_too(tmp_path, 
     app = app_mod.App.__new__(app_mod.App)
     app.mode, app._game_settings = "live", {}
     hud = {"v": 1.0}
-    monkeypatch.setattr(app_mod.App, "_mask_hud_scale", lambda self: hud["v"])
+    monkeypatch.setattr(learn_capture, "mask_hud_scale", lambda: hud["v"])
     rec = MediaRecorder(
         SimpleNamespace(subscribe=lambda *_a: None), None, tmp_path, SimpleNamespace(),
-        mask=app._stored_video_mask(), mask_for=app._stored_video_mask_for(),
+        mask=learn_capture.stored_video_mask(), mask_for=learn_capture.stored_video_mask_for(),
     )  # fmt: skip
     app.media = rec
     for size in ((1280, 720), (1280, 800)):
         hud["v"] = 1.0
         old = rec._mask(*size)
         hud["v"] = 0.7
-        new = app._stored_video_mask_for()(*size)
+        new = learn_capture.stored_video_mask_for()(*size)
         app._on_game_settings(GameSettingsObserved(ts_ns=1, values={}, changed=("HudScaleFactor",)))
         got = rec._mask(*size)
         assert set(old) <= set(got) and set(new) <= set(got) and set(new) != set(old)
@@ -794,26 +791,24 @@ def test_a_hud_scale_changed_during_a_session_masks_the_new_place_too(tmp_path, 
 def test_the_name_mask_never_opens(monkeypatch):
     """Review 8b: a HUD scale of 0 in the game's file gave a mask of zero area; a failing lookup at 21:9
     fell back to the 16:9 rectangle, which misses the column there."""
-    from deadbymapper import app as app_mod
     from deadbymapper.gamelink import game_config
     from deadbymapper.recording import media
     from deadbymapper.recording.media import MediaRecorder
 
-    app = app_mod.App.__new__(app_mod.App)
     for raw in ("0", "-50", "nan", "100000", "junk"):
         monkeypatch.setattr(game_config, "read_perception_settings", lambda raw=raw: {"HudScaleFactor": raw})
-        assert app_mod.App._mask_hud_scale() is None  # unknown: the widest mask (m14/integrity)
-        mask = app_mod.App._stored_video_mask(app)
+        assert learn_capture.mask_hud_scale() is None  # unknown: the widest mask (m14/integrity)
+        mask = learn_capture.stored_video_mask()
         assert mask and all(w > 0.01 and h > 0.01 for _x, _y, w, h in mask), raw
-        wide = app_mod.App._stored_video_mask_for(app)(1280, 800)
+        wide = learn_capture.stored_video_mask_for()(1280, 800)
         assert wide and all(w > 0.01 and h > 0.01 for _x, _y, w, h in wide), raw
 
     def failing(w, h):
         raise RuntimeError("no regions")
 
     rec = MediaRecorder.__new__(MediaRecorder)
-    rec.mask, rec.mask_for, rec._mask_by_size = app_mod.DEFAULT_NAME_MASK, failing, {}
-    assert rec._mask(1280, 720) == app_mod.DEFAULT_NAME_MASK  # 16:9: the measured rectangle is right
-    assert rec._mask(1280, 536) == (*app_mod.DEFAULT_NAME_MASK, media.OFF_ASPECT_NAME_STRIP)
+    rec.mask, rec.mask_for, rec._mask_by_size = learn_capture.DEFAULT_NAME_MASK, failing, {}
+    assert rec._mask(1280, 720) == learn_capture.DEFAULT_NAME_MASK  # 16:9: the measured rectangle is right
+    assert rec._mask(1280, 536) == (*learn_capture.DEFAULT_NAME_MASK, media.OFF_ASPECT_NAME_STRIP)
     rec.mask_for, rec._mask_by_size = (lambda w, h: ((0.1, 0.4, 0.0, 0.0),)), {}
-    assert rec._mask(1280, 800) == (*app_mod.DEFAULT_NAME_MASK, media.OFF_ASPECT_NAME_STRIP)  # empty = failed
+    assert rec._mask(1280, 800) == (*learn_capture.DEFAULT_NAME_MASK, media.OFF_ASPECT_NAME_STRIP)  # empty = failed

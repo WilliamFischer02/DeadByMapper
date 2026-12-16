@@ -16,7 +16,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import __version__
+from . import __version__, learn_capture
 from .config.paths import user_dir
 from .config.settings import Settings
 from .core.bus import EventBus
@@ -90,10 +90,6 @@ TURN_RATE_SETTINGS = frozenset(
 MOVE_HOLD_NS = 1_000_000_000  # a movement key held this long is walking, not typing in a menu
 MOVE_STALE_NS = 120_000_000_000  # a hold with no report for this long: its release was not seen
 MOVING_RECENT_NS = 30_000_000_000  # walked this recently = a trial is being played, whatever the screen says
-STORED_VIDEO_MASK = ("survivor_names",)  # hud regions blacked out in stored learn video (other players' names)
-# The same column as measured at 1920x1080 / HUD 100 %, a little padded: used when the regions file
-# cannot be read, so stored video is never left unmasked.
-DEFAULT_NAME_MASK = ((0.090, 0.370, 0.135, 0.340),)
 
 # Observations the live pipeline produces itself when a replayed session carries picture and sound;
 # their recorded copies are skipped so each moment is seen once (by today's detectors).
@@ -746,8 +742,8 @@ class App:
             # Only the game's own sound is ever stored: if Windows falls back to device loopback
             # (every app's audio), the recorder refuses the blocks (docs/FAIR_PLAY.md).
             audio_allowed=lambda audio=self.audio: bool(getattr(audio, "game_only", False)),
-            mask=self._stored_video_mask(),
-            mask_for=self._stored_video_mask_for(),
+            mask=learn_capture.stored_video_mask(),
+            mask_for=learn_capture.stored_video_mask_for(),
         )
         pipeline = getattr(self.audio, "pipeline", None)
         if pipeline is not None:
@@ -794,84 +790,6 @@ class App:
                 context.append(dataclasses.replace(self._map_evt, ts_ns=now))
         for e in context:
             recorder.write(e)
-
-    @staticmethod
-    def _mask_hud_scale() -> float | None:
-        """The HUD scale the name mask is placed with: the game's setting, or None when it is unknown
-        (unreadable, absent, out of range - a value of 0 in the file gave a mask of zero area, review 8b).
-        Unknown means the WIDEST mask: the name column under every possible HUD scale."""
-        try:
-            from .gamelink.game_config import hud_scale, read_perception_settings
-
-            hud = hud_scale(read_perception_settings())
-        except Exception:
-            log.warning("HUD scale unreadable - masking names at every HUD scale", exc_info=True)
-            return None
-        return hud
-
-    @staticmethod
-    def _mask_scales(hud: float | None) -> tuple[float, ...]:
-        from .gamelink.game_config import HUD_SCALES_POSSIBLE
-
-        return HUD_SCALES_POSSIBLE if hud is None else (hud,)
-
-    @staticmethod
-    def _bounding(rect_sets: list[tuple[tuple[float, float, float, float], ...]]) -> tuple:
-        """Per position, the bounding box of the rectangles at that position in every set (one set: as is)."""
-        if len(rect_sets) == 1:
-            return tuple(rect_sets[0])
-        out = []
-        for rects in zip(*rect_sets, strict=True):
-            x0, y0 = min(r[0] for r in rects), min(r[1] for r in rects)
-            x1, y1 = max(r[0] + r[2] for r in rects), max(r[1] + r[3] for r in rects)
-            out.append((x0, y0, x1 - x0, y1 - y0))
-        return tuple(out)
-
-    def _stored_video_mask(self) -> tuple[tuple[float, float, float, float], ...]:
-        """Rectangles blacked out in stored learn video: the in-trial column of other players' names.
-        No detector reads it (it is a ``never_ocr`` region), so nothing is lost by not keeping it.
-        Never fails open: if the regions cannot be read, the measured default rectangle (HUD scale
-        100 %) is used - video is not stored unmasked; an unknown HUD scale masks every scale's place."""
-        hud = self._mask_hud_scale()
-        try:
-            from .capture.regions import load_regions
-
-            regions = load_regions()
-            sets = []
-            for s in self._mask_scales(hud):
-                rects = []
-                for name in STORED_VIDEO_MASK:
-                    r = regions[name].scaled(s)
-                    if not (r.w > 0.01 and r.h > 0.01):
-                        raise ValueError(f"{name}: empty mask at HUD scale {s}")
-                    rects.append((r.x, r.y, r.w, r.h))
-                sets.append(tuple(rects))
-            return self._bounding(sets)
-        except Exception:
-            log.exception("name regions unreadable - masking the default name column")
-            return DEFAULT_NAME_MASK
-
-    def _stored_video_mask_for(self) -> Callable[[int, int], tuple[tuple[float, float, float, float], ...]]:
-        """The name mask per stored frame size. At 16:9 it is exactly ``_stored_video_mask()``; at another
-        aspect ratio, where the game's HUD layout is not known for certain, it is the union of the name
-        column under EVERY candidate layout, padded - too much black is harmless, a name is not."""
-        fallback = self._stored_video_mask()
-        hud = self._mask_hud_scale()
-
-        def rects(w: int, h: int) -> tuple[tuple[float, float, float, float], ...]:
-            if h <= 0 or abs(w / h - 16 / 9) <= 0.01 * (16 / 9):
-                return fallback
-            from .capture.regions import privacy_mask_rects
-
-            pad = 0.01
-            out = []
-            sets = [privacy_mask_rects(STORED_VIDEO_MASK, w, h, s) for s in self._mask_scales(hud)]
-            for x, y, rw, rh in self._bounding(sets):
-                x0, y0 = max(0.0, x - pad), max(0.0, y - pad)
-                out.append((x0, y0, min(1.0, x + rw + pad) - x0, min(1.0, y + rh + pad) - y0))
-            return tuple(out)
-
-        return rects
 
     def _stop_learn_capture(self) -> None:
         with self._learn_lock:
@@ -1031,7 +949,7 @@ class App:
         if self.mode == "live" and "HudScaleFactor" in e.changed:
             media = self.media  # (no lock: a recorder made after this reads the changed setting itself)
             if media is not None:  # the names move with the HUD: mask their new place as well (review 10c)
-                media.add_mask(self._stored_video_mask(), self._stored_video_mask_for())
+                media.add_mask(learn_capture.stored_video_mask(), learn_capture.stored_video_mask_for())
         if self.mode == "demo" or not set(e.changed) & TURN_RATE_SETTINGS:
             return
         if not self._trial_in_progress():
