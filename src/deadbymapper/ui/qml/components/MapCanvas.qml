@@ -23,7 +23,7 @@ Item {
     // layer at 1:1 does (as the inset and PageScroll); the hardware backends clip by themselves
     // (and as the pane's inset: its soft area reaches past the small box). A software layer has no alpha: the inset gets
     // an opaque backing in the inset frame's colour there (offscreen QA only)
-    readonly property bool softLayer: GraphicsInfo.api === GraphicsInfo.Software && (inset || zt > 0) && Screen.devicePixelRatio === 1
+    readonly property bool softLayer: GraphicsInfo.api === GraphicsInfo.Software && (inset || zt > 0 || userZoom > 1) && Screen.devicePixelRatio === 1
     layer.enabled: softLayer
 
     property bool live: true
@@ -87,11 +87,16 @@ Item {
     // ... and, only while a LOCKED dot is shown, a little closer (docs/UI_DESIGN.md "Zoom on lock"):
     // `zoom` eases 1 -> zoomK, the view centres on the player (a dead-zone camera that re-centres only
     // when the player leaves the middle of the view) and never shows space beyond the map's border.
-    readonly property real s: s0 * zoom
+    // the Routes editor's own zoom and pan (never live): `userZoom` x the fit, centred on (userCX, userCY) metres -
+    // the view is recomputed (strokes stay 1 px, text is laid out at its size), never a bitmap zoom
+    property real userZoom: 1
+    property real userCX: mapW / 2
+    property real userCY: mapH / 2
+    readonly property real s: s0 * (live ? zoom : userZoom)
     readonly property real sy: s * squash
     readonly property real zt: zoomK > 1 ? Math.max(0, Math.min(1, (zoom - 1) / (zoomK - 1))) : 0
-    readonly property real viewCX: (mapW / 2) * (1 - zt) + camX * zt
-    readonly property real viewCY: (mapH / 2) * (1 - zt) + camY * zt
+    readonly property real viewCX: !live && userZoom > 1 ? userCX : (mapW / 2) * (1 - zt) + camX * zt
+    readonly property real viewCY: !live && userZoom > 1 ? userCY : (mapH / 2) * (1 - zt) + camY * zt
     readonly property real ox: Math.round(axisOrigin(width, fitW, viewCX, s))
     // in 3-D the drawing starts e3y above the map's 0 (the heights of whatever stands at its top edge)
     readonly property real oy: Math.round(axisOrigin(height, fitH + e3y, viewCY + e3y, sy) + e3y * sy)
@@ -325,7 +330,7 @@ Item {
         return out
     }
 
-    Rectangle { anchors.fill: parent; visible: cv.inset && cv.softLayer; color: theme.paneBase }
+    Rectangle { anchors.fill: parent; visible: (cv.inset || !cv.live) && cv.softLayer; color: cv.inset ? theme.paneBase : theme.bg }
 
     // ------------------------------------------------------------ tap-to-fix ("I am here")
     MouseArea {
