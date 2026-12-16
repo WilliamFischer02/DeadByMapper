@@ -33,7 +33,7 @@ from __future__ import annotations
 import math
 from collections import OrderedDict
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from typing import Any
 
 import cv2
@@ -53,11 +53,15 @@ F64 = NDArray[np.float64]
 # ------------------------------------------------------------------------------------------------- the grid
 CELL_M = 2.0  # translation step: below the 8 m "right" radius and the 2 m outline error
 PSI_STEP_DEG = 5.0  # 72 turns: 5 deg is 4.4 m at 50 m from the piece's start
-SCALE_BANK = (0.94, 1.0, 1.06)  # the trial's size (speed / haste / walked-into-a-wall): +-6 % covers the measured spread
+SCALE_BANK = (0.94, 1.0, 1.06)  # the trial size (speed, haste, walls): +-6 %
 SCALE_PRIOR_SIGMA = 0.05
 GRID_MARGIN_M = 6.0  # a piece's first sample lies at most this far outside the outline's box
 PATH_STEP_M = 4.0  # one outline point per this much path (autofit OUT_STEP_M)
 MIN_PIECE_M = 3.0  # a piece shorter than this with nothing on it is folded into the gap around it
+SEG_M = 80.0  # a piece is cut into segments of at most this much path (0 = rigid pieces) ...
+HEAD_CORE_DEG = 4.0  # ... whose turns differ by a core (turn-rate error over one segment) ...
+HEAD_JUMP_DEG = 20.0  # ... or a jump (heading audit: 10-25 deg; simulator: 15 deg every 40 s) ...
+HEAD_JUMP_RATE_S = 1.0 / 60.0  # ... at this rate (autofit HEADING_JUMP_RATE_S)
 
 # ------------------------------------------------------------------------------------------------- the terms
 OUT_TOL_M = 2.0  # the outline is drawn +-2 m (outline.OUTLINE_ERR_M)
@@ -142,7 +146,12 @@ def input_from_trial(td: Any, dpc: float | None = None) -> tuple[RouteInput, flo
     )
     escaped = any(st == "escaped" for _t, st in td.statuses)
     inp = RouteInput(
-        np.asarray(r.t_s, float), np.asarray(r.x, float), np.asarray(r.y, float), np.asarray(r.length, float), gaps, stops
+        np.asarray(r.t_s, float),
+        np.asarray(r.x, float),
+        np.asarray(r.y, float),
+        np.asarray(r.length, float),
+        gaps,
+        stops,
     )
     return inp, td.exit_t, escaped
 
@@ -317,6 +326,8 @@ class _Seg:
     length: float
     gap_before: Gap | None = None
     limit_before: float = 0.0
+    link: str = ""  # how it hangs on the segment before: "gap" (heading lost, gap limit) | "split" (same piece)
+    dt_before: float = 0.0  # "split": seconds the segment before lasted (the heading-change prior)
 
 
 def _segments(inp: RouteInput, edit: RouteEdit | None, exit_t: float | None) -> list[_Seg]:
@@ -336,40 +347,70 @@ def _segments(inp: RouteInput, edit: RouteEdit | None, exit_t: float | None) -> 
     anchors = [a for a in (edit.anchors if edit is not None else ()) if a.source == "player"]
     segs: list[_Seg] = []
     carry_extra = 0.0
-    for k, (i0, i1) in enumerate(pieces):
-        L = float(inp.length[i1 - 1] - inp.length[i0])
-        t0, t1 = float(inp.t[i0]), float(inp.t[i1 - 1])
-        mine_a = [a for a in anchors if t0 - 1e-6 <= a.t <= t1 + 1e-6]
-        has_obj = any(t0 - 1e-6 <= v <= t1 + 1e-6 for g in groups for v in g.visits)
+    for k, (p0, p1) in enumerate(pieces):
+        Lp = float(inp.length[p1 - 1] - inp.length[p0])
+        tp0, tp1 = float(inp.t[p0]), float(inp.t[p1 - 1])
         g_before = gap_of[k]
-        if segs and L < MIN_PIECE_M and not mine_a and not has_obj and k < len(pieces) - 1:
-            # nothing to place: the next gap starts here (its limit grows by this piece's length)
-            carry_extra += (g_before.limit_m if g_before is not None else 0.0) + L
-            continue
-        start = np.array([inp.x[i0], inp.y[i0]])
-        sel = np.searchsorted(inp.length[i0:i1], inp.length[i0] + np.arange(0.0, L + 1e-9, PATH_STEP_M))
-        sel = np.unique(np.clip(sel, 0, i1 - i0 - 1)) + i0
-        sel = np.unique(np.append(sel, i1 - 1))
-        path = np.stack([inp.x[sel], inp.y[sel]], 1) - start
-        pexit = (inp.t[sel] >= exit_t) if exit_t is not None else np.zeros(len(sel), bool)
-        rs = math.hypot(ROUTE_SIGMA_M, ROUTE_SIGMA_FRAC * L)
-        objs: list[tuple[str, F64, float]] = []
-        for g in groups:
-            vs = [v for v in g.visits if t0 - 1e-6 <= v <= t1 + 1e-6]
-            if not vs:
+        if segs and Lp < MIN_PIECE_M and k < len(pieces) - 1:
+            if not any(tp0 - 1e-6 <= a.t <= tp1 + 1e-6 for a in anchors) and not any(
+                tp0 - 1e-6 <= v <= tp1 + 1e-6 for g in groups for v in g.visits
+            ):  # nothing to place: the next gap starts here (its limit grows by this piece's length)
+                carry_extra += (g_before.limit_m if g_before is not None else 0.0) + Lp
                 continue
-            p = np.array([[np.interp(v, inp.t, inp.x), np.interp(v, inp.t, inp.y)] for v in vs]).mean(0)
-            objs.append((g.kind, p - start, rs))
-        an = [(a, np.array([np.interp(a.t, inp.t, inp.x), np.interp(a.t, inp.t, inp.y)]) - start) for a in mine_a]
-        allp = np.stack([inp.x[i0:i1], inp.y[i0:i1]], 1) - start
-        cen = allp.mean(0)
-        seg = _Seg(k, i0, i1, start, path, pexit, objs, an, cen, float(np.hypot(*allp.T).max()), L)
-        if segs:
-            seg.gap_before = g_before
-            seg.limit_before = (g_before.limit_m if g_before is not None else 0.0) + carry_extra
-        carry_extra = 0.0
-        segs.append(seg)
+        n_seg = max(1, int(math.ceil(Lp / SEG_M))) if SEG_M > 0 else 1
+        cuts = (
+            [p0]
+            + [
+                int(np.clip(np.searchsorted(inp.length, inp.length[p0] + Lp * c / n_seg), p0 + 1, p1 - 1))
+                for c in range(1, n_seg)
+            ]
+            + [p1]
+        )
+        cuts = sorted(set(cuts))
+        for c in range(len(cuts) - 1):
+            i0, i1 = cuts[c], cuts[c + 1]
+            if c < len(cuts) - 2:
+                i1 = min(i1 + 1, p1)  # neighbouring segments share their boundary sample
+            seg = _one_segment(inp, k, i0, i1, groups, anchors, exit_t, first=(c == 0))
+            if c == 0 and segs:
+                seg.link, seg.gap_before = "gap", g_before
+                seg.limit_before = (g_before.limit_m if g_before is not None else 0.0) + carry_extra
+                carry_extra = 0.0
+            elif c > 0:
+                prev = segs[-1]
+                seg.link, seg.dt_before = "split", float(inp.t[prev.i1 - 1] - inp.t[prev.i0])
+            segs.append(seg)
     return segs
+
+
+def _one_segment(
+    inp: RouteInput, piece: int, i0: int, i1: int, groups: Sequence[Any], anchors: list[Anchor],
+    exit_t: float | None, *, first: bool,
+) -> _Seg:  # fmt: skip
+    L = float(inp.length[i1 - 1] - inp.length[i0])
+    t0, t1 = float(inp.t[i0]), float(inp.t[i1 - 1])
+    lo = t0 - 1e-6 if first else t0 + 1e-6  # a shared boundary sample belongs to the earlier segment
+    start = np.array([inp.x[i0], inp.y[i0]])
+    sel = np.searchsorted(inp.length[i0:i1], inp.length[i0] + np.arange(0.0, L + 1e-9, PATH_STEP_M))
+    sel = np.unique(np.clip(sel, 0, i1 - i0 - 1)) + i0
+    sel = np.unique(np.append(sel, i1 - 1))
+    path = np.stack([inp.x[sel], inp.y[sel]], 1) - start
+    pexit = (inp.t[sel] >= exit_t) if exit_t is not None else np.zeros(len(sel), bool)
+    rs = math.hypot(ROUTE_SIGMA_M, ROUTE_SIGMA_FRAC * L)
+    objs: list[tuple[str, F64, float]] = []
+    for g in groups:
+        vs = [v for v in g.visits if lo <= v <= t1 + 1e-6]
+        if not vs:
+            continue
+        p = np.array([[np.interp(v, inp.t, inp.x), np.interp(v, inp.t, inp.y)] for v in vs]).mean(0)
+        objs.append((g.kind, p - start, rs))
+    an = [
+        (a, np.array([np.interp(a.t, inp.t, inp.x), np.interp(a.t, inp.t, inp.y)]) - start)
+        for a in anchors
+        if lo <= a.t <= t1 + 1e-6
+    ]
+    allp = np.stack([inp.x[i0:i1], inp.y[i0:i1]], 1) - start
+    return _Seg(piece, i0, i1, start, path, pexit, objs, an, allp.mean(0), float(np.hypot(*allp.T).max()), L)
 
 
 def _rot(thetas: F64) -> tuple[F64, F64]:
@@ -540,26 +581,57 @@ class _Problem:
             ]
         return out
 
-    def forward(self, U: list[F32]) -> tuple[list[F32], F64]:
-        """alpha per segment and log Z per scale."""
+    def theta_kernel(self, dt: float) -> F32:
+        """K[t_new, t_old] = p(turn of this segment | turn of the one before), columns sum to 1."""
+        pj = 1.0 - math.exp(-max(dt, 0.0) * HEAD_JUMP_RATE_S)
+        d = (self.thetas[:, None] - self.thetas[None, :] + 180.0) % 360.0 - 180.0
+        k = (1.0 - pj) * np.exp(-0.5 * (d / HEAD_CORE_DEG) ** 2) / HEAD_CORE_DEG
+        k += pj * np.exp(-0.5 * (d / HEAD_JUMP_DEG) ** 2) / HEAD_JUMP_DEG
+        return (k / k.sum(0, keepdims=True)).astype(np.float32)
+
+    @staticmethod
+    def _move(prob: F32, dy: NDArray[np.int64], dx: NDArray[np.int64], sign: int) -> F32:
+        """Per turn t: sign +1 -> out[t, i + dy, j + dx] = prob[t, i, j] (push); -1 -> out[t, i, j] = prob[t, i + dy,
+        j + dx] (pull). Zero outside."""
+        T, H, W = prob.shape
+        out = np.zeros_like(prob)
+        for t in range(T):
+            a, b = int(dy[t]) * sign, int(dx[t]) * sign
+            if abs(a) >= H or abs(b) >= W:
+                continue
+            out[t, max(a, 0) : H + min(a, 0), max(b, 0) : W + min(b, 0)] = prob[
+                t, max(-a, 0) : H - max(a, 0), max(-b, 0) : W - max(b, 0)
+            ]
+        return out
+
+    def forward(self, U: list[F32], q0: int = 0, before: list[F32] | None = None) -> tuple[list[F32], F64]:
+        """alpha per segment and log Z per scale; from segment ``q0`` on, with the alphas ``before`` it (a rerun)."""
         S = self.shape[0]
-        alphas: list[F32] = []
+        alphas: list[F32] = list(before[:q0]) if before is not None else []
         for q, seg in enumerate(self.segs):
+            if q < len(alphas):
+                continue
             if q == 0:
-                a = U[0].copy()
-            else:
-                prev, k = alphas[-1], self.kernel(seg.limit_before)
-                dy, dx = self.end_shift(self.segs[q - 1])
-                a = np.empty(self.shape, np.float32)
-                for s in range(S):
-                    mx = float(prev[s].max())
-                    if not math.isfinite(mx):
-                        a[s] = -np.inf
-                        continue
-                    e = self._push(np.exp(prev[s] - mx), dy[s], dx[s])
-                    g = self._conv(e, k)
-                    with np.errstate(divide="ignore"):
-                        a[s] = U[q][s] + (np.log(np.maximum(g, 0.0)) + mx)[None]
+                alphas.append(U[0].copy())
+                continue
+            prev = alphas[-1]
+            dy, dx = self.end_shift(self.segs[q - 1])
+            a = np.empty(self.shape, np.float32)
+            kt = self.theta_kernel(seg.dt_before) if seg.link == "split" else None
+            k = self.kernel(seg.limit_before) if kt is None else None
+            for s in range(S):
+                mx = float(prev[s].max())
+                if not math.isfinite(mx):
+                    a[s] = -np.inf
+                    continue
+                pr = np.exp(prev[s] - mx)
+                if kt is None:
+                    g = self._conv(self._push(pr, dy[s], dx[s]), k)[None]
+                else:
+                    e = self._move(pr, dy[s], dx[s], +1)
+                    g = (kt @ e.reshape(len(kt), -1)).reshape(e.shape)
+                with np.errstate(divide="ignore"):
+                    a[s] = U[q][s] + np.log(np.maximum(g, 0.0)) + mx
             alphas.append(a)
         last = alphas[-1].reshape(S, -1)
         mx = last.max(1)
@@ -573,15 +645,24 @@ class _Problem:
         betas: list[F32] = [np.zeros(self.shape, np.float32) for _ in range(n)]
         for q in range(n - 2, -1, -1):
             nxt = self.segs[q + 1]
-            k = self.kernel(nxt.limit_before)
             dy, dx = self.end_shift(self.segs[q])
+            kt = self.theta_kernel(nxt.dt_before) if nxt.link == "split" else None
+            k = self.kernel(nxt.limit_before) if kt is None else None
             for s in range(S):
                 v = U[q + 1][s] + betas[q + 1][s]
                 mx = float(v.max())
-                h = np.exp(v - mx).sum(0)
-                j = self._conv(h, k)
+                if not math.isfinite(mx):
+                    betas[q][s] = -np.inf
+                    continue
+                h = np.exp(v - mx)
+                if kt is None:
+                    j = self._conv(h.sum(0), k)
+                    back = self._pull(j, dy[s], dx[s])
+                else:
+                    h = (kt.T @ h.reshape(len(kt), -1)).reshape(h.shape)
+                    back = self._move(h, dy[s], dx[s], -1)
                 with np.errstate(divide="ignore"):
-                    betas[q][s] = np.log(np.maximum(self._pull(j, dy[s], dx[s]), 0.0)) + mx
+                    betas[q][s] = np.log(np.maximum(back, 0.0)) + mx
         return betas
 
     # ------------------------------------------------------------------ geometry of placements
@@ -631,24 +712,71 @@ def _apply(pose: tuple[float, float, float, float], x: F64, y: F64) -> tuple[F64
 
 
 # ================================================================================================= entry point
+def learned_places(learned: Any, exclude: str | None = None) -> list[Any] | None:
+    """The learned generator places of one map from what the page has: the raw ``map_layout`` entry
+    (``section["by_map"][map_id]``: {"generators": [...], ...}), a list of candidates (objects or dicts), or nothing.
+    None when the map waits for a floor state (``{"waiting_for": "floors"}``: nothing is proposed there).
+    ``exclude``: a trial key ("<session>#<trial>") whose own stops made places - those places are left out (a trial
+    must not be placed by its own earlier placement)."""
+    if learned is None:
+        return []
+    if isinstance(learned, dict):
+        if learned.get("waiting_for"):
+            return None
+        items = learned.get("generators", [])
+    else:
+        items = learned
+    if not isinstance(items, (list, tuple)):
+        return []
+    out = []
+    for c in items:
+        members = c.get("members", []) if isinstance(c, dict) else getattr(c, "members", [])
+        if exclude is not None and isinstance(members, (list, tuple)) and exclude in members:
+            continue
+        out.append(c)
+    return out
+
+
+def _input_ok(inp: Any) -> bool:
+    try:
+        n = len(inp.t)
+        arrs = [np.asarray(a, float) for a in (inp.t, inp.x, inp.y, inp.length)]
+    except (AttributeError, TypeError, ValueError):
+        return False
+    return (
+        n >= 2
+        and all(a.shape == (n,) and bool(np.isfinite(a).all()) for a in arrs)
+        and bool(np.all(np.diff(arrs[0]) >= 0.0))
+    )
+
+
 def propose(
     inp: RouteInput,
     m: MapData,
-    learned_spots: Sequence[Any] = (),
+    learned: Any = None,
     edit: RouteEdit | None = None,
     limit: int = 5,
     *,
     exit_t: float | None = None,
     escaped: bool = False,
+    exclude: str | None = None,
     terms: Terms = DEFAULT_TERMS,
 ) -> tuple[Proposal, ...]:
-    """The best placements of a finished route on its map, best first (at most ``limit``). Pure and deterministic.
+    """The best placements of a finished route on its map, best first (at most ``limit``). Pure and deterministic;
+    () when there is nothing to say (no outline, two floors, a route too short) - never raises for odd input.
 
-    ``learned_spots``: generator places learned from the player's placed trials (layout_learning.Candidate or dicts).
-    ``edit``: what the player already set; its player anchors are hard evidence and are kept in every proposal.
-    ``exit_t`` / ``escaped``: from when the route may leave the map (exit_tail) and whether it ended in an escape."""
-    return tuple(p.proposal for p in propose_placed(inp, m, learned_spots, edit, limit, exit_t=exit_t,
-                                                     escaped=escaped, terms=terms))  # fmt: skip
+    ``learned``: the map's raw ``map_layout`` entry or a list of learned generator places (``learned_places``).
+    ``edit``: what the player already set; its player anchors are hard evidence and come back untouched in every
+    proposal. ``exit_t`` / ``escaped``: from when the route may leave the map (exit_tail) and whether it ended in an
+    escape. ``exclude``: this trial's key, so that its own earlier placement does not place it."""
+    try:
+        spots = learned_places(learned, exclude)
+        if spots is None or m is None or m.is_multi_floor or not _input_ok(inp):
+            return ()
+        return tuple(p.proposal for p in propose_placed(inp, m, spots, edit, limit, exit_t=exit_t,
+                                                         escaped=escaped, terms=terms))  # fmt: skip
+    except (ValueError, TypeError, ArithmeticError, IndexError, KeyError, AttributeError, cv2.error):
+        return ()
 
 
 def propose_placed(
@@ -702,28 +830,40 @@ def propose_placed(
                 break
         return out
 
-    top_mass = [families(q, 1)[0][0] if families(q, 1) else 1.0 for q in range(len(pr.segs))]
+    top_mass = []
+    for q in range(len(pr.segs)):
+        f1 = families(q, 1)
+        top_mass.append(f1[0][0] if f1 else 1.0)
     judged = [q for q, sg in enumerate(pr.segs) if sg.length >= 10.0] or [0]
     lead = min(judged, key=lambda q: (top_mass[q], q))
-    fams = families(lead, MAX_FAMILIES)
+    fams = families(lead, max(int(limit), 1) + 3)
 
-    placed: list[tuple[float, list[tuple[int, int, int, int]]]] = []
+    placed: list[list[tuple[int, int, int, int]]] = []
     for _mass, pose in fams:
         chain = _complete(pr, U, alphas, betas, lead, pose)
-        if any(chain == c for _, c in placed):
-            continue
-        placed.append((0.0, chain))
-    # exact joint share of each proposal: Z restricted to its families / Z
+        if chain not in placed:
+            placed.append(chain)
+    # The share of a proposal: P(every piece is where it says), each piece judged at its middle segment (the
+    # page's "right": within SAME_M / SAME_DEG). Exact: Z restricted at those segments / Z.
+    reps = []
+    for k in sorted({sg.piece for sg in pr.segs}):
+        qs = [q for q, sg in enumerate(pr.segs) if sg.piece == k]
+        mid = 0.5 * (pr.inp.length[pr.segs[qs[0]].i0] + pr.inp.length[pr.segs[qs[-1]].i1 - 1])
+        reps.append(next((q for q in qs if pr.inp.length[pr.segs[q].i1 - 1] >= mid), qs[-1]))
     results = []
-    for _, chain in placed:
-        masks = []
-        for q, (s, t, i, j) in enumerate(chain):
+    for chain in placed:
+        masks = {}
+        for q in range(len(pr.segs)):
+            s, t, i, j = chain[q]
             cx, cy = pr.centre_of(pr.segs[q], s, t, i, j)
-            masks.append(pr.family_mask(pr.segs[q], cx, cy, float(pr.thetas[t])))
-        Ur = [np.where(mk, u, -np.inf).astype(np.float32) for u, mk in zip(U, masks, strict=True)]
-        _, lzr = pr.forward(Ur)
-        share = math.exp(min(_lse(lzr + pr.log_prior_s) - tot, 0.0))
+            masks[q] = pr.family_mask(pr.segs[q], cx, cy, float(pr.thetas[t]))
         piece_share = tuple(min(math.exp(_lse(margs[q][masks[q]])), 1.0) for q in range(len(pr.segs)))
+        if len(reps) == 1:
+            share = piece_share[reps[0]]
+        else:
+            Ur = [np.where(masks[q], u, -np.inf).astype(np.float32) if q in reps else u for q, u in enumerate(U)]
+            _, lzr = pr.forward(Ur, reps[0], alphas)
+            share = math.exp(min(_lse(lzr + pr.log_prior_s) - tot, 0.0))
         results.append((share, chain, piece_share))
     results = _cross_terms(pr, results)
     results.sort(key=lambda r: -r[0])
@@ -733,29 +873,43 @@ def propose_placed(
 def _complete(
     pr: _Problem, U: list[F32], alphas: list[F32], betas: list[F32], lead: int, pose: tuple[int, int, int, int]
 ) -> list[tuple[int, int, int, int]]:
-    """The best placement of every other piece given the lead's (one scale for the trial)."""
+    """The best placement of every other segment given the lead's (one scale for the trial)."""
     s = pose[0]
     n = len(pr.segs)
     chain: list[tuple[int, int, int, int] | None] = [None] * n
     chain[lead] = pose
     X, Y = pr.f.xs(), pr.f.ys()
+    ii, jj = np.arange(pr.f.h)[:, None], np.arange(pr.f.w)[None, :]
     for q in range(lead + 1, n):
+        seg = pr.segs[q]
         _, tp, ip, jp = chain[q - 1]  # type: ignore[misc]
         dy, dx = pr.end_shift(pr.segs[q - 1])
         ey, ex = ip + int(dy[s, tp]), jp + int(dx[s, tp])
-        lk = _link_log(pr, pr.segs[q].limit_before, X[None, :] - (pr.f.gx0 + CELL_M * ex),
-                       Y[:, None] - (pr.f.gy0 + CELL_M * ey))  # fmt: skip
-        v = U[q][s] + betas[q][s] + lk[None]
+        if seg.link == "split":
+            kt = pr.theta_kernel(seg.dt_before)
+            with np.errstate(divide="ignore"):
+                lt = np.log(kt[:, tp])
+            lk = lt[:, None, None] - ((ii - ey) ** 2 + (jj - ex) ** 2)[None].astype(np.float32)
+        else:
+            lk = _link_log(pr, seg.limit_before, X[None, :] - (pr.f.gx0 + CELL_M * ex),
+                           Y[:, None] - (pr.f.gy0 + CELL_M * ey))[None]  # fmt: skip
+        v = U[q][s] + betas[q][s] + lk
         t, i, j = np.unravel_index(int(np.argmax(v)), v.shape)
         chain[q] = (s, int(t), int(i), int(j))
     for q in range(lead - 1, -1, -1):
+        nxt = pr.segs[q + 1]
         _, tn, i_n, jn = chain[q + 1]  # type: ignore[misc]
         dy, dx = pr.end_shift(pr.segs[q])
-        sx, sy = pr.f.gx0 + CELL_M * jn, pr.f.gy0 + CELL_M * i_n
-        # end of q under each (t, i, j) = start cell + shift(t)
-        ex = X[None, None, :] + CELL_M * dx[s][:, None, None]
-        ey = Y[None, :, None] + CELL_M * dy[s][:, None, None]
-        lk = _link_log(pr, pr.segs[q + 1].limit_before, ex - sx, ey - sy)
+        # the end of q under each (t, i, j) = its start cell + shift(t)
+        ei = ii[None] + dy[s][:, None, None]
+        ej = jj[None] + dx[s][:, None, None]
+        if nxt.link == "split":
+            kt = pr.theta_kernel(nxt.dt_before)
+            with np.errstate(divide="ignore"):
+                lt = np.log(kt[tn, :])
+            lk = lt[:, None, None] - ((ei - i_n) ** 2 + (ej - jn) ** 2).astype(np.float32)
+        else:
+            lk = _link_log(pr, nxt.limit_before, CELL_M * (ej - jn), CELL_M * (ei - i_n))
         v = alphas[q][s] + lk
         t, i, j = np.unravel_index(int(np.argmax(v)), v.shape)
         chain[q] = (s, int(t), int(i), int(j))
@@ -832,12 +986,26 @@ def _placed(
     poses: list[tuple[float, float, float, float]] = []
     pshare: list[float] = []
     for k, (i0, i1) in enumerate(pieces):
-        q = next((q for q, sg in enumerate(pr.segs) if sg.piece == k), None)
-        if q is None:  # folded piece: take the next placed one's pose (it is short and empty)
-            q = next((q for q, sg in enumerate(pr.segs) if sg.piece > k), len(pr.segs) - 1)
-        poses.append(poses_seg[q])
-        pshare.append(piece_share[q])
-        x[i0:i1], y[i0:i1] = _apply(poses_seg[q], inp.x[i0:i1], inp.y[i0:i1])
+        qs = [q for q, sg in enumerate(pr.segs) if sg.piece == k]
+        if not qs:  # folded piece: take the next placed one's pose (it is short and empty)
+            qs = [next((q for q, sg in enumerate(pr.segs) if sg.piece > k), len(pr.segs) - 1)]
+        poses.append(poses_seg[qs[0]])
+        pshare.append(min(piece_share[q] for q in qs))
+        px, py = inp.x[i0:i1], inp.y[i0:i1]
+        if len(qs) == 1:
+            x[i0:i1], y[i0:i1] = _apply(poses_seg[qs[0]], px, py)
+            continue
+        # segments of one piece: each sample between the two nearest segment centres, blended (no seam)
+        cen = np.array([0.5 * (inp.length[pr.segs[q].i0] + inp.length[pr.segs[q].i1 - 1]) for q in qs])
+        xs = np.stack([_apply(poses_seg[q], px, py)[0] for q in qs])
+        ys = np.stack([_apply(poses_seg[q], px, py)[1] for q in qs])
+        pos = np.interp(inp.length[i0:i1], cen, np.arange(len(qs), dtype=float))
+        lo = np.floor(pos).astype(int)
+        hi = np.minimum(lo + 1, len(qs) - 1)
+        w = pos - lo
+        cols = np.arange(i1 - i0)
+        x[i0:i1] = (1 - w) * xs[lo, cols] + w * xs[hi, cols]
+        y[i0:i1] = (1 - w) * ys[lo, cols] + w * ys[hi, cols]
     for k in range(1, len(pieces)):  # inside a gap: the straight link
         j0, i0 = pieces[k - 1][1], pieces[k][0]
         if i0 > j0:
@@ -859,15 +1027,14 @@ def _placed(
     return Placed(prop, x, y, tuple(poses), tuple(pshare), tuple(pieces))
 
 
-def _auto_anchors(
-    pr: _Problem, poses: list[tuple[float, float, float, float]], x: F64, y: F64
-) -> tuple[Anchor, ...]:
-    """The player's anchors, and per piece two "auto" points that fix it (at 25 % and 75 % of its path) where the
+def _auto_anchors(pr: _Problem, poses: list[tuple[float, float, float, float]], x: F64, y: F64) -> tuple[Anchor, ...]:
+    """The player's anchors, and per segment two "auto" points that fix it (at 25 % and 75 % of its path) where the
     player has not fixed it already."""
     inp = pr.inp
     player = [a for a in (pr.edit.anchors if pr.edit is not None else ()) if a.source == "player"]
-    out: list[Anchor] = list(player)
-    for i0, i1 in inp.pieces:
+    out: list[Anchor] = list(player)  # the same objects: untouched, locked or not
+    for seg in pr.segs:
+        i0, i1 = seg.i0, seg.i1
         t0, t1 = float(inp.t[i0]), float(inp.t[i1 - 1])
         mine = [a for a in player if t0 <= a.t <= t1]
         if len(mine) >= 2 and max(math.hypot(a.x - b.x, a.y - b.y) for a in mine for b in mine) > 5.0:
@@ -951,9 +1118,5 @@ def best_guess(proposals: Sequence[Proposal]) -> tuple[Proposal | None, bool]:
     return proposals[0], proposals[0].share >= SURE_SHARE
 
 
-__all__ = ["DEFAULT_TERMS", "Placed", "Terms", "best_guess", "input_from_trial", "places_for", "propose",
-           "propose_placed"]  # fmt: skip
-
-
-def _unused(_: Any = replace) -> None:  # keep ``replace`` importable for callers building Terms variants
-    return None
+__all__ = ["DEFAULT_TERMS", "Placed", "Terms", "best_guess", "input_from_trial", "learned_places", "places_for",
+           "propose", "propose_placed"]  # fmt: skip
