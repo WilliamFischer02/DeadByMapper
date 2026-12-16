@@ -28,7 +28,7 @@ Each milestone ends with these steps:
 | M7 | UI polish + interactions (tap, ghost rings, heading drag, hold-to-interact, review, post-match placement) | ui | visual sign-off on the real display | pane/dashboard pass **done offscreen**; sign-off open |
 | M8 | Vision II: gen states, exit gates when seen, live tile/pallet/window discovery | vision, localization, ui | recordings | |
 | M9 | Release hardening: installer, autostart, crash reporting (local), opt-in update check | release | install test on a clean user profile | |
-| M14 | Night round: recorder without the app, finds without a key, "around you" view, 3-D map, readiness per map, optimisation + code structure | all lanes | the app closed once for the install; a look at the screen; later F8 at four outer corners | built and tested (`eab0cad`), **not installed, never seen in a real match**; a pinpoint ON THE MAP is still open (HANDOFF 2026-12-16) |
+| M14 | Night round: recorder without the app, finds without a key, "around you" view, 3-D map, readiness per map, optimisation + code structure | all lanes | a look at the screen; later F8 at four outer corners | installed (`eab0cad`, 2026-12-16), **not yet seen in a real match**; a pinpoint ON THE MAP is still open (HANDOFF 2026-12-16) |
 
 ## M1 - Sensors on hardware + first exe (get the end-to-end path real early)
 **Goals**

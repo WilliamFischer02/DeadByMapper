@@ -62,16 +62,16 @@ it has not recorded a real match yet.
   WITH FIXES, fixed (tests for "no trail through an area" and "only the game's own sound"). A map cleared while a session's first events are
   written stopped that session: fixed. Golden file: regenerate (`DBM_WRITE_BRIDGE_GOLDEN=1`) only on a known-good bridge, e.g. after map data changes.
 - Turn rate per session: the desktop was +9..10 % on 2026-11-11 and within 3 % before; the laptop within about 4 %; cause unknown (asked the owner).
-**READY TO INSTALL: `eab0cad`**: 1565 passed / 2 skipped on `e4b279d` (after it only two tests, one comment and notes; those tests pass), smoke test
+**INSTALLED on the laptop 2026-12-16 09:33, app and background recorder: `eab0cad`**: 1565 passed / 2 skipped on `e4b279d` (after it only two tests, one comment and notes; those tests pass), smoke test
 exit 0, hand-over to the recorder 3 of 3 in a throw-away folder, exe sha256 `3e26161b...`, 276.9 MB, copy in scratchpad `lead/rel_eab0cad`.
-Fallback: `e46ec57` (1559 / 2, sha256 `b5820485...`, `lead/rel_e46ec57`). Neither was ever seen on the owner's screen or in a real match.
+Fallback: `e46ec57` (1559 / 2, sha256 `b5820485...`, `lead/rel_e46ec57`). The version before is kept in `lead/rel_installed_30bb409`. Not yet seen on the owner's screen or in a real match.
 **Negative results of the night (do not repeat):** live loop closures (`m14/landmarks`) stay OFF: the first 8 trials were the longest ones; on 17 others 0
 confirmed in the offline harness, 1 link in 45 breaks, about 10 points of a core, 8.2 -> 7.6 m on one trial. Speeds and turn rate fitted to the closures: no held-out gain
 on the laptop (6.6 -> 7.2 m), so the motion model stays; today's turn rate and walk speed agree with the closures.
 **Running:** nothing.
-**Next:** install when the owner closes the app, `recorder.ps1 update`, merge into main; then capture at 15 fps after a live check; turn rate
+**Next:** what the owner sees in the first matches (Learn mode is OFF in their settings); capture at 15 fps after a live check; turn rate
 re-estimated within a trial (needs the place matcher and a false-LOCKED row).
-**Needs from the user:** close the app once; look at the 3-D map and the side screen; later perhaps F8 at outer corners (instructions follow).
+**Needs from the user:** look at the 3-D map and the side screen; later perhaps F8 at outer corners (instructions follow).
 
 ---
 
