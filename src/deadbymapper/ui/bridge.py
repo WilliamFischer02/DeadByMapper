@@ -47,10 +47,10 @@ from .playback import (
     step_target,
 )
 from .quality import checkpoints_of, quality_view
+from .views.around_you import EMPTY_AROUND, around_at, around_content, review_for_view
 from .views.calibration import DPC_MAX, DPC_MIN, calibration_view_dict, parse_turn_rate
 from .views.common import _f, _i, _plain
 from .views.finds import (
-    BASEMENT_AREA_M,
     MAPPED_STATUSES,
     NOTED_KINDS,
     discovered_view,
@@ -78,8 +78,6 @@ from .views.live import (
 from .views.map3d_layers import (
     EMPTY_MAP3D,
     _inside,
-    _squash3d,
-    _symbol_m,
     map3d_dot,
     map3d_finds,
     map3d_spots,
@@ -153,17 +151,6 @@ MARK_FLASH_S = 2.0
 
 
 AROUND_FADE_S = 0.3  # the "around you" view's fade-out (250 ms in QML) and a little: its content stays that long
-
-
-# "around you" (ui/around.py): nothing to draw (out of a trial, LOCKED, or the player chose the map)
-EMPTY_AROUND: dict[str, Any] = {
-    "seg": 0,
-    "cause": "",
-    "before": {"n": 0, "text": ""},
-    "faded": 0,
-    "finds": [],
-    "trail": [],
-}
 
 
 class AppBridge(QObject):
@@ -575,30 +562,8 @@ class AppBridge(QObject):
             closed, split = self._around_chunks[1]
             self._around_split = (seg, split)
             models = self._around_model_faces() if self._map_view == "3d" else None
-            self._set(
-                "around",
-                {
-                    "seg": seg,
-                    "cause": m.segment_cause,
-                    "before": ar.before_view(before, m.segment_cause),
-                    "faded": faded,
-                    "finds": [
-                        {**it, "r": BASEMENT_AREA_M} if it["kind"] == "basement" else it
-                        for it in ar.finds_view(finds, walked, models)
-                    ],
-                    "trail": closed,
-                    "errBase": ar.ERR_BASE_M,
-                    "errPer": ar.ERR_PER_M,
-                    "fadeSharp": ar.FADE_SHARP_M,
-                    "fadeFloorM": ar.FADE_FLOOR_M,
-                    "fadeFloor": ar.FADE_FLOOR,
-                    "errDrop": ar.ERR_DROP_M,
-                    "squash": _squash3d() if models is not None else 1.0,
-                    "symbolM": _symbol_m(),
-                    "view3d": models is not None,
-                },
-                self.aroundChanged,
-            )
+            content = around_content(m, seg, before, faded, finds, walked, closed, models)
+            self._set("around", content, self.aroundChanged)
         rp = ar.route_pose(m.pose)
         # no pose yet: the route's origin, looking "up" - the route frame's up IS the way the player looks at the start
         x, y, heading = rp if rp is not None else (0.0, 0.0, 0.0)
@@ -614,18 +579,8 @@ class AppBridge(QObject):
         head = ar.trail_head(m.seg_trail, self._around_split[1] if self._around_split[0] == seg else -1.0)
         self._set("aroundHead", head, self.aroundHeadChanged)
         self._set("aroundArrows", arrows, self.aroundArrowsChanged)
-        self._set(
-            "aroundAt",
-            {
-                "x": round(x, 2),
-                "y": round(y, 2),
-                "heading": round(heading, 1),
-                "walked": round(walked, 1),
-                "radius": self._around_radius,
-                "placed": rp is not None,
-            },
-            self.aroundAtChanged,
-        )
+        at = around_at(x, y, heading, walked, self._around_radius, rp is not None)
+        self._set("aroundAt", at, self.aroundAtChanged)
 
     def _refresh_review(self, snap: AppSnapshot, mode: str) -> None:
         """The whole trial's own route once it is over (escaped / died / the trial ended): ui/around.review_view.
@@ -643,10 +598,7 @@ class AppBridge(QObject):
             return
         self._around_review_key = key
         models = self._around_model_faces() if self._map_view == "3d" else None
-        view = ar.review_view(m, models)
-        if view:
-            view = {**view, "squash": _squash3d() if models is not None else 1.0, "symbolM": _symbol_m(),
-                    "view3d": models is not None}  # fmt: skip
+        view = review_for_view(ar.review_view(m, models), models)
         self._set("aroundReview", view, self.aroundReviewChanged)
 
     def _around_model_faces(self) -> dict[str, list]:
