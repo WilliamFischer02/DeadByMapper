@@ -571,6 +571,87 @@ Item {
             visible: modelData.state !== "not_spawned" && cv.inView(x + size / 2, y + size / 2, size + 4 * cv.k)
         }
     }
+    // Zoomed, the ringed next generator may be outside the view: a tab at the edge stands in for it, where the
+    // line from the dot (else the view's middle) to it leaves the view - the generator's own diamond (upright,
+    // its state colour) in a dark disc, ringed in the ring's colour and breathing with it, and a pointer on the
+    // disc towards the generator. The camera never moves for it (docs/UI_DESIGN.md "Zoom on lock").
+    readonly property var nextGen: {
+        if (!live || idle || review || gatesPowered) return null
+        var g = bridge.gens || []
+        for (var i = 0; i < g.length; ++i)
+            if (g[i].rank === 1 && g[i].state !== "completed" && g[i].state !== "not_spawned") return g[i]
+        return null
+    }
+    Item {
+        id: edgeHint
+        objectName: "nextGenHint"
+        readonly property real gx: cv.nextGen ? cv.px(cv.nextGen.x) : 0
+        readonly property real gy: cv.nextGen ? cv.py(cv.nextGen.y) : 0
+        readonly property int gs: 2 * Math.round(6 * cv.k)             // the generator marker's size
+        readonly property int r: Math.round(gs / 2 + 6)                 // the disc = the marker's ring
+        readonly property real tip: Math.round(7 * cv.k)                // the pointer beyond the disc
+        readonly property real fx: cv.playerDrawn ? cv.ppx : cv.width / 2
+        readonly property real fy: cv.playerDrawn ? cv.ppy : cv.height / 2
+        readonly property real ang: Math.atan2(gy - fy, gx - fx)
+        // where the ray from the dot to the generator leaves the view, inset by the disc and its pointer
+        readonly property real t: {
+            var dx = gx - fx, dy = gy - fy, m = r + tip + 2, tt = 1
+            if (dx > 0) tt = Math.min(tt, (cv.width - m - fx) / dx)
+            if (dx < 0) tt = Math.min(tt, (m - fx) / dx)
+            if (dy > 0) tt = Math.min(tt, (cv.height - m - fy) / dy)
+            if (dy < 0) tt = Math.min(tt, (m - fy) / dy)
+            return Math.max(0, tt)
+        }
+        visible: cv.nextGen !== null && cv.zt > 0.5 && !cv.inView(gx, gy, gs + 4 * cv.k)
+        x: Math.round(fx + t * (gx - fx) - r)
+        y: Math.round(fy + t * (gy - fy) - r)
+        width: 2 * r; height: 2 * r
+        // the pointer: a solid triangle on the disc's rim, turned towards the generator
+        Item {
+            anchors.fill: parent
+            rotation: edgeHint.ang * 180 / Math.PI
+            Shape {
+                anchors.fill: parent
+                preferredRendererType: Shape.CurveRenderer
+                ShapePath {
+                    strokeColor: theme.bg
+                    strokeWidth: 1
+                    fillColor: theme.player
+                    joinStyle: ShapePath.MiterJoin
+                    startX: edgeHint.r * 2 - 2; startY: edgeHint.r - 5 * cv.k
+                    PathLine { x: edgeHint.r * 2 + edgeHint.tip; y: edgeHint.r }
+                    PathLine { x: edgeHint.r * 2 - 2; y: edgeHint.r + 5 * cv.k }
+                    PathLine { x: edgeHint.r * 2 - 2; y: edgeHint.r - 5 * cv.k }
+                }
+            }
+        }
+        Rectangle {
+            anchors.fill: parent
+            radius: width / 2
+            color: theme.bg
+            border.width: 1
+            border.color: theme.hairlineStrong
+        }
+        Rectangle {
+            anchors.fill: parent
+            radius: width / 2
+            color: "transparent"
+            border.color: theme.player
+            border.width: 1.5
+            SequentialAnimation on opacity {
+                running: edgeHint.visible
+                loops: Animation.Infinite
+                NumberAnimation { to: 0.45; duration: 1400; easing.type: Easing.InOutSine }
+                NumberAnimation { to: 1.0; duration: 1400; easing.type: Easing.InOutSine }
+            }
+        }
+        GenMarker {
+            size: edgeHint.gs
+            x: edgeHint.r - size / 2; y: edgeHint.r - size / 2
+            genState: cv.nextGen ? cv.nextGen.state : "candidate"
+            rank: 0                                                  // the disc is its ring
+        }
+    }
 
     // ------------------------------------------------------------ what you found this trial
     // Mapped through the current pose like the trail; only drawn when the pose places them on the map

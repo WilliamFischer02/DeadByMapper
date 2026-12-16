@@ -214,3 +214,37 @@ def test_the_footage_budget_offers_50_gb():
     from deadbymapper.ui.bridge import FOOTAGE_GB
 
     assert 50.0 in FOOTAGE_GB and list(FOOTAGE_GB) == sorted(FOOTAGE_GB)
+
+
+def test_zoomed_the_next_generator_outside_the_view_gets_an_edge_hint_and_the_camera_stays(rig):
+    """docs/UI_DESIGN.md "Zoom on lock": the ringed next generator out of the zoomed view is pointed at from the
+    edge; the camera does not move for it; in view, or not zoomed, there is no hint."""
+    from PySide6.QtQuick import QQuickItem
+
+    qapp, app, bridge, canvas, warnings = rig
+    hint = canvas.findChild(QQuickItem, "nextGenHint")
+    assert hint is not None
+    assert _wait(qapp, bridge, lambda: any(g.get("rank") == 1 for g in bridge.gens), 5.0)
+    nxt = next(g for g in bridge.gens if g.get("rank") == 1)
+    # the player in the corner farthest from it
+    fx = 8.0 if nxt["x"] > 48 else 88.0
+    fy = 8.0 if nxt["y"] > 48 else 88.0
+    _pose(app, "LOCKED", "dot", x=fx, y=fy)
+    _pump(qapp, bridge, 0.5)
+    assert not hint.isVisible()  # not zoomed yet: the whole map is in view
+    assert _wait(qapp, bridge, lambda: _zoom(canvas) >= float(canvas.property("zoomK")) - 1e-3, 6.0)
+    _pump(qapp, bridge, 0.5)
+    cam = (float(canvas.property("camX")), float(canvas.property("camY")))
+    assert hint.isVisible()
+    # it sits on the edge of the view, on the generator's side of the player
+    hx, hy = hint.x() + hint.width() / 2, hint.y() + hint.height() / 2
+    w, h = canvas.width(), canvas.height()
+    assert min(hx, hy, w - hx, h - hy) < hint.width()
+    gx = float(canvas.property("ox")) + nxt["x"] * float(canvas.property("s"))
+    assert (hx - float(canvas.property("ppx"))) * (gx - float(canvas.property("ppx"))) > 0
+    _pump(qapp, bridge, 1.0)
+    assert (float(canvas.property("camX")), float(canvas.property("camY"))) == pytest.approx(cam)
+    # walking up to it: in view, no hint
+    _pose(app, "LOCKED", "dot", x=float(nxt["x"]), y=float(nxt["y"]))
+    assert _wait(qapp, bridge, lambda: not hint.isVisible(), 3.0)
+    assert warnings == []

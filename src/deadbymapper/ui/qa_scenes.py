@@ -43,6 +43,7 @@ SCENES = (
     "estimate",
     "locked",
     "locked_zoom",  # the same lock held 3 s: the pane has zoomed in on the player (ui.lock_zoom)
+    "locked_hint",  # zoomed, walked to the corner farthest from the next generator: the edge hint points to it
     "gates",
     "post",
     "learn_empty",
@@ -908,6 +909,15 @@ def main(argv: list[str] | None = None) -> int:
 
         return go
 
+    def locked_hint() -> None:
+        nxt = next((g for g in bridge.gens if g.get("rank") == 1), None)
+        if nxt is None:
+            return
+        cx = 8.0 if nxt["x"] > 48 else 88.0
+        cy = 8.0 if nxt["y"] > 48 else 88.0
+        x0, y0 = 60.0, 44.0
+        director.walk([(x0 + (cx - x0) * i / 12, y0 + (cy - y0) * i / 12) for i in range(13)])
+
     def routes_detail() -> None:
         from deadbymapper.core.events import MatchState, MatchStateChanged
 
@@ -996,6 +1006,7 @@ def main(argv: list[str] | None = None) -> int:
         "estimate": (director.estimate, ("pane", "dashboard")),  # + the Live page's quality block
         "locked": (director.locked, ("pane", "dashboard")),
         "locked_zoom": (lambda: None, ("pane",)),
+        "locked_hint": (locked_hint, ("pane",)),
         "gates": (director.gates, ("pane",)),
         "post": (director.post, ("pane", "dashboard")),
         "learn_empty": (director.learn_empty, ("dashboard",)),
@@ -1057,7 +1068,7 @@ def main(argv: list[str] | None = None) -> int:
         "places_crumbs": (places_crumbs, ("pane",)),
         "routes_places": (routes_places, ("dashboard",)),
     }
-    delays = {"switch_mid": 0.18, "area_marks": 0.6, "area_tally": 2.0, "dot_marks": 0.6, "locked_zoom": 3.0}
+    delays = {"switch_mid": 0.18, "area_marks": 0.6, "area_tally": 2.0, "dot_marks": 0.6, "locked_zoom": 3.0, "locked_hint": 2.0}
     try:
         for name in SCENES:  # fixed order: the scenes are one trial's timeline
             step, wins = steps[name]

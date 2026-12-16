@@ -247,6 +247,10 @@ reads larger.
 - Never for an area, an estimate, a breadcrumb or a two-floor map (`map.multiFloor`), whatever the status,
   and not once the exit gates are powered: the gates are at the map's edges and the hint sends the player
   to one (the first render had the remembered gate off the zoomed view).
+- Zoomed, when the ringed NEXT generator is outside the view, a tab stands in for it at the edge, where the
+  line from the dot to it leaves the view: the generator's own diamond (upright, its state) in a dark disc
+  ringed like the marker (breathing with it) and a pointer on the disc towards it. The camera never moves
+  for it; in view, unzoomed, gates powered or no next generator: no tab (`nextGenHint`, scene `locked_hint`).
 - Zoomed, a marker whose box would cross the canvas edge is not drawn (a vector glyph is not clipped by
   every backend). The software scene graph (offscreen QA) still draws long structure / outline strokes past
   the canvas edge while zoomed; the GPU backend the app runs on clips them.
