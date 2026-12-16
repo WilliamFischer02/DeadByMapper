@@ -263,10 +263,11 @@ quit, tell me the folder name." Recordings land in `%LOCALAPPDATA%\DeadByMapper\
   (>= `OCR_ACCEPT`) counts toward the "three reads, stop reading" rule of the pipeline: three weak
   matches of realm fragments once stopped the reader a second before the title was there (Gas Heaven,
   2026-11-11). A counter that ends a search must count believable results only.
-- The killer CARRYING the survivor turns the camera while the mouse counts are zero: the dead-reckoned
-  heading is lost across a carry (the +139 / +165 deg on Azarov), and the intro fly-by is not the
-  player's camera either (30-40 deg "lost" in the first 8-9 s). docs/LOCALIZATION.md "Heading audit";
-  `tools/heading_audit.py`. Not yet handled live.
+- A carry loses the player's PLACE, not (mostly) the heading (2026-12-16, 101 carries read from the picture; docs/research/2026-12-16/carry.md): the
+  game's camera follows ALL mouse counts, also those made while carried and hooked (>= 20 deg counted on the hook: 11 of 19 right within 10 deg with all
+  counts, 0 without them), sigma about 14 deg with a heavy tail. So never switch `DROP_CLAMPED_*` on. A carry ends a median 10 m from its pickup (p90 22 m),
+  not 3.68 m/s x time. Using the kept heading as a prior is built and OFF in both the solver and the placer: it added confident wrong answers.
+  The intro fly-by is still not the player's camera.
 - Judge positioning and sound only on recordings made at a healthy capture rate: Toba Landing
   (`183932`) and the three trials of 2026-11-10 22:48-23:29 were recorded while the digest starved the
   app (3-9 fps, mouse counts arriving in bursts).
@@ -400,11 +401,10 @@ quit, tell me the folder name." Recordings land in `%LOCALAPPDATA%\DeadByMapper\
   (`playback.recorded_hud_scales`).
 - A threshold is worth nothing on the seeds (or sessions) it was chosen on: the LOCKED veto read 0.00 % false on its 50 tuning
   seeds and 4.07 % on 100 fresh ones (2026-12-15; one wrong run of 26 locked). Choose on one set, score once on another, and count wrong RUNS, not samples.
-- While HOOKED the camera is clamped: the picture follows 10 % of the mouse counts (100-400 deg counted on one hook). Counts made
-  there are not a heading. The hook itself is a hard cut about 1.3 s BEFORE the HUD says hooked; a pickup is not a cut.
-- An offline route is TWISTED after every carry and hook: the killer's camera and the clamped hooked camera are counted as the player's
-  turns, and `track.integrate(foreign=)` has no caller that passes it (2026-12-15). Judge a placement by the part before the
-  first hook; wiring the breaks in needs its own bench.
+- The hook itself is a hard cut about 1.3 s BEFORE the HUD says hooked; a pickup is not a cut. (An older note here said that counts made while hooked are
+  not a heading: wrong for the route after the unhook, see the carry note.)
+- A route is in PIECES that part at every carry / hook (`route_edit.RouteInput.pieces`). A rigid placement of a whole route cannot be right after a carry:
+  judge a placement by the first piece only.
 - A key held down proves nothing about whose picture is on screen (it can be held while spectating), and a death is not always
   preceded by "downed": on 2026-11-11_010429 the last own status before it was "injured". Playback after a menu needs "healthy".
 - A learner version bump is a bill the owner pays: `trial_timeline` costs 5-10 min per session (hours in all), `trial_tracks` +
@@ -446,3 +446,16 @@ quit, tell me the folder name." Recordings land in `%LOCALAPPDATA%\DeadByMapper\
   scale, not an event. In `rate_rows.json`-like tables check whether a column is the picture's yaw or the error before reading it.
 - `cmd; tail log` reports the tail's exit code: keep `rc=$?` of the test run and print it, or a failed suite reads as "exit 0".
 - Score a method on trials that were not picked for being long: "the 8 longest" gave 20 closures, 17 others none.
+- Keyframes place routes (M16). `Anchor.source` says whose word a point is: "player" (moved, locked or confirmed), "hold" and "draft" (they lie where the
+  PROGRAM drew the route), "auto" (a guess). Only "player" is ever learned from or may score anything. The first version saved its own helper points as the
+  player's word, at full weight, at stops nobody had touched (review of M16, the BLOCK).
+- A majority of weak points beats two exact ones: 34 hidden points of a guess held a route 150 m off against perfect keyframes, with no warning. Evidence
+  that the program made itself never votes against the player.
+- A solver behind a page needs three tests before any accuracy: putting points where the route is drawn moves nothing, a small move moves little, an edit stays
+  in its piece. 1738 green tests said nothing while pinning a route moved it by up to 28 m (71 m on the synthetic copy).
+- Check a lane's solver with inputs its own simulator does not make (exact shape, wrong size, pieces turned by up to 180 deg): that found what its bench did not.
+- A layout that changes while the mouse is down moves the target under it: a row of cards appearing above the map dropped a generator 15 m off. Sizes are
+  held for the length of a press, and late results never move a route the player has touched.
+- A fallback hides a broken call: "Help me place it" never asked one question in the real app, because the real function got a tuple for a callable, the
+  exception was swallowed and the page said "good". Test through the real function, and let it fail loudly.
+- Saving in two steps (draft, then label): the draft goes only after the label is written; closing during a trial must not lose it.
