@@ -94,6 +94,21 @@ Card {
                 onPicked: (i) => bridge.setDashboardInTrial(i === 0)
             }
         }
+        // the map top-down or as a 3-D model (docs/UI_DESIGN.md "3-D map"; also the dashboard's Maps page)
+        SettingRow {
+            width: parent.width; label: "VIEW"; controlNatural: viewSw.naturalWidth
+            SegmentedSwitch {
+                id: viewSw
+                objectName: "mapViewSwitch"
+                x: parent.controlX; y: parent.controlY; fit: parent.controlFit
+                height: 28
+                accessibleName: "Map view: top-down or 3-D"
+                segW: 46
+                options: ["2D", "3D"]
+                current: bridge.mapView === "3d" ? 1 : 0
+                onPicked: (i) => bridge.setMapView(i === 1 ? "3d" : "2d")
+            }
+        }
         // map detail, drawn from numbers: callout labels and the tile layer (also on the dashboard maps)
         SettingRow {
             width: parent.width; label: "MAP"; controlNatural: calloutSw.naturalWidth

@@ -25,7 +25,15 @@ Item {
                 break
             }
     }
-    onMapShownChanged: showSelected()
+    onMapShownChanged: { showSelected(); floor3d = 0; load3d() }
+    // the 3-D model of the map shown (docs/UI_DESIGN.md "3-D map"): built by the bridge when the map, the floor
+    // or the view changes - never per frame
+    property int floor3d: 0
+    property var preview3d: ({})
+    function load3d() { preview3d = bridge.mapView === "3d" && mapShown ? bridge.map3dFor(mapShown, floor3d) : ({}) }
+    onFloor3dChanged: load3d()
+    Connections { target: bridge; function onMapDetailChanged() { mp.load3d() } }
+    Component.onCompleted: load3d()
     onOrderChanged: Qt.callLater(showSelected)
     function entryOf(mapId) {
         var maps = bridge.library.maps || []
@@ -192,9 +200,11 @@ Item {
                         id: libCanvas
                         anchors.fill: parent
                         anchors.margins: 2
+                        anchors.topMargin: 36  // the 2D | 3D switch sits above the map, never on it
                         anchors.bottomMargin: trainPanel.height + 12  // training + the learned line
                         live: false
                         glass: 1.0
+                        m3d: mp.preview3d
                         mapData: mp.mapPreview && mp.mapPreview.map ? mp.mapPreview.map : ({})
                         under: mp.mapPreview && mp.mapPreview.underlay ? mp.mapPreview.underlay : ({})
                     }
@@ -271,6 +281,33 @@ Item {
                             color: theme.textDim
                             font.family: theme.font
                             font.pixelSize: 11
+                        }
+                    }
+                    // 2D | 3D (the same setting as the Minimap card's VIEW) and, in 3-D on a two-floor map, the
+                    // floor shown
+                    Row {
+                        objectName: "mapViewControls"
+                        visible: libCanvas.hasMap
+                        anchors { top: parent.top; right: parent.right; margins: 8 }
+                        spacing: 8
+                        SegmentedSwitch {
+                            objectName: "mapsFloorSwitch"
+                            visible: bridge.mapView === "3d" && (mp.preview3d.floors || []).length > 1
+                            accessibleName: "Floor shown"
+                            height: 24
+                            segW: 56
+                            options: visible ? mp.preview3d.floors : ["-"]
+                            current: Math.max(0, mp.floor3d)
+                            onPicked: (i) => mp.floor3d = i
+                        }
+                        SegmentedSwitch {
+                            objectName: "mapsViewSwitch"
+                            accessibleName: "Map view: top-down or 3-D"
+                            height: 24
+                            segW: 40
+                            options: ["2D", "3D"]
+                            current: bridge.mapView === "3d" ? 1 : 0
+                            onPicked: (i) => bridge.setMapView(i === 1 ? "3d" : "2d")
                         }
                     }
                     Text {

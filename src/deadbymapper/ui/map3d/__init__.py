@@ -1,4 +1,4 @@
-"""3-D map on the pane - SCAFFOLD (lane m12/map3d, 2026-12-15). OFF and unreachable in the shipped UI.
+"""3-D map on the pane and the Maps page (scaffold: lane m12/map3d; switched on: lane m14/ui, 2026-12-15).
 
 The owner's wish: a 3-D map (orthographic, optionally a slight fish-eye edge) with simple models of
 generators, pallets, houses, stairwells, window ledges and shacks; indoors the roof is cut away, on the
@@ -14,10 +14,13 @@ Modules (pure Python, no Qt import - the tests pin that):
                honesty; the cut-away rule (``cut_away``) and the stair hysteresis (``stair_upper_shown``);
   ``project``  orthographic (or fish-eye) projection, back-face culling, painter's order -> a draw list
                for ``qml/components/Map3DView.qml``.
-``proto`` renders prototype PNGs offscreen (Qt, run by hand only).
+  ``live``     what the app draws: the map, learned / perceived spots, pinned finds and observed walls as
+               layers in plan metres (the canvas maps them with its own ground affine - docs/UI_DESIGN.md
+               "3-D map"); the depth lane's contract (``ObservedMap``) lives there.
+``proto`` renders prototype PNGs offscreen (Qt, run by hand only); its ``Map3DView.qml`` stays a prototype view.
 
-Nothing in the app imports this package and no QML page instantiates ``Map3DView`` (pinned by
-tests/test_map3d.py); ``ENABLED`` stays False until the lead and the owner decide.
+The app reaches this package only through ``live`` (from ui/bridge.py), and only while ``ui.map_view`` is "3d"
+(pinned by tests/test_map3d.py).
 """
 
-ENABLED = False
+ENABLED = True

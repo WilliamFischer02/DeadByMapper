@@ -91,6 +91,18 @@ SCENES = (
     "places_area",
     "places_crumbs",
     "routes_places",
+    # the 3-D map (m14/ui, docs/UI_DESIGN.md "3-D map"): the pane under a lock with the finds as models, under an
+    # estimate, under an area (soft ground patches, no dot, no models through it), synthetic observed walls at
+    # map position (dot) and in the "around you" inset (area); the Maps page in 3-D on an outline map, the Test
+    # Arena and a two-floor map
+    "places_3d",
+    "walls_3d",
+    "places_3d_estimate",
+    "area_3d",
+    "walls_inset",
+    "maps_3d",
+    "maps_3d_arena",
+    "maps_3d_midwich",
 )
 ARENA = "test_realm.test_arena"
 THOMPSON = "coldwind_farm.thompson_house"  # a real outline-only map: no generator / gate spots
@@ -986,6 +998,56 @@ def main(argv: list[str] | None = None) -> int:
             stub, crumb_route, {4: "pallet_dropped", 12: "vaulted", 18: "basement_exit", 26: "vaulted"}, relative=True
         )
 
+    def view3d(step: Callable[[], None]) -> Callable[[], None]:
+        def go() -> None:
+            bridge.setMapView("3d")
+            step()
+
+        return go
+
+    def synthetic_walls(seq: int, around: tuple[float, float] = (30.0, 42.0)) -> Any:
+        """Walls as the depth lane would report them (ROUTE frame = map - (10, 60) in these scenes): a corner
+        north-east of the player, a long wall to the west and a short one being confirmed (low confidence)."""
+        from deadbymapper.ui.map3d.live import ObservedMap, ObservedWall
+
+        ax, ay = around
+
+        def r(pts: list[tuple[float, float]]) -> tuple[tuple[float, float], ...]:
+            return tuple((ax + x - 10.0, ay + y - 60.0) for x, y in pts)
+
+        walls = (
+            ObservedWall(r([(3.0, -8.0), (9.0, -8.0), (9.0, -2.0)]), 0.9),
+            ObservedWall(r([(-6.0, -9.0), (-6.0, 5.0)]), 0.75, 2.6),
+            ObservedWall(r([(2.0, 4.0), (6.0, 6.0)]), 0.35),
+        )
+        cells = tuple((ax + x - 10.0, ay + y - 60.0, c) for x, y, c in ((-2.0, -5.0, 0.8), (-1.0, -5.0, 0.6)))
+        return ObservedMap(seq=seq, walls=walls, cells=cells, cell_m=1.0)
+
+    def walls_3d() -> None:
+        bridge.set_observed(synthetic_walls(1))
+
+    def walls_inset() -> None:
+        bridge.setMapView("3d")
+        director.places(ARENA, loop, loop_acts, display="area", regions=((32.0, 44.0, 12.0, 0.6),), reason="rough")
+        bridge.set_observed(synthetic_walls(2))
+
+    def area_3d() -> None:
+        bridge.set_observed(None)
+        director.places(
+            THOMPSON, loop, loop_acts, display="area", locked=False, regions=((60.0, 40.0, 14.0, 0.5),), reason="?"
+        )
+
+    def maps_3d(map_id: str) -> Callable[[], None]:
+        def go() -> None:
+            from deadbymapper.core.events import MatchState, MatchStateChanged
+
+            bridge.set_observed(None)
+            director.pub(MatchStateChanged(ts_ns=director.now(), state=MatchState.MENU))
+            bridge.setMapView("3d")
+            maps_sel(map_id)()
+
+        return go
+
     def routes_places() -> None:
         from deadbymapper.config.paths import recordings_dir
         from deadbymapper.core.events import MatchState, MatchStateChanged
@@ -1067,6 +1129,14 @@ def main(argv: list[str] | None = None) -> int:
         ),
         "places_crumbs": (places_crumbs, ("pane",)),
         "routes_places": (routes_places, ("dashboard",)),
+        "places_3d": (view3d(places(ARENA)), ("pane",)),
+        "walls_3d": (walls_3d, ("pane",)),
+        "places_3d_estimate": (view3d(places(THOMPSON, locked=False)), ("pane",)),
+        "area_3d": (area_3d, ("pane",)),
+        "walls_inset": (walls_inset, ("pane",)),
+        "maps_3d": (maps_3d(THOMPSON), ("dashboard",)),
+        "maps_3d_arena": (maps_3d(ARENA), ("dashboard",)),
+        "maps_3d_midwich": (maps_3d("silent_hill.midwich_elementary_school"), ("dashboard",)),
     }
     delays = {
         "switch_mid": 0.18,

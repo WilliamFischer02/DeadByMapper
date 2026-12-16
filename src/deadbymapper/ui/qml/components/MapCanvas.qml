@@ -58,7 +58,15 @@ Item {
     readonly property real mapH: hasMap ? mapData.h : 96
     readonly property real pad: 10
     // the whole map fitted to the canvas ...
-    readonly property real s0: Math.max(0.01, Math.min((width - 2 * pad) / mapW, (height - 2 * pad) / mapH))
+    readonly property real s0: Math.max(0.01, Math.min((width - 2 * pad) / (mapW + e3x), (height - 2 * pad) / (mapH + e3y)))
+    // ---- 3-D map (docs/UI_DESIGN.md "3-D map", ui/map3d/live.py): the floor plan stays this canvas's plan (the
+    // oblique projection keeps it), heights go up and a little right - the fit keeps room for them (e3x / e3y,
+    // metres of plan). Every 2-D layer that depends on the position (dot, trail, regions, badges) stays as it is,
+    // on the ground plane: nothing appears in 3-D that the 2-D view would refuse. No zoom in 3-D.
+    property var m3d: live ? bridge.map3d : ({})
+    readonly property bool view3d: bridge.mapView === "3d" && !!m3d && m3d.on === true && hasMap
+    readonly property real e3x: view3d ? Number(m3d.ax || 0) * Number(m3d.zReserve || 0) : 0
+    readonly property real e3y: view3d ? Number(m3d.ay || 0) * Number(m3d.zReserve || 0) : 0
     // ... and, only while a LOCKED dot is shown, a little closer (docs/UI_DESIGN.md "Zoom on lock"):
     // `zoom` eases 1 -> zoomK, the view centres on the player (a dead-zone camera that re-centres only
     // when the player leaves the middle of the view) and never shows space beyond the map's border.
@@ -66,8 +74,8 @@ Item {
     readonly property real zt: zoomK > 1 ? Math.max(0, Math.min(1, (zoom - 1) / (zoomK - 1))) : 0
     readonly property real viewCX: (mapW / 2) * (1 - zt) + camX * zt
     readonly property real viewCY: (mapH / 2) * (1 - zt) + camY * zt
-    readonly property real ox: Math.round(axisOrigin(width, mapW, viewCX))
-    readonly property real oy: Math.round(axisOrigin(height, mapH, viewCY))
+    readonly property real ox: Math.round(axisOrigin(width, mapW + e3x, viewCX))
+    readonly property real oy: Math.round(axisOrigin(height, mapH + e3y, viewCY) + e3y * s)
     // where the map's 0 lands on one axis for a view centred on `c` metres: the map fills the view
     // (clamped at its border) when it is larger than the view, and is centred when it is not
     function axisOrigin(view, len, c) {
@@ -78,7 +86,7 @@ Item {
 
     // ---- zoom on lock: never for an area, an estimate, a breadcrumb or a two-floor map, and not once the
     // exit gates are powered (the endgame needs the whole map: the gates are at its edges)
-    property bool lockZoom: live && bridge.lockZoom !== false && !gatesPowered
+    property bool lockZoom: live && bridge.lockZoom !== false && !gatesPowered && !view3d
     readonly property real zoomK: 1.6
     readonly property bool zoomWanted: lockZoom && live && !idle && !loading && !review && hasMap && !relative
                                        && mapData.multiFloor !== true
@@ -307,13 +315,21 @@ Item {
     // ------------------------------------------------------------ map layer
     Shape {
         anchors.fill: parent
-        visible: cv.hasMap
+        visible: cv.hasMap && !cv.view3d
         ShapePath {
             fillColor: theme.mapFillGlass
             strokeColor: theme.mapStroke
             strokeWidth: cv.hair
             PathPolyline { path: cv.poly(cv.mapData.bounds || [], true) }
         }
+    }
+    // 3-D: the map itself - ground, the outer wall extruded from the outline, reference buildings as ghosts
+    Faces3D {
+        objectName: "m3dBase"
+        anchors.fill: parent
+        visible: cv.view3d
+        faces: cv.view3d ? (cv.m3d.base || []) : []
+        s: cv.s; ox: cv.ox; oy: cv.oy
     }
 
     // ------------------------------------------------------------ the player's own reference image
@@ -395,7 +411,7 @@ Item {
     }
 
     Repeater {
-        model: cv.mapData.structures || []
+        model: cv.view3d ? [] : (cv.mapData.structures || [])  // in 3-D the base layer draws them (ghosts)
         Shape {
             anchors.fill: parent
             readonly property bool ref: modelData.fixed === false
@@ -525,6 +541,23 @@ Item {
             PlaceLegend { objectName: "mapPlaceLegend"; visible: cv.hostPlaces.length > 0; kinds: cv.hostPlaces; k: cv.k }
             RefLegend { visible: cv.refShown; k: cv.k }
         }
+    }
+
+    // 3-D: solid models of the learned / perceived spots and of the finds with a pin, then the walls the
+    // depth lane observed (on the map only with a dot) - under every 2-D badge
+    Faces3D {
+        objectName: "m3dObjects"
+        anchors.fill: parent
+        visible: cv.view3d
+        faces: cv.view3d ? (cv.m3d.objects || []) : []
+        s: cv.s; ox: cv.ox; oy: cv.oy
+    }
+    Faces3D {
+        objectName: "m3dWalls"
+        anchors.fill: parent
+        visible: cv.view3d && cv.m3d.wallsAt === "map"
+        faces: visible ? (cv.m3d.walls || []) : []
+        s: cv.s; ox: cv.ox; oy: cv.oy
     }
 
     // ------------------------------------------------------------ what you did at places this trial
@@ -829,6 +862,43 @@ Item {
             heading: cv.player.heading
             poseStatus: "locked"
             scale: cv.k
+        }
+    }
+    // ------------------------------------------------------------ 3-D: "around you" (observed walls without a dot)
+    // The walls the depth lane observed, in the ROUTE frame, centred on the player (the content MOVES, it is not
+    // rebuilt per frame); orientation = the route frame's, the cone shows where the camera looks. Never at map
+    // position without a dot: an area is not a place.
+    Rectangle {
+        id: around
+        objectName: "m3dInset"
+        readonly property real size: Math.round(0.36 * Math.min(cv.width, cv.height))
+        readonly property real si: size / 24  // 24 m across
+        readonly property var at: bridge.map3dAt || ({})
+        visible: cv.live && cv.view3d && cv.m3d.wallsAt === "inset" && (cv.m3d.inset || []).length > 0
+                 && at.x !== undefined
+        x: 6; y: cv.height - size - 6
+        width: size; height: size
+        radius: 4
+        color: theme.paneBase
+        border.width: 1
+        border.color: theme.hairlineStrong
+        clip: true
+        // the software scene graph does not clip Shapes (offscreen QA): one layer at 1:1 does (see PageScroll)
+        layer.enabled: visible && GraphicsInfo.api === GraphicsInfo.Software && Screen.devicePixelRatio === 1
+        Item {
+            x: Math.round(around.size / 2 - Number(around.at.x || 0) * around.si)
+            y: Math.round(around.size / 2 - Number(around.at.y || 0) * around.si)
+            Faces3D {
+                objectName: "m3dInsetFaces"
+                faces: around.visible ? (cv.m3d.inset || []) : []
+                s: around.si
+            }
+        }
+        PlayerMarker {
+            x: around.size / 2; y: around.size / 2
+            heading: Number(around.at.heading === undefined ? -1 : around.at.heading)
+            poseStatus: "locked"
+            scale: 0.8 * cv.k
         }
     }
 }
