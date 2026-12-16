@@ -913,6 +913,7 @@ class App:
             media_gb=d.media_gb,
             sessions_digested=d.sessions_digested,
             sessions_pending=d.sessions_pending,
+            auto=self.digest.auto,
             trials_learned=d.trials_learned,
             digest_state=d.state,
             digest_detail=d.detail,

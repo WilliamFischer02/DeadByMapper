@@ -710,6 +710,7 @@ class RoutesJob:
         self._lock = threading.Lock()
         self._result: dict[str, Any] | None = None
         self._busy = False
+        self._one_at_a_time = threading.Lock()
         self._acting = 0  # placements being saved (and their map re-learned) right now
 
     @property
@@ -742,7 +743,8 @@ class RoutesJob:
         detail = ""
         if action is not None:
             try:
-                action()
+                with self._one_at_a_time:  # two saves at once: the later re-learn must see both placements
+                    action()
             except (ImportError, AttributeError, NotImplementedError):
                 detail = "Placing routes arrives with the next update."
             except Exception:
@@ -907,6 +909,8 @@ def activity_view(mode: str, *, app_mode: str, game_running: bool, learn: LearnV
         )
     if learn.digest_state == "error":
         return view("problem", "Learning stopped", "See the Learning page", False)
+    if n > 0 and not learn.auto:  # nothing will start by itself: never "keep the app open" for good
+        return view("idle", "Idle", f"{left}, automatic learning is off", False)
     if n > 0:
         return view("learning", "About to learn", f"{left} · keep the app open", True)
     if game_running:

@@ -75,6 +75,7 @@ class LearnView:
     media_gb: float = 0.0  # raw media currently on disk (pruned automatically after digestion)
     sessions_digested: int = 0
     sessions_pending: int = 0
+    auto: bool = True  # pending sessions are learned by themselves (False: replay, learn.auto_digest off)
     trials_learned: int = 0
     digest_state: str = "idle"  # "idle" | "waiting" (trial in progress) | "digesting" | "error"
     digest_detail: str = ""  # one line: what is being digested / what went wrong

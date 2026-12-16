@@ -35,6 +35,9 @@ def test_working_on_old_recordings_is_busy_and_says_how_many_are_left():
     assert _act(digest_state="digesting", enabled=False)["busy"]
     # the moment between two recordings is not "safe to close"
     assert _act(digest_state="idle", sessions_pending=2)["busy"]
+    # ... unless nothing will ever start by itself: then "keep the app open" would stay for good
+    off = _act(digest_state="idle", sessions_pending=2, auto=False)
+    assert not off["busy"] and "2 recordings to go, automatic learning is off" in off["detail"]
 
 
 def test_only_real_idleness_is_safe_to_close():
@@ -145,3 +148,34 @@ def test_saving_a_route_is_shown_and_then_what_it_taught(qt, live, fake_placemen
     assert _wait(qt, bridge, lambda: "5 generator spots" in learned.property("text")), learned.property("text")
     assert warnings == []
     del engine
+
+
+def test_two_saves_never_relearn_at_the_same_time(monkeypatch):
+    """The later re-learn has to see both placements; side by side the last writer drops the other one."""
+    from deadbymapper.learning import placement
+    from deadbymapper.learning.store import KnowledgeStore
+    from deadbymapper.ui.bridge import RoutesJob
+
+    monkeypatch.setattr(placement, "trial_routes", lambda *_a, **_k: [])
+    job = RoutesJob(KnowledgeStore(), None)
+    running, most, guard = 0, 0, threading.Lock()
+
+    def save():
+        nonlocal running, most
+        with guard:
+            running += 1
+            most = max(most, running)
+        threading.Event().wait(0.05)
+        with guard:
+            running -= 1
+
+    threads = []
+    for _ in range(4):
+        assert job.begin(is_action=True)
+        threads.append(threading.Thread(target=job.run, args=(save,)))
+    assert job.saving
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(10.0)
+    assert most == 1 and not job.saving

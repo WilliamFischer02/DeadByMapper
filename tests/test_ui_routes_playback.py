@@ -299,6 +299,8 @@ def test_spectating_an_esc_menu_and_a_missing_timeline_are_never_shown():
     on = keys([(0, 20), (30, 39)])
     at = START_NS + 15 * s
     for extra in (
+        {"kind": "status", "t_ns": at, "status": "injured"},  # a real death was read like this (010429)
+        {"kind": "status", "t_ns": START_NS + 5 * s, "status": "downed"},  # same time as "healthy"
         {"kind": "status", "t_ns": at, "status": "downed"},
         {"kind": "status", "t_ns": at, "status": "hooked"},
         {"kind": "gen_counter", "t_ns": at, "remaining": 0},

@@ -56,7 +56,9 @@ SPEEDS = (1.0, 2.0, 4.0, 8.0)
 # Which frames of a trial span may be shown (safe_video_windows):
 TRIAL_PICTURE_STATES = ("in_match", "intro")
 OWN_TRIAL_OVER = ("dead", "escaped")  # after these the screen is the result screen / other players
-LIVING = ("healthy", "injured")  # own states from which a trial does not end without another one first
+# The own state from which a death is several readings away. "injured" is not enough: on 2026-11-11_010429 the
+# HUD's last word before the death was "injured" (downed and hooked were never read).
+WELL = ("healthy",)
 GATE_CUES = ("exit_gates_powered", "exit_gate_opened")
 EDGE_BEFORE_S = 3.0  # cut this long before the first reading of a non-trial screen (fade-in, the 2nd reading)
 EDGE_AFTER_S = 1.0  # opens this long after the trial picture is back from the Esc menu ...
@@ -176,22 +178,24 @@ def walked_on(samples: Any, t_s: float) -> bool:
 
 
 def cannot_have_ended(items: list[dict[str, Any]], start_ns: int, t_ns: int) -> bool:
-    """The player's trial could not have been over at ``t_ns``: the HUD last showed them healthy or injured
-    (a death goes through downed / hooked) and generators were still to do (an escape needs power; the hatch
-    opens for the last survivor, who has nobody to spectate). Nothing read = not known = False."""
+    """The player's trial can hardly have been over at ``t_ns``: the HUD last showed them healthy (a death
+    would mean that injured, downed and hooked were all missed) and generators were still to do (an escape
+    needs power, or the hatch). Nothing read = not known = False; of readings at one time all must agree."""
 
-    def last(kind: str) -> dict[str, Any] | None:
+    def last(kind: str) -> list[dict[str, Any]]:
         seen = [i for i in items if i.get("kind") == kind and start_ns <= int(i.get("t_ns", -1) or -1) <= t_ns]
-        return max(seen, key=lambda i: int(i["t_ns"]), default=None)
+        newest = max((int(i["t_ns"]) for i in seen), default=0)
+        return [i for i in seen if int(i["t_ns"]) == newest]
 
     status, counter = last("status"), last("gen_counter")
-    if status is None or counter is None:
+    if not status or not counter:
         return False
     powered = any(
         i.get("kind") == "cue" and str(i.get("cue")) in GATE_CUES and start_ns <= int(i.get("t_ns", -1) or -1) <= t_ns
         for i in items
     )
-    return status.get("status") in LIVING and int(counter.get("remaining", 0) or 0) > 0 and not powered
+    well = all(i.get("status") in WELL for i in status)
+    return well and all(int(i.get("remaining", 0) or 0) > 0 for i in counter) and not powered
 
 
 def safe_video_windows(
