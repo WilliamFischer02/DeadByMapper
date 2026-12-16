@@ -36,6 +36,7 @@ Card {
         return ""
     }
 
+    bodyNatural: 0  // sized by its page (the topic list scrolls inside)
     eyebrow: "Learning"
     title: lc.paused ? "Learn mode paused" : lc.rec ? "Recording" : lc.on ? "Learn mode" : "Normal mode"
     pipColor: lc.paused ? theme.warn : lc.rec ? theme.rec : lc.on ? theme.ok : "transparent"
@@ -78,9 +79,10 @@ Card {
         }
     }
 
-    Row {
+    Flow {
         id: stats
         y: top.height + 12
+        width: parent.width
         spacing: 24
         Repeater {
             model: [
@@ -118,6 +120,7 @@ Card {
             Text {
                 width: parent.width
                 horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.WordWrap
                 text: "Nothing learned yet"
                 color: theme.text
                 font.family: theme.font

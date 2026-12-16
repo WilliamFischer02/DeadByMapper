@@ -392,6 +392,52 @@ The live pool grouped by realm, with status badges, on the left; the selected ma
 (click a row; the current map first) with the same detail the pane draws (MAP / TILES), the reference
 legend inside the map. A map without a layout says so ("the pane shows your route as a breadcrumb").
 
+### Small windows (a layout system, not per-page patches)
+The owner keeps the dashboard on a small side screen. Every page is usable from **640 x 400 logical px**
+up and readable at 480 x 800; the window's minimum is 480 x 400 (`dashMinW` / `dashMinH`). The rules
+come from breakpoints in `ui/theme.py`, read by every page:
+
+| Token | Value | What changes |
+|---|---|---|
+| `bpRailCompact` | window < 760 wide, or short | rail 56 px (`railWCompact`), 44 px icon targets, no captions (tooltips and accessible names still say the page), gutters 12 px, gaps 12 px |
+| `bpShort` | window < 560 high | no subtitle, no footer line, the activity pill shrinks to its glyph and word |
+| `bpThreeCol` | page >= 820 wide | Live: three cards in a row (the 960 x 680 dashboard keeps three) |
+| `bpTwoCol` | page >= 680 wide | Live: plan + pane card side by side, Learning beside; Learning / Calibrate: two columns |
+| `bpWideRoutes` | page >= 760 wide | Routes: the trial list beside the work card; narrower, the list (232 px) sits above it |
+
+- **Every page scrolls** (`PageScroll`): when the window is shorter than the page needs, the page
+  scrolls vertically (wheel, drag, the slim bar). Never sideways, never a card cut off. The gutter for
+  the bar is constant (12 px) - a gutter that came and went would change the layout width, the card
+  heights and whether the page scrolls: a binding loop.
+- **Cards size themselves** (`Card.naturalHeight` = header + body + padding). Stacked cards take their
+  natural height; side by side they share the row's height. A card's header actions move under the title
+  when the title would keep less than `minTitleW`; beside it, body content stays out of the band the
+  actions reach down into (`actionsReach`).
+- **Rows of controls** (`SettingRow`): label left, switch right; the switch moves under its label when
+  both do not fit. `SegmentedSwitch` sizes its segments from the longest word (never cut) and can be told
+  to `fit` a width. Rows of buttons wrap to a second line (Routes: Save on its own line, undo / redo on a
+  third row).
+- Texts either wrap, or elide with the whole value in a tooltip / the accessible name. Elision is a
+  design choice, overflow is a bug.
+- **The window comes up fully visible** (`ui/dashboard_window.py`): never larger than its screen's
+  available area (down to the minimum), pushed back onto a screen when it is partly off one, moved to the
+  primary screen when its screen is unplugged, refitted when the screen's area changes. A window that
+  already fits is never touched. (The dashboard's size and place are not saved yet: that needs settings
+  fields - proposed to the lead.)
+- The map picker's popup is never larger than the window.
+- **Checked by a machine, then by eye**: `ui/layout_audit.py` walks the rendered item tree and fails on
+  text wider than its box, wrapped text taller than its box, text on text, a control on a control or a
+  text, a card on a card, and anything outside the window that is not inside something that scrolls.
+  `tests/test_ui_small_windows.py` runs it on every page at 640 x 400, 480 x 800, 800 x 600, 1080 x 720
+  and 1366 x 768, at every screenful of a scrolling page, plus the pane at size S, and proves the audit
+  catches each fault on a probe. `uv run python -m deadbymapper.ui.qa_sizes --out <dir> --knowledge <a
+  copy>` renders and audits every page at 480 x 400 ... 1366 x 768 (run it with `QT_SCALE_FACTOR` 1.5 / 2
+  too) - then LOOK at the images.
+- Software-renderer caveat: the software scene graph (offscreen QA, tests) does not clip a Shape to a
+  Flickable. At 100 % a scrolling page is drawn through one layer there; at 150 / 200 % (where a software
+  layer comes out empty) software renders can show stray glyphs of a scrolled page. The GPU backend the
+  app runs on clips every node.
+
 ### Common
 
 Interaction states: 150 ms hover colour fade, `pressed` while pressed, keyboard focus = a 2 px
@@ -476,7 +522,8 @@ maps_arena / maps_partial (Maps page diagram; a real outline-only map with refer
 buildings), live_min (the 960 x 680 dashboard), places / places_estimate / places_area / places_crumbs (pallets,
 vault spots and the basement under a lock, dimmed under an estimate, not drawn but counted under an area, in the
 breadcrumb view), routes_places (the Routes page with a watched trial's places).
-`scripts/qa_screens.ps1` runs both at 1 / 1.5 / 2. Composites over game frames are the player's
+`uv run python -m deadbymapper.ui.qa_sizes --out <dir>` renders and audits every dashboard page at the
+small-window sizes (see "Small windows"). `scripts/qa_screens.ps1` runs both at 1 / 1.5 / 2. Composites over game frames are the player's
 private screen: qa/ only, never git. Look at them with your image tool, compare them against
 docs/design/*.png (the baseline), and list every pixel-level issue you see before you claim a UI
 task is done. Re-render at `QT_SCALE_FACTOR=1.5` and `2`.

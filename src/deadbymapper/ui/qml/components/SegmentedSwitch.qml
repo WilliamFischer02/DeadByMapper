@@ -9,7 +9,20 @@ FocusScope {
     property string accessibleName: ""
     signal picked(int index)
     property int segW: 64
-    width: segW * options.length + 4
+    // A segment is never narrower than its word (+ 12 px): `segW` is a minimum. `fit` > 0 (a small window
+    // stacks the label above the switch and hands it the row's width): segments shrink to fit it, and a
+    // word that still does not fit elides - the switch never runs past its row.
+    property real fit: 0
+    FontMetrics { id: fm; font.family: theme.font; font.pixelSize: 13; font.weight: Font.DemiBold }
+    readonly property int needSeg: {
+        var m = 0
+        for (var i = 0; i < options.length; ++i) m = Math.max(m, Math.ceil(fm.advanceWidth(options[i])))
+        return m + 12
+    }
+    readonly property int naturalWidth: Math.max(segW, needSeg) * options.length + 4
+    readonly property int seg: fit > 0 ? Math.max(24, Math.min(Math.max(segW, needSeg), Math.floor((fit - 4) / options.length)))
+                                       : Math.max(segW, needSeg)
+    width: seg * options.length + 4
     height: 32
     activeFocusOnTab: true
 
@@ -30,9 +43,9 @@ FocusScope {
     Rectangle {
         id: thumb
         visible: sw.current >= 0  // -1: none of the options (e.g. a value set in the file by hand)
-        x: 2 + Math.max(0, sw.current) * sw.segW
+        x: 2 + Math.max(0, sw.current) * sw.seg
         y: 2
-        width: sw.segW; height: sw.height - 4
+        width: sw.seg; height: sw.height - 4
         radius: theme.radiusSmall - 2
         color: theme.player
         Behavior on x { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
@@ -40,9 +53,9 @@ FocusScope {
     Repeater {
         model: sw.options
         Item {
-            x: 2 + index * sw.segW
+            x: 2 + index * sw.seg
             y: 2
-            width: sw.segW; height: sw.height - 4
+            width: sw.seg; height: sw.height - 4
             Rectangle {
                 anchors.fill: parent
                 radius: theme.radiusSmall - 2
@@ -53,6 +66,8 @@ FocusScope {
                 anchors.fill: parent
                 horizontalAlignment: Text.AlignHCenter
                 verticalAlignment: Text.AlignVCenter
+                leftPadding: 4; rightPadding: 4
+                elide: Text.ElideRight
                 text: modelData
                 color: index === sw.current ? theme.onLight : theme.textDim
                 font.family: theme.font

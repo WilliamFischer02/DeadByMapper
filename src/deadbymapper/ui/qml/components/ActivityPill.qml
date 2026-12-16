@@ -19,8 +19,13 @@ Rectangle {
                                 : kind === "problem" ? theme.warn
                                 : working ? theme.player : theme.off
 
-    width: 2 * Math.ceil((44 + Math.max(titleTxt.implicitWidth, lineTxt.implicitWidth) + 14) / 2)
-    height: 44
+    // small window: one line (the title; the detail stays in the accessible name), and never wider than
+    // `maxWidth` - the words elide instead of running under the page title
+    property bool compact: false
+    property real maxWidth: 10000
+    width: Math.min(2 * Math.ceil((44 + Math.max(titleTxt.implicitWidth, compact ? 0 : lineTxt.implicitWidth) + 14) / 2),
+                    2 * Math.floor(maxWidth / 2))
+    height: compact ? 32 : 44
     radius: theme.radiusSmall
     color: busy ? theme.surface2 : "transparent"
     border.width: 1
@@ -30,7 +35,7 @@ Rectangle {
 
     Item {
         id: glyph
-        x: 14; y: 14
+        x: 14; y: (ap.height - 16) / 2
         width: 16; height: 16
         Rectangle {  // ring
             visible: !ap.working && ap.kind !== "live" && ap.kind !== "problem"
@@ -71,7 +76,9 @@ Rectangle {
     Text {
         id: titleTxt
         objectName: "activityTitle"
-        x: 44; y: 5; height: 18
+        x: 44; y: ap.compact ? 7 : 5; height: 18
+        width: ap.width - x - 14
+        elide: Text.ElideRight
         verticalAlignment: Text.AlignVCenter
         text: ap.a.title || ""
         color: theme.text
@@ -80,7 +87,10 @@ Rectangle {
     Text {
         id: lineTxt
         objectName: "activityLine"
+        visible: !ap.compact
         x: 44; y: 23; height: 16
+        width: ap.width - x - 14
+        elide: Text.ElideRight
         verticalAlignment: Text.AlignVCenter
         text: ap.a.detail || ""
         color: theme.textDim
