@@ -402,3 +402,14 @@ quit, tell me the folder name." Recordings land in `%LOCALAPPDATA%\DeadByMapper\
   seeds and 4.07 % on 100 fresh ones (2026-12-15; one wrong run of 26 locked). Choose on one set, score once on another, and count wrong RUNS, not samples.
 - While HOOKED the camera is clamped: the picture follows 10 % of the mouse counts (100-400 deg counted on one hook). Counts made
   there are not a heading. The hook itself is a hard cut about 1.3 s BEFORE the HUD says hooked; a pickup is not a cut.
+- An offline route is TWISTED after every carry and hook: the killer's camera and the clamped hooked camera are counted as the player's
+  turns, and `track.integrate(foreign=)` has no caller that passes it (2026-12-15). Judge a placement by the part before the
+  first hook; wiring the breaks in needs its own bench.
+- A key held down proves nothing about whose picture is on screen (it can be held while spectating), and a death is not always
+  preceded by "downed": on 2026-11-11_010429 the last own status before it was "injured". Playback after a menu needs "healthy".
+- A learner version bump is a bill the owner pays: `trial_timeline` costs 5-10 min per session (hours in all), `trial_tracks` +
+  `map_layout` 11 min for all of them. Measure it on a copy of the knowledge folder, and fix forward (new trials only) where that is enough.
+- Before building something the owner will look at to see an EFFECT, check that the effect is visible: placing a route taught its map, and the
+  Learning page showed the first map of the alphabet, unchanged (2026-12-15).
+- A text region measured on one resolution cuts the text off on another: the 16:10 result banner is smaller and higher, 0 of 13 laptop
+  trials had an outcome and nothing complained. After a new resolution, check each reader for "never fired".

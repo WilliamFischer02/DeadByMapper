@@ -57,6 +57,12 @@ needs a floor state first.
   wall; a misread counter of 0 is taken back; camera_owner tests; `score_feed` against the own name plate).
 - **The owner's plan for the first session with this build:** fix all existing routes, look at what that changes in the learning,
   play a few learning games, come back with more tweaks.
+- **Dot rule ON** (`DOT_NEEDS_CONFIRMED`, seeds 8000-8199 scored once, `--realism`): runs with a dot more than 20 m off 71 of 173 ->
+  4 of 54. LOCKED is unchanged: 3 of 51 locked runs more than 5 m off (95 % 1-16 %). On real maps expect areas, not dots.
+- Outcome on the laptop: 13 of 13 trials (0 of 13 before), 11 of them held out; no false result in five whole sessions, none of
+  which contains spectating.
+- **Next, first item:** offline routes have no heading breaks in production (nobody passes `foreign` to `track.integrate`): after the first
+  carry / hook the rest of a route is rotated. Told to the owner: place by the part before the first hook.
 - Next round: a higher mass for LOCKED on FRESH seeds (seen afterwards on 7000-7199: mass >= 0.9 = 28 locked, 0 wrong); learned
   spots drawn on the Maps page (also the ones seen once); turn-rate control on the Routes page; floor state, then the 3-D map;
   stairs from F6 labels; a fall measurement (needs the owner: drop off a high ledge 2-3 times, hold W for 3 s after).
