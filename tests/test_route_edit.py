@@ -82,7 +82,10 @@ def test_anchors_that_cannot_both_be_true_are_reported():
 def test_gaps_are_runs_of_carried_and_hooked():
     st = [(0.0, "healthy"), (10.0, "downed"), (20.0, "carried"), (30.0, "hooked"), (50.0, "injured"), (80.0, "hooked")]
     a, b = re_.gaps_from(st, 90.0)
-    assert (a.t0, a.t1, a.why) == (20.0, 50.0, "carry") and a.limit_m == pytest.approx(36.8)
+    assert (a.t0, a.t1, a.why) == (20.0, 50.0, "carry")
+    # 10 s carried after a down and onto a hook: 1.5 s lift and 1.34 s hook animation are not walked
+    assert a.limit_m == pytest.approx(4.3424 * (10.0 - 1.5 - 1.34)) and a.soft_limit_m == pytest.approx(2.9 * 7.16)
+    assert a.heading_sigma == re_.KEPT_HEADING_SIGMA_DEG and a.move is None
     assert (b.t0, b.t1, b.why, b.limit_m) == (80.0, 90.0, "hook", 0.0)
 
 
