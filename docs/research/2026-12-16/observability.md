@@ -616,8 +616,37 @@ N(1, 8 %), 0.5 m noise, one false press in ten; 40 trials per cell, seed 60000):
 | Badham (square) | 0 / 0 | 0 / 0 | 0 / 0 |
 | Wrecker's Yard (16 corners) | 0 / 0 | 9 / **1** | 16 / 0 |
 | Garden of Joy (near-rectangle with a step) | 0 / 0 | 28 / 0 | 39 / 0 |
-Not done: turning a learn session into the fit's input (the route is in the `trial_tracks` evidence, the F8 marks in
-the session's events) - one small adapter for the localization lane.
+**Done since: `--session <folder>`** (corner presses stay OUT of the live app; this is ground truth offline). Read only:
+the session's events (map, trial span, own HUD status), the route from the knowledge folder's `trial_tracks` evidence if
+it is there (else the same `track.integrate` on the recorded input), the turn rate the app would use (learned for the
+session's settings, else the seed), the F8 notes inside the trial. Presses while downed / carried / hooked are
+ignored, presses within 3 s merged, and a new leg set starts after every such stretch (the heading is lost there).
+Per unique leg set it reports the true pose track over the pressed stretch and the errors nobody has measured yet: turn rate
+(deg/count; the heading offset per leg regressed on the counts turned), speed scale (outline / route length), heading
+drift per minute (residual offset between legs), the outline scale per leg, and the median corner error after re-integrating
+with the measured rate and scale. One sentence on the console, the JSON at `--out` (refuses the user folder).
+MEASURED end to end on synthetic session folders (recorder format; truth 0.110 deg/count, speed 0.95; integrated
+at 0.100; two leg sets split by down / carry / hook with a 120 deg heading jump and no counts, a press while hooked, a
+double press per set, one false press, heading noise 4 deg per leg; 12 sessions = 24 leg sets per map):
+| map | unique / right / ambiguous | median corner error | measured turn rate |
+|---|---|---|---|
+| Thompson House | 21 / 21 / 3 | 0.8 m | 0.113 |
+| Garden of Joy | 24 / 24 / 0 | 0.8 m | 0.111 |
+| Wrecker's Yard | 8 / 8 / 16 | 0.6 m | 0.111 |
+| Azarov | 0 / 0 / 24 | - | - |
+| Badham | 0 / 0 / 24 | - | - |
+
+**Which mapped maps are worth it** (the same fit on every `partial` outline; dead reckoning with heading jumps N(0, 15 deg) and
+scale N(1, 8 %); 16 synthetic trials each with 3 and with 4 presses; unique / wrong. MEASURED on the outlines, which are
+themselves `verified: false`). Long walls, few corners, no twin under rotation:
+- Best (4 presses: 15-16 of 16 unique, 0 wrong): Lampkin Lane, Dead Dawg Saloon, Nostromo Wreckage, Gas Heaven, Pale Rose,
+  Ormond Lake Mine, Grim Pantry (3 presses: 1 wrong of 11), Thompson House, Garden of Joy, Coal Tower, Mother's Dwelling.
+- Good (13-14 of 16): Blood Lodge, Fractured Cowshed (3 presses: 1 wrong of 14), Fallen Refuge, Family Residence, Ironworks of Misery.
+- Middling (9-12): Toba Landing, Rancid Abattoir, Dead Sands, Torment Creek, Disturbed Ward, Groaning Storehouse,
+  Temple of Purgation (1 wrong of 11), Father Campbell's Chapel.
+- Weak (5-7): Wrecker's Yard, Eyrie of Crows, Greenville Square, Shelter Woods, Freddy Fazbear's Pizza, The Game (also two floors).
+- Useless (0 of 16, a twin under rotation or no long distinct wall): Badham Preschool, Shattered Square, Suffocation Pit,
+  Midwich (squares), Azarov's Resting Place, Mount Ormond Resort, Sanctum of Wrath, Treatment Theatre, Wretched Shop, Rotten Fields.
 
 A stronger variant that needs a fair-play decision first (not proposed for now): a Custom Game as the KILLER against
 survivor bots shows every generator's aura to the killer (base kit, READ in the 2026-12-14 survey: wiki Generators) -
