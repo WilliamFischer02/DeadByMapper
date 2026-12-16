@@ -30,6 +30,7 @@ Evidence terms (``Terms``; each can be switched off for the bench's ablation):
 
 from __future__ import annotations
 
+import logging
 import math
 from collections import OrderedDict
 from collections.abc import Callable, Sequence
@@ -48,6 +49,8 @@ from . import route_edit as re_
 from .route_edit import Anchor, Gap, Proposal, Question, RouteEdit, RouteInput
 from .route_objects import APPLY_SURE
 
+log = logging.getLogger(__name__)
+
 F32 = NDArray[np.float32]
 F64 = NDArray[np.float64]
 
@@ -60,6 +63,7 @@ GRID_MARGIN_M = 6.0  # a piece's first sample lies at most this far outside the 
 PATH_STEP_M = 4.0  # one outline point per this much path (autofit OUT_STEP_M)
 MIN_PIECE_M = 3.0  # a piece shorter than this with nothing on it is folded into the gap around it
 SEG_M = 80.0  # a piece is cut into segments of at most this much path (0 = rigid pieces) ...
+MAX_SEGMENTS = 14  # ... and at most about this many in a trial (cost of the longest real trials; docs)
 HEAD_CORE_DEG = 4.0  # ... whose turns differ by a core (turn-rate error over one segment) ...
 HEAD_JUMP_DEG = 20.0  # ... or a jump (heading audit: 10-25 deg; simulator: 15 deg every 40 s) ...
 HEAD_JUMP_RATE_S = 1.0 / 60.0  # ... at this rate (autofit HEADING_JUMP_RATE_S)
@@ -86,6 +90,9 @@ BUILDING_TRUST = 0.2  # the main building usually holds a generator (unverified 
 ANCHOR_MODEL_M = 1.5  # the player's anchor against a rigid piece on a 2 m grid
 LINK_SLACK_M = 3.0  # the gap limit is a speed x time bound; the ends are where the player stood
 LINK_EDGE_M = 3.0  # soft edge beyond it
+GAP_HEAD_EPS = 0.2  # across a gap: kept heading (Gap.heading_sigma) or, this often, anything (0.05-0.4 alike, docs)
+SOFT_RADIAL = False  # the gap's soft limit as a Gaussian radial term (False: flat up to the hard limit); OFF with it
+SOFT_95_SIGMAS = 2.4477  # a 2-D Gaussian holds 95 % within this many sigmas
 GENS_SAME_M = 4.0  # two generator groups of different pieces this close are one generator (re-visited) ...
 GENS_APART_M = 12.0  # ... and different generators stand at least this far apart (layout_learning.AUTO_GEN_GAP_M)
 GENS_BETWEEN_NATS = 1.5  # cost of a pair in between (neither one nor two generators)
@@ -94,7 +101,8 @@ THIRD_GATE_NATS = 3.0  # cost of every gate place beyond two
 EXACT_SHARES = 3  # proposals whose share is computed exactly (a restricted pass each); the rest by their ratio
 MINOR_MODEL_W = 0.15  # below: that reading of the list borrows the main reading's restricted pass (cost)
 LIST_TRUST = 0.7  # prior that the list of places holds for this trial at all (else it says nothing)
-TEMPER = 1.0  # all evidence x 1/TEMPER (the share calibration, tools/bench_autoplace.py calib)
+SHARE_CAL_A, SHARE_CAL_B = 1.15, -0.7  # share calibration: sigma(A logit(share) + B); 0.5 -> 0.33, 0.9 -> 0.86
+TEMPER = 1.0  # all evidence x 1/TEMPER: 1.5 or 2.2 placed worse (seeds 9000-9049); the map above instead
 
 # ------------------------------------------------------------------------------------------------- the answer
 SAME_M = 8.0  # two placements are the same within 8 m at a piece's centre ...
@@ -120,6 +128,9 @@ class Terms:
     links: float = 1.0
     gens_apart: float = 1.0
     two_gates: float = 1.0
+    # the counted heading kept across a carry / hook (Gap.heading_sigma); 0 = a free turn. OFF: it added confident
+    # wrong placements on fresh seeds in the free AND the kept world (docs/LOCALIZATION.md, round 2)
+    gap_heading: float = 0.0
 
 
 DEFAULT_TERMS = Terms()
@@ -313,12 +324,16 @@ class _Seg:
     length: float
     gap_before: Gap | None = None
     limit_before: float = 0.0
+    soft_before: float | None = None  # "gap": 95 % of the measured carries end within this (Gap.soft_limit_m)
+    head_before: float | None = None  # "gap": the kept heading's sigma (Gap.heading_sigma); None = a free turn
     link: str = ""  # how it hangs on the segment before: "gap" (heading lost, gap limit) | "split" (same piece)
     dt_before: float = 0.0  # "split": seconds the segment before lasted (the heading-change prior)
 
 
 def _segments(inp: RouteInput, edit: RouteEdit | None, exit_t: float | None, groups: Sequence[Any]) -> list[_Seg]:
     pieces = inp.pieces
+    walked = float(sum(inp.length[b - 1] - inp.length[a] for a, b in pieces))
+    seg_m = max(SEG_M, walked / MAX_SEGMENTS) if SEG_M > 0 else 0.0  # cost: a long trial gets longer segments
     gap_of: list[Gap | None] = [None]
     if len(pieces) > 1:
         # the gap between piece k-1 and k: the one that starts at or after the end of piece k-1
@@ -327,7 +342,15 @@ def _segments(inp: RouteInput, edit: RouteEdit | None, exit_t: float | None, gro
             t_start = float(inp.t[pieces[k][0]])
             g = [gp for gp in inp.gaps if gp.t0 >= t_end - 1e-6 and gp.t1 <= t_start + 1e-6]
             if g:
-                gap_of.append(Gap(g[0].t0, g[-1].t1, g[0].why, float(sum(gp.limit_m for gp in g))))
+                softs = [gp.soft_limit_m for gp in g]
+                heads = [gp.heading_sigma for gp in g]
+                gap_of.append(
+                    Gap(
+                        g[0].t0, g[-1].t1, g[0].why, float(sum(gp.limit_m for gp in g)),
+                        None if any(v is None for v in softs) else float(sum(softs)),  # type: ignore[arg-type]
+                        None if any(v is None for v in heads) else float(math.hypot(*heads)),  # type: ignore[arg-type]
+                    )
+                )  # fmt: skip
             else:
                 gap_of.append(Gap(t_end, t_start, "carry", re_.CARRIED_MPS * max(t_start - t_end, 0.0)))
     anchors = [a for a in (edit.anchors if edit is not None else ()) if a.source == "player"]
@@ -344,7 +367,7 @@ def _segments(inp: RouteInput, edit: RouteEdit | None, exit_t: float | None, gro
             # nothing to place: the next gap starts here (its limit grows by this piece's length)
             carry_extra += (g_before.limit_m if g_before is not None else 0.0) + Lp
             continue
-        n_seg = max(1, int(math.ceil(Lp / SEG_M))) if SEG_M > 0 else 1
+        n_seg = max(1, int(math.ceil(Lp / seg_m))) if seg_m > 0 else 1
         cuts = (
             [p0]
             + [
@@ -362,6 +385,10 @@ def _segments(inp: RouteInput, edit: RouteEdit | None, exit_t: float | None, gro
             if c == 0 and segs:
                 seg.link, seg.gap_before = "gap", g_before
                 seg.limit_before = (g_before.limit_m if g_before is not None else 0.0) + carry_extra
+                if g_before is not None and g_before.soft_limit_m is not None:
+                    seg.soft_before = float(g_before.soft_limit_m) + carry_extra
+                if g_before is not None and carry_extra == 0.0:
+                    seg.head_before = g_before.heading_sigma
                 carry_extra = 0.0
             elif c > 0:
                 prev = segs[-1]
@@ -532,7 +559,7 @@ class _Problem:
         dy, dx = _shift_cells(seg.path[-1][None, :], self.scales, self.cos, self.sin)
         return dy[..., 0], dx[..., 0]
 
-    def kernel(self, limit: float) -> F32 | None:
+    def kernel(self, limit: float, soft: float | None = None) -> F32 | None:
         """p(start of the next piece | end of this one) on the grid (sums to 1); None = no limit."""
         if self.terms.links <= 0:
             return None
@@ -542,13 +569,49 @@ class _Problem:
             return None
         g = CELL_M * np.arange(-n, n + 1)
         d = np.hypot(*np.meshgrid(g, g))
-        k = np.where(d <= r, 1.0, np.exp(-0.5 * ((d - r) / LINK_EDGE_M) ** 2))
+        k = np.exp(_radial_log(d, limit, soft))
         return (k / k.sum()).astype(np.float32)
 
+    def gap_theta_kernel(self, sigma: float) -> F32:
+        """K[t_new, t_old] across a gap whose counted heading is kept: (1 - eps) N(0, sigma) + eps uniform."""
+        d = (self.thetas + 180.0) % 360.0 - 180.0
+        g = np.exp(-0.5 * (d / max(sigma, 1e-3)) ** 2)
+        k = (1.0 - GAP_HEAD_EPS) * g / g.sum() + GAP_HEAD_EPS / len(d)
+        T = len(k)
+        idx = (np.arange(T)[:, None] - np.arange(T)[None, :]) % T
+        return k[idx].astype(np.float32)
+
+    def gap_mode(self, seg: _Seg) -> tuple[F32 | None, F32 | None, F32 | None]:
+        """(turn kernel within a piece, turn kernel across a kept-heading gap, radial kernel) for the link before."""
+        if seg.link == "split":
+            return self.theta_kernel(seg.dt_before), None, None
+        k: Any = self.kernel(seg.limit_before, seg.soft_before)
+        if k is not None and seg.soft_before is not None and SOFT_RADIAL:
+            # a Gaussian radial term: separable, far cheaper over 60 turn images; the hard edge lies >= 3 sigma out
+            k = float((seg.soft_before + LINK_SLACK_M) / SOFT_95_SIGMAS / CELL_M)
+        if seg.head_before is not None and self.terms.gap_heading > 0:
+            return None, self.gap_theta_kernel(float(seg.head_before)), k
+        return None, None, k
+
     @staticmethod
-    def _conv(img: F32, k: F32 | None) -> F32:
+    def _conv_turns(e: F32, k: Any) -> F32:
+        """The radial kernel (an array, or a Gaussian's sigma in cells) over every turn image at once (cv2 channels)."""
+        if k is None:
+            return np.broadcast_to(e.sum(axis=(1, 2), keepdims=True) / (e.shape[1] * e.shape[2]), e.shape).copy()
+        out = np.empty_like(e)
+        for a in range(0, e.shape[0], 500):
+            blk = np.ascontiguousarray(np.moveaxis(e[a : a + 500], 0, -1))
+            out[a : a + 500] = np.moveaxis(_Problem._conv(blk, k).reshape(blk.shape), -1, 0)
+        return out
+
+    @staticmethod
+    def _conv(img: F32, k: Any) -> F32:
         if k is None:
             return np.full_like(img, img.sum() / img.size)
+        if isinstance(k, float):
+            n = int(math.ceil(3.0 * k))
+            g = cv2.getGaussianKernel(2 * n + 1, k, cv2.CV_32F)
+            return cv2.sepFilter2D(img, -1, g, g, borderType=cv2.BORDER_CONSTANT)
         return cv2.filter2D(img, -1, k, borderType=cv2.BORDER_CONSTANT)
 
     @staticmethod
@@ -628,18 +691,19 @@ class _Problem:
             prev = alphas[-1]
             dy, dx = self.end_shift(self.segs[q - 1])
             a = np.empty(self.shape, np.float32)
-            kt = self.theta_kernel(seg.dt_before) if seg.link == "split" else None
-            k = self.kernel(seg.limit_before) if kt is None else None
+            kt, kg, k = self.gap_mode(seg)
             for s in range(S):
                 mx = float(prev[s].max())
                 if not math.isfinite(mx):
                     a[s] = -np.inf
                     continue
                 pr = np.exp(prev[s] - mx)
-                if kt is None:
-                    g = self._conv(self._push(pr, dy[s], dx[s]), k)[None]
-                else:
+                if kt is not None:
                     g = self._theta_conv(self._move(pr, dy[s], dx[s], +1), kt)
+                elif kg is not None:
+                    g = self._conv_turns(self._theta_conv(self._move(pr, dy[s], dx[s], +1), kg), k)
+                else:
+                    g = self._conv(self._push(pr, dy[s], dx[s]), k)[None]
                 with np.errstate(divide="ignore"):
                     a[s] = U[q][s] + np.log(np.maximum(g, 0.0)) + mx
             alphas.append(a)
@@ -656,8 +720,7 @@ class _Problem:
         for q in range(n - 2, -1, -1):
             nxt = self.segs[q + 1]
             dy, dx = self.end_shift(self.segs[q])
-            kt = self.theta_kernel(nxt.dt_before) if nxt.link == "split" else None
-            k = self.kernel(nxt.limit_before) if kt is None else None
+            kt, kg, k = self.gap_mode(nxt)
             for s in range(S):
                 v = U[q + 1][s] + betas[q + 1][s]
                 mx = float(v.max())
@@ -665,11 +728,13 @@ class _Problem:
                     betas[q][s] = -np.inf
                     continue
                 h = np.exp(v - mx)
-                if kt is None:
+                if kt is not None:
+                    back = self._move(self._theta_conv(h, kt, transpose=True), dy[s], dx[s], -1)
+                elif kg is not None:
+                    back = self._move(self._conv_turns(self._theta_conv(h, kg, transpose=True), k), dy[s], dx[s], -1)
+                else:
                     j = self._conv(h.sum(0), k)
                     back = self._pull(j, dy[s], dx[s])
-                else:
-                    back = self._move(self._theta_conv(h, kt, transpose=True), dy[s], dx[s], -1)
                 with np.errstate(divide="ignore"):
                     betas[q][s] = np.log(np.maximum(back, 0.0)) + mx
         return betas
@@ -813,6 +878,7 @@ def propose(
         got = _run(inp, m, spots, edit, limit, *_exit(inp), DEFAULT_TERMS, None, (learned, exclude))[0]
         return tuple(p.proposal for p in got)
     except (ValueError, TypeError, ArithmeticError, IndexError, KeyError, AttributeError, cv2.error):
+        log.exception("route_autoplace.propose failed (%s); no proposals", getattr(m, "id", "?"))
         return ()
 
 
@@ -854,7 +920,7 @@ def _run(
     """The proposals and the posterior spread of the route's place per moment (``ask_next``). The last two runs are
     kept in memory, keyed by the identity of the input objects (the page asks both for one opened trial)."""
     src = ident if ident is not None else (learned_spots, None)
-    consts = (SEG_M, SCALE_BANK, LIST_TRUST, TEMPER)
+    consts = (SHARE_CAL_A, SHARE_CAL_B, SEG_M, MAX_SEGMENTS, SCALE_BANK, LIST_TRUST, TEMPER, GAP_HEAD_EPS, SOFT_RADIAL)
     key = (id(inp), id(m), m.id, id(src[0]), src[1], edit, int(limit), exit_t, escaped, terms, consts)
     hit = _RUNS.get(key)
     if hit is not None:
@@ -865,6 +931,13 @@ def _run(
     while len(_RUNS) > 2:
         _RUNS.popitem(last=False)
     return got
+
+
+def _calibrated(share: float) -> float:
+    """The model's share -> how often such a placement was right (logistic map fitted on simulator seeds 9000-9049,
+    docs/LOCALIZATION.md): the raw share was overconfident above 0.2."""
+    p = min(max(share, 1e-6), 1.0 - 1e-6)
+    return 1.0 / (1.0 + math.exp(-(SHARE_CAL_A * math.log(p / (1.0 - p)) + SHARE_CAL_B)))
 
 
 @dataclass
@@ -999,6 +1072,10 @@ def _compute(
             ex_share, ex_mass = ex_share + share, ex_mass + mass
         results.append((share, chain, piece_share))
     results = _cross_terms(pr, results)
+    results = [(_calibrated(sh), ch, ps) for sh, ch, ps in results]
+    total = sum(r[0] for r in results)
+    if total > 1.0:
+        results = [(sh / total, ch, ps) for sh, ch, ps in results]
     results.sort(key=lambda r: -r[0])
     out = tuple(_placed(pr, share, chain, ps) for share, chain, ps in results[: max(int(limit), 1)])
     return out, _spread_fn(pr, margs)
@@ -1054,7 +1131,7 @@ def ask_next(
     edit: RouteEdit | None = None,
     proposals: Sequence[Proposal] | None = None,
     *,
-    showable: Callable[[float], bool] | None = None,
+    showable: Callable[[float], bool] | Sequence[tuple[float, float]] | None = None,
     exclude: Any = None,
 ) -> Question | None:
     """The one moment whose place would help most, or None when the placements agree within ``ASK_SPREAD_M``.
@@ -1062,16 +1139,29 @@ def ask_next(
     Order (docs/research/2026-12-16/outlook.md P1: the FIRST question must not be the most-spread moment): a piece the
     player has not touched is asked at its first generator stop (a moment they recognise), else at its start - the
     longest such piece first; after that, the moment where the placements lie farthest apart. Never inside a gap,
-    never near a point already set, never where ``showable(t)`` is False. ``proposals`` is accepted for the page's
-    convenience; the spread comes from the run ``propose`` made for the same objects (kept in memory)."""
+    never near a point already set, never where there is no picture: ``showable`` is a predicate ``showable(t)`` or the
+    (t0, t1) windows that can be shown. ``proposals`` is accepted for the page's convenience; the spread comes from the
+    run ``propose`` made for the same objects (kept in memory).
+
+    None means "nothing left to ask" (or nothing to say: no outline, two floors, odd input). A failure is logged and
+    RAISED - the page must not read it as "placed well enough"."""
     del proposals
-    try:
-        spots = learned_places(learned, exclude)
-        if spots is None or m is None or m.is_multi_floor or not _input_ok(inp):
-            return None
-        return _ask(inp, m, spots, edit, showable, *_exit(inp), (learned, exclude))
-    except (ValueError, TypeError, ArithmeticError, IndexError, KeyError, AttributeError, cv2.error):
+    spots = learned_places(learned, exclude)
+    if spots is None or m is None or m.is_multi_floor or not _input_ok(inp):
         return None
+    try:
+        return _ask(inp, m, spots, edit, _shown(showable), *_exit(inp), (learned, exclude))
+    except Exception:
+        log.exception("route_autoplace.ask_next failed (%s)", getattr(m, "id", "?"))
+        raise
+
+
+def _shown(showable: Any) -> Callable[[float], bool] | None:
+    """A predicate from what the page hands: None, a callable, or a sequence of (t0, t1) windows with a picture."""
+    if showable is None or callable(showable):
+        return showable
+    wins = [(float(a), float(b)) for a, b in showable]
+    return lambda t: any(a <= t <= b for a, b in wins)
 
 
 def _ask(
@@ -1113,7 +1203,7 @@ def _ask(
             if ok(t):
                 why = ("Where was this generator? One point places this part of the route." if t - 1.0 in gens
                        else "Where were you here? One point places this part of the route.")  # fmt: skip
-                return Question(round(t, 2), why, round(float(spread(np.array([t]))[0]), 1))
+                return Question(round(float(t), 2), why, round(float(spread(np.array([t]))[0]), 1))
     # 2. the moment where the placements lie farthest apart
     order = np.argsort(-np.where(np.isfinite(sp), sp, -1.0))
     for k in order:
@@ -1121,7 +1211,7 @@ def _ask(
             break
         t = float(ts[k])
         if ok(t):
-            return Question(round(t, 2), "Where were you here? Here the possible placements lie furthest apart.",
+            return Question(round(float(t), 2), "Where were you here? Here the possible placements lie furthest apart.",
                             round(float(sp[k]), 1))  # fmt: skip
     return None
 
@@ -1141,14 +1231,16 @@ def _complete(
         _, tp, ip, jp = chain[q - 1]  # type: ignore[misc]
         dy, dx = pr.end_shift(pr.segs[q - 1])
         ey, ex = ip + int(dy[s, tp]), jp + int(dx[s, tp])
-        if seg.link == "split":
-            kt = pr.theta_kernel(seg.dt_before)
+        kt, kg, _k = pr.gap_mode(seg)
+        if kt is not None:
             with np.errstate(divide="ignore"):
                 lt = np.log(kt[:, tp])
             lk = lt[:, None, None] - ((ii - ey) ** 2 + (jj - ex) ** 2)[None].astype(np.float32)
         else:
             lk = _link_log(pr, seg.limit_before, X[None, :] - (pr.f.gx0 + CELL_M * ex),
-                           Y[:, None] - (pr.f.gy0 + CELL_M * ey))[None]  # fmt: skip
+                           Y[:, None] - (pr.f.gy0 + CELL_M * ey), seg.soft_before)[None]  # fmt: skip
+            if kg is not None:
+                lk = lk + np.log(kg[:, tp])[:, None, None]
         v = U[q][s] + betas[q][s] + lk
         t, i, j = np.unravel_index(int(np.argmax(v)), v.shape)
         chain[q] = (s, int(t), int(i), int(j))
@@ -1159,25 +1251,37 @@ def _complete(
         # the end of q under each (t, i, j) = its start cell + shift(t)
         ei = ii[None] + dy[s][:, None, None]
         ej = jj[None] + dx[s][:, None, None]
-        if nxt.link == "split":
-            kt = pr.theta_kernel(nxt.dt_before)
+        kt, kg, _k = pr.gap_mode(nxt)
+        if kt is not None:
             with np.errstate(divide="ignore"):
                 lt = np.log(kt[tn, :])
             lk = lt[:, None, None] - ((ei - i_n) ** 2 + (ej - jn) ** 2).astype(np.float32)
         else:
-            lk = _link_log(pr, nxt.limit_before, CELL_M * (ej - jn), CELL_M * (ei - i_n))
+            lk = _link_log(pr, nxt.limit_before, CELL_M * (ej - jn), CELL_M * (ei - i_n), nxt.soft_before)
+            if kg is not None:
+                lk = lk + np.log(kg[tn, :])[:, None, None]
         v = alphas[q][s] + lk
         t, i, j = np.unravel_index(int(np.argmax(v)), v.shape)
         chain[q] = (s, int(t), int(i), int(j))
     return [c for c in chain if c is not None]
 
 
-def _link_log(pr: _Problem, limit: float, dx: Any, dy: Any) -> F32:
+def _link_log(pr: _Problem, limit: float, dx: Any, dy: Any, soft: float | None = None) -> F32:
     if pr.terms.links <= 0:
         return np.zeros(np.broadcast(dx, dy).shape, np.float32)
+    return _radial_log(np.hypot(dx, dy), limit, soft).astype(np.float32)
+
+
+def _radial_log(d: Any, limit: float, soft: float | None) -> Any:
+    """log p(the next piece starts d metres from where this one ended), unnormalised. Without a soft limit: flat up to
+    the hard limit (+ slack), a soft edge beyond. With one (carry_motion: 95 % of the carries end within it): a
+    Gaussian whose 95 % radius is the soft limit, and the hard limit's edge on top."""
     r = limit + LINK_SLACK_M
-    d = np.hypot(dx, dy)
-    return (-0.5 * (np.maximum(d - r, 0.0) / LINK_EDGE_M) ** 2).astype(np.float32)
+    hard = -0.5 * (np.maximum(d - r, 0.0) / LINK_EDGE_M) ** 2
+    if soft is None or not SOFT_RADIAL:
+        return hard
+    sig = (soft + LINK_SLACK_M) / SOFT_95_SIGMAS
+    return hard - 0.5 * (np.asarray(d) / sig) ** 2
 
 
 def _cross_terms(
@@ -1276,7 +1380,7 @@ def _placed(
     anchors = _auto_anchors(pr, poses, x, y)
     x0, y0, psi, sc = poses[0]
     edit = RouteEdit(
-        x0, y0, psi % 360.0, sc, anchors,
+        float(x0), float(y0), float(psi) % 360.0, float(sc), anchors,
         pr.edit.joins if pr.edit is not None else (), pr.edit.splits if pr.edit is not None else (),
     )  # fmt: skip
     prop = Proposal(edit, round(float(min(max(share, 0.0), 1.0)), 4), _reasons(pr, share, x, y, pshare))
@@ -1302,7 +1406,7 @@ def _auto_anchors(pr: _Problem, poses: list[tuple[float, float, float, float]], 
             t = float(inp.t[i])
             if any(abs(a.t - t) < 0.05 for a in out):
                 continue
-            out.append(Anchor(round(t, 2), "point", float(x[i]), float(y[i]), 4.0, None, "auto"))
+            out.append(Anchor(round(t, 2), "point", float(x[i]), float(y[i]), 4.0, None, "auto"))  # plain floats
     return tuple(sorted(out, key=lambda a: a.t))
 
 

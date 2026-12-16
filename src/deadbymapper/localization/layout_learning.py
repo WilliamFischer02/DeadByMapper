@@ -689,12 +689,13 @@ ANCHOR_EXACT_M = 2.0  # Anchor.sigma_m of an "exact" keyframe; what it says beyo
 
 def _placed_points(td: TrialData, al: Alignment) -> list[tuple[str, float, float, float, str]]:
     """Stops of a trial the player placed: rigid without keyframes (unchanged), else from the solved route
-    (``_solved_points``). Keyframes with source "auto" are never learned from."""
+    (``_solved_points``). Only the player's own keyframes (source "player") are learned from; the points with
+    which the page holds the route where it is drawn only shape it."""
     r = td.route(al.dpc or td.dpc)
-    player = tuple(a for a in td.edit_anchors(r, (al.x0, al.y0, al.psi, al.scale)) if a.source != "auto")
-    if not player:
+    firm = tuple(a for a in td.edit_anchors(r, (al.x0, al.y0, al.psi, al.scale)) if a.source != "auto")
+    if not any(a.source == "player" for a in firm):
         return _rigid_points(td, al)
-    return _solved_points(td, al, r, player)
+    return _solved_points(td, al, r, firm)
 
 
 def _doubt2(a: Anchor) -> float:
@@ -727,6 +728,8 @@ def _solved_points(
 
     keys = []
     for a in anchors:
+        if a.source != "player":
+            continue
         i = int(np.clip(np.searchsorted(t, a.t), 0, len(t) - 1))
         bx, by = c * r.x[i] - sn * r.y[i] + al.x0, sn * r.x[i] + c * r.y[i] + al.y0
         keys.append((a, float(np.interp(a.t, t, r.length)), piece_of(a.t), math.hypot(a.x - bx, a.y - by)))
