@@ -76,6 +76,13 @@ The app starts the digest as a child process: the same executable with `--digest
   every learner), so the next digest continues with the next learner.
 - **A stopped digest owes, it does not aggregate.** The sections whose evidence changed are listed in
   the ledger (`aggregate_pending`) and rebuilt by the next digest, or on their own when the app is idle.
+- **Heavy sections wait for the end of a queue.** While more sessions are queued, a section whose last
+  aggregate took more than `HEAVY_AGGREGATE_S` (10 s; time held by a trial not counted; today only
+  `audio_cues`, 1-2 min on the owner's 52 sessions) stays owed in `aggregate_pending`, together with whatever is built on it, and is
+  rebuilt once, after the last session (an app closed in between keeps the debt in the ledger). Never
+  deferred: a purge of sound that is not provably the game's (`purge_pending` in the ledger, also after an
+  ended digest) and learners with `never_defer` (`mouse_yaw`, `gate_appearance`: other learners or the live
+  app read their SECTION, which the evidence links do not show).
 - The worker writes its own log (`logs/digest.log`) and reports through `run/digest.result.json`
   (with the token the app gave it: a result left by an older worker is not believed). The knowledge
   folder is shared by two processes: every document is replaced as a whole (temp file per process +
