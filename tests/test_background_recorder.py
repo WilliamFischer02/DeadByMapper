@@ -853,6 +853,14 @@ def _ps1(*args: str, env_user: Path) -> subprocess.CompletedProcess:
 
 
 @pytest.mark.windows_only
+def test_recorder_ps1_runs_without_a_source_argument(tmp_path):
+    """The way a person runs it. Windows PowerShell 5.1 leaves $PSScriptRoot empty in parameter defaults."""
+    res = _ps1("status", "-RecorderDir", str(tmp_path / "DeadByMapperRecorder"), env_user=tmp_path)
+    assert res.returncode == 0 and not res.stderr.strip(), res.stderr
+    assert "not running" in res.stdout
+
+
+@pytest.mark.windows_only
 def test_recorder_ps1_refuses_a_wrong_folder_and_a_half_built_source(tmp_path):
     user = tmp_path / "user"
     user.mkdir()

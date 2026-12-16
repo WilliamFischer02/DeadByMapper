@@ -28,12 +28,14 @@ param(
     [Parameter(Mandatory = $true, Position = 0)]
     [ValidateSet("install", "update", "start", "stop", "status")]
     [string]$Action,
-    [string]$Source = (Join-Path (Split-Path $PSScriptRoot -Parent) "dist\DeadByMapper"),
+    [string]$Source = "",  # default: dist\DeadByMapper of this repository
     [string]$RecorderDir = (Join-Path $env:LOCALAPPDATA "Programs\DeadByMapperRecorder"),
     [switch]$NoStart,
     [int]$StopTimeoutSeconds = 30
 )
 $ErrorActionPreference = "Stop"
+# Not as a parameter default: Windows PowerShell 5.1 leaves $PSScriptRoot EMPTY there when the script is run with -File.
+if (-not $Source) { $Source = Join-Path (Split-Path $PSScriptRoot -Parent) "dist\DeadByMapper" }
 $ExeName = "DeadByMapperRecorder.exe"
 $Exe = Join-Path $RecorderDir $ExeName
 # The user folder the recorder writes to - the app's (DBM_USER_DIR overrides it, as for the app).
