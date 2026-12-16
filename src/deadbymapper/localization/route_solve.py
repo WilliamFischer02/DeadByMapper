@@ -110,6 +110,10 @@ STRAIN_WINDOW_S = 20.0  # heading strain: the bend within this window against th
 STRAIN_FLOOR_DEG = 5.0  # ... plus this in quadrature (a window with no counted turn still turns a little)
 CONFLICT_Z = 3.0  # an anchor missed by more than this many sigmas (and CONFLICT_MIN_M) is reported
 CONFLICT_MIN_M = 1.5
+# ---- the evidence test (round 2): a piece is drawn rigid (moved and turned only, at the trial's size) unless the bend
+# buys this much robust misfit (squared sigmas) over it; blended over EVIDENCE_SOFT. Tuned on seeds 1000-1049.
+EVIDENCE_GAIN = 0.0
+EVIDENCE_SOFT = 1.0
 
 _DEG = math.pi / 180.0
 _BIG = 1e12
@@ -338,16 +342,35 @@ def solve_route(inp: RouteInput, edit: RouteEdit, outline: F64 | None = None, *,
         tethers = _tethers(objects, closed, solved_pos, t_lo, t_hi)
         link_sigma = math.sqrt(LINK_SIGMA_M**2 + prev_var)
         sol = _elastic(pc, t, theta0, s0, c0, mine, tethers, prev_end, gap, k > 0, law, trial, link_sigma)
-        if info_s > 0.0:  # the size this piece measured: the trial's length scale for the pieces after it
+        # the evidence test: does the bend (size, walk, turn scale) buy enough fit over the piece moved and turned
+        # rigidly at the trial's size? Its weight w blends the two smoothly (a drag stays continuous).
+        th_r, _s, c_r, _i = _rigid_init(pc, t, mine, trial, prev_end, gap, follow, ref, fix_scale=True)
+        rig = _Sol(th_r, math.exp(trial.log_s), np.zeros_like(sol.dd), np.zeros_like(sol.dl), c_r, 0.0, 0.0)
+        xs, ys, dl_s, el_s = _render(pc, rx, ry, a, b, sol)
+        xr, yr, dl_r, el_r = _render(pc, rx, ry, a, b, rig)
+        tp = t[i0:i1]
+        gain = _misfit(tp, xr, yr, mine, tethers, prev_end, gap, link_sigma) - _misfit(
+            tp, xs, ys, mine, tethers, prev_end, gap, link_sigma
+        )
+        zg = min(max((gain - EVIDENCE_GAIN) / EVIDENCE_SOFT, -50.0), 50.0)
+        w = 1.0 / (1.0 + math.exp(-zg)) if EVIDENCE_GAIN > 0.0 else 1.0
+        if info_s > 0.0 and w > 0.0:  # the size this piece measured: the trial's length scale for the pieces after it
             s_fit = sol.s0 * math.exp(float(sol.dl[0])) if len(sol.dl) else s0
-            var = 1.0 / (1.0 / trial.var_s + info_s)
-            trial.log_s = var * (trial.log_s / trial.var_s + info_s * math.log(s_fit))
+            info = w * info_s
+            var = 1.0 / (1.0 / trial.var_s + info)
+            trial.log_s = var * (trial.log_s / trial.var_s + info * math.log(s_fit))
             trial.var_s, trial.s_seen = var, True
-        if pc.yaw is not None and sol.k_var < trial.var_k * 0.999:
-            trial.k, trial.var_k, trial.k_seen = sol.k_pass, sol.k_var, True
-        x[i0:i1], y[i0:i1], dlt, ell = _render(pc, rx, ry, a, b, sol)
+        if pc.yaw is not None and sol.k_var < trial.var_k * 0.999 and w > 0.0:
+            p_old, p_new = 1.0 / trial.var_k, 1.0 / sol.k_var
+            p_mix = p_old + w * (p_new - p_old)
+            trial.k = (p_old * trial.k + w * (p_new * sol.k_pass - p_old * trial.k)) / p_mix
+            trial.var_k, trial.k_seen = 1.0 / p_mix, True
+        x[i0:i1], y[i0:i1] = xr + w * (xs - xr), yr + w * (ys - yr)
+        dlt = dl_r + w * np.remainder(dl_s - dl_r + math.pi, 2 * math.pi) - w * math.pi
         turn[i0:i1] = (edit.psi + np.degrees(dlt)) % 360.0
-        strain[i0:i1] = _strain(pc, t[i0:i1], dlt, ell, edit.scale, sol, law)
+        st_s = _strain(pc, tp, dl_s, el_s, edit.scale, sol, law)
+        st_r = _strain(pc, tp, dl_r, el_r, edit.scale, rig, law)
+        strain[i0:i1] = st_r + w * (st_s - st_r)
         worst: tuple[float, Anchor, float] | None = None
         for an in mine:
             d = math.hypot(float(np.interp(an.t, t[i0:i1], x[i0:i1])) - an.x,
@@ -381,7 +404,7 @@ def solve_route(inp: RouteInput, edit: RouteEdit, outline: F64 | None = None, *,
         prev_end = (float(x[i1 - 1]), float(y[i1 - 1]))
         prev_var = _end_var(pc, t, sol, mine, law, k > 0)
         prev_turn = float(turn[i1 - 1])
-        prev_dlt = float(dlt[-1]) - (sol.k * float(pc.yaw[-1]) if pc.yaw is not None else 0.0)  # k x yaw restarts
+        prev_dlt = float(dlt[-1]) - (w * sol.k * float(pc.yaw[-1]) if pc.yaw is not None else 0.0)  # k x yaw restarts
     for an in anchors:  # anchors inside a gap: measured against the drawn link
         if an.t not in miss and t[0] <= an.t <= t[-1]:
             miss[an.t] = math.hypot(float(np.interp(an.t, t, x)) - an.x, float(np.interp(an.t, t, y)) - an.y)
@@ -395,6 +418,38 @@ def solve_route(inp: RouteInput, edit: RouteEdit, outline: F64 | None = None, *,
     issues += ro.issues(objects)  # what counting decided (a third gate, an eighth generator)
     return Solved(np.nan_to_num(x), np.nan_to_num(y), turn, np.nan_to_num(strain), tuple(links), objects, tuple(issues),
                   miss, scales)  # fmt: skip
+
+
+def _misfit(
+    tp: F64,
+    xs: F64,
+    ys: F64,
+    mine: list[Anchor],
+    tethers: list[_Tether],
+    prev_end: tuple[float, float] | None,
+    gap: Gap | None,
+    link_sigma: float,
+) -> float:
+    """The robust misfit (Huber, in squared sigmas) of a drawn piece to its keyframes, tethers and link."""
+
+    def hub(z: float, h: float) -> float:
+        return z * z if z <= h else 2.0 * h * z - h * h
+
+    def at(tv: float) -> tuple[float, float]:
+        return float(np.interp(tv, tp, xs)), float(np.interp(tv, tp, ys))
+
+    out = 0.0
+    for an in mine:
+        px, py = at(an.t)
+        out += hub(math.hypot(px - an.x, py - an.y) / max(an.sigma_m, 0.25), ANCHOR_HUBER)
+    for tb, ta, fixed, tsig in tethers:
+        bx_, by_ = at(tb)
+        ax_, ay_ = fixed if fixed is not None else at(ta if ta is not None else tb)
+        out += hub(math.hypot(bx_ - ax_, by_ - ay_) / tsig, TETHER_HUBER)
+    if prev_end is not None and gap is not None and len(xs):
+        d = math.hypot(float(xs[0]) - prev_end[0], float(ys[0]) - prev_end[1])
+        out += hub(max(d - gap.limit_m, 0.0) / link_sigma, LINK_HUBER)
+    return out
 
 
 def _conflict_issue(an: Anchor, d: float, count: int) -> Issue:
@@ -466,6 +521,8 @@ def _rigid_init(
     gap: Gap | None,
     follow: F64 | None,
     ref: float = 0.0,
+    *,
+    fix_scale: bool = False,
 ) -> tuple[float, float, F64, float]:
     """(turn rad, size, start position, information on the log size) of the piece relative to the base (step 1).
     ``ref``: the turn it has without anchors - the placement's for the first piece, after a gap the correction the
@@ -493,7 +550,7 @@ def _rigid_init(
         # the trial's size so far as the prior - widened by how much pieces of one trial differ (haste, hindered):
         # a piece's own anchors decide its size, the earlier pieces only where it has too few
         p_s = 1.0 / (s_prior**2 * _size_var(trial))
-        s = (a2 * s_data + p_s * s_prior) / (a2 + p_s)
+        s = (a2 * s_data + p_s * s_prior) / (a2 + p_s) if not fix_scale else s_prior
         s = float(np.clip(s, RIGID_SCALE[0] * s_prior, RIGID_SCALE[1] * s_prior))
         co, si = s * math.cos(theta), s * math.sin(theta)
         c0 = mq - (co * mp[0] - si * mp[1], si * mp[0] + co * mp[1])
