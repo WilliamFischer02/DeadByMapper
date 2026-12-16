@@ -91,7 +91,8 @@ FocusScope {
     readonly property real youX: hasCursor ? lerp(xs, cursor.i, cursor.t) : 0
     readonly property real youY: hasCursor ? lerp(ys, cursor.i, cursor.t) : 0
     function lerp(arr, i, t) {
-        var p = pb.path, j = Math.min(i + 1, arr.length - 1)
+        var p = pb.path || [], j = Math.min(i + 1, arr.length - 1)
+        if (i < 0 || j < 0 || i >= arr.length || j >= p.length || i >= p.length) return 0  // (a view being replaced)
         if (j === i || p[j].t <= p[i].t) return arr[i]
         var f = Math.min(Math.max((t - p[i].t) / (p[j].t - p[i].t), 0), 1)
         return arr[i] + f * (arr[j] - arr[i])
@@ -369,9 +370,12 @@ FocusScope {
             while (lo < hi) { var mid = (lo + hi + 1) >> 1; if (p[mid].t <= t) lo = mid; else hi = mid - 1 }
             return lo
         }
+        // where the objects were when the drag began: what the player aims at (one keyframe moves its whole piece,
+        // so the others may move away while one is dragged)
+        property var frozenObjects: []
         function sameKindObjectAt(x, y, kind, notId) {
-            for (var i = 0; i < rp.objectList.length; ++i) {
-                var o = rp.objectList[i]
+            for (var i = 0; i < frozenObjects.length; ++i) {
+                var o = frozenObjects[i]
                 if (o.kind === kind && o.id !== notId && !o.static && Math.hypot(base.px(o.x) - x, base.py(o.y) - y) < 16) return o
             }
             return null
@@ -423,6 +427,7 @@ FocusScope {
                     } else if (grab.what === "object" && rp.editable) {
                         rp.sel = "object:" + grab.t
                         ovl.ghost = ovl.allPaths
+                        ovl.frozenObjects = rp.objectList
                         rp.send("begin", { words: "move " + (grab.kind === "exit_gate" ? "the exit gate" : "the generator") })
                         mode = 5
                     } else mode = 2
@@ -698,7 +703,7 @@ FocusScope {
                 visible: ovl.inView(x, y, 0)
                 x: Math.round(base.px(modelData.x)); y: Math.round(base.py(modelData.y))
                 readonly property bool picked: rp.selObject !== null && rp.selObject.id === modelData.id
-                readonly property bool joinTarget: mover.join !== null && mover.join.id === modelData.id
+                readonly property bool joinTarget: false
                 Rectangle {
                     visible: om.picked || om.joinTarget
                     x: -15; y: -15; width: 30; height: 30; radius: 15
@@ -755,6 +760,17 @@ FocusScope {
                     }
                 }
             }
+        }
+
+        // dropping here joins the dragged generator / gate with this one: a bold ring where it was when the drag began
+        Item {
+            objectName: "joinRing"
+            visible: mover.join !== null
+            x: mover.join !== null ? Math.round(base.px(mover.join.x)) : 0
+            y: mover.join !== null ? Math.round(base.py(mover.join.y)) : 0
+            Rectangle { x: -16; y: -16; width: 32; height: 32; radius: 16; color: "transparent"; border.color: theme.onLight; border.width: 5 }
+            Rectangle { x: -16; y: -16; width: 32; height: 32; radius: 16; color: "transparent"; border.color: theme.ok; border.width: 2.5 }
+            MapLabel { x: 18; y: -9; text: "Join"; px: 10; bold: true; badge: true; ink: theme.ok }
         }
 
         // keyframes: a target ring (any moment) or an L bracket (a corner); exact = solid, "about here" = a dashed
@@ -1148,9 +1164,9 @@ FocusScope {
             x: ovl.width - width - 6; y: 6
             spacing: 4
             visible: ovl.width >= 160
-            IconButton { glyph: "plus"; label: "Zoom in"; width: 28; height: 28; onClicked: rp.zoomAt(1.5, ovl.width / 2, ovl.height / 2) }
-            IconButton { glyph: "minus"; label: "Zoom out"; width: 28; height: 28; enabledLook: base.userZoom > 1; onClicked: rp.zoomAt(1 / 1.5, ovl.width / 2, ovl.height / 2) }
-            IconButton { glyph: "fit"; label: "Show the whole map (F)"; width: 28; height: 28; enabledLook: base.userZoom > 1; onClicked: rp.fit() }
+            IconButton { objectName: "zoomIn"; glyph: "plus"; label: "Zoom in"; width: 28; height: 28; onClicked: rp.zoomAt(1.5, ovl.width / 2, ovl.height / 2) }
+            IconButton { objectName: "zoomOut"; glyph: "minus"; label: "Zoom out"; width: 28; height: 28; enabledLook: base.userZoom > 1; onClicked: rp.zoomAt(1 / 1.5, ovl.width / 2, ovl.height / 2) }
+            IconButton { objectName: "zoomFit"; glyph: "fit"; label: "Show the whole map (F)"; width: 28; height: 28; enabledLook: base.userZoom > 1; onClicked: rp.fit() }
         }
 
         // compare: what is shown is the SAVED route

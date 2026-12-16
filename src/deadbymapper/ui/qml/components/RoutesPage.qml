@@ -127,6 +127,37 @@ Item {
     // moved generators the app could not find again (the trial was analysed anew): said once, gone with the next save
     readonly property int lost: sel !== null && sel.lostPins > 0 ? sel.lostPins : 0
 
+    // why the path was off around the selected generator, or how many stretches were looked at: what the app
+    // found in the recording once generators were moved and saved (learning/learners/leg_review.py); only while
+    // the app is at it or about to be (a deleted recording is never looked at again)
+    readonly property bool learning: {
+        var lv = bridge.learn || ({})
+        return lv.auto !== false && (lv.pending > 0 || lv.digestState === "digesting" || lv.digestState === "waiting")
+    }
+    function stretch(r) {
+        return r.text + (r.footage ? " " + r.footage : r.look && learning ? " Looking at the footage\u2026" : "")
+    }
+    readonly property string reviewLine: {
+        if (!sel || dirty) return ""
+        var rv = sel.reviews || [], i
+        if (sel.reviewPending === true)
+            return learning ? "Looking for why the path was off between the generators you moved\u2026" : ""
+        if (!rv.length) return ""
+        var picked = placer.selObject !== null ? placer.selObject.visits : []
+        for (var j = 0; j < picked.length; ++j) {
+            for (i = 0; i < rv.length; ++i) if (Math.abs(rv[i].t1 - picked[j]) < 0.05) return stretch(rv[i])
+            for (i = 0; i < rv.length; ++i) if (Math.abs(rv[i].t0 - picked[j]) < 0.05) return stretch(rv[i])
+        }
+        var right = 0, unsure = 0
+        for (i = 0; i < rv.length; ++i) {
+            if (rv[i].cause === "ok") ++right
+            else if (rv[i].cause === "unknown" || rv[i].cause === "too_short") ++unsure
+        }
+        var found = rv.length - right - unsure
+        return rv.length + (rv.length === 1 ? " stretch" : " stretches") + " between moved generators checked: "
+            + right + " right, " + found + " explained, " + unsure + " unclear. Click a generator to read why."
+    }
+
     function fmt(t) { var s = Math.max(0, Math.floor(t)); return Math.floor(s / 60) + ":" + (s % 60 < 10 ? "0" : "") + (s % 60) }
     // how the route came to be where it is, in words (a guess is always called a guess)
     function originLine() {
@@ -149,6 +180,7 @@ Item {
         if (blind) return gd.wait ? "Finding the moment that helps most\u2026" : "The route is hidden while you answer, so it cannot sway you."
         if (lost > 0 && !dirty) return (lost === 1 ? "One generator you moved is" : lost + " generators you moved are")
             + " back on the recorded path, because this trial was analysed again. Move it again if it is wrong, or just save."
+        if (reviewLine !== "") return reviewLine
         var iss = ev.issues || []
         if (iss.length) return "\u26a0 " + iss[0].text + (iss[0].advice ? " " + iss[0].advice : "")
             + (iss.length > 1 ? "  (" + (iss.length - 1) + " more, marked on the map)" : "")
@@ -157,7 +189,7 @@ Item {
     }
     readonly property bool summaryWarn: !busy && ((ev.message || "") !== "" || (ev.issues || []).length > 0
                                                   || (rs.detail || "") !== "" || (lost > 0 && !dirty)
-                                                  || (ev.check && ev.check.level === "warn"))
+                                                  || (!!ev.check && ev.check.level === "warn"))
 
     PageScroll {
         id: ps

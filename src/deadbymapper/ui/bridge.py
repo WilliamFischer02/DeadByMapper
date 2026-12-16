@@ -1191,8 +1191,8 @@ class AppBridge(QObject):
 
         ``op`` "open" (args: the route list's item) starts or resumes the route's session; "view" only draws. Nothing
         runs while a trial is loading or running (the page says so)."""
-        a = _plain(args) if args is not None else {}
-        a = a if isinstance(a, dict) else {}
+        a = args.toVariant() if hasattr(args, "toVariant") else args  # PySide may hand a QJSValue over
+        a = dict(a) if isinstance(a, dict) else {}
         if not self._play_allowed:
             return {"ok": False, "key": key, "reason": "Placing waits until the trial is over."}
         sess = self._open_editor(key, a) if op == "open" else self._editors.get(key)

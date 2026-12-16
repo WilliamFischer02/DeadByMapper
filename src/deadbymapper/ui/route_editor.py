@@ -191,7 +191,8 @@ def fit_similarity(p: np.ndarray, q: np.ndarray, w: np.ndarray) -> tuple[float, 
 # ================================================================================================= input
 def input_from_playback(data: Any) -> RouteInput:
     """The DRAWN polyline of a loaded trial as the solver's input: its vertices with their times and walked length,
-    the gaps (carries / hooks) from the own statuses, the stops."""
+    the gaps (carries / hooks) from the own statuses, the stops, the counted yaw, the HUD counter, the F9 / F10 marks.
+    THE one place the page builds a RouteInput (lead: swap for route_solve.route_input_from at the merge)."""
     path = list(getattr(data, "path", ()) or ())
     t = np.array([p[2] for p in path], dtype=np.float64)
     x = np.array([p[0] for p in path], dtype=np.float64)
@@ -209,7 +210,13 @@ def input_from_playback(data: Any) -> RouteInput:
         (float(s["t"]), float(s["t"]) + float(s.get("secs", 0.0)), str(s["what"]))
         for s in (getattr(data, "stops", ()) or ())
     )
-    return RouteInput(t, x, y, length, gaps, stops, yaw=_counted_yaw(data, t))
+    counter = tuple((float(c[0]), int(c[1])) for c in (getattr(data, "counter", ()) or ()))
+    marks = tuple(
+        (float(m["t"]), str(m["kind"]))
+        for m in (getattr(data, "marks", ()) or ())
+        if m.get("kind") in ("generator", "exit_gate")
+    )  # the player's own F9 / F10: a generator / gate visit like a stop (ObjectGroup.visits may hold their times)
+    return RouteInput(t, x, y, length, gaps, stops, yaw=_counted_yaw(data, t), counter=counter, marks=marks)
 
 
 def _counted_yaw(data: Any, at: np.ndarray) -> np.ndarray | None:
@@ -529,7 +536,9 @@ class EditSession:
     def apply(self, op: str, args: dict[str, Any] | None = None) -> None:
         """One gesture or command from the page. Never raises: a refused change sets ``message``."""
         a = args or {}
-        self.message, self.select = "", ""
+        if op not in ("view", "end", "cancel", "compare"):  # a refusal stays said until the next change is tried
+            self.message = ""
+        self.select = ""
         if op not in ("snap_clear",):
             self.snapped = {}
         if self.compare and op not in ("compare", "view"):
