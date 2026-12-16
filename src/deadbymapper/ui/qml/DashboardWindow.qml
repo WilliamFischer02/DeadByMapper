@@ -28,9 +28,10 @@ Window {
 
     // The dashboard's X means "quit DeadByMapper" - always, also while the minimap is showing (the
     // pane has no close button of its own in overlay mode and must never keep the app alive unseen).
+    // With unsaved routes the app asks first, in its own style (the bar below), never with a system dialog.
     onClosing: function (close) {
-        close.accepted = true
         bridge.requestQuit()
+        close.accepted = bridge.quitAsk === 0
     }
 
     property string page: "live"   // "live" | "routes" | "learning" | "calibrate" | "maps"
@@ -272,6 +273,63 @@ Window {
             font.family: theme.font
             font.pixelSize: 11
             elide: Text.ElideRight
+        }
+    }
+
+    // "Save 1 changed route?" - the one question the dashboard asks when it is closed with unsaved routes. Never
+    // answered by default; Escape / "Keep open" go back. Saving writes them, then the app ends by itself.
+    Rectangle {
+        id: quitBar
+        objectName: "quitQuestion"
+        visible: bridge.quitAsk !== 0
+        z: 100
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: parent.height - height - 28
+        width: Math.min(parent.width - 32, quitRow.width + 32)
+        height: quitRow.height + 24
+        radius: theme.radiusSmall
+        color: theme.surface2
+        border.color: theme.hairlineStrong
+        border.width: 1
+        focus: visible
+        Keys.onEscapePressed: bridge.answerQuit("keep")
+        onVisibleChanged: if (visible) forceActiveFocus()
+        Row {
+            id: quitRow
+            x: 16; y: 12
+            spacing: 8
+            Text {
+                height: 32
+                verticalAlignment: Text.AlignVCenter
+                text: bridge.quitAsk < 0 ? "Saving\u2026 the app closes when it is written."
+                    : bridge.quitAsk === 1 ? "Save 1 changed route?" : "Save " + bridge.quitAsk + " changed routes?"
+                color: theme.text
+                font.family: theme.font
+                font.pixelSize: 13
+                font.weight: Font.DemiBold
+            }
+            ActionButton {
+                objectName: "quitSave"
+                visible: bridge.quitAsk > 0
+                text: "Save"
+                primary: true
+                pad: 20
+                onClicked: bridge.answerQuit("save")
+            }
+            ActionButton {
+                objectName: "quitDiscard"
+                visible: bridge.quitAsk > 0
+                text: "Discard"
+                pad: 20
+                onClicked: bridge.answerQuit("discard")
+            }
+            ActionButton {
+                objectName: "quitKeep"
+                visible: bridge.quitAsk > 0
+                text: "Keep open"
+                pad: 20
+                onClicked: bridge.answerQuit("keep")
+            }
         }
     }
 }

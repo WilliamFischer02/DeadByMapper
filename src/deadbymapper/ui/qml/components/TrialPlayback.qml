@@ -59,7 +59,9 @@ Item {
             objectName: "playbackFrame"
             readonly property real dpr: Screen.devicePixelRatio > 0 ? Screen.devicePixelRatio : 1
             // never larger than the frame's own pixels: a stored 1280 px frame is not blown up
-            readonly property real natW: implicitWidth > 0 ? implicitWidth / dpr : box.width
+            // the frame's own width comes from the playback data, never from the Image's implicit size: with
+            // PreserveAspectFit that follows the item's own width (the "fitW" binding loop of the installed build)
+            readonly property real natW: tp.pb.frameW > 0 ? tp.pb.frameW / dpr : box.width
             readonly property real fitW: Math.min(box.width - 2, (box.height - 2) / tp.aspect, natW)
             width: Math.floor(fitW)
             height: Math.floor(fitW * tp.aspect)

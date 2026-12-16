@@ -150,9 +150,12 @@ def test_one_generator_from_two_sides_is_one_marker_dragged_as_one_and_can_be_sp
     s = _session(data, saved=RouteEdit(10.0, 10.0, 0.0, 1.0))
     objs = s.view()["objects"]
     assert [o["count"] for o in objs] == [2, 1] and objs[0]["label"] == "Generator 1 · visited 2 times"
-    s.apply("object_move", {"t": 9.5, "x": 50.0, "y": 40.0, "snap": False})
+    gx, gy = objs[0]["x"], objs[0]["y"]
+    s.apply("object_move", {"t": 9.5, "x": gx + 3.0, "y": gy + 2.0, "snap": False})
     v = s.view()
-    assert all(_at(v, t, data) == pytest.approx((50.0, 40.0), abs=2.5) for t in (9.0, 9.5))  # re-tethered
+    p9, p95 = _at(v, 9.0, data), _at(v, 9.5, data)
+    assert math.dist(p9, p95) < 2.5  # re-tethered: both sides of it go together
+    assert math.dist(p95, (gx + 3.0, gy + 2.0)) < math.dist((gx, gy), (gx + 3.0, gy + 2.0))  # towards the hand
     assert v["undoWords"] == "Undo: move generator 1"
     s.apply("merge", {"a": 20.0, "b": 9.0})
     v = s.view()
@@ -161,7 +164,9 @@ def test_one_generator_from_two_sides_is_one_marker_dragged_as_one_and_can_be_sp
         and v["objects"][0]["count"] == 3
         and v["undoWords"] == "Undo: join generator 2 and generator 1"
     )
-    assert (v["objects"][0]["x"], v["objects"][0]["y"]) == pytest.approx((50.0, 40.0))  # the one dropped onto stays
+    assert (v["objects"][0]["x"], v["objects"][0]["y"]) == pytest.approx(
+        (gx + 3.0, gy + 2.0)
+    )  # the one dropped onto stays
     s.apply("split", {"t": 20.0})
     assert len(s.view()["objects"]) == 2
 
@@ -417,3 +422,163 @@ def test_no_picture_no_questions_and_the_counted_yaw_drops_the_hook():
     assert yaw[3] - yaw[2] == pytest.approx(195.0, abs=1.0)  # signed, unwrapped past 360
     frames = [(0, 0, 10**9 + int(v * 1e9)) for v in (*np.arange(0, 5, 0.1), *np.arange(8, 12, 0.1))]
     assert red.showable_from(SimpleNamespace(frames=frames, start_ns=10**9)) == ((0.0, 4.9), (8.0, 11.9))
+
+
+def test_a_guess_is_one_calm_line_until_the_player_touches_a_piece_then_only_its_issues_worst_first():
+    """Coordinator, after the renders: a guess opened with four warnings nobody had earned."""
+    data = _data(carry=(12.0, 15.0), stops=((3.0, 2.0, "exit_gate"), (30.0, 2.0, "exit_gate")))
+    s = _session(data)  # nobody placed it: it opens where it starts (a guess)
+    s.set_opening(RouteEdit(80.0, 70.0, 0.0, 1.0))  # half of it off the map
+    v = s.view()
+    assert v["issues"] == [] and v["guessLine"].startswith("A guess. Put two keyframes on each piece")
+    assert v["links"][0]["label"] == "Carried 3 s"  # no metres: the pieces lie where they happen to lie
+    assert v["links"][0]["ok"] is True and v["links"][0]["known"] is False
+    s.apply("add_key", {"t": 20.0})  # a keyframe in piece 2
+    v = s.view()
+    assert v["guessLine"] == "" and v["issues"] and {i["piece"] for i in v["issues"]} == {1}
+    ranks = [red.ISSUE_RANK.get(i["kind"], 9) for i in v["issues"]]
+    assert ranks == sorted(ranks)
+    s.apply("add_key", {"t": 5.0})  # and one in piece 1: now the carry's metres mean something
+    lk = s.view()["links"][0]
+    assert lk["known"] is True and lk["label"].startswith("Carried 3 s · ") and lk["label"].endswith(" m")
+    s.apply("undo")
+    s.apply("undo")
+    s.apply(
+        "transform", {"target": "route", "dx": 5.0, "dy": 0.0}
+    )  # the whole route moved by hand: all of it is theirs
+    v = s.view()
+    assert v["guessLine"] == "" and v["touched"] == [-1] and v["issues"]
+
+
+def test_the_route_input_says_when_it_may_leave_the_map_and_whether_the_trial_was_escaped():
+    data = _data()
+    data.statuses = [(0.5, "healthy"), (25.0, "escaped")]
+    data.ticks = [{"t": 10.0, "kind": "gates_powered"}]
+    data.counter = [(0.0, 5), (9.0, 0)]
+    inp = red.input_from_playback(data)
+    assert inp.escaped is True
+    from deadbymapper.localization.exit_tail import exit_from_ticks
+
+    assert inp.exit_t == exit_from_ticks(data.ticks, data.statuses, data.counter)
+
+
+def test_the_placer_contract_is_called_with_exclude_and_a_type_error_is_not_swallowed(monkeypatch):
+    """propose(inp, map, learned, edit, 5, exclude=) / ask_next(..., showable=, exclude=): a trial placed before may not
+    vote for its own placement; another signature is a broken contract (logged, raised for tests)."""
+    import sys
+    import types
+
+    seen = {}
+
+    def propose(inp, mp, learned, edit, limit, *, exclude=None):
+        seen["propose"] = (edit, limit, exclude)
+        return []
+
+    def ask_next(inp, mp, learned, edit, proposals, *, showable=(), exclude=None):
+        seen["ask"] = exclude
+
+    mod = types.ModuleType("deadbymapper.localization.route_autoplace")
+    mod.propose, mod.ask_next = propose, ask_next
+    monkeypatch.setitem(sys.modules, "deadbymapper.localization.route_autoplace", mod)
+    import deadbymapper.localization as loc
+
+    monkeypatch.setattr(loc, "route_autoplace", mod, raising=False)
+    inp = red.input_from_playback(_data())
+    assert red.placer_proposals(inp, None, {}, ("s", 7), strict=True) == ()
+    assert seen["propose"] == (None, 5, ("s", 7))
+    red.next_question(inp, None, {}, RouteEdit(0.0, 0.0, 0.0, 1.0), (), ((0.0, 9.0),), ("s", 7))
+    assert seen["ask"] == ("s", 7)
+    mod.propose = lambda inp, mp, learned, edit=None, limit=5: []  # the old signature: no exclude
+    with pytest.raises(TypeError):
+        red.placer_proposals(inp, None, {}, ("s", 7), strict=True)
+
+
+def test_the_real_placer_takes_the_contract():
+    """Once lane placer is merged: its propose / ask_next take exactly what the page passes (no silent fallback)."""
+    ap = pytest.importorskip("deadbymapper.localization.route_autoplace")
+    import inspect
+
+    assert "exclude" in inspect.signature(ap.propose).parameters
+    assert {"showable", "exclude"} <= set(inspect.signature(ap.ask_next).parameters)
+
+
+def test_dragging_one_generator_bends_its_neighbourhood_only():
+    """The solver (lane solver) bends through keyframes; one moved generator must not carry its whole piece along: the
+    stops next to it and the piece's ends are held where they were drawn."""
+    data = _data(stops=((20.0, 3.0, "generator"), (40.0, 3.0, "generator")))
+    s = _session(data, saved=RouteEdit(10.0, 10.0, 0.0, 1.0))
+    v0 = s.view()
+    g = v0["objects"][0]
+    s.apply("begin", {"words": "move generator 1"})
+    s.apply("object_move", {"t": g["id"], "x": g["x"] + 6.0, "y": g["y"] + 4.0})
+    s.apply("end", {})
+    v1 = s.view()
+    moved = np.hypot(np.subtract(v1["xs"], v0["xs"]), np.subtract(v1["ys"], v0["ys"]))
+    drag = math.hypot(6.0, 4.0)
+    i_gen = int(np.searchsorted([p[2] for p in data.path], g["id"]))
+    assert moved[i_gen] > 0.5 * drag  # the generator's own stretch follows the hand
+    assert moved[0] < 0.3 * drag and moved[-1] < 0.3 * drag  # the rest stays where it was
+    assert s.view()["undoWords"].startswith("Undo: move generator")
+    s.apply("undo")
+    assert s.view()["xs"] == v0["xs"]  # the holds go with the gesture
+
+
+def test_strain_is_shown_only_clearly_above_one_and_a_whole_piece_says_where_a_keyframe_would_settle_it():
+    data = _data()
+    inp = red.input_from_playback(data)
+    n = len(inp.t)
+    calm = np.full(n, 0.9)
+    assert red._stretches(calm, inp, []) == []  # at the limit of dead reckoning: nothing to say
+    local = calm.copy()
+    local[100:140] = 2.8
+    (sx,) = red._stretches(local, inp, [])
+    assert (sx["i0"], sx["i1"]) == (100, 139)
+    assert sx["words"] == "Stretched 2.8 × more than walking explains: one more keyframe here would settle it."
+    whole = np.full(n, 2.8)  # the piece's size: where the keyframes are farthest apart
+    t = inp.t
+    (sx,) = red._stretches(whole, inp, [float(t[20]), float(t[60])])
+    assert sx["t0"] == pytest.approx(float(t[60]), abs=0.2) and sx["t1"] == pytest.approx(float(t[-1]), abs=0.2)
+    assert sx["words"].startswith("Piece 1 had to bend 2.8 × more than walking explains: one more keyframe between")
+
+
+def test_the_same_strain_on_every_piece_is_the_size_said_once_not_a_place():
+    data = _data(carry=(12.0, 15.0))
+    inp = red.input_from_playback(data)
+    alike = np.full(len(inp.t), 2.8)
+    line = red.size_strain(alike, inp, {"length": 1.53})  # Coal Tower: drawn 1.53 x what the walking explains
+    assert line.startswith("This trial's route is drawn 53 % too large for its walking")
+    assert red.size_strain(alike, inp, {"length": 0.8}).startswith("This trial's route is drawn 20 % too small")
+    assert red.size_strain(alike, inp, {}).startswith("Every piece bends about the same")
+    one = alike.copy()
+    i0, i1 = inp.pieces[0]
+    one[i0:i1] = 0.5  # only the second piece: that one is said, not the size
+    assert red.size_strain(one, inp, {"length": 1.53}) == ""
+    assert [sx["piece"] for sx in red._stretches(one, inp, [])] == [1]
+
+
+def test_the_solver_scales_are_said_in_its_own_units():
+    """route_solve's turn is k (heading error = k x counted turn, 0 = right) and its length is a size in walking
+    units (walking = 1): k = 0.003 says nothing (it once said "100 % too large")."""
+    assert red.scale_words({"turn": 0.003, "length": 1.01}) == ""
+    assert red.scale_words({"turn": 0.05}) == "This trial's turns were counted 5 % too small."
+    assert red.scale_words({"turn": -0.05, "length": 1.25}) == (
+        "This trial's turns were counted 5 % too large, its distances 25 % too short."
+    )
+
+
+def test_a_saved_route_opens_as_saved_even_when_its_keyframes_would_size_it():
+    """Coal Tower (2026-12-16): the saved placement had scale 1.0 and keyframes that tell 1.53; opening it resized it
+    and it said "Changed - not saved" before anybody touched it. The size follows keyframes only after a change."""
+    data = _data()
+    probe = _session(saved=RouteEdit(10.0, 10.0, 0.0, 1.0))
+    (ax, ay), (bx, by) = _at(probe.view(), 2.0, data), _at(probe.view(), 20.0, data)
+    keys = (
+        Anchor(2.0, "point", ax, ay, 1.0, source="player"),
+        Anchor(20.0, "point", ax + 1.5 * (bx - ax), ay + 1.5 * (by - ay), 1.0, source="player"),
+    )
+    saved = RouteEdit(10.0, 10.0, 0.0, 1.0, anchors=keys)
+    s = _session(saved=saved)
+    v = s.view()
+    assert not v["dirty"] and v["placement"]["scale"] == 1.0 and v["autoSize"] is False
+    s.apply("reset", {"target": "route"})
+    assert not s.view()["dirty"]

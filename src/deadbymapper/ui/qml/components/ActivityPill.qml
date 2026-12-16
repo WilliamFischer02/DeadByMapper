@@ -23,8 +23,11 @@ Rectangle {
     // `maxWidth` - the words elide instead of running under the page title
     property bool compact: false
     property real maxWidth: 10000
-    width: Math.min(2 * Math.ceil((44 + Math.max(titleTxt.implicitWidth, compact ? 0 : lineTxt.implicitWidth) + 14) / 2),
+    // measured apart from the Text items: an eliding Text's implicitWidth follows its width (a binding loop)
+    width: Math.min(2 * Math.ceil((44 + Math.max(titleM.advanceWidth, compact ? 0 : lineM.advanceWidth) + 14) / 2),
                     2 * Math.floor(maxWidth / 2))
+    TextMetrics { id: titleM; text: ap.a.title || ""; font.family: theme.font; font.pixelSize: 13; font.weight: Font.DemiBold }
+    TextMetrics { id: lineM; text: ap.a.detail || ""; font.family: theme.font; font.pixelSize: 11 }
     height: compact ? 32 : 44
     radius: theme.radiusSmall
     color: busy ? theme.surface2 : "transparent"

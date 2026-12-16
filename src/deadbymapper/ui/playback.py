@@ -43,7 +43,7 @@ from typing import Any
 
 import numpy as np
 
-from ..localization.exit_tail import exit_from_ticks, trailing_exit
+from ..localization.exit_tail import EXIT_TAIL_M, exit_from_ticks, trailing_exit
 
 log = logging.getLogger(__name__)
 
@@ -772,6 +772,7 @@ def playback_view(data: PlaybackData) -> dict[str, Any]:
         "hasVideo": bool(data.frames),
         "videoNote": data.video_note,
         "aspect": round(data.frame_h / data.frame_w, 4) if data.frame_w > 0 and data.frame_h > 0 else 0.625,
+        "frameW": int(data.frame_w),  # the stored frame's own pixel width: the page never shows it larger
         # l = path length walked along the route
         "path": [{"x": p[0], "y": p[1], "t": p[2], "l": data.l_at(p[2])} for p in data.path],
         "stops": [{**s, "l": data.l_at(s["t"])} for s in data.stops],
@@ -1250,8 +1251,11 @@ def check_points(
         out_mask = ~ins_p & (d > OUTSIDE_TOL_M)
         tail = trailing_exit(out_mask, d, leave_from)
         if tail >= 0:
-            out_mask[tail:] = False
             parts.append("the route ends through the outer wall, as an escape does")
+        if leave_from >= 0:
+            # from RouteInput.exit_t on the route may run on past the outer wall - out through a gate's passage and back
+            # in counts too - but not farther than an escape can be walked (exit_tail.EXIT_TAIL_M)
+            out_mask[leave_from:] &= d[leave_from:] > EXIT_TAIL_M
         outside = _runs(out_mask)
         frac = float(out_mask.mean())
         if frac > 0.02:
