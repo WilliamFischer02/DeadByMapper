@@ -29,6 +29,7 @@ Each milestone ends with these steps:
 | M8 | Vision II: gen states, exit gates when seen, live tile/pallet/window discovery | vision, localization, ui | recordings | |
 | M9 | Release hardening: installer, autostart, crash reporting (local), opt-in update check | release | install test on a clean user profile | |
 | M14 | Night round: recorder without the app, finds without a key, "around you" view, 3-D map, readiness per map, optimisation + code structure | all lanes | a look at the screen; later F8 at four outer corners | installed (`eab0cad`, 2026-12-16), **not yet seen in a real match**; a pinpoint ON THE MAP is still open (HANDOFF 2026-12-16) |
+| M15 | **A map built from play** (owner, 2026-12-16): maps without a published layout are learned over many trials from the player's routes and the picture; border wall told apart from placed barriers; a wrong published map is noticed | localization (`m15/atlas`), vision (`m15/links`, `m15/contact`) | normal matches, above all on the 7 maps without a layout | research running; test = hide a known outline and rebuild it |
 
 ## M1 - Sensors on hardware + first exe (get the end-to-end path real early)
 **Goals**
