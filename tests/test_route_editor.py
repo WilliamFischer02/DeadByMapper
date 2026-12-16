@@ -410,8 +410,10 @@ def test_no_picture_no_questions_and_the_counted_yaw_drops_the_hook():
     cam = (t * 50.0) % 360.0  # 50 deg/s, wrapping
     d = SimpleNamespace(t=t, cam=cam, statuses=[(0.0, "healthy"), (4.0, "hooked"), (6.0, "healthy")])
     yaw = red._counted_yaw(d, np.array([0.0, 4.0, 6.0, 9.9]))
-    assert yaw is not None and yaw[1] == pytest.approx(200.0, abs=1.0)
-    assert yaw[2] == pytest.approx(yaw[1], abs=1.0)  # the hooked camera's turns are not the player's
+    # the live rule (camera_owner.camera_counts, review 11): a step is charged to the status at its END, so the step
+    # that ends at 4.0 s is the hook's and the one that ends at 6.0 s the player's again
+    assert yaw is not None and yaw[1] == pytest.approx(195.0, abs=1.0)
+    assert yaw[2] == pytest.approx(yaw[1] + 5.0, abs=1.0)  # the hooked camera's turns are not the player's
     assert yaw[3] - yaw[2] == pytest.approx(195.0, abs=1.0)  # signed, unwrapped past 360
     frames = [(0, 0, 10**9 + int(v * 1e9)) for v in (*np.arange(0, 5, 0.1), *np.arange(8, 12, 0.1))]
     assert red.showable_from(SimpleNamespace(frames=frames, start_ns=10**9)) == ((0.0, 4.9), (8.0, 11.9))
