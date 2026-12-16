@@ -29,6 +29,14 @@ def _pump(qapp, bridge=None, seconds: float = 0.3) -> None:
         time.sleep(0.02)
 
 
+def _wait(qapp, bridge, cond, seconds: float = 15.0) -> None:
+    """Until ``cond()`` holds: a resize needs as long as a busy machine takes (CLAUDE.md, GUI tests)."""
+    end = time.monotonic() + seconds
+    while not cond() and time.monotonic() < end:
+        _pump(qapp, bridge, 0.05)
+    assert cond()
+
+
 @pytest.fixture
 def maps_page(qt, monkeypatch, tmp_path):
     from PySide6.QtCore import QObject, QUrl
@@ -91,9 +99,9 @@ def test_an_untouched_map_reads_0_percent_with_a_real_bar(maps_page):
 
     qapp, bridge, dash, page, warnings = maps_page
     dash.resize(1366, 768)
-    _pump(qapp, bridge, 0.6)
+    # the list shows a training bar per map
+    _wait(qapp, bridge, lambda: (r := _visible_rows(page, "rowTraining")) and all(b.property("barW") == 120 for b in r))
     bars = _visible_rows(page, "rowTraining")
-    assert bars, "the list shows a training bar per map"
     for b in bars:
         assert b.property("barW") == 120 and b.property("barH") >= 6
         assert _pct(b) == "0 %"
@@ -107,21 +115,17 @@ def test_an_untouched_map_reads_0_percent_with_a_real_bar(maps_page):
 def test_the_status_pill_gives_way_on_short_rows_and_stays_on_the_panel(maps_page):
     qapp, bridge, dash, page, _w = maps_page
     dash.resize(1366, 768)  # list beside the diagram: a row has room for name + bar + percent only
-    _pump(qapp, bridge, 0.6)
-    assert _visible_rows(page, "rowTraining")
-    assert _visible_rows(page, "rowStatus") == []
+    _wait(qapp, bridge, lambda: _visible_rows(page, "rowTraining") and not _visible_rows(page, "rowStatus"))
     from PySide6.QtCore import QObject
 
     panel_status = page.findChild(QObject, "mapStatus")
     assert panel_status.property("visible") and panel_status.property("status") != ""
     dash.resize(800, 600)  # the list on its own, full width: the pill comes back
-    _pump(qapp, bridge, 0.6)
-    assert _visible_rows(page, "rowStatus")
+    _wait(qapp, bridge, lambda: _visible_rows(page, "rowStatus"))
     # narrow rows keep a (shorter, thinner) bar and the percent
     dash.resize(480, 600)
-    _pump(qapp, bridge, 0.6)
+    _wait(qapp, bridge, lambda: (r := _visible_rows(page, "rowTraining")) and all(b.property("barW") < 120 for b in r))
     narrow = _visible_rows(page, "rowTraining")
-    assert narrow
     for b in narrow:
         assert _pct(b) == "0 %" and b.property("barW") < 120
 
