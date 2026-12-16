@@ -378,6 +378,117 @@ What it means (numbers MEASURED, conclusions GUESS):
   tiles in fixed slots (section 3), there are no fixed places to learn - stops of one slot spread over the tile
   variants and rotations, and the learned list converges to slot-level sigma (~5 m, ~1 bit per repair at best).
 
+### 2.7 Corner presses, LIVE (coordinator's follow-up)
+
+The player walks to the outer wall and presses F8 standing in each outline corner reached (consecutive corners, one
+direction). Filter evidence per press: "in some corner of the outline" (all polygon corners, inset 1.5 m; sigma 1.5 m,
+row Q4w 3 m; the filter allows 10 % false presses in every row); rows QH: the legs between presses follow the wall
+(evidence "within ~1.5 m of the outline" every 2 s). Errors: E1 10 % of presses not at a corner (pressed >= 5 m from
+any corner), E2 the filter's outline has an 8 x 8 m notch at one long edge (one 8 m wall segment wrong), E3 turn rate
+off by 10 % (every 360 deg look-around then costs 36 deg), E4 all three. After the presses the player plays
+generators with no further evidence. 100 routes per map, FRESH seeds 50000-50099 (the rows were debugged on 20000-
+20002), 120 s each, ideal observer. "Reached" = a correct unique pose (0.9 of the mass in 5 m, centre <= 10 m from
+the truth) at some moment before t; "held" = still unique and correct AT t.
+`uv run python tools/study_observability.py --maps <map> --rows Q1,Q2,Q3,Q4,Q4w,Q4h,QH2,QH4,QH4h,QL4,E1,E2,E3,E4
+--seeds 100 --seed0 50000 --duration 120`
+
+**azarovs_resting_place** (100 routes, seeds 50000+)
+
+| row | last press (median) | correct unique reached by 60 / 90 / 120 s | held at 60 / 90 / 120 s | first unique WRONG | runs ever unique-and-wrong (longest episode) |
+|---|---|---|---|---|---|
+| Q2 | 14 s | 0 / 0 / 0 | 0 / 0 / 0 | 0 | 0 (0 s) |
+| Q3 | 21 s | 0 / 0 / 0 | 0 / 0 / 0 | 0 | 0 (0 s) |
+| Q4 | 31 s | 0 / 0 / 0 | 0 / 0 / 0 | 0 | 0 (0 s) |
+| QH2 | 14 s | 0 / 0 / 0 | 0 / 0 / 0 | 0 | 0 (0 s) |
+| QH4 | 31 s | 0 / 0 / 0 | 0 / 0 / 0 | 0 | 0 (0 s) |
+| QH4h | 31 s | 0 / 0 / 0 | 0 / 0 / 0 | 0 | 0 (0 s) |
+| QL4 | 31 s | 43 / 46 / 46 | 15 / 11 / 5 | 0 | 0 (0 s) |
+| E4 | 30 s | 4 / 4 / 4 | 0 / 0 / 0 | 10 | 10 (16 s) |
+
+**badham_preschool** (100 routes, seeds 50000+)
+
+| row | last press (median) | correct unique reached by 60 / 90 / 120 s | held at 60 / 90 / 120 s | first unique WRONG | runs ever unique-and-wrong (longest episode) |
+|---|---|---|---|---|---|
+| Q2 | 41 s | 0 / 0 / 0 | 0 / 0 / 0 | 0 | 0 (0 s) |
+| Q3 | 66 s | 0 / 0 / 0 | 0 / 0 / 0 | 0 | 0 (0 s) |
+| Q4 | 90 s | 0 / 0 / 0 | 0 / 0 / 0 | 0 | 0 (0 s) |
+| QH2 | 41 s | 0 / 0 / 0 | 0 / 0 / 0 | 0 | 0 (0 s) |
+| QH4 | 90 s | 0 / 0 / 0 | 0 / 0 / 0 | 0 | 0 (0 s) |
+| QH4h | 90 s | 0 / 0 / 0 | 0 / 0 / 0 | 0 | 0 (0 s) |
+| QL4 | 90 s | 42 / 66 / 73 | 21 / 33 / 18 | 0 | 3 (12 s) |
+| E4 | 88 s | 2 / 18 / 21 | 0 / 4 / 2 | 40 | 42 (43 s) |
+
+**garden_of_joy** (100 routes, seeds 50000+)
+
+| row | last press (median) | correct unique reached by 60 / 90 / 120 s | held at 60 / 90 / 120 s | first unique WRONG | runs ever unique-and-wrong (longest episode) |
+|---|---|---|---|---|---|
+| Q2 | 40 s | 4 / 4 / 4 | 0 / 0 / 0 | 1 | 1 (2 s) |
+| Q3 | 54 s | 42 / 47 / 47 | 2 / 1 / 1 | 2 | 3 (4 s) |
+| Q4 | 61 s | 51 / 80 / 82 | 18 / 8 / 3 | 2 | 3 (3 s) |
+| QH2 | 40 s | 48 / 48 / 48 | 7 / 3 / 0 | 3 | 3 (50 s) |
+| QH4 | 61 s | 76 / 99 / 99 | 44 / 22 / 6 | 6 | 13 (19 s) |
+| QH4h | 61 s | 86 / 99 / 99 | 68 / 57 / 33 | 7 | 15 (25 s) |
+| QL4 | 61 s | 93 / 99 / 99 | 52 / 27 / 12 | 3 | 14 (19 s) |
+| E4 | 60 s | 65 / 90 / 90 | 28 / 15 / 2 | 19 | 27 (12 s) |
+
+**thompson_house** (100 routes, seeds 50000+)
+
+| row | last press (median) | correct unique reached by 60 / 90 / 120 s | held at 60 / 90 / 120 s | first unique WRONG | runs ever unique-and-wrong (longest episode) |
+|---|---|---|---|---|---|
+| Q1 | 10 s | 0 / 0 / 0 | 0 / 0 / 0 | 0 | 0 (0 s) |
+| Q2 | 22 s | 0 / 0 / 0 | 0 / 0 / 0 | 0 | 0 (0 s) |
+| Q3 | 33 s | 42 / 42 / 42 | 5 / 3 / 0 | 0 | 0 (0 s) |
+| Q4 | 48 s | 77 / 78 / 78 | 8 / 3 / 1 | 0 | 1 (3 s) |
+| Q4w | 48 s | 46 / 47 / 47 | 3 / 1 / 0 | 0 | 0 (0 s) |
+| Q4h | 48 s | 87 / 90 / 91 | 53 / 32 / 6 | 0 | 0 (0 s) |
+| QH2 | 22 s | 36 / 36 / 36 | 5 / 0 / 0 | 0 | 0 (0 s) |
+| QH4 | 48 s | 100 / 100 / 100 | 30 / 9 / 3 | 0 | 4 (3 s) |
+| QH4h | 48 s | 100 / 100 / 100 | 74 / 45 / 13 | 1 | 6 (5 s) |
+| QL4 | 48 s | 100 / 100 / 100 | 32 / 14 / 8 | 0 | 4 (3 s) |
+| E1 | 47 s | 98 / 98 / 98 | 28 / 9 / 3 | 4 | 8 (2 s) |
+| E2 | 48 s | 100 / 100 / 100 | 28 / 9 / 3 | 2 | 7 (2 s) |
+| E3 | 48 s | 98 / 98 / 98 | 28 / 11 / 2 | 3 | 8 (12 s) |
+| E4 | 47 s | 94 / 94 / 94 | 24 / 10 / 2 | 6 | 14 (37 s) |
+
+**wreckers_yard** (100 routes, seeds 50000+)
+
+| row | last press (median) | correct unique reached by 60 / 90 / 120 s | held at 60 / 90 / 120 s | first unique WRONG | runs ever unique-and-wrong (longest episode) |
+|---|---|---|---|---|---|
+| Q2 | 17 s | 0 / 0 / 0 | 0 / 0 / 0 | 0 | 0 (0 s) |
+| Q3 | 26 s | 1 / 1 / 1 | 0 / 0 / 0 | 0 | 0 (0 s) |
+| Q4 | 34 s | 32 / 32 / 32 | 4 / 2 / 0 | 0 | 0 (0 s) |
+| QH2 | 17 s | 20 / 20 / 20 | 3 / 0 / 0 | 0 | 1 (1 s) |
+| QH4 | 34 s | 70 / 70 / 70 | 9 / 5 / 0 | 0 | 2 (2 s) |
+| QH4h | 34 s | 71 / 71 / 71 | 31 / 21 / 6 | 0 | 3 (44 s) |
+| QL4 | 34 s | 79 / 81 / 82 | 19 / 18 / 5 | 1 | 4 (1 s) |
+| E4 | 33 s | 57 / 57 / 57 | 3 / 2 / 0 | 12 | 15 (60 s) |
+
+(Thompson ran all 14 rows; the other four maps ran 8 rows for time. Wrecker's Yard: 16 corners; Garden of Joy: a
+near-rectangle with one step; Azarov exactly 180-degree symmetric; Badham a square.)
+
+What it means (numbers MEASURED in simulation, conclusions GUESS):
+- **Corners give a correct FIX fast, on outlines without a symmetric twin**: 4 corners with the legs along the wall
+  (QH4) reach a correct unique pose by 60 s in 100 % of Thompson routes (last press at a median of 48 s), 70 % on
+  Wrecker's Yard, 76 % on Garden of Joy (99 % by 90 s). 2 corners are not enough anywhere (0-48 %); 3 corners help on
+  Thompson only with luck (42 %). Walking along the wall between presses matters as much as the presses (Q4 -> QH4:
+  77 -> 100 % on Thompson, 32 -> 70 % on Wrecker's Yard). Sigma 3 m instead of 1.5 m halves it (Q4w 46 %).
+- **The fix is not HELD**: the player leaves the wall for a generator and nothing replaces the evidence; with
+  today's heading only 30 % of Thompson runs are still unique at 60 s and 9 % at 90 s (heading 5 deg/min: 74 % / 45 %).
+  The corner fix is a starting pose, not a lock for the trial - what it buys is that every generator touched in the
+  next minute is placed in the TRUE frame (spots with ground truth, section 2.6), and the pane can honestly show a
+  dot for ~30-60 s after the last press.
+- **Symmetry leaves the twins open, completely**: Azarov (180 deg) and Badham (square) never become unique from
+  corners, in any row. Only the landmark rows break them (QL4: Azarov 46 %, Badham 73 % by 120 s).
+- **Errors turn the twins into WRONG locks**: with all three errors (E4), first locks are wrong in 10 of 14 unique
+  runs on Azarov, 40 of 61 on Badham (a square: the notch in the filter's outline is the only asymmetry it sees, and
+  it is false), 19 of 95 on Garden of Joy, 12 of 65 on Wrecker's Yard, 6 of 96 on Thompson. One wrong 8 m wall
+  segment in the outline is enough to make a symmetric map lock on the wrong side. Near-symmetric outlines (Garden of
+  Joy) produce wrong first locks even without errors (QH4: 6 first wrong, 13 runs ever wrong; episodes up to 19 s).
+  On Thompson the single errors each cost a few wrong first locks (E1 4, E2 2, E3 3), all episodes short (<= 12 s).
+- **Verdict**: corners are a cheap, honest START FIX on asymmetric outlines (about half of the maps by the symmetry
+  table), worth a dot for a minute and true spots for the generators touched then; on symmetric outlines they must
+  never confirm anything, and every map needs its outline checked before its corners are trusted (E2 / E4).
+
 ---------------------------------------------------------------------------------------------------------
 
 ## 3. Randomised layouts: what can be locked at all
@@ -484,6 +595,29 @@ held-out truth set for every bench: a false-LOCKED row on real footage, the thin
 Cost and risk: ~45 s of a public trial spent on walls (the owner already walks the wall first by habit); a wrong
 corner identification is visible offline as a misfit and that trial is dropped. Fair play: nothing new is read or
 shown; the marks are the owner's own key presses.
+
+**The owner's instruction (four lines; replaces steps 1-2 above):**
+1. At the start, run to the nearest OUTER wall or fence of the map (not a building, rock or tile wall) and keep it at your side.
+2. Follow it in one direction; in each corner of it, stand right in the corner (touching both walls) and press F8.
+3. Do three or four corners in a row without skipping one; if you are not sure it is the outer wall, do not press.
+4. If the killer comes (heartbeat, chase), stop and play; the corners already pressed still count. Then F9 on generators as today.
+
+**The offline fit** (`tools/corner_fit.py`, tests `tests/test_corner_fit.py`, synthetic trials only): input = the
+dead-reckoned route in the odometry frame + the F8 times; it enumerates consecutive corner sequences (one press may
+be "not a corner"), scores each leg's length ratio and heading offset (a drift / jump mixture between legs) and the
+pinned route's excursion outside the outline (with a tolerance that grows away from the pinned corners), keeps every
+distinct placement and calls the trial UNIQUE only at a likelihood ratio >= 20 over the runner-up; the true pose
+track pins each leg at its two corners. MEASURED on synthetic trials (heading jump N(0, 15 deg) mid-route, scale
+N(1, 8 %), 0.5 m noise, one false press in ten; 40 trials per cell, seed 60000):
+| outline | 2 presses unique / wrong | 3 presses | 4 presses |
+|---|---|---|---|
+| Thompson House | 0 / 0 | 20 / 0 | 38 / 0 |
+| Azarov (180 deg symmetric) | 0 / 0 | 0 / 0 | 0 / 0 |
+| Badham (square) | 0 / 0 | 0 / 0 | 0 / 0 |
+| Wrecker's Yard (16 corners) | 0 / 0 | 9 / **1** | 16 / 0 |
+| Garden of Joy (near-rectangle with a step) | 0 / 0 | 28 / 0 | 39 / 0 |
+Not done: turning a learn session into the fit's input (the route is in the `trial_tracks` evidence, the F8 marks in
+the session's events) - one small adapter for the localization lane.
 
 A stronger variant that needs a fair-play decision first (not proposed for now): a Custom Game as the KILLER against
 survivor bots shows every generator's aura to the killer (base kit, READ in the 2026-12-14 survey: wiki Generators) -
