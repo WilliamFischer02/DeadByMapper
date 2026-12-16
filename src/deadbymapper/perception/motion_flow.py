@@ -56,6 +56,14 @@ MASK_BOXES = (
 W_RESID = 0.295
 W_EXPANSION = 0.237
 BIAS = -3.175
+# Switch (OFF until one live check by the lead): take ``translating_prob`` from the BodyMotion model
+# (perception/body_motion.py: 12 rotation-compensated features + turn interactions, fitted on 14 trials,
+# smoothed with tau 0.4 s and weighted by texture) instead of the two-feature logistic above. Held-out
+# (17 trials, both machines): AUC 0.916 with the picture's own yaw as the turn (0.928 with mouse counts),
+# eye check of 60 spans the old gate stopped: 46 were real movement; route length lost to the gate on the
+# held-out laptop trials -6.0 % -> -0.8 % (docs/research/2026-12-16/odometry.md section 1). One flow per
+# frame either way (the old one is not computed when this is on).
+BODY_MOTION_TRANSLATING = False
 TEXTURE_FULL = 6.0  # mean |Laplacian| above which the picture is fully trustworthy
 
 
@@ -168,6 +176,7 @@ class FlowMotionEstimator:
         self._shape: tuple[int, int] | None = None
         self.last: FlowSample | None = None
         self.samples = 0
+        self._body = None  # body_motion.BodyMotionEstimator, made on first use (BODY_MOTION_TRANSLATING)
 
     # ------------------------------------------------------------------ geometry
     @property
@@ -209,6 +218,40 @@ class FlowMotionEstimator:
 
     def reset(self) -> None:
         self._prev, self._prev_ts, self.last = None, None, None
+        if self._body is not None:
+            self._body.reset()
+
+    def _update_body(self, frame: np.ndarray, ts_ns: int) -> MotionObserved | None:
+        """``translating_prob`` from the BodyMotion model: no keys here, so the turn comes from the picture's
+        own yaw and the probability is the smoothed picture belief (the keys decide nothing in this event)."""
+        from .body_motion import TEXTURE_FULL, BodyMotionEstimator, KeyState
+
+        if self._body is None or self._body.hfov != self.hfov:
+            self._body = BodyMotionEstimator(self.hfov)
+        s = self._body.update(frame, ts_ns, KeyState())
+        if s is None or s.features is None:
+            return None
+        f = s.features
+        ok_yaw = math.isfinite(f.yaw_deg) and f.yaw_resp >= self.min_yaw_response and f.dt_s > 0
+        quality = min(1.0, f.texture / TEXTURE_FULL)
+        self.last = FlowSample(
+            ts_ns,
+            f.dt_s,
+            f.yaw_deg if ok_yaw else float("nan"),
+            f.yaw_resp,
+            f.resid,
+            f.expansion,
+            f.texture,
+            s.translating,
+            quality,
+        )
+        self.samples += 1
+        return MotionObserved(
+            ts_ns=ts_ns,
+            translating_prob=round(s.translating, 4),
+            yaw_rate_dps=f.yaw_deg / f.dt_s if ok_yaw else None,
+            quality=round(quality, 3),
+        )
 
     # ------------------------------------------------------------------ main
     def update(self, image_bgr: np.ndarray, ts_ns: int) -> MotionObserved | None:
@@ -216,6 +259,8 @@ class FlowMotionEstimator:
         after a gap > ``max_dt_s``)."""
         import cv2
 
+        if BODY_MOTION_TRANSLATING:
+            return self._update_body(image_bgr, ts_ns)
         h0, w0 = image_bgr.shape[:2]
         h = max(16, round(h0 * self.width / w0))
         src = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2GRAY) if image_bgr.ndim == 3 else image_bgr

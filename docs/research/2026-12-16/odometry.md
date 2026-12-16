@@ -79,8 +79,38 @@ with the live gate, 22.6 m with the BodyMotion gate - no change. The owner's pla
 scale, offset) with NO pinned stops, so "error at each generator stop before / after" cannot be measured; the scales
 (0.7-1.72) stay unexplained by blocked movement.
 
+**What does today's live gate stop? (MEASURED, eye check)** Keys held, own status, no interaction, live
+`translating_prob` < 0.35: 5.6 % of keys-held time on the desktop, 6.1 % on the laptop (sessions that recorded the live
+value). 60 random spans of >= 0.4 s (30 per machine, seed 0, 5 stills each, portraits blacked out) judged by eye:
+
+| | real movement | not moving | unclear |
+|---|---|---|---|
+| desktop | 25 | 5 (pallet drop, a static view at a wall, a killer grab at a locker x2, a slow injured crouch) | 0 |
+| laptop | 21 | 5 (a frozen picture, a pallet drop, a hit stagger, beside a generator, the killer close) | 4 |
+| all | **46 of 60 (77 %)** | 10 | 4 |
+
+Most of the real movement is running through tall grass, fog and dark interiors (low texture / low contrast). That is
+below the 80 % bar, so the gate should not simply be dropped. On the same 60 spans the new model's smoothed P (the
+shipped weights) is under 0.35 in 2 of 45 real movements and 5 of 10 true stops. **Proposal:** replace
+`translating_prob` with the BodyMotion translating P (smoothed, tau 0.4 s, times the texture quality), keep the 0.35
+gate. Route effect (`track.integrate`, same everything else): held-out desktop (5 trials) keys only 5310 m / live gate
+5075 m (-4.4 %) / new gate 5279 m (-0.6 %); held-out laptop (12 trials) 9379 / 8816 (-6.0 %) / 9304 m (-0.8 %). The new
+gate stops 0.6-4 % of moving time per trial instead of 3-11 %, about 25-45 m more route per trial. Not measured: the new
+gate's own false stops outside the spans the old gate picked (only the injected test of section 1 bounds them).
+
+**Implemented, OFF:** `perception/motion_flow.py` `BODY_MOTION_TRANSLATING = False`. When on, `FlowMotionEstimator`
+computes ONE flow per frame through `body_motion` (the old two-feature flow is not run, so the cost does not
+grow) and `MotionObserved.translating_prob` is the smoothed BodyMotion P; `yaw_rate_dps` comes from the same band
+phase correlation, `quality` from the texture. The pipeline has no mouse counts, so the turn feature is the
+picture's own yaw: held-out AUC (17 trials, keys held vs none, own status) 0.916 smoothed with the picture's yaw
+against 0.928 with the counts (development 0.940 / 0.951). Tests: `tests/test_body_motion.py` (switch pinned off;
+on, the event carries exactly the BodyMotion belief and the old flow never runs; the yaw rate has the old
+estimator's sign and size). `tools/bench_localization.py` and `bench_global.py` cannot see the switch: the
+simulator emits its own `MotionObserved`, so their false-LOCKED rows are unchanged by construction - the only real
+check is a live run (or `--replay` of a learn session) with the switch on.
+
 **Not verified:** the killer role, other HUD scales, a recording at 30 fps analysis, any live run (the module is not
-wired), and the route replay below uses the blocked gate only.
+wired).
 
 ## 2. Visual odometry / SLAM: what exists, what may ship, what runs here
 
@@ -142,6 +172,8 @@ loop-closure signal (most different-place pairs share fog, grass and the same ti
 one does, and the footage does not provide it at 11-15 fps (above). Not run: DPVO / DROID / VGGT (GPU forbidden while
 the game ran; not shippable or not CPU). GUESS: an offline SfM (pycolmap) over a whole trial would register short
 stretches only and break at every flick and carry - worth one try on a recording made at 30 fps with slow turns, not before.
+
+<!-- SECTION 2c -->
 
 ## 3. The cheap absolute compass
 

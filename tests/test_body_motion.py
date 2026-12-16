@@ -172,3 +172,74 @@ def test_event_fields() -> None:
     est = bm.BodyMotionEstimator()
     d = est.judge(STILL, 5, bm.KeyState()).to_event_fields()
     assert d == {"ts_ns": 5, "mode": "standing", "moving": False, "speed_factor": 0.0, "confidence": 0.95}
+
+
+# ---- the switch that lets the BodyMotion model feed MotionObserved.translating_prob (OFF until a live check)
+
+
+def test_body_motion_gate_switch_is_off() -> None:
+    from deadbymapper.perception import motion_flow as mf
+
+    assert mf.BODY_MOTION_TRANSLATING is False
+
+
+def _frames(n: int, *, zoom: bool) -> list[np.ndarray]:
+    """Full-size 1280 x 720 grey frames: a steady forward move (zoom about the feet) or a still picture."""
+    import cv2
+
+    tex = _texture(5, 1200)
+    out = []
+    for i in range(n):
+        v = _view(tex, 600, 600, 1.0 + (0.05 * i if zoom else 0.0), w=320, h=180)
+        out.append(cv2.resize(v, (1280, 720), interpolation=cv2.INTER_LINEAR))
+    return out
+
+
+def test_switch_on_takes_translating_prob_from_body_motion(monkeypatch: pytest.MonkeyPatch) -> None:
+    from deadbymapper.perception import motion_flow as mf
+
+    monkeypatch.setattr(mf, "BODY_MOTION_TRANSLATING", True)
+
+    def no_old_flow(*_a: object, **_k: object) -> None:
+        raise AssertionError("the old two-feature flow must not run when the switch is on")
+
+    monkeypatch.setattr(mf.FlowMotionEstimator, "measure", no_old_flow)
+    frames = _frames(8, zoom=True)
+    est = mf.FlowMotionEstimator(hfov_deg=95.0)
+    ref = bm.BodyMotionEstimator(95.0)
+    got, want = [], []
+    for i, fr in enumerate(frames):
+        ts = 1_000_000_000 + i * 66_666_667
+        m = est.update(fr, ts)
+        s = ref.update(fr, ts, bm.KeyState())
+        if i == 0:
+            assert m is None
+            continue
+        assert m is not None and s is not None
+        got.append(m.translating_prob)
+        want.append(round(s.translating, 4))
+        assert 0.0 <= m.quality <= 1.0
+    assert got == want  # the same smoothed picture belief, nothing else mixed in
+    est.reset()
+    assert est.update(frames[0], 5_000_000_000) is None  # a reset forgets the previous frame
+
+
+def test_switch_on_reports_the_picture_yaw(monkeypatch: pytest.MonkeyPatch) -> None:
+    import cv2
+
+    from deadbymapper.perception import motion_flow as mf
+
+    tex = _texture(6, 1200)
+    shots = [cv2.resize(_view(tex, 500 + 4 * i, 600, w=320, h=180), (1280, 720)) for i in range(3)]
+    rates = {}
+    for on in (False, True):
+        monkeypatch.setattr(mf, "BODY_MOTION_TRANSLATING", on)
+        est = mf.FlowMotionEstimator(hfov_deg=95.0)
+        out = [est.update(s, 1_000_000_000 + i * 100_000_000) for i, s in enumerate(shots)]
+        rates[on] = [m.yaw_rate_dps for m in out[1:] if m is not None]
+    assert rates[True] and all(r is not None for r in rates[True])
+    # the same sign and roughly the same rate as the old estimator (both clockwise-positive)
+    for old, new in zip(rates[False], rates[True], strict=True):
+        assert old is not None and new is not None
+        assert math.copysign(1, old) == math.copysign(1, new)
+        assert abs(new - old) <= 0.25 * abs(old) + 1.0
