@@ -126,6 +126,11 @@ SCENES = (
     "around_3d",
     "around_area_3d",  # the same while the map shows a rough area (the inset's caption)
     "around_hook_2d",  # after a hook: a new segment, the earlier finds only counted
+    "around_footer",  # after a hook with a heartbeat at 360 px: one line, the urgent hint wins
+    "around_relink_2d",  # the first segment recognised again after the hook: its trail and finds come back
+    "around_relink_3d",
+    "around_review_2d",  # escaped after a hook: the whole trial's own route, broken at the hook, start and end
+    "around_review_3d",
 )
 ARENA = "test_realm.test_arena"
 THOMPSON = "coldwind_farm.thompson_house"  # a real outline-only map: no generator / gate spots
@@ -754,10 +759,22 @@ class Director:
                     self.app.bus.publish(PlaceObserved(ts_ns=ts, kind=kind, act_ns=stamps[j], source="qa"))
         time.sleep(0.3)
 
-    def around(self, map_id: str, *, hook: bool = False, area: bool = False, walk: bool = True) -> None:
+    def around(
+        self,
+        map_id: str,
+        *,
+        hook: bool = False,
+        area: bool = False,
+        walk: bool = True,
+        relink: bool = False,
+        escape: bool = False,
+        heartbeat: bool = False,
+    ) -> None:
         """A fresh trial for the "around you" view: route-frame poses only (relative, NO FIX) or an AREA pose;
         generators worked on along a winding 150 m walk, an exit gate stood at, a pallet dropped; ``hook``: then
-        carried and hooked, unhooked, a little walk and one generator."""
+        carried and hooked, unhooked, a little walk and one generator; ``relink``: the place of the first segment is
+        recognised again (turn 30 deg, the old trail comes back beside the player); ``escape``: then the player
+        escapes (the review); ``heartbeat``: the killer's heartbeat at the end."""
         from deadbymapper.core.events import (
             CheckpointObserved,
             MatchState,
@@ -833,6 +850,21 @@ class Director:
                 if i == 10:
                     self.app.bus.publish(CheckpointObserved(ts_ns=ts + 1, kind="generator", source="label"))
         time.sleep(0.3)
+        if relink:
+            from deadbymapper.world.match_model import link_apply
+
+            snap = self.app.model.snapshot()
+            q = snap.seg_trail[-1]
+            p_old = pts[150]
+            target = (q[0] + 9.0, q[1] - 7.0)
+            turned = link_apply((30.0, 0.0, 0.0), p_old[0], p_old[1])
+            self.app.model.relink(0, snap.segment, 30.0, (target[0] - turned[0], target[1] - turned[1]), 4.0)
+            time.sleep(0.2)
+        if heartbeat:
+            self.terror(2, 110.0)
+        if escape:
+            self.pub(PlayerStatusObserved(ts_ns=self.now(), status=PlayerStatus.ESCAPED))
+        time.sleep(0.2)
 
     def underlay(self) -> None:
         from deadbymapper.config.paths import overlays_dir
@@ -1393,6 +1425,11 @@ def main(argv: list[str] | None = None) -> int:
         "around_3d": (around("3d"), ("pane",)),
         "around_area_3d": (around("3d", area=True), ("pane",)),
         "around_hook_2d": (around("2d", hook=True), ("pane",)),
+        "around_footer": (around("2d", hook=True, heartbeat=True), ("pane",)),
+        "around_relink_2d": (around("2d", hook=True, relink=True), ("pane",)),
+        "around_relink_3d": (around("3d", hook=True, relink=True), ("pane",)),
+        "around_review_2d": (around("2d", hook=True, relink=True, escape=True), ("pane",)),
+        "around_review_3d": (around("3d", hook=True, escape=True, area=True), ("pane",)),
     }
     delays = {
         "switch_mid": 0.18,

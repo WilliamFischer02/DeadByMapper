@@ -320,3 +320,63 @@ def test_a_rough_turn_rate_is_one_quiet_line_in_the_hint(qt, live):
         assert "Turn rate" not in hint.property("text")
     assert warnings == []
     del engine
+
+
+@pytest.mark.gui
+def test_after_the_end_the_pane_draws_the_own_route_or_drops_the_route_sentence(qt, live):
+    from PySide6.QtCore import QObject
+
+    app = live
+    bridge = _bridge_only(qt, live)
+    engine, warnings = _load(bridge)
+    pane = [w for w in qt.topLevelWindows() if w.title() == PANE][-1]
+    find = lambda name: pane.findChild(QObject, name)  # noqa: E731
+    # no route at all: the outcome without "this was your route"
+    _publish(
+        app,
+        MatchStateChanged(ts_ns=app.clock.now_ns(), state=MatchState.IN_MATCH, role=Role.SURVIVOR),
+        UserMapOverride(ts_ns=app.clock.now_ns() + 1, map_id=THOMPSON),
+        PlayerStatusObserved(ts_ns=app.clock.now_ns() + 2, status=PlayerStatus.ESCAPED),
+    )
+    assert _wait(qt, bridge, lambda: find("paneStatus").property("text") == "ESCAPED")
+    assert bridge.aroundReview == {} and "route" not in find("paneHint").property("text")
+    # a trial with a route, a carry and an escape: the whole route in the route frame, start and end, no tally
+    _trial_with_a_carry_then_death(app, bridge, qt)
+    assert _wait(qt, bridge, lambda: len(bridge.aroundReview.get("segs", [])) >= 1)
+    view = find("aroundView")
+    assert _wait(qt, bridge, lambda: view.property("review") is True and view.property("opacity") == 1.0)
+    assert find("aroundStart").property("visible") is True and find("aroundEnd").property("visible") is True
+    assert find("aroundPlayer").property("visible") is False
+    assert "this was your route" in find("paneHint").property("text")
+    assert find("paneNoted").property("visible") is False
+    assert warnings == []
+    del engine
+
+
+@pytest.mark.gui
+def test_a_relink_brings_the_old_trail_back_faded_in(qt, live):
+    from PySide6.QtCore import QObject
+
+    app = live
+    bridge = _bridge_only(qt, live)
+    engine, warnings = _load(bridge)
+    pane = [w for w in qt.topLevelWindows() if w.title() == PANE][-1]
+    now = lambda: app.clock.now_ns() / S  # noqa: E731
+    _publish(
+        app,
+        MatchStateChanged(ts_ns=app.clock.now_ns(), state=MatchState.IN_MATCH, role=Role.SURVIVOR),
+        UserMapOverride(ts_ns=app.clock.now_ns() + 1, map_id=THOMPSON),
+    )
+    t = now()
+    _publish(app, *_walk(t, 0.0, 20.0))
+    _publish(app, PlayerStatusObserved(ts_ns=app.clock.now_ns(), status=PlayerStatus.CARRIED))
+    t = now()
+    _publish(app, *_walk(t, 20.0, 30.0))
+    assert _wait(qt, bridge, lambda: bridge.aroundOn and bridge.around.get("seg") == 1)
+    assert bridge.aroundLinked == []
+    assert app.model.relink(0, 1, 0.0, (5.0, 0.0), 3.0) == "linked"
+    assert _wait(qt, bridge, lambda: len(bridge.aroundLinked) == 1)
+    rep = pane.findChild(QObject, "aroundLinked")
+    assert _wait(qt, bridge, lambda: rep.property("count") == 1)
+    assert warnings == []
+    del engine

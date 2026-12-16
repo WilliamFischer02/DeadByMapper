@@ -97,6 +97,12 @@ SEGMENT_BREAKS = {PlayerStatus.CARRIED: "carry", PlayerStatus.HOOKED: "hook"}
 WALK_JUMP_M = 8.0  # a step longer than this between two poses is not walking (a frame reset): not counted
 SEG_TRAIL_STEP_M = 0.5  # one point of the segment's trail per half metre walked
 SEG_TRAIL_POINTS = 2400  # ... at most (1.2 km); the oldest go first
+PAST_TRAIL_POINTS = 4800  # earlier segments' trails kept for the review and for relinks (2.4 km in all)
+# A RELINK (MatchModel.relink) says how two segments lie to each other: recognised as the same place again, also
+# across a carry or hook. A second relink of the same pair agrees when its turn is within RELINK_TURN_TOL_DEG and
+# its shift within the two spreads; otherwise it CONTRADICTS the first and the link is removed for the trial (two
+# answers that disagree are not averaged into a third nobody measured).
+RELINK_TURN_TOL_DEG = 15.0
 _ESTIMATE_STATUSES = (PoseStatus.SEARCHING, PoseStatus.CONVERGING, PoseStatus.LOST)
 CUE_HISTORY = 8
 
@@ -231,6 +237,17 @@ class DiscoveredView:
     last_walked_m: float = 0.0
     lx: float | None = None
     ly: float | None = None
+    # A find of an EARLIER segment that a relink brought into the current one: where it lies in the current
+    # segment's frame (``ax`` / ``ay``; None = not linked, or a find of the current segment), the spread the link
+    # chain adds to its uncertainty (metres), and the index of the find it coincides with (-1: none; a merged
+    # find is not drawn - the one it merged into keeps its place). ``link_walked_m``: walked when the link that ties
+    # the chain to the current segment was made - its error grows with walking from there, like a visit's.
+    # Derived on every relink / segment change.
+    ax: float | None = None
+    ay: float | None = None
+    link_spread_m: float = 0.0
+    merged_into: int = -1
+    link_walked_m: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -284,6 +301,13 @@ class MatchSnapshot:
     # walked or segmented, and the own trial's outcome, finds and route stay as they were (the review). Without
     # own-end evidence a re-entered trial stays the player's own (a misread scoreboard must not blind it).
     own_trial: bool = True
+    # Earlier segments' trails as walked (their own dead-reckoned coordinates): ((segment, ((x, y, walked), ...)),
+    # ...) - the review draws the whole trial broken where it broke. ``linked_trails``: the earlier segments a relink
+    # chain ties to the CURRENT one, in its frame: ((segment, spread_m, link_walked_m, ((x, y, walked), ...)), ...).
+    # ``seg_links``: the links in force, (a, b, turn_deg, dx, dy, spread_m), a < b, mapping segment a's frame into b's.
+    past_trails: tuple[tuple[int, tuple[tuple[float, float, float], ...]], ...] = ()
+    linked_trails: tuple[tuple[int, float, float, tuple[tuple[float, float, float], ...]], ...] = ()
+    seg_links: tuple[tuple[int, int, float, float, float, float], ...] = ()
 
 
 def spectating(left_the_trial: bool, outcome: str, manual: bool) -> bool:
@@ -293,6 +317,30 @@ def spectating(left_the_trial: bool, outcome: str, manual: bool) -> bool:
     enough - a missed loading screen must not cost the player the dot for a whole trial of their own. A trial
     started by hand is the player's word that it is theirs."""
     return bool(outcome) and not left_the_trial and not manual
+
+
+def _turn(x: float, y: float, deg: float) -> tuple[float, float]:
+    """Rotate a route-frame vector by ``deg`` (clockwise on screen: +x right, +y down, 0 deg = up)."""
+    r = math.radians(deg)
+    c, s = math.cos(r), math.sin(r)
+    return x * c - y * s, x * s + y * c
+
+
+def link_inverse(turn: float, dx: float, dy: float) -> tuple[float, float, float]:
+    """The inverse of p' = R(turn) p + (dx, dy)."""
+    ix, iy = _turn(-dx, -dy, -turn)
+    return -turn, ix, iy
+
+
+def link_compose(first: tuple[float, float, float], then: tuple[float, float, float]) -> tuple[float, float, float]:
+    """``first`` then ``then`` as one transform (each (turn, dx, dy))."""
+    tx, ty = _turn(first[1], first[2], then[0])
+    return (first[0] + then[0]) % 360.0, tx + then[1], ty + then[2]
+
+
+def link_apply(t: tuple[float, float, float], x: float, y: float) -> tuple[float, float]:
+    px, py = _turn(x, y, t[0])
+    return px + t[1], py + t[2]
 
 
 class MatchModel:
@@ -325,6 +373,10 @@ class MatchModel:
         self._walked = 0.0
         self._last_rel: tuple[float, float] | None = None
         self._seg_trail: deque[tuple[float, float, float]] = deque(maxlen=SEG_TRAIL_POINTS)
+        self._past_trails: dict[int, tuple[tuple[float, float, float], ...]] = {}
+        # (a, b) -> (turn, dx, dy, spread, walked when made)
+        self._links: dict[tuple[int, int], tuple[float, float, float, float, float]] = {}
+        self._dead_links: set[tuple[int, int]] = set()  # contradicted this trial: never linked again
 
     # ------------------------------------------------------------------ wiring
     def attach(self, bus: EventBus) -> None:
@@ -430,12 +482,18 @@ class MatchModel:
             self._rel_history.clear()
             self._segment, self._walked, self._last_rel = 0, 0.0, None
             self._seg_trail.clear()
+            self._past_trails = {}
+            self._links = {}
+            self._dead_links = set()
             self._publish(
                 discovered=(),
                 segment=0,
                 segment_cause="",
                 walked_m=0.0,
                 seg_trail=(),
+                past_trails=(),
+                linked_trails=(),
+                seg_links=(),
                 gens_remaining=None if e.role == Role.KILLER else GENS_TO_POWER_GATES,
                 gens_counter_seen=False,
                 gates_powered=False,
@@ -526,11 +584,20 @@ class MatchModel:
         if not cause and prev == PlayerStatus.HOOKED and e.status not in (PlayerStatus.HOOKED, PlayerStatus.DEAD):
             cause = "unhook"
         if cause and self._snap.match_state == MatchState.IN_MATCH:
+            if self._seg_trail:
+                self._past_trails[self._segment] = tuple(self._seg_trail)
+                self._trim_past_trails()
             self._segment += 1
             self._seg_trail.clear()
             self._active_discovery = self._let_go = self._done = None
             self._visited = {}
-            self._publish(segment=self._segment, segment_cause=cause, seg_trail=())
+            self._publish(
+                segment=self._segment,
+                segment_cause=cause,
+                seg_trail=(),
+                past_trails=tuple(sorted(self._past_trails.items())),
+            )
+            self._realign()
         self._publish(player_status=e.status, outcome=outcome)
 
     def _on_interaction(self, e: InteractionObserved) -> None:
@@ -648,6 +715,138 @@ class MatchModel:
         heading = None if p.heading_deg is None or p.psi_deg is None else p.heading_deg - p.psi_deg
         return (p.rel_xy[0], p.rel_xy[1], heading)
 
+    # ------------------------------------------------------------------ relinks (segments tied together again)
+    def relink(self, seg_a: int, seg_b: int, turn_deg: float, shift_m: tuple[float, float], spread_m: float) -> str:
+        """The player is back at a place of segment ``seg_a`` while in ``seg_b`` (recognised by the picture, also
+        across a carry or hook): a point p of ``seg_a``'s frame lies at R(turn_deg) p + shift_m in ``seg_b``'s frame,
+        give or take ``spread_m`` metres. Earlier segments tied to the current one by a chain of links come back
+        into its frame (finds and trail, their uncertainty raised by the chain's spread); finds that now coincide
+        within the spread merge (the find already in the frame keeps its place). A second relink of the same pair
+        that contradicts the first removes the link for the rest of the trial; one that agrees changes nothing
+        (never averaged). Returns "linked" | "kept" | "removed" | "refused". No event is wired to this yet."""
+        a, b = int(seg_a), int(seg_b)
+        if a == b or min(a, b) < 0 or max(a, b) > self._segment or not spread_m > 0:
+            return "refused"
+        t = (float(turn_deg) % 360.0, float(shift_m[0]), float(shift_m[1]))
+        if a > b:
+            a, b, t = b, a, link_inverse(*t)
+        key = (a, b)
+        if key in self._dead_links:
+            return "refused"
+        old = self._links.get(key)
+        if old is not None:
+            dturn = abs((t[0] - old[0] + 180.0) % 360.0 - 180.0)
+            dshift = math.hypot(t[1] - old[1], t[2] - old[2])
+            if dturn <= RELINK_TURN_TOL_DEG and dshift <= old[3] + float(spread_m):
+                return "kept"
+            del self._links[key]
+            self._dead_links.add(key)
+            self._realign()
+            return "removed"
+        self._links[key] = (
+            round(t[0], 3),
+            round(t[1], 3),
+            round(t[2], 3),
+            round(float(spread_m), 3),
+            round(self._walked, 2),
+        )
+        self._realign()
+        return "linked"
+
+    def _chains(self) -> dict[int, tuple[tuple[float, float, float], float, float]]:
+        """Every earlier segment a chain of links ties to the current one: its transform into the current frame,
+        the chain's spread (summed: each link's error adds) and the walked length when the chain's link to the
+        current segment was made. Breadth first, so the shortest chain wins."""
+        cur = self._segment
+        out: dict[int, tuple[tuple[float, float, float], float, float]] = {cur: ((0.0, 0.0, 0.0), 0.0, -1.0)}
+        frontier = [cur]
+        while frontier:
+            nxt = []
+            for s in frontier:
+                to_cur, spread, walked = out[s]
+                for (a, b), (turn, dx, dy, sp, w) in self._links.items():
+                    if s not in (a, b):
+                        continue
+                    other = a if s == b else b
+                    if other in out:
+                        continue
+                    # other -> s, then s -> current
+                    step = (turn, dx, dy) if other == a else link_inverse(turn, dx, dy)
+                    out[other] = (link_compose(step, to_cur), spread + sp, w if s == cur else walked)
+                    nxt.append(other)
+            frontier = nxt
+        del out[cur]
+        return out
+
+    def _realign(self) -> None:
+        """Derive where linked earlier finds and trails lie in the current frame, and which finds coincide."""
+        chains = self._chains()
+        found: list[DiscoveredView] = []
+        for d in self._discovered:
+            ch = chains.get(d.segment) if d.located else None
+            if ch is None:
+                found.append(replace(d, ax=None, ay=None, link_spread_m=0.0, merged_into=-1, link_walked_m=0.0))
+                continue
+            px, py = (d.lx, d.ly) if d.lx is not None and d.ly is not None else (d.rx, d.ry)
+            x, y = link_apply(ch[0], px, py)
+            found.append(
+                replace(
+                    d, ax=round(x, 2), ay=round(y, 2), link_spread_m=round(ch[1], 2), merged_into=-1,
+                    link_walked_m=ch[2],
+                )
+            )  # fmt: skip
+
+        # merge: a linked find that coincides with a find of the current segment (or an earlier linked one of a
+        # closer chain) within its spread is the same object; the one already in the frame keeps its place
+        def place(d: DiscoveredView) -> tuple[float, float]:
+            if d.ax is not None and d.ay is not None:
+                return d.ax, d.ay
+            return (d.lx, d.ly) if d.lx is not None and d.ly is not None else (d.rx, d.ry)
+
+        order = sorted(
+            (i for i, d in enumerate(found) if d.ax is not None),
+            key=lambda i: (found[i].link_spread_m, i),
+        )
+        for i in order:
+            d = found[i]
+            reach = max(d.link_spread_m, DISCOVERY_MERGE_M) if d.kind != "basement" else math.inf
+            best, best_d = -1, math.inf
+            for j, o in enumerate(found):
+                if j == i or o.kind != d.kind or not o.located or o.merged_into >= 0:
+                    continue
+                if o.segment != self._segment and (o.ax is None or (o.link_spread_m, j) >= (d.link_spread_m, i)):
+                    continue  # only into the current segment or a linked find placed more firmly
+                dist = math.hypot(place(o)[0] - place(d)[0], place(o)[1] - place(d)[1])
+                if dist <= reach and dist < best_d:
+                    best, best_d = j, dist
+            if best >= 0:
+                found[i] = replace(d, merged_into=best)
+        self._discovered = found
+        trails = []
+        for seg, (t, spread, lw) in sorted(chains.items()):
+            pts = self._past_trails.get(seg, ())
+            if pts:
+                moved = tuple((*(round(v, 2) for v in link_apply(t, x, y)), w) for x, y, w in pts)
+                trails.append((seg, round(spread, 2), lw, moved))
+        self._publish(
+            discovered=tuple(self._discovered),
+            linked_trails=tuple(trails),  # type: ignore[arg-type]
+            seg_links=tuple((a, b, *v[:4]) for (a, b), v in sorted(self._links.items())),
+        )
+
+    def _trim_past_trails(self) -> None:
+        """Keep the earlier segments' trails within PAST_TRAIL_POINTS: the oldest segments are thinned first."""
+        total = sum(len(v) for v in self._past_trails.values())
+        for seg in sorted(self._past_trails):
+            if total <= PAST_TRAIL_POINTS:
+                break
+            pts = self._past_trails[seg]
+            thin = pts[::2] if len(pts) > 2 else pts
+            if pts and thin[-1] != pts[-1]:
+                thin = (*thin, pts[-1])
+            total -= len(pts) - len(thin)
+            self._past_trails[seg] = thin
+
     def _discover(
         self,
         kind: str,
@@ -693,6 +892,8 @@ class MatchModel:
                     hit = replace(hit, mx=round(xy[0], 2), my=round(xy[1], 2), pin=quality)
                 self._discovered[i] = hit
                 self._publish(discovered=tuple(self._discovered))
+                if self._links:
+                    self._realign()
                 return i
         pinned = (None, None, 0) if xy is None else (round(xy[0], 2), round(xy[1], 2), quality)
         state = "touched" if marked else how
@@ -714,6 +915,8 @@ class MatchModel:
             )
         )
         self._publish(discovered=tuple(self._discovered))
+        if self._links:
+            self._realign()
         return len(self._discovered) - 1
 
     def _discover_unlocated(self, kind: str, ts_ns: int) -> int:
