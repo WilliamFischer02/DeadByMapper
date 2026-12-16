@@ -200,7 +200,7 @@ quit, tell me the folder name." Recordings land in `%LOCALAPPDATA%\DeadByMapper\
   minimum amount of evidence and a combination no single measurement can decide: formal fit errors lie.
   When a trial looks absurd (dot off the map), check `knowledge/mouse_yaw.json` first.
 - Sessions rotate per trial: anything a later session needs to stand alone goes into
-  `App._write_session_context` (process, window, state, map).
+  `LearnCapture.write_session_context` (process, window, state, map).
 - Finds are PINNED in map coordinates when made (`DiscoveredView.mx/my/pin`); never re-map an old route
   point through the pose of the moment (it drags along every change of hypothesis and all drift since).
   A pin made under an estimate is `approx` for the pane (dimmed, no snap).
