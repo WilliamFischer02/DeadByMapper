@@ -238,6 +238,32 @@ speed model, short-range labels for distant objects and wall pieces for the dept
 was not reconstructed. A smaller walk speed shortens dead reckoning further, in the direction the reference says
 (dead reckoning long by 16-24 %).
 
+### 2d. Speeds and turn rate from loop closures (MEASURED; result: NO change)
+
+Data: the landmarks lane's 97 confirmed closures within one segment (no carry / hook / down between), 16 trials
+(desktop 6, laptop 10); each return (closures within 10 s) weighs once; camera offset 2.5 m along the heading (GUESS)
+plus 3 m noise. A closed loop fixes the turn-rate scale k and the speed RATIOS only; run forward = 4.0 m/s.
+- A free robust least-squares fit of 7 speeds is degenerate (shrinking every free mode shrinks the gaps: negative
+  speeds) and made 64 % of held-out closures worse - dropped.
+- Bounded grid (k 0.86-1.14, walk 1.2-2.8, diagonal = sideways sprint 2.8-4.8; noise 3 m + 5 % of the walked length):
+  every fold chooses k 1.00 (1.02 in 3 folds), walk 2.0-2.2, diagonal/sideways 3.0-3.4. Per machine: desktop k 1.08 /
+  walk 2.4 / diagonal 3.8, laptop k 0.98 / 2.2 / 3.6. **The VO's walk of 1.65 m/s (section 2c) is NOT confirmed.**
+
+| leave one trial out | closures | median gap | mean gap | better |
+|---|---|---|---|---|
+| desktop (6 trials) | 39 | 16.9 -> 15.8 m | 25.3 -> 22.5 m | 90 % |
+| laptop (10 trials) | 58 | 6.6 -> 7.2 m | 9.0 -> 9.5 m | 47 % |
+
+| what dead reckoning over-counts | metres per minute (of ~88) | basis |
+|---|---|---|
+| stalls: run keys, picture < 1 m/s, no interaction (vaults, pallets, staggers, walls) | 3.7 / 5.3 | 2 reconstructed laptop trials |
+| key onsets (acceleration) | 0-4, not settled | 2.4 onsets/min (31 trials) x -0.1 m (n 6) / 1.6 m (n 4) per onset |
+| wall sliding the new gate stops | ~0.6 | held-out route effect |
+| diagonal sprint at 3.4 instead of 4.0 | ~5 | the grid |
+
+Together about half of the 16-24 % excess. Not on both machines -> no change proposed. Generator returns were not
+scored (no confirmed list besides the closures).
+
 Outputs for other lanes (scratch only, numbers): `scratchpad/m14/odometry/recon/<trial>/frames_v2.npz` +
 `README_v2.md` (mouse heading, unchained metric chunks, raw chunk poses, 160-px depth + confidence, per-trial
 scale factor, measured trust spans).
