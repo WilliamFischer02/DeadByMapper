@@ -38,6 +38,7 @@ from ..core.events import (
     UserMark,
     UserMarkGenerator,
 )
+from ..localization import route_objects
 from . import gen_strategy
 from .map_model import MapData
 from .map_registry import MapRegistry
@@ -74,11 +75,17 @@ MARKABLE = frozenset({"generator", "exit_gate"})  # F9 / F10 marks that are a fi
 # A mark made while the route has no position at all (no pose yet) cannot be merged by distance: presses
 # of the same key this close together are the same object (the owner pressed F10 five times in 1.3 s).
 UNLOCATED_MERGE_S = 10.0
-# Back at it after a short walk: the route says up to 8 m although it is the same generator (7.7 m after a 9 s
-# walk, checked on the picture, 2026-12-14_204348). A generator that is done is never merged this way.
-REVISIT_MERGE_M = 10.0
-REVISIT_S = 20.0
-SAME_VISIT_S = 6.0  # a checkpoint and the action label it is followed by are one visit
+# Back at a generator / gate: WHICH earlier find a visit is, is decided by ``route_objects.decide`` (M16) - the
+# distance to the find's last visit against the drift since (metres WALKED, not seconds), the minimum gap between
+# two generators, a done generator offering no REPAIR. The same rule groups a stored trial offline (Routes page).
+# Before M16: 10 m within 20 s of the last visit, else 6 m from the first place (missed 7 of 12 revisits).
+SAME_VISIT_S = route_objects.SAME_VISIT_S  # a checkpoint and the action label it is followed by are one visit
+# Re-tethering (M16): back at a generator of the SAME segment, the route's drift since the last visit is known. The
+# drawn past (the segment's trail, the finds of the segment) is moved onto the present by the drift's share of the
+# offset, in full up to the last visit and less and less along the way to nothing at the player - so the trail runs
+# back into the generator and it is drawn once. Display only: never an input to the localizer or LOCKED.
+# tools/bench_route_objects.py: trail p90 4.5 -> 3.5 m (5 % drift), 6.7 -> 4.3 m (10 %).
+RETETHER_SPREAD = True
 DONE_LAG_S = 3.0  # the HUD counter drops up to 1.7 s after the player's REPAIR stops (2026-11-11_172957)
 # What the player did at a place (PlaceObserved). A window and a fallen pallet look the same to the detector,
 # so a vault is a "vault" spot - unless it is right at a pallet the player themselves dropped.
@@ -231,7 +238,8 @@ class DiscoveredView:
     done_ns: int = 0  # when it was taken for completed
     # The route segment it was found in (see SEGMENT_BREAKS) and the length the player had walked since the trial
     # began at its first / last VISIT (a sighting is not a visit). ``lx`` / ``ly``: where the player stood at the
-    # last visit (route frame) - the newest word on where it is relative to them; None = the first place (rx, ry).
+    # last visit (route frame) - the newest word on where it is relative to them, moved with the drawn past when the
+    # player re-tethers to a generator of the segment (RETETHER_SPREAD); None = the first place (rx, ry).
     segment: int = 0
     first_walked_m: float = 0.0
     last_walked_m: float = 0.0
@@ -373,6 +381,10 @@ class MatchModel:
         self._hud_status_seen = False  # the HUD's status column was read this trial (who is hooked / gone)
         self._terror_obs: dict[TrSource, TerrorRadiusObserved] = {}  # latest observation per sensor
         self._discovered: list[DiscoveredView] = []
+        # per find index: where the route had the player at its last visit and when that visit ended (generators:
+        # the end of the REPAIR; otherwise its start) - what route_objects.decide reads, as recorded (re-tethering
+        # moves only the drawn place, so the live grouping stays the offline one)
+        self._visit_at: dict[int, tuple[float, float, int]] = {}
         self._active_discovery: int | None = None  # index of the generator being repaired right now
         self._done: tuple[int, int] | None = None  # (index, when) the counter dropped during the player's repair
         self._let_go: tuple[int, int] | None = None  # (index, when) the player last stopped repairing
@@ -439,6 +451,7 @@ class MatchModel:
         self._full_path.clear()
         self._active_gen = None
         self._discovered = []  # the previous trial's finds were pinned on the map that just went
+        self._visit_at = {}
         self._active_discovery = self._let_go = self._done = None
         self._visited = {}
         self._publish(map=None, gens=(), gates=(), trail=(), strategy=None, discovered=())
@@ -498,6 +511,7 @@ class MatchModel:
             self._terror_obs = {}
             self._terror_ns = None
             self._discovered = []
+            self._visit_at = {}
             self._active_discovery = self._let_go = self._done = None
             self._visited = {}
             self._rel_history.clear()
@@ -643,6 +657,8 @@ class MatchModel:
             if i is not None and i < len(self._discovered):
                 self._let_go = (i, e.ts_ns)
                 self._visited["generator"] = (i, e.ts_ns)
+                if i in self._visit_at:
+                    self._visit_at[i] = (*self._visit_at[i][:2], e.ts_ns)
         if e.kind != InteractionKind.GENERATOR:
             if e.kind == InteractionKind.EXIT_GATE and e.active:
                 self._associate_gate()
@@ -668,20 +684,64 @@ class MatchModel:
             self._publish(discovered=tuple(self._discovered))
         self._done = None
 
-    def _visit(self, kind: str, rx: float, ry: float, ts_ns: int, how: str) -> int:
-        """``_discover`` for what perception saw the player DO: within REVISIT_S of the last visit the same
-        object may lie up to REVISIT_MERGE_M off, and two sensors reporting one visit count once."""
-        merge_m, same_visit = DISCOVERY_MERGE_M, False
+    def _visit(self, kind: str, rx: float, ry: float, ts_ns: int, how: str, *, count_again: bool = False) -> int:
+        """``_discover`` for what the player DID at a generator / gate (worked on it, stood at it, pressed F9 / F10):
+        which earlier find it is, is ``route_objects.decide`` - the rule the Routes page groups a stored trial with.
+        Two sensors reporting one visit count once (``count_again``: a key press always counts)."""
         last = self._visited.get(kind)
-        if last is not None and last[0] < len(self._discovered):
-            d, gap_s = self._discovered[last[0]], (ts_ns - last[1]) / 1e9
-            near = math.hypot(d.rx - rx, d.ry - ry)
-            if d.state != "completed" and gap_s < REVISIT_S and near < REVISIT_MERGE_M:
-                merge_m = max(merge_m, near + 0.01)
-                same_visit = gap_s < SAME_VISIT_S
-        i = self._discover(kind, rx, ry, ts_ns, how, merge_m=merge_m, again=not same_visit)
+        cands, idx = [], []
+        for i, d in enumerate(self._discovered):
+            if d.kind != kind or not d.located or d.segment != self._segment or d.merged_into >= 0 or d.state == "seen":
+                continue
+            px, py, t_end = self._visit_at.get(i, (d.rx, d.ry, d.last_ns))
+            done = d.state == "completed"
+            cands.append(route_objects.Candidate(kind, px, py, d.last_walked_m, 0.0, d.segment, t_end / 1e9, done))
+            idx.append(i)
+        visit = route_objects.Visit(ts_ns / 1e9, ts_ns / 1e9, kind, rx, ry, self._walked, 0.0, self._segment)
+        dec = route_objects.decide(visit, cands)
+        target = idx[dec.index] if dec.index >= 0 else -1
+        if target < 0:  # a sighting of it (no visit yet) is upgraded as before
+            near = [
+                (math.hypot(d.rx - rx, d.ry - ry), i)
+                for i, d in enumerate(self._discovered)
+                if d.kind == kind and d.located and d.segment == self._segment and d.state == "seen"
+            ]
+            target = min(near)[1] if near and min(near)[0] < DISCOVERY_MERGE_M else -1
+        same_visit = last is not None and last[0] == target and (ts_ns - last[1]) / 1e9 < SAME_VISIT_S
+        if target >= 0 and dec.index >= 0 and RETETHER_SPREAD and not same_visit:
+            self._retether(target, rx, ry)
+        i = self._discover(kind, rx, ry, ts_ns, how, again=count_again or not same_visit, target=target)
         self._visited[kind] = (i, ts_ns)
+        self._visit_at[i] = (rx, ry, ts_ns)
         return i
+
+    def _retether(self, i: int, rx: float, ry: float) -> None:
+        """Back at find ``i`` of this segment: move the drawn past onto the present (see RETETHER_SPREAD)."""
+        d = self._discovered[i]
+        # the drift since the LAST visit's recorded place (a touch also draws the find there, `_discover`): a later
+        # revisit corrects only what drifted after it, never an earlier offset again
+        px, py, _t = self._visit_at.get(i, (d.rx, d.ry, d.last_ns))
+        w_a, w_b = d.last_walked_m, self._walked
+        share = route_objects.drift_share(w_b - w_a, d.kind)
+        sx, sy = (rx - px) * share, (ry - py) * share
+        if math.hypot(sx, sy) < 0.05 or w_b <= w_a:
+            return
+        if self._seg_trail:
+            pts = list(self._seg_trail)
+            fx, fy = route_objects.spread([p[2] for p in pts], w_a, w_b, sx, sy)
+            self._seg_trail.clear()
+            self._seg_trail.extend(
+                (round(p[0] + float(ax), 2), round(p[1] + float(ay), 2), p[2])
+                for p, ax, ay in zip(pts, fx, fy, strict=True)
+            )
+        for j, f in enumerate(self._discovered):
+            if not f.located or f.segment != self._segment or f.merged_into >= 0:
+                continue
+            # the recorded place (rx, ry) stays as recorded (pins are made from it); the drawn one moves
+            fx_, fy_ = route_objects.spread([f.last_walked_m], w_a, w_b, sx, sy)
+            px_, py_ = (f.lx, f.ly) if f.lx is not None and f.ly is not None else (f.rx, f.ry)
+            self._discovered[j] = replace(f, lx=round(px_ + float(fx_[0]), 2), ly=round(py_ + float(fy_[0]), 2))
+        self._publish(seg_trail=tuple(self._seg_trail), discovered=tuple(self._discovered))
 
     def _on_object(self, e: ObjectSighted) -> None:
         """Something recognised on screen (vision): remember where it is so the player does not have
@@ -884,19 +944,25 @@ class MatchModel:
         *,
         merge_m: float = DISCOVERY_MERGE_M,
         again: bool = True,
+        target: int | None = None,
     ) -> int:
         """Add or refresh a discovered object; returns its index. Objects of one kind closer than
         ``merge_m`` are the same object seen again (a touch upgrades a sighting). ``how``: "seen"
         (recognised on screen), "stood" (its prompt showed: within arm's reach), "touched" (worked on) or
         "marked" (the player's F9 / F10: they stand at it - drawn like a touch). ``again`` False: the same
-        visit reported by another sensor, not counted twice."""
+        visit reported by another sensor, not counted twice. ``target``: the find it is, decided by the caller
+        (``_visit``: -1 = a new one); None = the nearest within ``merge_m``."""
         pose = self._snap.pose
         quality = pose_pin_quality(pose)
         xy = self._pin_point(rx, ry, pose) if quality else None
         marked = how == "marked"
         for i, d in enumerate(self._discovered):
             same_segment = d.segment == self._segment
-            if d.located and d.kind == kind and same_segment and math.hypot(d.rx - rx, d.ry - ry) < merge_m:
+            if target is not None:
+                hit_it = i == target
+            else:
+                hit_it = d.located and d.kind == kind and same_segment and math.hypot(d.rx - rx, d.ry - ry) < merge_m
+            if hit_it:
                 if d.state == "completed" and how in ("touched", "stood") and ts_ns - d.done_ns > DONE_LAG_S * 1e9:
                     state = "touched"  # REPAIR shows at it: it is not done after all (a teammate's was)
                 elif how == "seen" or d.state == "completed":
@@ -983,7 +1049,7 @@ class MatchModel:
             if e.kind in MARKABLE:
                 rel = self._rel_pose()
                 find = (
-                    self._discover(e.kind, rel[0], rel[1], e.ts_ns, "marked")
+                    self._visit(e.kind, rel[0], rel[1], e.ts_ns, "marked", count_again=True)
                     if rel is not None
                     else self._discover_unlocated(e.kind, e.ts_ns)
                 )
