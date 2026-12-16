@@ -249,6 +249,11 @@
           "title": "Lock Zoom",
           "type": "boolean"
         },
+        "routes_hint_done": {
+          "default": false,
+          "title": "Routes Hint Done",
+          "type": "boolean"
+        },
         "map_view": {
           "default": "3d",
           "title": "Map View",

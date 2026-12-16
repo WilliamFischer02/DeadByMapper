@@ -99,3 +99,20 @@ def test_old_pins_are_read_as_anchors_and_survive_a_round_trip():
     a = re_.anchors_from([{"t": 111.25, "what": "generator", "x": 74.34, "y": 26.96}, {"t": "x"}, None, {"t": 1}])
     assert [(p.kind, p.x) for p in a] == [("generator", 74.34)]
     assert re_.anchors_from([p.to_json() for p in a]) == a
+
+
+def test_a_locked_keyframe_stays_locked_when_saved():
+    a = Anchor(5.0, "corner", 1.0, 2.0, heading=370.0, locked=True)
+    (b,) = re_.anchors_from([a.to_json()])
+    assert b.locked and b.heading == 10.0
+    assert not re_.anchors_from([{"t": 1.0, "kind": "point", "x": 0, "y": 0, "locked": "yes"}])[0].locked
+
+
+def test_the_players_word_about_a_wall_and_the_pages_snapping_are_kept_apart():
+    """A point snapped onto the published outline must not read as "the player confirmed the wall is here"."""
+    (a,) = re_.anchors_from([{"t": 1.0, "kind": "corner", "x": 0, "y": 0, "snapped": True}])
+    assert a.snapped and a.wall == ""
+    (b,) = re_.anchors_from([Anchor(1.0, "corner", 0.0, 0.0, wall="outer").to_json()])
+    assert b.wall == "outer" and not b.snapped and not b.blind
+    assert re_.anchors_from([Anchor(1.0, "point", 0.0, 0.0, blind=True).to_json()])[0].blind
+    assert re_.anchors_from([{"t": 1.0, "kind": "corner", "x": 0, "y": 0, "wall": ["outer"]}])[0].wall == ""

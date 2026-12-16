@@ -59,6 +59,11 @@ class RouteInput:
     length: F64  # (N,) metres walked so far
     gaps: tuple[Gap, ...] = ()
     stops: tuple[tuple[float, float, str], ...] = ()  # (t0, t1, "generator" | "exit_gate" | ...)
+    # (N,) SIGNED cumulative counted camera heading (deg, route frame; counts made while hooked dropped). A wrong turn
+    # rate is an error of k x this; None = not known (a solver then bends by distance).
+    yaw: F64 | None = None
+    counter: tuple[tuple[float, int], ...] = ()  # HUD generator counter readings (t, remaining): what is done, and when
+    marks: tuple[tuple[float, str], ...] = ()  # the player's own F9 / F10 presses (t, "generator" | "exit_gate")
 
     @property
     def pieces(self) -> list[tuple[int, int]]:
@@ -103,6 +108,12 @@ class Anchor:
     sigma_m: float = 2.0  # how exactly it is meant; the page offers "exact" / "about here"
     heading: float | None = None  # camera heading on the map at that moment, if the player gave one
     source: str = "player"  # "player" | "auto" (a proposal nobody confirmed: never learned from)
+    locked: bool = False  # the page does not move it by accident; the solver treats it like any other
+    wall: str = (
+        ""  # the PLAYER's word only: "outer" (the map's outer wall) | "inner" (inside the level) | "" (not said)
+    )
+    snapped: bool = False  # the page put it onto the published outline: says nothing about where the real wall is
+    blind: bool = False  # placed with the program's route hidden: only these may score the program (outlook.md 4.2)
 
     def to_json(self) -> dict[str, Any]:
         d: dict[str, Any] = {
@@ -111,6 +122,14 @@ class Anchor:
         }  # fmt: skip
         if self.heading is not None:
             d["heading"] = round(self.heading % 360.0, 1)
+        if self.locked:
+            d["locked"] = True
+        if self.wall:
+            d["wall"] = self.wall
+        if self.snapped:
+            d["snapped"] = True
+        if self.blind:
+            d["blind"] = True
         return d
 
 
@@ -132,6 +151,10 @@ def anchors_from(items: Any) -> tuple[Anchor, ...]:
                 min(max(float(it.get("sigma_m", 2.0)), 0.25), 25.0),
                 None if h is None else float(h),
                 str(it.get("source", "player")),
+                it.get("locked") is True,
+                it["wall"] if it.get("wall") in ("outer", "inner") else "",
+                it.get("snapped") is True,
+                it.get("blind") is True,
             )
         except (KeyError, TypeError, ValueError):
             continue
@@ -200,6 +223,8 @@ class Solved:
     objects: tuple[ObjectGroup, ...] = ()
     issues: tuple[Issue, ...] = ()
     residual_m: dict[float, float] = field(default_factory=dict)  # anchor time -> how far the route misses it
+    # what this trial's turn rate and length had to be corrected by: "turn", "turn_sigma", "length", "length_sigma"
+    scales: dict[str, float] = field(default_factory=dict)
 
     def at(self, t: float, times: F64) -> tuple[float, float]:
         return float(np.interp(t, times, self.x)), float(np.interp(t, times, self.y))
@@ -212,6 +237,15 @@ class Proposal:
     edit: RouteEdit  # its anchors have source "auto"
     share: float  # share of the evidence among ALL placements tried (0..1): the honest confidence
     reasons: tuple[str, ...] = ()  # plain sentences: "5 of 6 generators on known places", "the gate is at the wall"
+
+
+@dataclass(frozen=True, slots=True)
+class Question:
+    """The one moment whose place would help most ("where were you here?"). Optional for the player, always."""
+
+    t: float
+    why: str  # one plain sentence for the page
+    spread_m: float  # how far apart the remaining placements are at that moment
 
 
 # --------------------------------------------------------------------- entry points (reference versions until merged)
