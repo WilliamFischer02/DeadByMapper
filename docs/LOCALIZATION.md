@@ -1221,7 +1221,11 @@ tells them apart. Hence `PICTURE_CAUSES` stays OFF: the picture is a sentence be
 picture turned 35 degrees without the mouse (+- 3, 30 views)"), the leg's cause stays the events' own.
 
 Cost: measuring 25-44 s per 150 s of trial at nice 15 with two threads (0.17-0.29 s per trial second); the check
-itself 30-150 ms per stretch. Not verified: a real stretch with real pins; the 4:3 / 5:4 / 16:10 layouts beyond
+itself 30-150 ms per stretch. End to end on 4 real trials (pins turned 35 deg after the second generator, so 8
+stretches wanted the picture; the counts themselves untouched): 36.8 s for one 86 s stretch, 76.8 s for two,
+and the budget stopped two sessions at 150 s with 8 of 9 / 5 of 6 windows measured - real stretches are long
+(50-400 s between moved generators). 6 of 8 said "says too little to check the direction", 1 "agrees", 1 an
+18 deg parting (+- 3, 22 views) on untouched counts - the same unknowable kind as the control jumps above. Not verified: a real stretch with real pins; the 4:3 / 5:4 / 16:10 layouts beyond
 the two laptop trials; the StaticMask of the heading audit (status icons that stay put) is not applied.
 
 ## Simulator benchmarks (2026-11-10, round 2; before = round-1 code 4f5c871 with the same simulator and bench)
