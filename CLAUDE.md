@@ -422,3 +422,16 @@ quit, tell me the folder name." Recordings land in `%LOCALAPPDATA%\DeadByMapper\
 - A check that finds a third of the losses may say what it saw, never that all is well.
 - A text region measured on one resolution cuts the text off on another: the 16:10 result banner is smaller and higher, 0 of 13 laptop
   trials had an outcome and nothing complained. After a new resolution, check each reader for "never fired".
+- Windows PowerShell 5.1 leaves `$PSScriptRoot` empty in parameter DEFAULTS: work the path out in the script body. `recorder.ps1 install`
+  failed on the owner's PC for that and had only ever been run with `-Source`.
+- A written time that is ROUNDED can lie in the future: a freshness test `0 <= age` then fails half the time (recorder hand-over, 2026-12-16).
+  A test that fails once in a full run and "passes alone" is run until the reason is known: two of two such failures were real faults that day.
+- A score for something drawn on a map needs a control that knows nothing: wall cells were "right 90 %" - and so were the same profiles turned to
+  a random bearing. Compare with rotated / shuffled data before believing any hit rate.
+- The HUD counter dropping says that A generator is done, not whose: a teammate's drop marked the player's unfinished one as completed. REPAIR
+  shown at it again proves it is not done (`match_model._reopen`).
+- A reader of recorded events skips records it does not know, one by one: the recorder and the app are updated separately.
+- The generators, gates and tiles of a map are random per trial. Fixed and unique: the outline, the main building, the shack. A list of "generator
+  spots" is at best slot-level, and a wrong list gives confident wrong placements (`m14/observability`, `m14/autofit`).
+- Any automatic label for a picture is checked for the OWN CHARACTER: she stands in front of everything, and two of three labellers boxed or
+  tracked her instead of the generator.

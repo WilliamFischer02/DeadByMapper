@@ -15,6 +15,42 @@ what's next, what we need from the user. Details go in DECISIONS.md, ROADMAP.md 
 
 ---
 
+## 2026-12-16 (night) - M14 - recorder without the app, finds without keys, 3-D map, and what can pin the player at all
+**Asked:** a pinpoint all match, 3-D, training bars, small windows, projection of the view onto the map, automatic checkpoints and route
+fitting, an independent recorder, many research agents, then an optimisation round. Owner opens / closes the app on request.
+**State:** `m14/integration` = `780f5bf`, 1409 passed / 2 skipped, built (exe sha256 4e5c2f4c...), smoke test exit 0. NOT installed yet: the
+owner's app was open. Safe copy of the build in the session scratchpad. Background recorder installed and running (built from `53f371a`),
+it has not recorded a real match yet.
+**Merged:**
+- `m14/recorder`: `DeadByMapper.exe --recorder` (own install folder, `scripts/recorder.ps1 install|start|stop|status|update`), records while
+  the app is closed, hands over when it starts. No autostart. Review 14: ten findings fixed. Found later by a flaky test: its status time
+  is rounded and half the time lay in the future, so a launch did not wait for the hand-over (`03ec172`).
+- `m14/checkpoints` + `CheckpointObserved`: a generator / powered gate the player stands at is a find without a key. Laptop 112 of 112 visits
+  (live app 94), desktop 84 of 85 (82 before two fixes made on that data), no false one; all 34 F9 marks. Review 15: seven findings fixed.
+- `m14/ui`: readiness per map, quality line, small windows, zoom on lock, the 3-D map (tilted on the pane, turnable on the Maps page).
+- `m14/gens`: published layouts as data, read by nothing live.
+**Measured, and it changes the plan:**
+- Outline alone: 0 bits in four minutes at any heading quality. Tiles, generators and gates are random per trial; fixed and unique are the
+  outline, the main building and the shack. Best realistic case (simulation, ideal observer): right by 90 s in a third of the trials, in
+  half by 2-2.5 min. (`m14/observability`, docs/research/2026-12-16/observability.md)
+- Automatic fit to expected generator spots (`m14/autofit`, af5530f, NOT merged, off): with THIS trial's seven generators known 90 % right,
+  with a list that misses a quarter of the spots it is confidently wrong now and then; agrees with the owner in 2 of 28 real read-outs.
+- The owner's placements of one map agree at chance on 3 of 5 maps. Undecided: wrong placements or a pool of more than 28 places. Hand
+  placements must not create spots that steer anything; the owner was told to stop placing routes for now.
+- Live walls from the picture: motion stereo gives wall cells no better than chance (same score when the profile is rotated at random);
+  learned depth live has a scale error of 26-37 %. Not shipped.
+- Walking into walls does not bend routes (about 1 m per trial). Heading and speed each cause about half; walk speed may be 1.6, not 2.26.
+- Reconstruction from video (MapAnything, Apache-2.0): right speed over 10-30 s, no usable shape over a whole trial.
+- A generator detector (RT-DETRv2, trained on our own pseudo-labels) finds close generators (28 of 32, 1 false in 144 frames) and runs once a
+  second on the Intel GPU; it has never seen a distant one.
+**Running:** "around you" view (`m14/ui`), recognising the main building and the shack (`m14/landmarks`), distant labels (`m14/objects`),
+video reconstruction of two more trials (`m14/odometry`), corner marks (`m14/observability`).
+**Next:** install `780f5bf` when the owner has closed the app, then `recorder.ps1 update`; merge into main; "around you" as the next version;
+then the optimisation / structure round the owner asked for.
+**Needs from the user:** close the app once; look at the 3-D map and the side screen; later perhaps F8 at outer corners (instructions follow).
+
+---
+
 ## 2026-12-15 (evening) - Round 8 (m13) started - move single generators of a route
 **Asked:** move each generator of a recorded route to where it was, the path before and after it follows, and the app learns from the
 footage why it was wrong. The owner waits for "restart the app".
