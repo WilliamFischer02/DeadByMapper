@@ -115,8 +115,8 @@ def test_nothing_to_say_is_an_empty_answer(trial):
 
 
 def test_learned_places_from_the_raw_entry():
-    entry = {"generators": [{"kind": "generator", "x": 1, "y": 2, "sigma": 2, "weight": 1, "members": ["s#0"]},
-                            {"kind": "generator", "x": 5, "y": 6, "sigma": 2, "weight": 1, "members": ["s#1"]}]}  # fmt: skip
+    g = {"kind": "generator", "sigma": 2, "weight": 1}
+    entry = {"generators": [{**g, "x": 1, "y": 2, "members": ["s#0"]}, {**g, "x": 5, "y": 6, "members": ["s#1"]}]}
     assert len(ap.learned_places(entry)) == 2
     assert [c["x"] for c in ap.learned_places(entry, exclude="s#0")] == [5]
     assert ap.learned_places({"waiting_for": "floors"}) is None

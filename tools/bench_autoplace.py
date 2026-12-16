@@ -64,6 +64,8 @@ from deadbymapper.world.map_model import ExitGateCandidate, MapData, SpawnCandid
 from deadbymapper.world.map_registry import MapRegistry  # noqa: E402
 
 DPC = 0.05
+SPEED_ERR = 0.04  # the route's size: uniform +-4 % per trial (haste 3-10 %, hindered, walk/crouch misread)
+YAW_ERR = 0.05  # mis-calibrated turn rate, uniform +-5 % per trial (the owner's learned sigma is about 7 %)
 RIGHT_M = 8.0
 RIGHT_DEG = 20.0
 ANGLE_MIN_M = 15.0
@@ -85,7 +87,7 @@ WRONG_MAP = {  # a different outline of similar size
 }
 ABLATE = ("outline", "gates", "escape", "learned", "published", "links", "gens_apart", "two_gates")
 # module constants switched for a row: "rigid" = whole pieces (no segments), "scale1" = no size bank
-CONST_ROWS: dict[str, dict[str, Any]] = {"rigid": {"SEG_M": 0.0}, "scale1": {"SCALE_BANK": (1.0,)},
+CONST_ROWS: dict[str, dict[str, Any]] = {"rigid": {"SEG_M": 0.0}, "bank3": {"SCALE_BANK": (0.94, 1.0, 1.06)},
                                          "seg120": {"SEG_M": 120.0}, "seg50": {"SEG_M": 50.0},
                                          "trust1": {"LIST_TRUST": 1.0}}  # fmt: skip
 
@@ -164,9 +166,13 @@ def make_trial(seed: int, reg: MapRegistry, *, extra_gap: bool) -> Trial:
         escape_m=10.0 if escape else None, power_cue=escape, counter=True,
     )  # fmt: skip
     rz = replace(Realism.from_names([]), measured_camera=True, carry_turn=True)
-    res = run_trial_scenario(truth, seed=seed, plan=plan, deg_per_count_true=DPC, emit_preamble=False, realism=rz)
-    td = track_from_sim(res, DPC, f"sim#{seed}", k_sigma=0.05).data
-    inp, exit_t, escaped = ap.input_from_trial(td, DPC)
+    speed = 4.0 * float(1.0 + rng.uniform(-SPEED_ERR, SPEED_ERR))  # true speed; every solver assumes 4.0 m/s
+    res = run_trial_scenario(
+        truth, seed=seed, plan=plan, deg_per_count_true=DPC, emit_preamble=False, realism=rz, run_speed=speed
+    )
+    dpc = DPC * float(1.0 + rng.uniform(-YAW_ERR, YAW_ERR))  # the turn rate the app believes: off by up to YAW_ERR
+    td = track_from_sim(res, dpc, f"sim#{seed}", k_sigma=0.05).data
+    inp, exit_t, escaped = ap.input_from_trial(td, dpc)
     tt = np.array([p[0] for p in res.truth])
     t_rel = tt - tt[0]
     tx = np.interp(inp.t, t_rel, np.array([p[1] for p in res.truth]))

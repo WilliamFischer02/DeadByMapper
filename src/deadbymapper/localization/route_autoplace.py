@@ -52,9 +52,9 @@ F32 = NDArray[np.float32]
 F64 = NDArray[np.float64]
 
 # ------------------------------------------------------------------------------------------------- the grid
-CELL_M = 2.0  # translation step: below the 8 m "right" radius and the 2 m outline error
+CELL_M = 2.5  # translation step: below the 8 m "right" radius and the 2 m outline error
 PSI_STEP_DEG = 6.0  # 60 turns: 6 deg is 4.2 m at 40 m from a segment's start
-SCALE_BANK = (0.94, 1.0, 1.06)  # the trial size (speed, haste, walls): +-6 %
+SCALE_BANK = (1.0,)  # trial sizes tried; (0.94, 1.0, 1.06) bought nothing measurable at 3x the cost (LOCALIZATION.md)
 SCALE_PRIOR_SIGMA = 0.05
 GRID_MARGIN_M = 6.0  # a piece's first sample lies at most this far outside the outline's box
 PATH_STEP_M = 4.0  # one outline point per this much path (autofit OUT_STEP_M)
@@ -90,6 +90,8 @@ GENS_APART_M = 12.0  # ... and different generators stand at least this far apar
 GENS_BETWEEN_NATS = 1.5  # cost of a pair in between (neither one nor two generators)
 GATE_SAME_M = 8.0
 THIRD_GATE_NATS = 3.0  # cost of every gate place beyond two
+EXACT_SHARES = 3  # proposals whose share is computed exactly (a restricted pass each); the rest by their ratio
+MINOR_MODEL_W = 0.15  # below: that reading of the list borrows the main reading's restricted pass (cost)
 LIST_TRUST = 0.7  # prior that the list of places holds for this trial at all (else it says nothing)
 TEMPER = 1.0  # all evidence x 1/TEMPER (the share calibration, tools/bench_autoplace.py calib)
 
@@ -888,9 +890,9 @@ def _compute(
     with_list = [u if g is None else u + g for u, g in zip(base, gens, strict=True)]
     # The list of places may be wrong for this trial as a whole (shuffled, another layout): a mixture of "the list
     # holds" (prior LIST_TRUST) and "it says nothing", weighted by how well each explains the trial.
-    variants = [(math.log(LIST_TRUST), with_list), (math.log(1.0 - LIST_TRUST), base)]
-    if LIST_TRUST >= 1.0 or all(g is None for g in gens):
-        variants = [(0.0, with_list)]
+    variants = [(0.0, with_list)]
+    if 0.0 < LIST_TRUST < 1.0 and any(g is not None for g in gens):
+        variants = [(math.log(LIST_TRUST), with_list), (math.log(1.0 - LIST_TRUST), base)]
     models = []
     for lw, U_m in variants:
         al, lz = pr.forward(U_m)
@@ -957,7 +959,8 @@ def _compute(
         if all(chain != c for c, _m, _f in placed):
             placed.append((chain, mass, fmask))
     results = []
-    for chain, mass, fmask in placed:
+    ex_share = ex_mass = 0.0
+    for rank, (chain, mass, fmask) in enumerate(placed):
         masks = {}
         for q in range(len(pr.segs)):
             s, t, i, j = chain[q]
@@ -967,14 +970,18 @@ def _compute(
         masks[lead] = fmask  # disjoint between proposals: the shares add up to at most 1
         if len(reps) == 1:
             share = mass
+        elif rank >= EXACT_SHARES and ex_mass > 0:  # cost: the exact ratio of the heavier ones, within what is left
+            share = min(mass * ex_share / ex_mass, max(1.0 - sum(r[0] for r in results), 0.0))
         else:
             share = 0.0
-            for md in models:
-                if md.w < 1e-6:
-                    continue
+            # a reading with little weight shares the main reading's restricted pass (cost; error <= its weight)
+            for md in [mm for mm in models if mm.w >= MINOR_MODEL_W] or [main]:
                 Ur = [np.where(masks[q], u, -np.inf).astype(np.float32) if q in reps else u for q, u in enumerate(md.U)]
                 _, lzr = pr.forward(Ur, reps[0], md.alphas)
-                share += md.w * math.exp(min(_lse(lzr + pr.log_prior_s) - md.tot, 0.0))
+                share += math.exp(min(_lse(lzr + pr.log_prior_s) - md.tot, 0.0)) * (
+                    md.w if md is not main else main.w + sum(mm.w for mm in models if mm.w < MINOR_MODEL_W)
+                )
+            ex_share, ex_mass = ex_share + share, ex_mass + mass
         results.append((share, chain, piece_share))
     results = _cross_terms(pr, results)
     results.sort(key=lambda r: -r[0])
