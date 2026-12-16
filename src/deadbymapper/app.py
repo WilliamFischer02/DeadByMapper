@@ -204,8 +204,15 @@ class App:
         learn: bool = False,
         replay_from_s: float = 0.0,
         replay_user_events: bool = True,
+        recorder: bool = False,
     ) -> None:
         self.mode = mode
+        # The background recorder (``--recorder``, background_recorder.py): live sensors + learn-mode
+        # recording, no window, no digest (the app digests its sessions later), and it never writes the
+        # player's settings - recording is on because it is the recorder, whatever ``learn.enabled`` says.
+        self.recorder_mode = recorder and mode == "live"
+        # Asked (under the learn lock) before a session opens: the recorder says no while it hands over.
+        self.record_gate: Callable[[], bool] | None = None
         self.settings = settings
         self._replay_from_s = replay_from_s
         self._replay_user_events = replay_user_events
@@ -214,7 +221,7 @@ class App:
         # Learn mode (docs/LEARNING.md): live sessions are recorded WITH picture and sound so the
         # digest can turn them into knowledge. Capture only happens with real sensors (live mode);
         # the flag itself can be flipped in any mode (``set_learn``).
-        self.learn = learn or settings.learn.enabled
+        self.learn = learn or settings.learn.enabled or self.recorder_mode
         self.media: MediaRecorder | None = None
         self.audio: Service | None = None
         self.capture: Service | None = None
@@ -276,7 +283,7 @@ class App:
         self.bus.subscribe(MapCleared, self._on_map_cleared_for_context)
         self.bus.subscribe(GameSettingsObserved, self._on_game_settings)
 
-        if record or settings.record_sessions:
+        if (record or settings.record_sessions) and not self.recorder_mode:
             # Recorded on purpose: learn mode may add picture and sound to it, but never thins or deletes it.
             self.recorder = SessionRecorder(
                 notes=f"mode={mode}", meta={**self._session_meta(), "explicit_record": True}
@@ -289,13 +296,14 @@ class App:
             self.clock,
             store=self.knowledge,
             keep_media_gb=settings.learn.keep_media_gb,
-            auto=mode == "live" and settings.learn.auto_digest,
+            auto=mode == "live" and settings.learn.auto_digest and not self.recorder_mode,
             busy=self._trial_in_progress,
             on_digested=self._on_knowledge_changed,
             # in a process of its own: as a thread it starved the live capture (learning/worker.py)
-            isolate=mode == "live",
+            isolate=mode == "live" and not self.recorder_mode,
         )
-        self.services.add(self.digest)
+        if not self.recorder_mode:  # knowledge is written by the app only: the recorder never digests
+            self.services.add(self.digest)
         self._learn_state = MatchState.OFFLINE
         self._learn_state_ns = 0
         self._screen_seen_ns: int | None = None
@@ -428,7 +436,8 @@ class App:
         value = None if deg_per_count is None or deg_per_count <= 0 else float(deg_per_count)
         self.settings.input.survivor_deg_per_count = value
         try:
-            save_settings(self.settings)
+            if not self.recorder_mode:  # the recorder never writes the player's settings
+                save_settings(self.settings)
         except OSError:
             log.exception("could not persist the mouse turn rate")
         if not self._trial_in_progress():  # loading counts: the trial's breadcrumb starts there
@@ -579,6 +588,8 @@ class App:
     def _session_meta(self, *, learn: bool = False) -> dict[str, object]:
         """Context a later digest needs to interpret a recording (no personal data)."""
         meta: dict[str, object] = {"mode": self.mode, "learn": learn}
+        if self.recorder_mode:
+            meta["recorder"] = True  # made by the background recorder (same formats, digested by the app)
         if self.mode == "live":
             try:
                 from .gamelink.game_config import read_perception_settings
@@ -667,7 +678,8 @@ class App:
             self.learn = enabled
             self.settings.learn.enabled = enabled
             try:
-                save_settings(self.settings)
+                if not self.recorder_mode:  # the recorder never writes the player's settings
+                    save_settings(self.settings)
             except OSError:
                 log.exception("could not persist the learn-mode setting")
             if enabled:
@@ -683,6 +695,9 @@ class App:
         from the simulator or from a replay."""
         with self._learn_lock:
             if self.mode != "live" or self.media is not None or self.capture is None:
+                return
+            gate = self.record_gate
+            if gate is not None and not gate():
                 return
             if self.recorder is None:
                 self.recorder = SessionRecorder(notes="mode=live", meta=self._session_meta(learn=True))
@@ -813,6 +828,12 @@ class App:
                 self._learn_owns_recorder = False
             self.digest.active_session = None
             self.digest.request()
+
+    def end_recording(self) -> None:
+        """Close the open learn session now (video segment, WAV, index, events), sensors still running.
+        The background recorder calls it from its own thread before it hands the lock to the app; with
+        ``record_gate`` saying no first, no new session opens after it."""
+        self._stop_learn_capture()
 
     def _on_screen_for_learning(self, e: ScreenObserved) -> None:  # bus thread: keep it tiny
         self._screen_seen_ns = e.ts_ns

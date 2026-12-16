@@ -13,18 +13,30 @@ one of them was always on screen - "a minimap is stuck open as an overlay on my 
   copy answers by bringing its dashboard to the front (``ui/qt_app.py``), also in the middle of a trial,
   when the dashboard is otherwise hidden. Same mechanism as ``quit.request``: a local file in this
   user's own folder, nothing listens on a network.
+* The background recorder (``--recorder``, ``background_recorder.py``) takes the SAME lock while it
+  records, so it and the app are never live together. It never answers ``show.request`` the way the app
+  does (it has no dashboard): it closes its session, lets go of the lock and LEAVES the file, so the
+  launch that wrote it sees the lock come free and starts normally (``"start"``) - an app build that
+  knows nothing of the recorder (only ``show.request``, 4 s) included. Its own files: ``RECORDER_STOP``
+  (a clean exit on request) and ``RECORDER_STATUS`` (what it is doing, for the player and the app's log).
 """
 
 from __future__ import annotations
 
 import contextlib
 import hashlib
+import json
 import sys
+import time
 from pathlib import Path
+from typing import Any
 
 SHOW_REQUEST = "show.request"
+RECORDER_STOP = "recorder.stop"  # created by scripts/recorder.ps1 stop: the recorder exits cleanly
+RECORDER_STATUS = "recorder.status.json"  # rewritten by the recorder on every change and every few seconds
 ERROR_ALREADY_EXISTS = 183
 ASFW_ANY = 0xFFFFFFFF  # AllowSetForegroundWindow: whoever answers the request may come to the front
+SYNCHRONIZE = 0x00100000
 
 
 def needs_lock(run_mode: str) -> bool:
@@ -32,17 +44,37 @@ def needs_lock(run_mode: str) -> bool:
     return run_mode == "live"
 
 
-def mutex_name(user_dir: Path) -> str:
-    """Pure: the lock's name for a user folder (same folder, however it is spelled -> same name)."""
+def mutex_name(user_dir: Path, kind: str = "live") -> str:
+    """Pure: the lock's name for a user folder (same folder, however it is spelled -> same name).
+    ``kind="recorder"`` names the guard that keeps a second background recorder from starting."""
     key = str(Path(user_dir).resolve()).casefold().replace("\\", "/").rstrip("/")
-    return "Local\\DeadByMapper-live-" + hashlib.sha1(key.encode("utf-8")).hexdigest()[:20]
+    return f"Local\\DeadByMapper-{kind}-" + hashlib.sha1(key.encode("utf-8")).hexdigest()[:20]
+
+
+def mutex_exists(name: str) -> bool:
+    """Is a mutex of this name held by anybody right now? Opens it without creating it, so asking can
+    never be the reason a starting process finds it taken. Always False off Windows."""
+    if sys.platform != "win32":
+        return False
+    import ctypes  # pragma: no cover - exercised by the windows_only tests
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenMutexW.restype = wintypes.HANDLE
+    kernel32.OpenMutexW.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    handle = kernel32.OpenMutexW(SYNCHRONIZE, False, name)
+    if not handle:
+        return False
+    kernel32.CloseHandle(handle)
+    return True
 
 
 class InstanceLock:
     """``acquire()`` -> False when another process (or another lock object) holds this user folder."""
 
-    def __init__(self, user_dir: Path) -> None:
-        self.name = mutex_name(user_dir)
+    def __init__(self, user_dir: Path, kind: str = "live") -> None:
+        self.name = mutex_name(user_dir, kind)
         self._handle: int | None = None
 
     @property
@@ -103,21 +135,45 @@ def request_show(user_dir: Path) -> Path:
 
 
 ANSWER_TIMEOUT_S = 4.0  # the running copy looks for the request once a second
+# The background recorder lets go within about a second (it only has to close its files); this much is
+# allowed when its status file says it holds the lock, so a slow disk never ends in "not answering".
+RECORDER_HANDOVER_TIMEOUT_S = 15.0
+RECORDER_STATUS_FRESH_S = 30.0  # the recorder rewrites its status every few seconds; older = it is gone
 
 
-def second_launch(
-    user_dir: Path, lock: InstanceLock, *, timeout_s: float = ANSWER_TIMEOUT_S, poll_s: float = 0.1
-) -> str:
+def read_recorder_status(user_dir: Path) -> dict[str, Any] | None:
+    """The background recorder's last word (``RECORDER_STATUS``), or None. Never raises."""
+    try:
+        doc = json.loads((Path(user_dir) / RECORDER_STATUS).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return doc if isinstance(doc, dict) else None
+
+
+def recorder_holds_lock(user_dir: Path, *, now: float | None = None) -> bool:
+    """Does the background recorder say - recently - that it holds the live lock (it is recording)?"""
+    doc = read_recorder_status(user_dir)
+    if not doc or not doc.get("holds_lock"):
+        return False
+    try:
+        age = (time.time() if now is None else now) - float(doc.get("updated_unix", 0.0))
+    except (TypeError, ValueError):
+        return False
+    return 0.0 <= age <= RECORDER_STATUS_FRESH_S
+
+
+def second_launch(user_dir: Path, lock: InstanceLock, *, timeout_s: float | None = None, poll_s: float = 0.1) -> str:
     """What a launch does when the lock is taken. Returns
 
     * ``"shown"`` - the running copy took the request (its dashboard is coming to the front): exit;
     * ``"start"`` - the other copy was on its way out (the player closed it and clicked the shortcut
-      again straight away) and has let go of the lock, which this launch now HOLDS: start normally;
+      again straight away, or it is the background recorder, which hands over) and has let go of the
+      lock, which this launch now HOLDS: start normally;
     * ``"stuck"`` - the lock is still held and nobody answers (a hung copy, or a headless diagnostic
       run): the caller must say so - a launch that silently does nothing is a trap (review 5).
     """
-    import time
-
+    if timeout_s is None:
+        timeout_s = RECORDER_HANDOVER_TIMEOUT_S if recorder_holds_lock(user_dir) else ANSWER_TIMEOUT_S
     path = request_show(user_dir)
     end = time.monotonic() + timeout_s
     while True:
@@ -137,7 +193,8 @@ def second_launch(
 STUCK_TEXT = (
     "DeadByMapper is already running, but it is not answering.\n\n"
     'If nothing of it is visible (or its minimap is stuck on screen), end "DeadByMapper" in the '
-    "Task Manager and start it again."
+    'Task Manager and start it again. (The background recorder is "DeadByMapperRecorder": '
+    "stop that one with scripts\\recorder.ps1 stop.)"
 )
 
 
