@@ -106,7 +106,7 @@ def test_an_untouched_map_reads_0_percent_with_a_real_bar(maps_page):
         assert b.property("barW") == 120 and b.property("barH") >= 6
         assert _pct(b) == "0 %"
     panel = page.findChild(QObject, "mapTrainingBar")
-    assert panel.property("stage") in ("No data", "Outline only")  # never played
+    _wait(qapp, bridge, lambda: panel.property("stage") in ("No data", "Outline only"))  # never played
     assert _pct(panel) == "0 %"
     assert warnings == []
 
@@ -119,7 +119,8 @@ def test_the_status_pill_gives_way_on_short_rows_and_stays_on_the_panel(maps_pag
     from PySide6.QtCore import QObject
 
     panel_status = page.findChild(QObject, "mapStatus")
-    assert panel_status.property("visible") and panel_status.property("status") != ""
+    _wait(qapp, bridge, lambda: panel_status.property("visible") and panel_status.property("status") != "")
+    assert _visible_rows(page, "rowTraining") and not _visible_rows(page, "rowStatus")  # still, with the panel there
     dash.resize(800, 600)  # the list on its own, full width: the pill comes back
     _wait(qapp, bridge, lambda: _visible_rows(page, "rowStatus"))
     # narrow rows keep a (shorter, thinner) bar and the percent
