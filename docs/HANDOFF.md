@@ -20,7 +20,14 @@ what's next, what we need from the user. Details go in DECISIONS.md, ROADMAP.md 
 footage why it was wrong. The owner waits for "restart the app".
 - Done (`m13/move-generators`): `localization/route_bend.py` (pins, legs), pins in the alignment label, `_placed_points` (weights), drag /
   select / confirm / put back on the Routes page. Rendered on two real trials read-only: 7-14 ms per drag step offscreen.
-- Running (`m13/leg-review`, localization lane): why the stretch between two moved generators was wrong, in the digest worker.
+- `m13/leg-review` merged: `leg_review` (why a stretch was off: recording only, at once) and `leg_footage` (its picture, at most 150 s of
+  work per session, evidence only). Both due again only for a session whose moved generators changed (`input_stamp`); two or more moved
+  or confirmed generators are needed. The Routes page shows the sentence of the selected generator's stretch.
+- Review 12: ten findings, all fixed (`b3fa458`). The worst: a moved generator that matched no stop any more made the trial unsaveable and
+  dropped the map's learned spots. Also found here: a saved route could open up to 28 m beside its place (`de5c6c9`).
+- Bench with moved generators (`tools/bench_learning.py --pins --wrong-pins 1`, 25 fresh trials): no false LOCKED - but no LOCKED at all
+  with learned spots, so it says little. Confirmation rule old / new: the same rows.
+- Not verified: any generator the owner moved themselves; the page on a real screen.
 
 ## 2026-12-15 (afternoon) - Round 7 (m12) started - the owner's movement and places list
 **Installed exe on the laptop = `735933a`** (built 2026-12-15 17:40 with the app closed, `packaging\build.ps1 -SkipTests` after 1201 passed,

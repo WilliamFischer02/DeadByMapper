@@ -345,7 +345,7 @@ an indicator of the player's position along the route based on the timecode of t
   moving, "Put back" returns it to the recorded route; Alt + arrows 1 m (Shift 5 m), Delete, Escape, undo as usual. It wins
   over "you" and over the turn handle lying on it. Geometry in `localization/route_bend.py`; QML only applies the legs.
 - **Why it was off**: with two or more moved generators saved, the digest worker compares the stretches between them with the
-  recording (`learning/learners/leg_review.py`). The summary line (two lines high then) first says that it is looking, then how
+  recording (`learning/learners/leg_review.py`) and then with its footage (`leg_footage.py`). The summary line (three lines high then) first says that it is looking, then how
   many stretches were right / explained / unclear; a selected generator shows its stretch's own sentence.
 - **One summary line** (`bridge.checkPlacement`, plain words): "3 of 5 generator stops are inside
   the map; the exit gate mark is 9 m from the outer wall." / "... part of the route leaves the
