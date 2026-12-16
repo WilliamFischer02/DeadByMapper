@@ -46,6 +46,7 @@ from . import exit_tail
 from . import outline as outline_mod
 from . import route_edit as re_
 from .route_edit import Anchor, Gap, Proposal, Question, RouteEdit, RouteInput
+from .route_objects import APPLY_SURE
 
 F32 = NDArray[np.float32]
 F64 = NDArray[np.float64]
@@ -320,7 +321,7 @@ class _Seg:
     start: F64  # (2,) route frame
     path: F64  # (K, 2) offsets from start
     path_exit: NDArray[np.bool_]  # (K,) the point is after exit_t
-    objs: list[tuple[str, F64, float]]  # (kind, offset, route sigma)
+    objs: list[tuple[str, F64, float, int]]  # (kind, offset, route sigma, group index)
     anchors: list[tuple[Anchor, F64]]
     centroid: F64  # offset of the piece's centre
     radius: float
@@ -331,7 +332,7 @@ class _Seg:
     dt_before: float = 0.0  # "split": seconds the segment before lasted (the heading-change prior)
 
 
-def _segments(inp: RouteInput, edit: RouteEdit | None, exit_t: float | None) -> list[_Seg]:
+def _segments(inp: RouteInput, edit: RouteEdit | None, exit_t: float | None, groups: Sequence[Any]) -> list[_Seg]:
     pieces = inp.pieces
     gap_of: list[Gap | None] = [None]
     if len(pieces) > 1:
@@ -344,7 +345,6 @@ def _segments(inp: RouteInput, edit: RouteEdit | None, exit_t: float | None) -> 
                 gap_of.append(Gap(g[0].t0, g[-1].t1, g[0].why, float(sum(gp.limit_m for gp in g))))
             else:
                 gap_of.append(Gap(t_end, t_start, "carry", re_.CARRIED_MPS * max(t_start - t_end, 0.0)))
-    groups = re_.group_objects(inp, edit)
     anchors = [a for a in (edit.anchors if edit is not None else ()) if a.source == "player"]
     segs: list[_Seg] = []
     carry_extra = 0.0
@@ -399,13 +399,16 @@ def _one_segment(
     path = np.stack([inp.x[sel], inp.y[sel]], 1) - start
     pexit = (inp.t[sel] >= exit_t) if exit_t is not None else np.zeros(len(sel), bool)
     rs = math.hypot(ROUTE_SIGMA_M, ROUTE_SIGMA_FRAC * L)
-    objs: list[tuple[str, F64, float]] = []
-    for g in groups:
+    objs: list[tuple[str, F64, float, int]] = []
+    for gid, g in enumerate(groups):
         vs = [v for v in g.visits if lo <= v <= t1 + 1e-6]
         if not vs:
             continue
-        p = np.array([[np.interp(v, inp.t, inp.x), np.interp(v, inp.t, inp.y)] for v in vs]).mean(0)
-        objs.append((g.kind, p - start, rs))
+        pts = np.array([[np.interp(v, inp.t, inp.x), np.interp(v, inp.t, inp.y)] for v in vs])
+        if g.sure >= APPLY_SURE:  # one object: its visits' mean place, whatever side it was worked on from
+            objs.append((g.kind, pts.mean(0) - start, rs, gid))
+        else:  # a merge nobody is sure of: every visit counts as its own reading
+            objs.extend((g.kind, p - start, rs, gid) for p in pts)
     an = [
         (a, np.array([np.interp(a.t, inp.t, inp.x), np.interp(a.t, inp.t, inp.y)]) - start)
         for a in anchors
@@ -459,7 +462,8 @@ class _Problem:
         self.log_prior_s = -0.5 * (np.log(np.array(SCALE_BANK)) / SCALE_PRIOR_SIGMA) ** 2
         self.thetas = np.arange(0.0, 360.0, PSI_STEP_DEG)
         self.cos, self.sin = _rot(self.thetas)
-        self.segs = _segments(inp, edit, exit_t)
+        self.groups = re_.group_objects(inp, edit)
+        self.segs = _segments(inp, edit, exit_t, self.groups)
         r_max = max((s.radius for s in self.segs), default=0.0) * float(self.scales.max())
         margin = GRID_MARGIN_M + (exit_tail.EXIT_TAIL_M if exit_t is not None else 0.0)
         self.f = _fields(m, r_max + CELL_M * 2, margin)
@@ -487,7 +491,7 @@ class _Problem:
         fields: list[tuple[F32, F64]] = []
         gfields: list[tuple[F32, F64]] = []
         gate_ll = _gate_ll(f) if terms.gates > 0 else None
-        for kind, off, rs in seg.objs:
+        for kind, off, rs, _gid in seg.objs:
             if kind == "exit_gate" and gate_ll is not None:
                 fields.append((gate_ll * np.float32(terms.gates), off))
             elif kind == "generator":
@@ -1166,24 +1170,24 @@ def _cross_terms(
         return results
     out = []
     for share, chain, ps in results:
-        gens: list[tuple[int, float, float]] = []
+        gens: list[tuple[int, float, float, int]] = []
         gates: list[tuple[float, float]] = []
         for q, (s, t, i, j) in enumerate(chain):
             seg = pr.segs[q]
             pose = pr.pose_of(seg, s, t, i, j)
-            for kind, off, _rs in seg.objs:
+            for kind, off, _rs, gid in seg.objs:
                 p = seg.start + off
                 x, y = _apply(pose, np.array([p[0]]), np.array([p[1]]))
                 if kind == "generator":
-                    gens.append((seg.piece, float(x[0]), float(y[0])))
+                    gens.append((seg.piece, float(x[0]), float(y[0]), gid))
                 elif kind == "exit_gate":
                     gates.append((float(x[0]), float(y[0])))
         c = 0.0
         if pr.terms.gens_apart > 0:
             for a in range(len(gens)):
                 for b in range(a + 1, len(gens)):
-                    if gens[a][0] == gens[b][0]:
-                        continue
+                    if gens[a][0] == gens[b][0] or gens[a][3] == gens[b][3]:
+                        continue  # one piece: its drift is in the route sigma; one (unsure) group: both readings
                     d = math.hypot(gens[a][1] - gens[b][1], gens[a][2] - gens[b][2])
                     if GENS_SAME_M < d < GENS_APART_M:
                         c -= GENS_BETWEEN_NATS * pr.terms.gens_apart
@@ -1303,7 +1307,7 @@ def _reasons(pr: _Problem, share: float, x: F64, y: F64, pshare: list[float]) ->
         i = int(np.clip(round((py - f.gy0) / CELL_M) + f.pad, 0, fld.shape[0] - 1))
         return float(fld[i, j])
 
-    groups = re_.group_objects(inp, pr.edit)
+    groups = pr.groups
     gens = [g for g in groups if g.kind == "generator"]
     gates = [g for g in groups if g.kind == "exit_gate"]
     if gens and pr.places:
