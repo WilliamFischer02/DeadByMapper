@@ -19,18 +19,33 @@ Item {
     readonly property int previewMin: 380
 
     function showSelected() {
-        for (var i = 0; i < libRows.length; ++i)
-            if (!libRows[i].header && libRows[i].id === mapShown) {
-                libList.positionViewAtIndex(Math.max(0, i - 1), ListView.Contain)  // with its realm header
+        for (var i = 0; i < rows.length; ++i)
+            if (!rows[i].header && rows[i].id === mapShown) {
+                libList.positionViewAtIndex(Math.max(0, i - (order === 0 ? 1 : 0)), ListView.Contain)  // with its realm header
                 break
             }
     }
     onMapShownChanged: showSelected()
-    function trainOf(mapId) {
+    onOrderChanged: Qt.callLater(showSelected)
+    function entryOf(mapId) {
         var maps = bridge.library.maps || []
         for (var i = 0; i < maps.length; ++i)
-            if (maps[i].id === mapId) return maps[i].train || ({})
+            if (maps[i].id === mapId) return maps[i]
         return ({})
+    }
+    function trainOf(mapId) { return mp.entryOf(mapId).train || ({}) }
+    // list order: by realm (headers) or best trained first (flat; ties by name). Not saved: a view choice.
+    property int order: 0
+    readonly property var rows: {
+        if (mp.order === 0) return mp.libRows
+        var out = []
+        for (var i = 0; i < mp.libRows.length; ++i)
+            if (!mp.libRows[i].header) out.push(mp.libRows[i])
+        out.sort(function (a, b) {
+            var d = Number((b.train || {}).score || 0) - Number((a.train || {}).score || 0)
+            return d !== 0 ? d : a.name.localeCompare(b.name)
+        })
+        return out
     }
 
     PageScroll {
@@ -46,6 +61,16 @@ Item {
             eyebrow: "Live map pool"
             title: (mp.counts.total || 0) + " maps · " + (mp.counts.verified || 0) + " mapped · " + (mp.counts.partial || 0) + " partial"
             bodyNatural: 0  // sized by the page, never by its content
+            actions: [
+                SegmentedSwitch {
+                    objectName: "mapsOrder"
+                    accessibleName: "Order of the map list"
+                    options: ["By realm", "Best trained"]
+                    segW: 88
+                    current: mp.order
+                    onPicked: (i) => mp.order = i
+                }
+            ]
             Item {
                 anchors.fill: parent
                 Rectangle {
@@ -61,7 +86,7 @@ Item {
                 Item {
                     id: libListBox
                     y: 18
-                    width: mp.two ? 2 * Math.floor(Math.min(340, parent.width * 0.42) / 2) : parent.width
+                    width: mp.two ? 2 * Math.floor(Math.min(400, parent.width * 0.44) / 2) : parent.width
                     height: mp.two ? parent.height - y : mp.listH
                     ListView {
                         id: libList
@@ -70,7 +95,7 @@ Item {
                         width: parent.width - theme.scrollBar - 8
                         height: parent.height
                         clip: true
-                        model: mp.libRows
+                        model: mp.rows
                         boundsBehavior: Flickable.StopAtBounds
                         ScrollBar.vertical: libBar
                         delegate: Item {
@@ -104,10 +129,17 @@ Item {
                                 x: 0; y: 6; width: 3; height: parent.height - 12; radius: 1.5
                                 color: theme.player
                             }
+                            // Row: name, then the training bar (up to 120 px) and its percent; the map-data
+                            // status pill only where the row has room for all three (it is always on the
+                            // map's own panel). Narrower rows shorten the bar first (thinner below 96 px).
+                            readonly property int pctW: rowTrain.pctW
+                            readonly property int room: width - 12 - 8 - 130            // after the name's minimum
+                            readonly property bool pill: room >= 120 + 8 + pctW + 12 + 72
+                            readonly property int barW: pill ? 120 : Math.max(0, Math.min(120, room - 8 - pctW - 12))
                             Text {
                                 visible: !modelData.header
                                 x: 12
-                                width: parent.width - libBadge.width - 28 - (rowTrain.visible ? rowTrain.width + 10 : 0)
+                                width: (parent.pill ? libBadge.x : rowTrain.x) - x - 12
                                 height: parent.height
                                 verticalAlignment: Text.AlignVCenter
                                 elide: Text.ElideRight
@@ -117,17 +149,25 @@ Item {
                                 font.pixelSize: 13
                                 font.weight: parent.picked ? Font.DemiBold : Font.Normal
                             }
-                            StatusBadge { id: libBadge; visible: !modelData.header; x: parent.width - width - 8; y: 6; status: modelData.status }
-                            // how well trained (the word is on the map's own panel; here the bar and its notches)
+                            StatusBadge {
+                                id: libBadge
+                                objectName: "rowStatus"
+                                visible: !modelData.header && parent.pill
+                                x: parent.width - width - 8; y: 6
+                                status: modelData.status
+                            }
+                            // how well trained: the bar with its notches and the percent (the stage word is
+                            // on the map's own panel)
                             TrainingBar {
                                 id: rowTrain
                                 objectName: "rowTraining"
-                                visible: !modelData.header && parent.width >= 220
+                                visible: !modelData.header
                                 showWord: false
-                                barW: 40
-                                width: barW
+                                barW: parent.barW >= 40 ? parent.barW : 0
+                                barH: barW >= 96 ? 6 : 4
+                                width: implicitWidth
                                 height: parent.height
-                                x: libBadge.x - width - 10
+                                x: (parent.pill ? libBadge.x - 12 : parent.width - 8) - width
                                 train: modelData.train || ({})
                             }
                             HoverHandler { id: rowHover; enabled: !modelData.header }
@@ -167,10 +207,10 @@ Item {
                         spacing: 3
                         Item {
                             width: parent.width
-                            height: 16
+                            height: 20
                             Text {
                                 id: trainCap
-                                height: 16
+                                height: 20
                                 verticalAlignment: Text.AlignVCenter
                                 text: "TRAINING"
                                 color: theme.textMute
@@ -182,10 +222,20 @@ Item {
                             TrainingBar {
                                 objectName: "mapTrainingBar"
                                 x: trainCap.implicitWidth + 12
-                                width: parent.width - x
-                                height: 16
-                                barW: Math.max(48, Math.min(160, Math.round((parent.width - x) * 0.45)))
+                                width: (panelStatus.visible ? panelStatus.x - 12 : parent.width) - x
+                                height: 20
+                                barW: Math.max(48, Math.min(160, width - pctW - 18 - 74))
+                                barH: 6
                                 train: trainPanel.train
+                            }
+                            // the map data's status (stub / partial / verified) lives here; the list shows it
+                            // only where a row has room
+                            StatusBadge {
+                                id: panelStatus
+                                objectName: "mapStatus"
+                                visible: status !== "" && parent.width >= 300
+                                x: parent.width - width
+                                status: mp.entryOf(mp.mapShown).status || ""
                             }
                         }
                         Text {

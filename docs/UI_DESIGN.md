@@ -440,12 +440,18 @@ The live pool grouped by realm, with status badges, on the left; the selected ma
 legend inside the map. A map without a layout says so ("the pane shows your route as a breadcrumb").
 
 **Map training** (`TrainingBar`, learning/readiness.py, docs/LEARNING.md "Map training"): every list row
-carries a 40 px bar - fill = the score 0..1, two hairline notches where "Finds areas" (0.35) and "Locks on"
-(0.70) begin; the map's own panel adds the stage word, "Limited by: ..." and "Likely left: ... (basis)".
-The Learning page lists every map played in learn mode, best trained first (`MapTrainingCard`). Meaning is
-never colour-only: the word, the fill length and the notches carry it; the colour repeats it (amber
-Learning, blue Finds areas, green Locks on, muted No data / Outline only). An untouched map is an empty
-track. No percentages: the score is a guess-laden model, the stage and the limit are what to read.
+carries a 120 x 6 px bar (the owner's "accuracy bar on each map", 2026-12-15) - fill = the score 0..1, two
+notches where "Finds areas" (0.35) and "Locks on" (0.70) begin - and the score in percent beside it,
+right-aligned in a fixed column so the list reads as a column of numbers. An untouched map is an empty
+track and "0 %". A short row shortens the bar first (down to 40 px, 4 px high below 96 px); the map-data
+status pill (stub / partial / verified) stays in a row only where name + bar + percent + pill all fit,
+and is always on the map's own panel, right of the TRAINING line. That panel adds the stage word,
+"Limited by: ..." and "Likely left: ... (basis)". The list can be ordered "By realm" (headers) or "Best
+trained" (flat, score then name; a view choice, not saved). The Learning page lists every map played in
+learn mode, best trained first (`MapTrainingCard`, bar + percent + stage). Meaning is never colour-only:
+the number, the fill length, the notches and the word carry it; the colour repeats it (amber Learning,
+blue Finds areas, green Locks on, muted No data / Outline only). The percent is the readiness model's
+score, not a measured accuracy: the stage and the limit say what it rests on.
 
 ### Small windows (a layout system, not per-page patches)
 The owner keeps the dashboard on a small side screen. Every page is usable from **640 x 400 logical px**
