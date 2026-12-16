@@ -41,7 +41,7 @@ from ..capture.base import FrameMailbox
 from ..capture.regions import CalibrationStore, calibration_file
 from ..core.bus import EventBus
 from ..core.clock import Clock
-from ..core.events import KeyEvent
+from ..core.events import InputFocusChanged, KeyEvent
 from ..core.lifecycle import Service
 from ..input.keymap import Action, KeyMap
 from ..world.map_registry import MapRegistry
@@ -100,10 +100,16 @@ class PerceptionService(Service):
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         # the vault / pallet key(s) as bound in the KeyMap (never a fixed code)
-        self.act_vks = frozenset((keymap or KeyMap.load()).bindings.get(Action.RUSH, ()))
+        km = keymap or KeyMap.load()
+        self.act_vks = frozenset(km.bindings.get(Action.RUSH, ()))
+        # the movement keys: only whether one is held (the checkpoint tracker: did the player walk away?)
+        moves = (Action.MOVE_FORWARD, Action.MOVE_BACK, Action.MOVE_LEFT, Action.MOVE_RIGHT)
+        self.move_vks = frozenset().union(*(km.bindings.get(a, ()) for a in moves))
         self._held: set[int] = set()
+        self._move_held: set[int] = set()
         self._presses: deque[int] = deque(maxlen=64)
-        self._unsub = bus.subscribe(KeyEvent, self._on_key) if self.act_vks else None
+        self._unsub = bus.subscribe(KeyEvent, self._on_key) if (self.act_vks or self.move_vks) else None
+        bus.subscribe(InputFocusChanged, self._on_focus)
 
     # ------------------------------------------------------------------ lifecycle
     def start(self) -> None:
@@ -112,7 +118,10 @@ class PerceptionService(Service):
         self._thread.start()
 
     def _on_key(self, e: KeyEvent) -> None:
-        """Bus handler (< 1 ms): remember when the vault / pallet key went down; auto-repeat is not a press."""
+        """Bus handler (< 1 ms): remember when the vault / pallet key went down (auto-repeat is not a press) and
+        whether a movement key is held."""
+        if e.vk in self.move_vks:
+            (self._move_held.add if e.down else self._move_held.discard)(e.vk)
         if e.vk not in self.act_vks:
             return
         if not e.down:
@@ -120,6 +129,11 @@ class PerceptionService(Service):
         elif e.vk not in self._held:
             self._held.add(e.vk)
             self._presses.append(e.ts_ns)
+
+    def _on_focus(self, e: InputFocusChanged) -> None:
+        """The gate drops key-ups while the game is not in front: a W held across Alt-Tab would stay held."""
+        if not e.camera_control:
+            self._move_held.clear()
 
     def stop(self) -> None:
         self._stop.set()
@@ -226,6 +240,8 @@ class PerceptionService(Service):
             self.pipeline = self._build()
         while self._presses:
             self.pipeline.on_press(self._presses.popleft())
+        if self.move_vks:
+            self.pipeline.on_move(bool(self._move_held))
         try:
             r = self.pipeline.process(image, ts_ns)
         except Exception as exc:

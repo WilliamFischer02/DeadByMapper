@@ -23,6 +23,7 @@ from .config.settings import Settings
 from .core.bus import EventBus
 from .core.clock import MonotonicClock
 from .core.events import (
+    CheckpointObserved,
     Event,
     GameProcessChanged,
     GameSettingsObserved,
@@ -105,6 +106,7 @@ REDERIVED_IN_MEDIA_REPLAY: tuple[type, ...] = (
     MapAmbiguous,
     GenCounterObserved,
     InteractionObserved,
+    CheckpointObserved,
     PlayerStatusObserved,
     PlaceObserved,
     MotionObserved,

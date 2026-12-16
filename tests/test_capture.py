@@ -564,6 +564,37 @@ def test_wgc_source_attach_throttle_crop_health_and_reattach(monkeypatch):
     assert all(c.is_finished() for c in _FakeCapture.instances)
 
 
+def test_a_frame_still_being_converted_when_the_window_closes_is_not_handed_out(monkeypatch):
+    """Seen once in a full run (2026-12-15): the converter put its frame after the detach had emptied the mailbox."""
+    from deadbymapper.capture import wgc_source as ws
+
+    entered, go = threading.Event(), threading.Event()
+
+    def slow(buf, box, width):  # type: ignore[no-untyped-def]
+        entered.set()
+        go.wait(3)
+        return np.zeros((4, 4, 3), np.uint8), 1.0
+
+    monkeypatch.setattr(ws, "bgra_to_analysis", slow)
+    src = ws.WgcFrameSource(EventBus(synchronous=True), MonotonicClock(), follow_tracker=False)
+    src._session = ws._Session(0x10, "game")
+    src.handoff.copy_in(np.zeros((4, 4, 4), np.uint8), src.clock.now_ns())
+    t = threading.Thread(target=src._convert_loop, daemon=True)
+    t.start()
+    try:
+        assert entered.wait(3)
+        src._detach()
+        go.set()
+        time.sleep(0.2)
+        assert src.mailbox.latest() is None
+        src.handoff.copy_in(np.zeros((4, 4, 4), np.uint8), src.clock.now_ns())  # the next session's frames pass
+        assert _wait_for(lambda: src.mailbox.latest() is not None)
+    finally:
+        go.set()
+        src._stop_evt.set()
+        t.join(2)
+
+
 def test_wgc_source_reports_missing_window_and_start_failures(monkeypatch):
     from deadbymapper.capture import wgc_source as ws
 
