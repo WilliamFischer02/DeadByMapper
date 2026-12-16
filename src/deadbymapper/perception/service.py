@@ -75,8 +75,10 @@ class PerceptionService(Service):
         gate_models: Callable[[], list] | None = None,
         calibration_dir: Path | None = None,
         keymap: KeyMap | None = None,
+        settings_note: str = "",
     ) -> None:
         super().__init__(bus, clock)
+        self.settings_note = settings_note  # e.g. "HUD scale unusable - assuming 100 %" (said in the health detail)
         self.mailbox = mailbox
         self.registry = registry
         self.hud_scale = hud_scale
@@ -168,6 +170,8 @@ class PerceptionService(Service):
             self._health_base = ("degraded", "No text recognition: map title and action labels are off")
         else:
             self._health_base = ("ok", f"Watching the screen ({ocr.name} OCR)")
+        if self.settings_note:
+            self._health_base = (self._health_base[0], f"{self._health_base[1]}; {self.settings_note}")
         self._layout_text = ""
         self.set_health(*self._health_base)
         return p
