@@ -190,7 +190,50 @@ outline alone ~0 bits, rays 1 m vs outline ~1.3, a spawn prior ~0.2, rays vs a f
 
 ### 2.2 Time to a unique pose, and how often it is wrong (Thompson House, 100 seeds per row)
 
-@@TAB_THOMPSON@@
+`uv run python tools/study_observability.py --maps thompson_house --rows <rows> --seeds 100 --duration 240 --out <scratch>`
+(rows in four batches; the same seeds and routes in every batch). "never" = fewer than half the runs became unique.
+
+| row | evidence | n | unique by 90 s / by 240 s | median time to unique | correct unique by 90 s | first unique WRONG (of unique runs) | runs ever unique-and-wrong | bits 30 / 60 / 90 / 180 s |
+|---|---|---|---|---|---|---|---|---|
+| R0 | outline only, heading today (jumps + 5 % turn offset) | 100 | 0 / 0 | never (< half) | 0 | 0 / 0 | 0 (0-4 %) | 0.0 / 0.0 / 0.0 / 0.1 |
+| R3 | outline only, heading 1 deg/min, perfect speed (symmetry floor) | 100 | 0 / 0 | never (< half) | 0 | 0 / 0 | 0 (0-4 %) | -0.0 / 0.0 / 0.0 / 0.2 |
+| R4 | outline + blocked knowledge, heading today | 100 | 0 / 0 | never (< half) | 0 | 0 / 0 | 0 (0-4 %) | 0.0 / 0.0 / 0.0 / 0.1 |
+| R5 | outline + spots sigma 10 m, heading today | 100 | 0 / 0 | never (< half) | 0 | 0 / 0 | 0 (0-4 %) | 0.4 / 0.4 / 0.5 / 0.5 |
+| R6 | outline + spots sigma 5 m, heading today | 100 | 0 / 0 | never (< half) | 0 | 0 / 0 | 0 (0-4 %) | 1.1 / 1.1 / 1.2 / 1.4 |
+| R7 | outline + spots sigma 2 m, heading today | 100 | 0 / 0 | never (< half) | 0 | 0 / 0 | 0 (0-4 %) | 2.8 / 2.8 / 3.1 / 3.5 |
+| R9 | outline + rays 1 m noise, heading today | 100 | 1 / 2 | never (< half) | 1 | 0 / 2 | 0 (0-4 %) | 1.0 / 1.2 / 1.3 / 1.5 |
+| R10 | outline + rays 0.5 m noise, heading today | 100 | 2 / 3 | never (< half) | 1 | 1 / 3 | 1 (0-5 %) | 1.1 / 1.2 / 1.4 / 1.6 |
+| R11 | outline + rays 1 m vs FULL interior map (upper bound) | 100 | 97 / 100 | 6 s | 97 | 0 / 100 | 6 (3-12 %) | 8.8 / 8.6 / 9.1 / 9.2 |
+| R14 | outline + rays 1 m, OPAQUE walls (see-through 0.05) | 100 | 1 / 5 | never (< half) | 1 | 0 / 5 | 0 (0-4 %) | 1.3 / 1.4 / 1.7 / 2.1 |
+| R12 | outline + spots 5 m + sightings, heading today | 100 | 0 / 0 | never (< half) | 0 | 0 / 0 | 0 (0-4 %) | 1.4 / 1.4 / 1.8 / 2.2 |
+| R13 | outline + spawn prior, heading today | 100 | 0 / 0 | never (< half) | 0 | 0 / 0 | 0 (0-4 %) | 0.3 / 0.2 / 0.1 / 0.2 |
+| C1 | heading 5 + spots 5 m | 100 | 0 / 0 | never (< half) | 0 | 0 / 0 | 0 (0-4 %) | 1.1 / 1.1 / 1.2 / 1.7 |
+| C2 | heading 5 + spots 2 m | 100 | 0 / 19 | never (< half) | 0 | 1 / 19 | 1 (0-5 %) | 2.8 / 2.8 / 3.2 / 4.4 |
+| C3 | heading 5 + spots 5 m + blocked + sightings | 100 | 0 / 0 | never (< half) | 0 | 0 / 0 | 0 (0-4 %) | 1.4 / 1.5 / 1.9 / 3.0 |
+| C4 | heading 5 + spots 2 m + blocked + sightings + rays 1 m | 100 | 33 / 94 | 120 s | 32 | 1 / 94 | 2 (1-7 %) | 4.2 / 4.4 / 6.1 / 7.6 |
+| C6 | heading 5 + spots 2 m + spawn prior | 100 | 0 / 32 | never (< half) | 0 | 1 / 32 | 1 (0-5 %) | 3.0 / 3.1 / 3.6 / 4.9 |
+| M1 | MIS-SPECIFIED: heading 5 + spots 2 m, 30 % of generators 16 m off their spot | 100 | 0 / 8 | never (< half) | 0 | 2 / 8 | 2 (1-7 %) | 2.9 / 2.9 / 3.3 / 4.2 |
+| M2 | MIS-SPECIFIED: heading today + spots 2 m, 30 % moved 16 m | 100 | 0 / 0 | never (< half) | 0 | 0 / 0 | 0 (0-4 %) | 2.9 / 2.9 / 3.2 / 3.6 |
+| C8 | heading 5 + spots 2 m + rays 1 m (C4 without blocked / sightings) | 100 | 20 / 82 | 152 s | 19 | 2 / 82 | 3 (1-8 %) | 3.7 / 3.9 / 4.9 / 7.0 |
+| C9 | heading today + spots 2 m + rays 1 m | 100 | 9 / 63 | 210 s | 9 | 1 / 63 | 1 (0-5 %) | 3.7 / 3.7 / 4.5 / 5.7 |
+| C10 | heading 5 + spots 5 m + rays 1 m | 100 | 4 / 36 | never (< half) | 4 | 0 / 36 | 1 (0-5 %) | 2.0 / 2.1 / 2.5 / 4.2 |
+| M3 | MIS-SPECIFIED: C8 with 30 % of generators 16 m off their spot | 100 | 13 / 58 | 210 s | 12 | 5 / 58 | 7 (3-14 %) | 3.8 / 4.0 / 4.6 / 5.7 |
+| H8 | compass mod 90 + heading 1 + spots 2 m + rays 1 m | 100 | 29 / 94 | 124 s | 29 | 1 / 94 | 3 (1-8 %) | 4.0 / 4.7 / 6.1 / 7.6 |
+| P1 | PUBLISHED-quality list (4 true of 14 places, sigma 10 m, + 4 false), honest trust 0.3, heading today | 100 | 0 / 0 | never (< half) | 0 | 0 / 0 | 0 (0-4 %) | 0.1 / 0.1 / 0.1 / 0.2 |
+| P2 | PUBLISHED-quality list, TRUSTED like a real list (0.95), heading 5 | 100 | 0 / 0 | never (< half) | 0 | 0 / 0 | 0 (0-4 %) | 0.7 / 0.6 / 0.7 / 1.1 |
+| P3 | PUBLISHED-quality list, honest trust 0.3, compass 90 + heading 1 + spawn prior | 100 | 0 / 0 | never (< half) | 0 | 0 / 0 | 0 (0-4 %) | 0.7 / 0.7 / 0.9 / 1.3 |
+| K1 | outline + 2 unique landmarks sighted (sigma 3 m), heading today | 100 | 2 / 9 | never (< half) | 2 | 0 / 9 | 0 (0-4 %) | 0.1 / 0.6 / 1.3 / 2.8 |
+| K2 | heading 5 + landmarks 3 m + spots 5 m (slot-level) | 100 | 6 / 37 | never (< half) | 6 | 0 / 37 | 0 (0-4 %) | 1.3 / 1.7 / 2.7 / 4.8 |
+| K3 | heading today + landmarks 3 m + spots 5 m + spawn prior | 100 | 6 / 29 | never (< half) | 6 | 0 / 29 | 0 (0-4 %) | 1.6 / 2.1 / 2.8 / 3.9 |
+| K4 | compass mod 90 + heading 1 + landmarks 3 m + spots 5 m | 100 | 9 / 56 | 220 s | 8 | 2 / 56 | 2 (1-7 %) | 1.3 / 2.1 / 3.7 / 5.8 |
+| K5 | heading 5 + landmarks 3 m + spots 5 m + blocked + sightings + rays 1 m | 100 | 29 / 86 | 139 s | 29 | 1 / 86 | 3 (1-8 %) | 3.0 / 4.3 / 5.6 / 6.7 |
+| K6 | MIS-SPECIFIED: K2 with each landmark 10 m from its listed place (believed 3 m) | 100 | 6 / 27 | never (< half) | 2 | 9 / 27 | 14 (9-22 %) | 1.2 / 1.6 / 2.4 / 4.8 |
+| H1 | compass mod 90 + heading 1 deg/min, outline only | 100 | 0 / 0 | never (< half) | 0 | 0 / 0 | 0 (0-4 %) | 0.0 / 0.0 / 0.1 / 0.5 |
+| H2 | compass mod 90 + heading 1 + spots 2 m | 100 | 0 / 61 | 222 s | 0 | 2 / 61 | 2 (1-7 %) | 2.8 / 2.8 / 4.1 / 5.8 |
+| H3 | compass mod 90 + heading 1 + spots 5 m | 100 | 0 / 0 | never (< half) | 0 | 0 / 0 | 0 (0-4 %) | 1.1 / 1.1 / 1.5 / 2.5 |
+| H4 | compass mod 90 + heading 1 + spots 2 m + spawn prior | 100 | 4 / 74 | 194 s | 4 | 3 / 74 | 3 (1-8 %) | 3.4 / 3.5 / 4.9 / 6.6 |
+| H6 | MIS-SPECIFIED: compass 90 + spots 2 m, 30 % moved 16 m | 100 | 0 / 33 | never (< half) | 0 | 9 / 33 | 10 (6-17 %) | 2.9 / 2.9 / 4.1 / 5.0 |
+| H7 | compass 360 (absolute) + heading 1 + spots 5 m | 100 | 0 / 0 | never (< half) | 0 | 0 / 0 | 0 (0-4 %) | 1.6 / 1.8 / 2.8 / 4.1 |
 
 ### 2.3 Symmetric outlines (Azarov 180 deg, Badham 90 deg; 100 seeds per row)
 
@@ -205,7 +248,29 @@ Outline self-overlap (IoU of the walkable area with itself rotated about its cen
 | Coal Tower | 0.61 | 0.89 | 0.61 |
 | Ormond Lake Mine | 0.89 | 0.83 | 0.89 |
 
-@@TAB_SYM@@
+**Azarov's Resting Place**
+
+| row | evidence | n | unique by 90 s / by 240 s | median time to unique | correct unique by 90 s | first unique WRONG (of unique runs) | runs ever unique-and-wrong | bits 30 / 60 / 90 / 180 s |
+|---|---|---|---|---|---|---|---|---|
+| R0 | outline only, heading today (jumps + 5 % turn offset) | 100 | 0 / 0 | never (< half) | 0 | 0 / 0 | 0 (0-4 %) | -0.0 / -0.0 / -0.0 / 0.1 |
+| R7 | outline + spots sigma 2 m, heading today | 100 | 0 / 0 | never (< half) | 0 | 0 / 0 | 0 (0-4 %) | 2.9 / 2.9 / 3.4 / 4.0 |
+| R11 | outline + rays 1 m vs FULL interior map (upper bound) | 100 | 97 / 100 | 6 s | 97 | 0 / 100 | 4 (2-10 %) | 9.4 / 9.0 / 9.8 / 9.5 |
+| C4 | heading 5 + spots 2 m + blocked + sightings + rays 1 m | 100 | 44 / 97 | 96 s | 43 | 1 / 97 | 2 (1-7 %) | 4.6 / 4.9 / 7.3 / 8.0 |
+| H2 | compass mod 90 + heading 1 + spots 2 m | 100 | 1 / 73 | 200 s | 1 | 3 / 73 | 3 (1-8 %) | 3.0 / 2.9 / 4.4 / 6.6 |
+| H4 | compass mod 90 + heading 1 + spots 2 m + spawn prior | 100 | 6 / 75 | 180 s | 6 | 1 / 75 | 1 (0-5 %) | 3.7 / 3.6 / 5.4 / 7.0 |
+| H6 | MIS-SPECIFIED: compass 90 + spots 2 m, 30 % moved 16 m | 100 | 1 / 38 | never (< half) | 1 | 11 / 38 | 11 (6-19 %) | 3.1 / 3.0 / 4.5 / 5.7 |
+
+**Badham Preschool**
+
+| row | evidence | n | unique by 90 s / by 240 s | median time to unique | correct unique by 90 s | first unique WRONG (of unique runs) | runs ever unique-and-wrong | bits 30 / 60 / 90 / 180 s |
+|---|---|---|---|---|---|---|---|---|
+| R0 | outline only, heading today (jumps + 5 % turn offset) | 100 | 0 / 0 | never (< half) | 0 | 0 / 0 | 0 (0-4 %) | -0.0 / -0.0 / -0.0 / 0.0 |
+| R7 | outline + spots sigma 2 m, heading today | 100 | 0 / 0 | never (< half) | 0 | 0 / 0 | 0 (0-4 %) | 2.7 / 2.7 / 3.0 / 3.4 |
+| R11 | outline + rays 1 m vs FULL interior map (upper bound) | 100 | 99 / 100 | 6 s | 99 | 0 / 100 | 2 (1-7 %) | 9.1 / 8.9 / 9.4 / 9.1 |
+| C4 | heading 5 + spots 2 m + blocked + sightings + rays 1 m | 100 | 31 / 94 | 130 s | 31 | 1 / 94 | 1 (0-5 %) | 4.2 / 4.4 / 5.6 / 7.5 |
+| H2 | compass mod 90 + heading 1 + spots 2 m | 100 | 0 / 62 | 220 s | 0 | 0 / 62 | 0 (0-4 %) | 2.7 / 2.7 / 3.9 / 5.7 |
+| H4 | compass mod 90 + heading 1 + spots 2 m + spawn prior | 100 | 0 / 70 | 188 s | 0 | 1 / 70 | 1 (0-5 %) | 3.3 / 3.2 / 4.9 / 6.4 |
+| H6 | MIS-SPECIFIED: compass 90 + spots 2 m, 30 % moved 16 m | 100 | 0 / 25 | never (< half) | 0 | 4 / 25 | 4 (2-10 %) | 2.8 / 2.8 / 4.0 / 4.9 |
 
 Two findings. (a) **The symmetry floor is not the binding limit at these horizons**: the outline gives ~0 bits in 4
 minutes on the asymmetric Thompson as on the symmetric Badham (row R0 on all three; on Thompson R3 adds 1 deg/min
@@ -246,20 +311,22 @@ trials by 2-2.5 minutes** (K5 median 139 s, C4 96-130 s), and an honest "area" u
 
 **The improvements that matter (paired rows, same seeds):**
 1. **Recognising the unique fixed structures (main building, shack) with VERIFIED positions.** K5 vs C10 (identical
-   but for the landmarks): correct by 90 s 4 % -> 29 %, unique by 240 s 36 -> 86; K2 vs C1: @@C1@@. This is the only
+   but for the landmarks): correct by 90 s 4 % -> 29 %, unique by 240 s 36 -> 86; K2 vs C1 (no rays): 0 % -> 6 % by 90 s, never unique -> 37 unique by 4 min. This is the only
    way found to reach the C4 level without sigma-2 generator lists (which random tiles rule out, section 3). The
    catch is row K6: the same evidence with each landmark 10 m from its listed place gives **9 of 27 first locks
    wrong** (14 runs ever wrong) - the positions must be measured (section 4), not taken from the diagrams.
 2. **Heading at ~5 deg/min (or mod-90 compass + 1 deg/min)** instead of today's jumps: C8 vs C9: 9 % -> 19 % by 90 s,
-   63 -> 82 unique; H8 (compass) 29 %. Heading alone does nothing (outline rows R0, R3: ~0 bits).
+   63 -> 82 unique; H8 (compass) 29 %. Heading alone does nothing (outline rows R0, R3, H1: <= 0.5 bits in 3 minutes).
 3. **Depth rays + blocked knowledge + generator sightings, together with a spot list**: C2 (spots 2 m alone) 0 % by
    90 s, 19 unique by 240 s; + rays (C8) 19 % / 82; + blocked + sightings (C4) 32 % / 94. Rays against the outline
-   alone are worth ~1.3 bits in 90 s (R9) - they pay only as a second witness at a checkpoint. @@C3@@
+   alone are worth ~1.3 bits in 90 s (R9) - they pay only as a second witness at a checkpoint. With sigma-5 spots the same extras alone do not make a pose unique within 4 minutes (C1, C3, H3: 0 of 100
+   each) - at slot-level spots the landmarks are what carries the lock.
 
 **What adds almost nothing on its own:** a better heading on the outline alone (R0, R3: ~0 bits in 4 min); a spawn prior (R13: 0.1-0.3
 bits; C6 vs C2: 0 % -> 0 % by 90 s); revisits (0.1 per 90 s, no absolute bits); an absolute compass with sigma-5 spots
 (H7: never unique); a published-quality list (P1-P3: 0.1-1.3 bits after 3 minutes, never unique, trusted or not);
-sigma-10 lists (R5: 0.5 bits); @@R4@@
+sigma-10 lists (R5: 0.5 bits); blocked knowledge alone (R4: 0.0 bits - it cleans dead reckoning, it does not place you); a mod-90 compass on the
+  outline alone (H1: 0.5 bits in 3 minutes).
 
 ### 2.6 Learning spots from play (the coordinator's question)
 
@@ -483,6 +550,11 @@ Ideas in the brief (docs/../BRIEF of M14, the owner's list) that will not delive
 - Rays and sightings are geometric toys: a "depth ray" is the true distance + Gaussian noise with a see-through share
   of 0.3 (ASSUMPTION; 0.05 in R14 / R11 shows the sensitivity); sightings fire with a fixed probability. Monocular
   depth from a 15 fps orbit camera in fog is not this; generator detection in fog is not this.
+- The landmark rows (K) draw the main building and the shack at random places >= 25 m apart. Real main buildings
+  often stand near the middle of the map: a landmark at the centre of a 180-degree-symmetric outline tells the two
+  twins apart only through the bearing at which it is seen (and the building's own shape, "possibly rotated"). The
+  detection rate (0.3 per s within 40 m, in view) is an assumption; no detector exists. Row K6 (a box 10 m off) is
+  the realistic case until the positions are measured.
 - Paired seeds make rows comparable, not true: 100 seeds x 3 outlines say nothing about maps with floors (Midwich,
   The Game) or indoor maps.
 - The bits measure is on 2 m cells of the xy marginal; heading bits are not counted (a unique xy with a wrong heading
