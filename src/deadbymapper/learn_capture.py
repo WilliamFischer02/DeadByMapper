@@ -299,14 +299,16 @@ class LearnCapture:
         now = app.clock.now_ns()
         with app._lock:
             proc, win = app._proc, app._win
+        # read once each: the bus thread may replace or clear them while this runs
         gs_evt = app._gs_evt  # the game's settings (sensitivity, FOV, frame cap, smoothing flags)
+        map_evt = app._map_evt
         context: list[Event] = [dataclasses.replace(e, ts_ns=now) for e in (proc, win, gs_evt) if e is not None]
         sm = app.state_machine
         if sm.state != MatchState.OFFLINE:
             context.append(MatchStateChanged(ts_ns=now, state=sm.state, role=sm.role, manual=sm.manual))
             in_trial = sm.state in (MatchState.LOADING, MatchState.IN_MATCH)
-            if in_trial and app._map_evt is not None:
-                context.append(dataclasses.replace(app._map_evt, ts_ns=now))
+            if in_trial and map_evt is not None:
+                context.append(dataclasses.replace(map_evt, ts_ns=now))
         for e in context:
             recorder.write(e)
 

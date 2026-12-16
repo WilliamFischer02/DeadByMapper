@@ -225,7 +225,7 @@ quit, tell me the folder name." Recordings land in `%LOCALAPPDATA%\DeadByMapper\
 - Qt: a worker thread must never hold a reference to a QObject (the bridge). If it holds the last one,
   the object and its QTimers are destroyed on the worker thread when the job ends -> access violation
   in the next event-loop pass (seen as a native crash in the test suite). Background work lives in
-  plain objects (`ui/bridge.py` `RoutesJob`) whose results the bridge polls from its refresh timer.
+  plain objects (`ui/views/routes.py` `RoutesJob`) whose results the bridge polls from its refresh timer.
 - The dead-reckoned heading is lost in JUMPS (10-25 deg within a minute, about 150 deg once), measured
   between two visits to the same view (docs/MAP_DETECTION.md "Place recognition"): not a turn-rate scale
   error. Checking it against the picture needs TRACKED FAR points: the far scenery follows the camera
