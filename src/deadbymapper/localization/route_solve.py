@@ -891,8 +891,8 @@ def _elastic(
         w_k, axis, _u = bearing
         lim = gap.soft_limit_m if gap.soft_limit_m is not None else gap.limit_m  # type: ignore[union-attr]
         sig_b = math.hypot(LINK_SIGMA_M, max(lim, 0.0)) / math.sqrt(1.0 - fade)
-        meas.append(_Meas([(pt(float(t[pc.nodes[0]])), 1.0)] + [(pt(a_.t), -wi) for a_, wi in zip(mine, w_k, strict=True)],
-                          np.zeros(2), sig_b, LINK_HUBER, 0.0, axis))  # fmt: skip
+        terms = [(pt(float(t[pc.nodes[0]])), 1.0)] + [(pt(a_.t), -wi) for a_, wi in zip(mine, w_k, strict=True)]
+        meas.append(_Meas(terms, np.zeros(2), sig_b, LINK_HUBER, 0.0, axis))
     elif prev_end is not None and gap is not None and fade < 1.0:  # placed by keyframes that tell its turn: checked
         lim = gap.soft_limit_m if gap.soft_limit_m is not None else gap.limit_m
         sig_l = math.hypot(LINK_SIGMA_M, max(gap.limit_m - lim, 0.0) / 2.0)  # a soft cost up to the hard bound
