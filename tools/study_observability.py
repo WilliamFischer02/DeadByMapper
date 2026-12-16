@@ -85,6 +85,8 @@ MAP_FILES = {
     "shelter_woods": "macmillan_estate/shelter_woods.json",
     "coal_tower": "macmillan_estate/coal_tower.json",
     "ormond_lake_mine": "ormond/ormond_lake_mine.json",
+    "wreckers_yard": "autohaven_wreckers/wreckers_yard.json",
+    "garden_of_joy": "withered_isle/garden_of_joy.json",
 }
 
 
@@ -112,6 +114,12 @@ class Row:
     )
     landmarks: float | None = None  # 2 UNIQUE fixed landmarks (main building, shack) sighted; listed sigma (m)
     landmarks_off: float = 0.0  # MIS-SPECIFIED: the listed landmark stands this far from the truth (m)
+    corners: int = 0  # the player walks to the outer wall and presses F8 at this many outline corners
+    corner_sigma: float = 1.5  # m: where the player stands at a pressed corner, as the filter believes it
+    corner_hug: bool = False  # the legs between presses follow the outer wall (evidence: near the outline)
+    corner_false: float = 0.0  # share of presses NOT at an outline corner (an inner wall taken for the outer one)
+    outline_err: bool = False  # the filter's outline is wrong by one 8 m wall segment (an 8 x 8 m notch)
+    turn_off: float = 0.0  # the turn rate is off by this share (replaces the per-trial N(0, 5 %) offset)
 
 
 def _rows() -> list[Row]:
@@ -252,6 +260,30 @@ def _rows() -> list[Row]:
             landmarks_off=10.0,
             spots_sigma=5.0,
         ),
+        r("Q1", "1 corner press, heading today", corners=1),
+        r("Q2", "2 corner presses, heading today", corners=2),
+        r("Q3", "3 corner presses, heading today", corners=3),
+        r("Q4", "4 corner presses, heading today", corners=4),
+        r("Q4w", "4 corner presses, sigma 3 m, heading today", corners=4, corner_sigma=3.0),
+        r("Q2h", "2 corner presses, heading 5", corners=2, heading="rw5"),
+        r("Q4h", "4 corner presses, heading 5", corners=4, heading="rw5"),
+        r("QH2", "2 corners + legs along the wall, heading today", corners=2, corner_hug=True),
+        r("QH4", "4 corners + legs along the wall, heading today", corners=4, corner_hug=True),
+        r("QH4h", "4 corners + legs along the wall, heading 5", corners=4, corner_hug=True, heading="rw5"),
+        r("QL2", "2 corners + wall legs + landmarks 3 m, heading today", corners=2, corner_hug=True, landmarks=3.0),
+        r("QL4", "4 corners + wall legs + landmarks 3 m, heading today", corners=4, corner_hug=True, landmarks=3.0),
+        r("E1", "QH4 + 10 % of presses not at a corner", corners=4, corner_hug=True, corner_false=0.1),
+        r("E2", "QH4 + outline wrong by one 8 m segment", corners=4, corner_hug=True, outline_err=True),
+        r("E3", "QH4 + turn rate off by 10 %", corners=4, corner_hug=True, turn_off=0.1),
+        r(
+            "E4",
+            "QH4 + all three errors (false presses, outline, turn rate)",
+            corners=4,
+            corner_hug=True,
+            corner_false=0.1,
+            outline_err=True,
+            turn_off=0.1,
+        ),
         r("H1", "compass mod 90 + heading 1 deg/min, outline only", heading="rw1", compass=90),
         r("H2", "compass mod 90 + heading 1 + spots 2 m", heading="rw1", compass=90, spots_sigma=2.0),
         r("H3", "compass mod 90 + heading 1 + spots 5 m", heading="rw1", compass=90, spots_sigma=5.0),
@@ -297,12 +329,14 @@ class MapGeo:
         return self.walk.shape  # type: ignore[return-value]
 
 
-def load_map(map_id: str) -> MapGeo:
+def load_map(map_id: str, poly_override: list[list[float]] | None = None) -> MapGeo:
     d = json.loads((ROOT / "data" / "maps" / MAP_FILES[map_id]).read_text(encoding="utf-8"))
     poly = d["bounds_polygon_m"]
     xs = [p[0] for p in poly]
     ys = [p[1] for p in poly]
     w_m, h_m = max(xs), max(ys)
+    if poly_override is not None:  # same frame and size as the real map, another outline (the filter's wrong one)
+        poly = poly_override
     W = math.ceil(w_m / RES) + 2 * PAD
     H = math.ceil(h_m / RES) + 2 * PAD
     jj, ii = np.meshgrid(np.arange(W), np.arange(H))
@@ -386,6 +420,10 @@ class Truth:
     e_rand: dict[str, np.ndarray]  # per heading condition: e(t) in deg
     speed_scale: float
     rng_seed: int
+    net_yaw: np.ndarray | None = None  # (T,) counted camera yaw since the start (deg)
+    k_off: float = 0.0  # the per-trial turn-rate offset inside e_rand["today"]
+    presses: list[tuple[int, int]] | None = None  # (step, vertex index) of the corner presses
+    hugging: np.ndarray | None = None  # (T,) bool: walking along the outer wall between presses
 
 
 def _sample_points(
@@ -494,7 +532,48 @@ def _heading_of(v: np.ndarray) -> float:
     return math.degrees(math.atan2(v[0], -v[1]))
 
 
-def make_truth(geo: MapGeo, planner: Planner, seed: int, duration: float) -> Truth:
+def corner_stands(poly: list[list[float]], inset: float = 1.5) -> np.ndarray:
+    """Where a player stands IN each outline corner: the vertex moved inside so it is ``inset`` m from both walls."""
+    P = np.asarray(poly, dtype=float)
+    n = len(P)
+    area2 = float(np.sum(P[:, 0] * np.roll(P[:, 1], -1) - np.roll(P[:, 0], -1) * P[:, 1]))
+    sgn = 1.0 if area2 > 0 else -1.0  # orientation: inside normal = sgn * (-dy, dx) in +y-down coordinates
+    out = np.zeros_like(P)
+    for i in range(n):
+        a, v, b = P[i - 1], P[i], P[(i + 1) % n]
+        e1 = (v - a) / max(1e-9, float(np.hypot(*(v - a))))
+        e2 = (b - v) / max(1e-9, float(np.hypot(*(b - v))))
+        n1 = sgn * np.array([-e1[1], e1[0]])
+        n2 = sgn * np.array([-e2[1], e2[0]])
+        denom = 1.0 + float(n1 @ n2)
+        out[i] = v + inset * (n1 + n2) / max(denom, 0.2)
+    return out
+
+
+def notch_polygon(poly: list[list[float]], rng: np.random.Generator, depth: float = 8.0) -> list[list[float]]:
+    """The outline wrong by one 8 m wall segment: an 8 x 8 m notch pushed INTO the map at a random long edge."""
+    P = np.asarray(poly, dtype=float)
+    n = len(P)
+    area2 = float(np.sum(P[:, 0] * np.roll(P[:, 1], -1) - np.roll(P[:, 0], -1) * P[:, 1]))
+    sgn = 1.0 if area2 > 0 else -1.0
+    long_edges = [i for i in range(n) if np.hypot(*(P[(i + 1) % n] - P[i])) >= 16.0]
+    for _ in range(50):
+        i = int(rng.choice(long_edges))
+        a, b = P[i], P[(i + 1) % n]
+        L = float(np.hypot(*(b - a)))
+        e = (b - a) / L
+        t0 = float(rng.uniform(4.0, L - 12.0))
+        nn = sgn * np.array([-e[1], e[0]])
+        p1, p2 = a + e * t0, a + e * (t0 + 8.0)
+        q1, q2 = p1 + depth * nn, p2 + depth * nn
+        mid = (q1 + q2) / 2
+        if points_in_polygon(np.array([mid[0]]), np.array([mid[1]]), poly)[0]:
+            new = [list(map(float, x)) for x in P[: i + 1]] + [list(map(float, x)) for x in (p1, q1, q2, p2)]
+            return new + [list(map(float, x)) for x in P[i + 1 :]]
+    return [list(map(float, x)) for x in P]
+
+
+def make_truth(geo: MapGeo, planner: Planner, seed: int, duration: float, corners: int = 0) -> Truth:
     rng = np.random.default_rng(seed)
     cands = _sample_points(rng, geo, N_CAND, CAND_SEP, 4.0)
     spawned = rng.choice(N_CAND, N_SPAWNED, replace=False)
@@ -573,9 +652,38 @@ def make_truth(geo: MapGeo, planner: Planner, seed: int, duration: float) -> Tru
             nom_l.append(0.0)
             blk_l.append(False)
 
-    tgt = p + rng.normal(0, 1, 2) * 15
-    tgt = np.clip(tgt, 2, [geo.w_m - 2, geo.h_m - 2])
-    walk(planner.path(p, tgt), float(rng.uniform(5, 35)))
+    presses: list[tuple[int, int]] = []
+    hug_steps: list[int] = []
+    if corners > 0:
+        # the corner protocol: to the nearest outer wall, then along it, F8 in each corner reached
+        S = corner_stands(geo.poly)
+        P = np.asarray(geo.poly, dtype=float)
+        nv = len(P)
+        best = (1e9, 0, None)
+        for i in range(nv):
+            a, b = S[i], S[(i + 1) % nv]
+            ab = b - a
+            tt_ = float(np.clip(np.dot(p - a, ab) / max(1e-9, float(ab @ ab)), 0.0, 1.0))
+            q = a + tt_ * ab
+            dq = float(np.hypot(*(q - p)))
+            if dq < best[0]:
+                best = (dq, i, q)
+        _, i_edge, q = best
+        walk(planner.path(p, q), 1e9)  # type: ignore[arg-type]
+        direction = 1 if rng.uniform() < 0.5 else -1
+        k = (i_edge + 1) % nv if direction == 1 else i_edge
+        while len(presses) < corners and len(pos_l) < T:
+            t_a = len(pos_l)
+            walk(np.array([p, S[k]]), 1e9)
+            hug_steps.extend(range(t_a, len(pos_l)))
+            if len(pos_l) < T:
+                presses.append((len(pos_l), int(k)))
+                stand(1.0)
+            k = (k + direction) % nv
+    if corners == 0:
+        tgt = p + rng.normal(0, 1, 2) * 15
+        tgt = np.clip(tgt, 2, [geo.w_m - 2, geo.h_m - 2])
+        walk(planner.path(p, tgt), float(rng.uniform(5, 35)))
     todo = list(int(k) for k in spawned)
     while todo and len(pos_l) < T:
         d = sorted(todo, key=lambda k: planner.geodesic_len(p, cands[k]))
@@ -644,6 +752,10 @@ def make_truth(geo: MapGeo, planner: Planner, seed: int, duration: float) -> Tru
         e_rand=e_rand,
         speed_scale=speed_scale,
         rng_seed=seed,
+        net_yaw=net_yaw,
+        k_off=float(k_off),
+        presses=presses,
+        hugging=np.isin(np.arange(T), np.array(hug_steps, dtype=int)),
     )
 
 
@@ -709,11 +821,37 @@ class RunResult:
     n_raysets: int
     n_blocks: int
     ms_per_step: float
+    status_at: dict[str, str] | None = None  # "c" correct unique / "w" wrong unique / "-" at 60, 90, 120 s
+    t_last_press: float | None = None
+    t_correct: float | None = None  # first time unique AND correct
+
+
+def _dist_inside(geo: MapGeo) -> np.ndarray:
+    """(H, W) distance (m) from each filter cell centre to the outline, 0 outside."""
+    H, W = geo.shape
+    sub = 4
+    fj, fi = np.meshgrid(np.arange(W * sub), np.arange(H * sub))
+    fx = (fj / sub - PAD + 0.5 / sub) * RES
+    fy = (fi / sub - PAD + 0.5 / sub) * RES
+    inside_f = points_in_polygon(fx.astype(float), fy.astype(float), geo.poly)
+    d = cv2.distanceTransform(inside_f.astype(np.uint8), cv2.DIST_L2, 5) * (RES / sub)
+    return cv2.resize(d, (W, H), interpolation=cv2.INTER_AREA)
+
+
+_FILTER_GEO: dict[tuple[str, int], MapGeo] = {}
 
 
 def run(geo: MapGeo, truth: Truth, row: Row, duration: float) -> RunResult:
     H, W = geo.shape
     T = int(duration / DT)
+    geo_t = geo  # the truth's world (rays, sightings, landmarks are drawn from it)
+    if row.outline_err:  # the filter believes an outline that is wrong by one 8 m wall segment
+        key = (geo.map_id, truth.rng_seed)
+        if key not in _FILTER_GEO:
+            _FILTER_GEO.clear()
+            npoly = notch_polygon(geo.poly, np.random.default_rng(truth.rng_seed + 4242))
+            _FILTER_GEO[key] = load_map(geo.map_id, poly_override=npoly)
+        geo = _FILTER_GEO[key]
     walk = geo.walk
     nwalk = int(walk.sum())
     phis = np.arange(NPSI) * PSI_STEP
@@ -746,6 +884,10 @@ def run(geo: MapGeo, truth: Truth, row: Row, duration: float) -> RunResult:
     psi_var = 0.0
     # heading condition: true e(t), filter's process model
     e = truth.e_rand[row.heading]
+    if row.turn_off and truth.net_yaw is not None:  # the turn rate off by turn_off (sign drawn per trial)
+        sgn = 1.0 if np.random.default_rng(truth.rng_seed + 31).uniform() < 0.5 else -1.0
+        base = e - (truth.k_off * truth.net_yaw if row.heading == "today" else 0.0)
+        e = base + sgn * row.turn_off * truth.net_yaw
     if row.heading == "today":
         rw_rate, jump_rate = 15.0, 1 / 40.0  # filter: 15 deg/min random walk + jump mixture N(0, 15)
     else:
@@ -787,7 +929,7 @@ def run(geo: MapGeo, truth: Truth, row: Row, duration: float) -> RunResult:
     full_d = None
     if row.rays_full_map:
         clut = truth.clutter
-        full_d = ray_table(lambda x, y: _inside(geo.fine & ~clut, x, y), H=H, W=W)
+        full_d = ray_table(lambda x, y: _inside(geo_t.fine & ~clut, x, y), H=H, W=W)
     cand_r: list[np.ndarray] = []
     cand_b: list[np.ndarray] = []
     if listed is not None:
@@ -804,7 +946,7 @@ def run(geo: MapGeo, truth: Truth, row: Row, duration: float) -> RunResult:
     lm_rng = np.random.default_rng(truth.rng_seed + 777)
     if row.landmarks is not None:
         lrng = np.random.default_rng(truth.rng_seed + 555)
-        lm_true = _sample_points(lrng, geo, 2, 25.0, 4.0)
+        lm_true = _sample_points(lrng, geo_t, 2, 25.0, 4.0)
         lm_list = lm_true + row.landmarks * lrng.normal(0, 1, (2, 2))
         if row.landmarks_off > 0:
             ang = lrng.uniform(0, 2 * math.pi, 2)
@@ -814,6 +956,41 @@ def run(geo: MapGeo, truth: Truth, row: Row, duration: float) -> RunResult:
             dyj = (lm_list[j, 1] - cy).ravel()
             lm_r.append(np.hypot(dxj, dyj).astype(np.float32))
             lm_b.append(np.degrees(np.arctan2(dxj, -dyj)).astype(np.float32))
+    # corner presses: the filter's corner list (from ITS outline), the presses (some of them false), wall legs
+    press_at: dict[int, bool] = {}
+    corner_lik = None
+    d_in = None
+    t_last_press = None
+    if row.corners and truth.presses:
+        S = corner_stands(geo.poly)
+        sc2 = row.corner_sigma**2
+        dens = np.zeros((H, W))
+        for sp in S:
+            dens += np.exp(-0.5 * ((cx - sp[0]) ** 2 + (cy - sp[1]) ** 2) / sc2) / (2 * math.pi * sc2)
+        dens /= len(S)
+        area = nwalk * RES * RES
+        corner_lik = (0.9 * dens + 0.1 / area).astype(np.float32)  # the filter allows 10 % false presses
+        frng = np.random.default_rng(truth.rng_seed + 999)
+        S_true = corner_stands(geo_t.poly)
+        last = truth.presses[-1][0]
+        for step, _k in truth.presses:
+            if frng.uniform() < row.corner_false:
+                # a press NOT at an outline corner: somewhere on the way, >= 5 m from every real corner
+                far = [
+                    t_
+                    for t_ in range(0, last + 1)
+                    if np.min(np.hypot(*(S_true - truth.pos[t_]).T)) >= 5.0 and t_ not in press_at
+                ]
+                if far:
+                    press_at[int(frng.choice(far))] = True
+                    continue
+            press_at[int(step)] = True
+        t_last_press = float(max(press_at) * DT) if press_at else None
+        if row.corner_hug:
+            d_in = _dist_inside(geo)
+            hug_lik = (0.8 * np.exp(-0.5 * (np.maximum(d_in - 1.5, 0.0) / 1.5) ** 2) + 0.2).astype(np.float32)
+    status_at: dict[str, str] = {}
+    t_correct = None
     t0 = time.perf_counter()
     err = float("nan")
     uniq = False
@@ -900,7 +1077,7 @@ def run(geo: MapGeo, truth: Truth, row: Row, duration: float) -> RunResult:
             lik = np.zeros((NPSI, H, W), dtype=np.float32)
             table = full_d if full_d is not None else geo.d_out
             for off in np.linspace(-45, 45, 10):
-                r_t = truth_ray(geo, truth.clutter, p_true, truth.cam_w[t] + off)
+                r_t = truth_ray(geo_t, truth.clutter, p_true, truth.cam_w[t] + off)
                 r_m = r_t + srng.normal(0, sig)
                 cb = int(round(((cam_odo + off) % 360.0) / PSI_STEP)) % NPSI
                 D = table[(np.arange(NPSI) + cb) % NPSI]
@@ -936,7 +1113,7 @@ def run(geo: MapGeo, truth: Truth, row: Row, duration: float) -> RunResult:
                 rel = float(_wrap(_heading_of(v) - truth.cam_w[t]))
                 if abs(rel) > 45.0:
                     continue
-                blocked_view = truth_ray(geo, truth.clutter, p_true, _heading_of(v)) < rng_m - 1.0
+                blocked_view = truth_ray(geo_t, truth.clutter, p_true, _heading_of(v)) < rng_m - 1.0
                 if blocked_view and srng.uniform() < 0.5:  # a mast / lamp often shows over a low obstacle
                     continue
                 if t - last_seen.get(int(gi), -99) < 5 or srng.uniform() > 0.3:
@@ -961,6 +1138,11 @@ def run(geo: MapGeo, truth: Truth, row: Row, duration: float) -> RunResult:
                 peak = 1.0 / (2 * math.pi * sig_b * 0.25)
                 lik = 0.8 * peak * acc / len(listed) + 0.2 / (90.0 * math.log(15.0))
                 B *= lik.astype(np.float32)
+        # ---------------- evidence: an F8 press "I stand in a corner of the outline", wall legs
+        if corner_lik is not None and t in press_at:
+            B *= corner_lik[None]
+        if d_in is not None and truth.hugging is not None and truth.hugging[t] and t % 2 == 0:
+            B *= hug_lik[None]
         # ---------------- evidence: a UNIQUE landmark seen (identity known: no association ambiguity)
         if lm_true is not None:
             for li in range(len(lm_true)):
@@ -971,7 +1153,7 @@ def run(geo: MapGeo, truth: Truth, row: Row, duration: float) -> RunResult:
                 rel = float(_wrap(_heading_of(v) - truth.cam_w[t]))
                 if abs(rel) > 45.0:
                     continue
-                if truth_ray(geo, truth.clutter, p_true, _heading_of(v)) < rng_m - 3.0 and lm_rng.uniform() < 0.3:
+                if truth_ray(geo_t, truth.clutter, p_true, _heading_of(v)) < rng_m - 3.0 and lm_rng.uniform() < 0.3:
                     continue  # a building is tall: a low obstacle hides it only sometimes
                 if t - lm_last.get(li, -99) < 5 or lm_rng.uniform() > 0.3:
                     continue
@@ -1012,8 +1194,13 @@ def run(geo: MapGeo, truth: Truth, row: Row, duration: float) -> RunResult:
             if err > WRONG_M:
                 ever_wrong = True
                 wrong_s += DT
-            elif t * DT <= 90.0:
-                correct90 = True
+            else:
+                if t_correct is None:
+                    t_correct = t * DT
+                if t * DT <= 90.0:
+                    correct90 = True
+        if t * DT in (59.0, 89.0, 119.0):
+            status_at[str(int(t * DT + DT))] = ("w" if err > WRONG_M else "c") if uniq else "-"
         for tag in (30, 60, 90, 180, 240):
             if t * DT == tag - DT:
                 pz = xy[xy > 0].astype(np.float64)
@@ -1044,6 +1231,9 @@ def run(geo: MapGeo, truth: Truth, row: Row, duration: float) -> RunResult:
         n_raysets=n_rays,
         n_blocks=n_blocks,
         ms_per_step=ms,
+        status_at=status_at,
+        t_last_press=t_last_press,
+        t_correct=t_correct,
     )
 
 
@@ -1187,6 +1377,17 @@ def summarize(results: list[RunResult]) -> dict:  # type: ignore[type-arg]
             sum(r.wrong_unique_s for r in results) / max(1.0, sum(r.unique_s for r in results))
         ),
         "ms_per_step": float(np.mean([r.ms_per_step for r in results])),
+        "correct_at": {k: sum(1 for r in results if (r.status_at or {}).get(k) == "c") for k in ("60", "90", "120")},
+        "reached_correct_by": {
+            k: sum(1 for r in results if r.t_correct is not None and r.t_correct < float(k))
+            for k in ("60", "90", "120")
+        },
+        "wrong_at": {k: sum(1 for r in results if (r.status_at or {}).get(k) == "w") for k in ("60", "90", "120")},
+        "median_t_last_press": float(
+            np.median([r.t_last_press for r in results if r.t_last_press is not None])
+            if any(r.t_last_press is not None for r in results)
+            else float("nan")
+        ),
     }
 
 
@@ -1276,12 +1477,17 @@ def main(argv: list[str] | None = None) -> int:
         t_start = time.time()
         for i in range(a.seeds):
             seed = a.seed0 + i
+            truths: dict[int, Truth] = {}
             truth = make_truth(geo, planner, seed, a.duration)
+            truths[0] = truth
             if a.revisits:
                 rev90 += revisit_opportunities(truth, 90.0)
                 rev240 += revisit_opportunities(truth, a.duration)
             for rn in rows:
-                res = run(geo, truth, ROWS[rn], a.duration)
+                kc = ROWS[rn].corners
+                if kc not in truths:
+                    truths[kc] = make_truth(geo, planner, seed, a.duration, corners=kc)
+                res = run(geo, truths[kc], ROWS[rn], a.duration)
                 per_row[rn].append(res)
                 allres.append(asdict(res))
             if (i + 1) % 10 == 0 or i + 1 == a.seeds:
