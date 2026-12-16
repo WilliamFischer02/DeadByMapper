@@ -189,7 +189,8 @@ def test_route_view_starts_placed_then_suggested_then_centred():
     assert centred["length"] == "106 m" and centred["duration"] == "6:52" and centred["mapName"] == "Test Arena"
     assert centred["when"].startswith("Today ")
     sug = route_view(_route(suggestion=(30.0, 60.0, 370.0), suggestion_confidence=0.55), arena)
-    assert sug["origin"] == "suggestion" and sug["start"] == {"x0": 30.0, "y0": 60.0, "psi": 10.0, "scale": 1.0}
+    assert sug["origin"] == "suggestion"
+    assert sug["start"] == {"x0": 30.0, "y0": 60.0, "psi": 10.0, "scale": 1.0, "pins": []}
     assert sug["confidenceWord"] == "a rough guess"
     placed = route_view(_route(suggestion=(1.0, 2.0, 3.0), placed=(20.0, 75.0, 35.0)), arena)
     assert placed["state"] == "placed" and placed["origin"] == "placed" and placed["start"]["psi"] == 35.0
