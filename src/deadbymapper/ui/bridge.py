@@ -47,6 +47,15 @@ from .playback import (
     step_target,
 )
 from .quality import checkpoints_of, quality_view
+from .route_editor import (
+    EditSession,
+    ProposalJob,
+    edit_from_start,
+    input_from_playback,
+    input_from_points,
+    proposals_from_suggestions,
+    stores_keyframes,
+)
 from .views.around_you import EMPTY_AROUND, around_at, around_content, review_for_view
 from .views.calibration import DPC_MAX, DPC_MIN, calibration_view_dict, parse_turn_rate
 from .views.common import _f, _i, _plain
@@ -209,6 +218,10 @@ class AppBridge(QObject):
     aroundHeadChanged = Signal()
     aroundArrowsChanged = Signal()
     aroundReviewChanged = Signal()
+    # the Routes page's editor: something changed a route session by itself (its timed route or its guesses arrived),
+    # or which routes hold unsaved work
+    editSeqChanged = Signal()
+    routesHintChanged = Signal()
 
     def __init__(self, app: App, *, refresh_hz: float = 30.0) -> None:
         super().__init__()
@@ -246,6 +259,11 @@ class AppBridge(QObject):
         self._pane_toggles_seen = app.snapshot().pane_toggles  # in-game minimap key: act on NEW presses only
         self._prev_mode = "idle"
         self._routes = RoutesJob(app.knowledge, app.registry)
+        # Route editor sessions (ui/route_editor.py, plain objects): one per route, kept while it holds unsaved work -
+        # a reload of the list or a visit to another trial never throws the player's work away.
+        self._editors: dict[str, EditSession] = {}
+        self._edit_seq = 0
+        self._proposals = ProposalJob()
         self._digest_ran = False
         # Watching a trial back: plain objects only (workers never hold this QObject). The decoder runs
         # only while the Routes page is visible, a trial is loaded and no trial is being played.
@@ -390,6 +408,7 @@ class AppBridge(QObject):
             self._check_geo.clear()  # the placement check reads the routes' stops
             self._set("routes", routes, self.routesChanged)
         self._poll_playback(mode)
+        self._poll_proposals()
         self._refresh_after_digest(snap.learn.digest_state)
         self._set("link", link_view(snap), self.linkChanged)
         self._set("chips", chips_view(snap), self.chipsChanged)
@@ -826,6 +845,13 @@ class AppBridge(QObject):
     playFrame = Property(int, lambda self: self._play_frame, notify=playFrameChanged)  # 0 = no frame
     playCursor = Property("QVariantMap", lambda self: self._s["playCursor"], notify=playCursorChanged)
     frameProvider = Property(bool, lambda self: self._frame_provider, notify=playFrameChanged)
+    # the route editor: bumped when a session changed by itself (ask routeEdit(key, "view") again), and the keys of
+    # the routes with unsaved work (the list tags them "Not saved")
+    editSeq = Property(int, lambda self: self._edit_seq, notify=editSeqChanged)
+    editDirty = Property(
+        "QVariantList", lambda self: sorted(k for k, e in self._editors.items() if e.dirty), notify=editSeqChanged
+    )
+    routesHintDone = Property(bool, lambda self: bool(self._app.settings.ui.routes_hint_done), notify=routesHintChanged)
     keepMediaGb = Property(float, lambda self: self._keep_media, notify=keepMediaChanged)
     footageOptions = Property("QVariantList", lambda self: list(FOOTAGE_GB), constant=True)
     dpcMin = Property(float, lambda self: DPC_MIN, constant=True)
@@ -1109,17 +1135,24 @@ class AppBridge(QObject):
         size = _f(scale, float("nan"))
         if not session or not all(math.isfinite(v) for v in (*vals, size)) or size <= 0.0:
             return
-        # the turn rate the page drew the route with: the placement is only true for that shape
-        key = f"{session}#{int(trial)}"
-        item = next((r for r in self._s["routes"].get("items", []) if r.get("key") == key), None)
-        dpc = (item or {}).get("dpc") or None
-        if self._pb_data is not None and self._pb_key == key and self._pb_data.dpc > 0.0:
-            dpc = self._pb_data.dpc  # the timed line is the one drawn; the list may be newer (a digest)
+        self._place(session, int(trial), vals, size, pins_from(_plain(pins)), {})
 
+    def _place(
+        self, session: str, trial: int, vals: tuple[float, float, float], size: float, moved: Any,
+        extra: dict[str, Any], *, dpc: Any = "drawn",
+    ) -> None:  # fmt: skip
+        """Save a placement off the Qt thread (``place_trial``) with the turn rate of the line DRAWN (the placement
+        is only true for that shape; the timed line is the one drawn, the list may be newer - a digest)."""
+        if dpc == "drawn":
+            key = f"{session}#{int(trial)}"
+            item = next((r for r in self._s["routes"].get("items", []) if r.get("key") == key), None)
+            dpc = (item or {}).get("dpc") or None
+            if self._pb_data is not None and self._pb_key == key and self._pb_data.dpc > 0.0:
+                dpc = self._pb_data.dpc
         knowledge = self._app.knowledge  # the closure runs on a worker thread: no reference to self
         digest = getattr(self._app, "digest", None)
-        moved = pins_from(_plain(pins))
-        more: dict[str, Any] = {"pins": moved} if moved else {}
+        more: dict[str, Any] = {"pins": tuple(moved)} if moved else {}
+        more.update({k: v for k, v in extra.items() if v})
 
         def place() -> None:
             from ..learning import placement
@@ -1143,6 +1176,121 @@ class AppBridge(QObject):
             placement.unplace_trial(knowledge, session, int(trial))
 
         self._routes_job(unplace)
+
+    # ---- the route editor (Routes page): one slot takes the edit, returns what to draw (docs/UI_DESIGN.md "Routes")
+    @Slot(str, str, "QVariantMap", result="QVariantMap")
+    def routeEdit(self, key: str, op: str, args: Any = None) -> dict[str, Any]:
+        """Apply one gesture / command to the route ``key`` and return what the page draws (``EditSession.view``).
+
+        ``op`` "open" (args: the route list's item) starts or resumes the route's session; "view" only draws. Nothing
+        runs while a trial is loading or running (the page says so)."""
+        a = _plain(args) if args is not None else {}
+        a = a if isinstance(a, dict) else {}
+        if not self._play_allowed:
+            return {"ok": False, "key": key, "reason": "Placing waits until the trial is over."}
+        sess = self._open_editor(key, a) if op == "open" else self._editors.get(key)
+        if sess is None:
+            return {"ok": False, "key": key, "reason": ""}
+        self._upgrade_editor(sess)
+        was = sess.dirty
+        if op not in ("open", "view"):
+            sess.apply(op, a)
+        out = sess.view()
+        if sess.dirty != was:
+            self._bump_edit()
+        return out
+
+    def _open_editor(self, key: str, item: dict[str, Any]) -> EditSession | None:
+        start = item.get("start") if isinstance(item.get("start"), dict) else {}
+        placed = item.get("state") == "placed"
+        saved = edit_from_start(start) if placed else None
+        origin = "placed" if placed else str(item.get("origin") or "centre")
+        sess = self._editors.get(key)
+        if sess is not None:
+            sess.reopen(saved, origin)
+        else:
+            mp = self._registry_map(str(item.get("mapId", "")))
+            data = self._pb_data if self._pb_data is not None and self._pb_data.key == key else None
+            if data is not None:
+                inp, timed = input_from_playback(data), True
+            else:
+                inp, timed = (
+                    input_from_points([(p["x"], p["y"]) for p in item.get("route", []) if isinstance(p, dict)]),
+                    False,
+                )
+            sess = EditSession(
+                key, inp, timed, outline_of(mp), saved, origin=origin,
+                box=(float(getattr(mp, "width_m", 0) or 0), float(getattr(mp, "height_m", 0) or 0)),
+                untimed_stops=tuple(
+                    (float(s.get("x", 0)), float(s.get("y", 0)), str(s.get("what", "")))
+                    for s in item.get("stops", []) if isinstance(s, dict)
+                ),
+                keeps_keyframes=stores_keyframes(),
+            )  # fmt: skip
+            if saved is None:  # not placed: where it starts (the suggestion or the middle), as the opening state
+                sess.set_opening(edit_from_start(start))
+            if data is not None:
+                self._editor_timed(sess, data)
+            self._editors[key] = sess
+        # only routes with unsaved work are kept besides the open one
+        for k in [k for k, e in self._editors.items() if k != key and not e.dirty]:
+            del self._editors[k]
+        return sess
+
+    def _editor_timed(self, sess: EditSession, data: PlaybackData) -> None:
+        """A session's timed route is there: marks, the escape tail, the automatic placements (off the Qt thread)."""
+        marks = tuple((float(m["t"]), str(m["kind"])) for m in data.marks)
+        if sess.timed:
+            sess.marks, sess.leave_from = marks, exit_from(data)
+        else:
+            sess.upgrade(input_from_playback(data), marks=marks, leave_from=exit_from(data))
+        sess.set_proposals(proposals_from_suggestions(data.suggestions))
+        mp = self._registry_map(data.map_id)
+        layout = self._app.knowledge.section("map_layout") or {}
+        learned = (layout.get("by_map") or {}).get(data.map_id, {}) if isinstance(layout, dict) else {}
+        self._run(
+            self._proposals.run, sess.key, sess.inp, mp, learned, name="ui.routes.propose"
+        )  # the job, not the bridge
+
+    def _upgrade_editor(self, sess: EditSession) -> None:
+        data = self._pb_data
+        if not sess.timed and data is not None and data.key == sess.key:
+            self._editor_timed(sess, data)
+
+    def _poll_proposals(self) -> None:
+        got = self._proposals.take()
+        if got is None:
+            return
+        key, props = got
+        sess = self._editors.get(key)
+        if sess is not None and props:
+            sess.set_proposals(props)
+            self._bump_edit()
+
+    def _bump_edit(self) -> None:
+        self._edit_seq += 1
+        self.editSeqChanged.emit()
+
+    @Slot(str)
+    def saveRoute(self, key: str) -> None:
+        """Save the route ``key`` as the editor has it: the placement, the generators and gates the player put (every
+        build reads them), and - for a build that keeps them - every keyframe, the joins and the splits."""
+        sess = self._editors.get(key)
+        if sess is None or "#" not in key or not self._play_allowed:
+            return
+        session, trial = key.rsplit("#", 1)
+        a = sess.save_args()
+        extra = {k: a[k] for k in ("anchors", "joins", "splits")} if sess.keeps_keyframes else {}
+        self._place(session, int(trial), (a["x0"], a["y0"], a["psi"]), a["scale"], a["pins"], extra)
+        sess.mark_saved()
+        self._bump_edit()
+
+    @Slot(bool)
+    def setRoutesHintDone(self, done: bool) -> None:
+        if bool(done) != bool(self._app.settings.ui.routes_hint_done):
+            self._app.settings.ui.routes_hint_done = bool(done)
+            self.request_save()
+            self.routesHintChanged.emit()
 
     @Slot(str, result="QVariantMap")
     def routeMap(self, map_id: str) -> dict[str, Any]:
@@ -1325,6 +1473,10 @@ class AppBridge(QObject):
                 else:
                     self._pb_path_t = data.path_t
                     self._set("playback", playback_view(data), self.playbackChanged)
+                    sess = self._editors.get(data.key)
+                    if sess is not None and not sess.timed:
+                        self._editor_timed(sess, data)
+                        self._bump_edit()
                 self._sync_player()
         allowed = mode == "idle"
         if allowed != self._play_allowed:

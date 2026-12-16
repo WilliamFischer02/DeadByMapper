@@ -1,0 +1,307 @@
+"""The Routes page's editor (ui/route_editor.py, M16): gestures on one route, without a window.
+
+The owner's words (2026-12-16): "keyframe my location while in a corner, then walk to another corner and add a keyframe
+there"; "more finite controls ... address specific points along the route"; "using it doesn't accidentally create
+artifacted routes"; one generator worked on from two sides is ONE generator; at most two gates, in the outer wall."""
+
+from __future__ import annotations
+
+import math
+import time
+from itertools import pairwise
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from deadbymapper.localization.route_edit import Anchor, Proposal, RouteEdit
+from deadbymapper.ui import route_editor as red
+
+OUTLINE = np.array([[0.0, 0.0], [100.0, 0.0], [100.0, 80.0], [0.0, 80.0]])
+
+
+def _walk(corners, speed=4.0, hz=10.0):
+    xs, ys = [corners[0][0]], [corners[0][1]]
+    for (ax, ay), (bx, by) in pairwise(corners):
+        n = max(int(math.hypot(bx - ax, by - ay) / speed * hz), 1)
+        xs += list(np.linspace(ax, bx, n + 1)[1:])
+        ys += list(np.linspace(ay, by, n + 1)[1:])
+    x, y = np.array(xs), np.array(ys)
+    t = np.arange(len(x)) / hz
+    return t, x, y
+
+
+def _data(*, carry=None, stops=()):
+    """A walked route in its own frame (spawn at 0,0), as PlaybackData carries it."""
+    t, x, y = _walk([(0, 0), (40, 0), (40, 30), (70, 30), (70, 50)])
+    length = np.concatenate([[0.0], np.cumsum(np.hypot(np.diff(x), np.diff(y)))])
+    statuses = [(0.5, "healthy")]
+    if carry:
+        statuses += [(carry[0], "carried"), (carry[1], "healthy")]
+    path = [(round(float(a), 2), round(float(b), 2), round(float(c), 2)) for a, b, c in zip(x, y, t, strict=True)]
+    return SimpleNamespace(
+        path=path,
+        t=t,
+        x=x,
+        y=y,
+        length=length,
+        statuses=statuses,
+        duration=float(t[-1]),
+        stops=[{"t": s[0], "secs": s[1], "what": s[2]} for s in stops],
+    )
+
+
+def _session(data=None, saved=None, **kw):
+    data = data or _data()
+    return red.EditSession(
+        "s#0", red.input_from_playback(data), True, OUTLINE, saved, origin="placed" if saved else "centre", **kw
+    )
+
+
+def _at(view, t, data):
+    pt = np.array([p[2] for p in data.path])
+    return float(np.interp(t, pt, view["xs"])), float(np.interp(t, pt, view["ys"]))
+
+
+def test_two_corner_keyframes_place_turn_and_size_the_route():
+    """Pause in a corner, "I was here", drag it there; again in a second corner: the route falls into place."""
+    data = _data()
+    s = _session(saved=RouteEdit(10.0, 10.0, 0.0, 1.0))
+
+    # the truth: the route turned 90 deg, 1.2x larger, spawn at (90, 5)
+    def truth(t):
+        x, y = float(np.interp(t, data.t, data.x)), float(np.interp(t, data.t, data.y))
+        return red.similarity(1.2 * x, 1.2 * y, dx=90.0, dy=5.0, dpsi=90.0, k=1.0, px=0.0, py=0.0)
+
+    for t in (2.0, 20.0):
+        s.apply("add_key", {"t": t})
+        assert s.view()["select"] == f"anchor:{t}"
+        s.apply("begin", {"words": "move the keyframe"})
+        x, y = truth(t)
+        s.apply("move_anchor", {"t": t, "x": x, "y": y, "snap": False, "rel": "gesture"})
+        s.apply("end")
+    v = s.view()
+    assert v["autoSize"] is True and v["placement"]["scale"] == pytest.approx(1.2, abs=0.01)
+    assert v["sizeWord"] == "from your keyframes"
+    for t in (0.0, 10.0, 25.0, 30.0):
+        assert _at(v, t, data) == pytest.approx(truth(t), abs=0.6)
+    assert v["undoWords"] == "Undo: move the keyframe" and v["dirty"]
+
+
+def test_a_drag_is_one_undo_step_with_words_and_cancel_restores():
+    s = _session(saved=RouteEdit(10.0, 10.0, 0.0, 1.0))
+    s.apply("add_key", {"t": 5.0})
+    s.apply("begin", {"words": "move the corner at 0:05"})
+    for k in range(1, 8):
+        s.apply("move_anchor", {"t": 5.0, "x": 20.0 + k, "y": 30.0, "snap": False, "rel": "gesture"})
+    s.apply("end")
+    assert [w for w, _ in s.undo_stack] == ["add a keyframe at 0:05", "move the corner at 0:05"]
+    s.apply("undo")
+    assert s.view()["redoWords"] == "Redo: move the corner at 0:05"
+    s.apply("redo")
+    assert s.edit.anchors[0].x == 27.0
+    s.apply("begin", {"words": "x"})
+    s.apply("move_anchor", {"t": 5.0, "x": 60.0, "y": 60.0, "snap": False, "rel": "gesture"})
+    s.apply("cancel")
+    assert s.edit.anchors[0].x == 27.0 and len(s.undo_stack) == 2
+
+
+def test_a_locked_keyframe_never_moves_and_the_route_turns_about_it():
+    s = _session(saved=RouteEdit(10.0, 10.0, 0.0, 1.0))
+    s.apply("add_key", {"t": 5.0})
+    a = s.edit.anchors[0]
+    s.apply("set_anchor", {"t": 5.0, "locked": True})
+    assert s.edit.anchors[0].locked
+    for op, args in (
+        ("move_anchor", {"t": 5.0, "x": 1, "y": 1}),
+        ("delete_anchor", {"t": 5.0}),
+        ("transform", {"target": "route", "dx": 3.0}),
+        ("transform", {"target": "anchor:5.0", "dx": 3.0}),
+    ):
+        s.apply(op, args)
+        assert "locked" in s.message and (s.edit.anchors[0].x, s.edit.anchors[0].y) == (a.x, a.y)
+    v0 = s.view()
+    s.apply("transform", {"target": "route", "dpsi": 30.0, "px": 0.0, "py": 0.0})  # pivot forced to the lock
+    v1 = s.view()
+    assert s.message == "" and v1["placement"]["psi"] == pytest.approx((v0["placement"]["psi"] + 30) % 360)
+    assert _at(v1, 5.0, _data()) == pytest.approx((a.x, a.y), abs=0.05)
+
+
+def test_a_piece_after_a_carry_turns_without_touching_the_part_before_it():
+    data = _data(carry=(12.0, 15.0))
+    s = _session(data, saved=RouteEdit(10.0, 10.0, 0.0, 1.0))
+    v0 = s.view()
+    assert len(v0["pieces"]) == 2 and len(v0["links"]) == 1 and v0["links"][0]["why"] == "carry"
+    assert v0["links"][0]["label"].startswith("Carried 3 s")
+    p = v0["pieces"][1]
+    s.apply("transform", {"target": "piece:1", "dpsi": 40.0, "px": p["px"], "py": p["py"]})
+    v1 = s.view()
+    i1 = v0["pieces"][0]["i1"]
+    assert np.allclose(v1["xs"][:i1], v0["xs"][:i1]) and np.allclose(v1["ys"][:i1], v0["ys"][:i1])
+    assert not np.allclose(v1["xs"][p["i0"] :], v0["xs"][p["i0"] :])
+    assert v1["pieces"][1]["handles"] == 2 and v1["undoWords"] == "Undo: turn piece 2"
+    s.apply("transform", {"target": "piece:1", "k": 1.1})
+    assert "whole route" in s.message  # size is one number
+
+
+def test_one_generator_from_two_sides_is_one_marker_dragged_as_one_and_can_be_split_and_joined():
+    # three visits: the first two 1 m apart (two sides of one generator), the third elsewhere
+    data = _data(stops=((9.0, 3.0, "generator"), (9.5, 3.0, "generator"), (20.0, 4.0, "generator")))
+    s = _session(data, saved=RouteEdit(10.0, 10.0, 0.0, 1.0))
+    objs = s.view()["objects"]
+    assert [o["count"] for o in objs] == [2, 1] and objs[0]["label"] == "Generator 1 · visited 2 times"
+    s.apply("object_move", {"t": 9.5, "x": 50.0, "y": 40.0, "snap": False})
+    v = s.view()
+    assert all(_at(v, t, data) == pytest.approx((50.0, 40.0), abs=2.5) for t in (9.0, 9.5))  # re-tethered
+    assert v["undoWords"] == "Undo: move generator 1"
+    s.apply("merge", {"a": 20.0, "b": 9.0})
+    v = s.view()
+    assert (
+        len(v["objects"]) == 1
+        and v["objects"][0]["count"] == 3
+        and v["undoWords"] == "Undo: join generator 2 and generator 1"
+    )
+    assert (v["objects"][0]["x"], v["objects"][0]["y"]) == pytest.approx((50.0, 40.0))  # the one dropped onto stays
+    s.apply("split", {"t": 20.0})
+    assert len(s.view()["objects"]) == 2
+
+
+def test_gates_go_on_the_wall_and_a_third_gate_is_said_with_its_fix():
+    data = _data(stops=((3.0, 2.0, "exit_gate"), (15.0, 2.0, "exit_gate"), (30.0, 2.0, "exit_gate")))
+    s = _session(data, saved=RouteEdit(10.0, 10.0, 0.0, 1.0))
+    v = s.view()
+    kinds = [i["kind"] for i in v["issues"]]
+    assert "third_gate" in kinds and "gate_off_wall" in kinds
+    off = next(i for i in v["issues"] if i["kind"] == "gate_off_wall")
+    assert off["action"]["op"] == "gate_to_wall" and off["action"]["label"] == "Put it on the wall"
+    s.apply(off["action"]["op"], off["action"]["args"])
+    g = next(o for o in s.view()["objects"] if o["id"] == off["action"]["args"]["t"])
+    assert g["atWall"] is True and g["wallD"] < 0.01
+    third = next(i for i in s.view()["issues"] if i["kind"] == "third_gate")
+    s.apply(third["action"]["op"], third["action"]["args"])
+    assert sum(1 for o in s.view()["objects"] if o["kind"] == "exit_gate") == 2
+
+
+def test_a_dragged_keyframe_snaps_to_a_corner_and_to_a_wall_unless_told_not_to():
+    s = _session(saved=RouteEdit(10.0, 10.0, 0.0, 1.0))
+    s.apply("add_key", {"t": 5.0})
+    s.apply("move_anchor", {"t": 5.0, "x": 98.5, "y": 1.2, "snap": True, "snapM": 3.0})
+    assert (s.edit.anchors[0].x, s.edit.anchors[0].y) == (100.0, 0.0) and s.view()["snap"]["what"] == "corner"
+    s.apply("move_anchor", {"t": 5.0, "x": 50.0, "y": 78.5, "snap": True, "snapM": 3.0})
+    assert (s.edit.anchors[0].x, s.edit.anchors[0].y) == (50.0, 80.0)
+    s.apply("move_anchor", {"t": 5.0, "x": 50.0, "y": 78.5, "snap": False, "snapM": 3.0})
+    assert s.edit.anchors[0].y == 78.5
+    assert len(red.corners_of(np.array([[0, 0], [50, 0], [100, 0], [100, 80], [0, 80]], float))) == 4
+
+
+def test_unsaved_work_survives_a_reload_and_a_save_read_back_with_fewer_fields_is_not_news():
+    s = _session(saved=RouteEdit(10.0, 10.0, 0.0, 1.0))
+    s.apply("add_key", {"t": 5.0})
+    s.apply("move_anchor", {"t": 5.0, "x": 33.0, "y": 44.0, "snap": False})
+    s.reopen(RouteEdit(80.0, 20.0, 90.0, 1.0), "placed")  # the digest has another opinion: the player's work stays
+    assert s.edit.anchors[0].x == 33.0 and s.dirty
+    s.mark_saved()
+    args = s.save_args()
+    back = RouteEdit(args["x0"], args["y0"], args["psi"], args["scale"])  # an older backend keeps no keyframes
+    s.reopen(back, "placed")
+    assert not s.dirty and s.edit.anchors[0].x == 33.0
+
+
+def test_compare_shows_the_saved_route_and_changes_nothing():
+    s = _session(saved=RouteEdit(10.0, 10.0, 0.0, 1.0))
+    s.apply("transform", {"target": "route", "dx": 5.0})
+    s.apply("compare", {"on": True})
+    v = s.view()
+    assert v["compare"] and v["placement"]["x0"] == 10.0
+    s.apply("transform", {"target": "route", "dx": 5.0})
+    assert "Compare" in s.message
+    s.apply("compare", {"on": False})
+    assert s.view()["placement"]["x0"] == 15.0
+
+
+def test_a_route_nobody_placed_opens_on_the_best_guess_and_keeps_the_players_keyframes():
+    s = _session()
+    s.set_proposals(
+        (
+            Proposal(RouteEdit(30, 20, 45), 0.7, ("5 of 6 generators on known places",)),
+            Proposal(RouteEdit(60, 60, 180), 0.2),
+        )
+    )
+    v = s.view()
+    assert v["origin"] == "proposal" and v["placement"]["x0"] == 30 and not v["dirty"]
+    assert v["proposals"][0]["word"] == "fairly sure" and v["proposals"][0]["active"]
+    s.apply("add_key", {"t": 5.0})
+    s.apply("proposal", {"i": 1})
+    assert s.edit.x0 == 60 and len(s.edit.anchors) == 1 and s.view()["undoWords"] == "Undo: use guess 2"
+    s.apply("best_fit")
+    assert s.view()["undoWords"] == "Undo: fit the route to your keyframes"
+
+
+def test_suggestions_become_proposals_and_old_pins_become_anchors():
+    ps = red.proposals_from_suggestions(
+        [{"x0": 1, "y0": 2, "psi": 370, "mass": 0.2}, {"x0": 5, "y0": 6, "psi": 3, "mass": 0.6}]
+    )
+    assert [p.edit.x0 for p in ps] == [5, 1] and ps[0].share == pytest.approx(0.75) and ps[1].edit.psi == 10
+    e = red.edit_from_start(
+        {"x0": 1, "y0": 2, "psi": 3, "scale": 1.1, "pins": [{"t": 9.0, "what": "generator", "x": 4, "y": 5}]}
+    )
+    assert e.anchors == (Anchor(9.0, "generator", 4.0, 5.0, red.SIGMA_OBJECT),) and e.scale == 1.1
+
+
+def test_a_failing_solver_never_breaks_the_page(monkeypatch):
+    s = _session(saved=RouteEdit(10.0, 10.0, 0.0, 1.0))
+
+    def boom(*a, **k):
+        raise RuntimeError("x")
+
+    monkeypatch.setattr(red.re_, "solve", boom)
+    v = s.view()
+    assert v["ok"] and v["issues"][0]["kind"] == "solve_failed" and len(v["xs"]) == len(_data().path)
+
+
+def test_a_drag_round_trip_is_fast_at_1500_points():
+    t, x, y = _walk([(0, 0), (400, 0), (400, 300), (0, 300), (0, 100)], speed=1.0, hz=1.0)
+    t = t[:1500]
+    data = SimpleNamespace(
+        path=[(float(a), float(b), float(c)) for a, b, c in zip(x[:1500], y[:1500], t, strict=True)],
+        t=t,
+        x=x[:1500],
+        y=y[:1500],
+        length=np.arange(1500.0),
+        statuses=[(200.0, "carried"), (230.0, "healthy")],
+        duration=float(t[-1]),
+        stops=[{"t": float(k), "secs": 5.0, "what": "generator"} for k in (100, 400, 900)],
+    )
+    s = _session(data, saved=RouteEdit(10.0, 10.0, 0.0, 1.0))
+    for k in (50.0, 600.0, 1200.0):
+        s.apply("add_key", {"t": k})
+    s.apply("begin", {"words": "drag"})
+    ms = []
+    for k in range(60):
+        t0 = time.perf_counter()
+        s.apply(
+            "move_anchor", {"t": 600.0, "x": 200.0 + k * 0.3, "y": 150.0, "snap": True, "snapM": 2.0, "rel": "gesture"}
+        )
+        s.view()
+        ms.append((time.perf_counter() - t0) * 1000)
+    s.apply("end")
+    assert float(np.percentile(ms, 95)) < 60.0  # loose here (a shared machine); measured and reported by the lane
+
+
+def test_a_snap_never_answers_the_wall_question_the_player_does_in_one_click():
+    """The outline is published, not verified: a snap says nothing about the real wall (lead, 2026-12-16)."""
+    s = _session(saved=RouteEdit(10.0, 10.0, 0.0, 1.0))
+    s.apply("add_key", {"t": 5.0})
+    s.apply("move_anchor", {"t": 5.0, "x": 98.5, "y": 1.2, "snap": True, "snapM": 3.0})
+    a = s.view()["anchors"][0]
+    assert a["snapped"] and a["wall"] == "" and a["askWall"]
+    s.apply("set_anchor", {"t": 5.0, "wall": "outer"})
+    a = s.view()["anchors"][0]
+    assert a["wall"] == "outer" and not a["askWall"] and s.view()["undoWords"].endswith("is at the outer wall")
+    s.apply("move_anchor", {"t": 5.0, "x": 50.0, "y": 50.0, "snap": True, "snapM": 3.0})
+    assert s.edit.anchors[0].snapped is False and s.edit.anchors[0].wall == "outer"  # the player's word stays
+    s.apply("add_key", {"t": 20.0})
+    s.apply("move_anchor", {"t": 20.0, "x": 1.0, "y": 40.0, "snap": True, "snapM": 3.0})
+    s.apply("wall_later", {"t": 20.0})
+    assert not next(x for x in s.view()["anchors"] if x["t"] == 20.0)["askWall"]
+    assert s.save_args()["anchors"][1].get("snapped") is True and "wall" not in s.save_args()["anchors"][1]
