@@ -654,19 +654,21 @@ class CueDetector:
         self.hits: list[CueHit] = []  # every threshold crossing (published or not), newest last
         self._trial_start_ns: int | None = None
 
-    def _max_steps(self) -> int:
+    def _max_steps(self, also: Iterable[CueModel] = ()) -> int:
         # the background check looks back AMBIENT_STEPS steps for the ambient level
-        return max([m.pattern_steps + AMBIENT_STEPS for m in self.models], default=1) + 1
+        return max([m.pattern_steps + AMBIENT_STEPS for m in (*self.models, *also)], default=1) + 1
 
     def trial_started(self, ts_ns: int | None) -> None:
         """The trial's OPENING began at ``ts_ns`` (IN_MATCH right after a loading screen): no cue fires
         before its ``earliest_s`` game rule. None: a trial joined late / re-entered - no guard."""
         self._trial_start_ns = ts_ns
 
-    def set_models(self, models: list[CueModel]) -> None:
+    def set_models(self, models: list[CueModel], *, history_for: Iterable[CueModel] = ()) -> None:
+        """Score ``models``. ``history_for``: models loaded but not scored (withheld) whose history is kept as
+        well, so one that starts publishing after a reload is scored from its first step (review 18)."""
         self.models = list(models)
         old = list(self._steps)
-        self._steps = deque(old, maxlen=self._max_steps())
+        self._steps = deque(old, maxlen=self._max_steps(history_for))
         self.last_scores.clear()
 
     def reset(self) -> None:

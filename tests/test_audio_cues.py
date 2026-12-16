@@ -555,3 +555,44 @@ def test_withheld_models_are_not_scored_live_and_nothing_heard_or_said_changes(t
     assert cues and cues == reference_events
     assert [e for e in bus.events if isinstance(e, ServiceHealth)][-1].detail == detail  # said once, unchanged
     know.close()
+
+
+def test_a_withheld_model_keeps_its_history_and_is_scored_at_once_when_it_starts_publishing(tmp_path, trained):
+    """Review 18: the detector's history was sized from the SCORED models only, so a withheld model with a
+    longer pattern that starts publishing after a reload had no history and stayed silent for its window."""
+    from dataclasses import replace
+
+    published = cuelib.CueModel(**{**trained.__dict__, "publish": True, "withheld": ""})
+    long_p = 160  # with its background longer than the history the published model alone needs
+    withheld = cuelib.CueModel(
+        **{
+            **trained.__dict__,
+            "cue": TrialCue.SURVIVOR_HOOKED,
+            "pattern_steps": long_p,
+            "w": np.zeros(long_p * cuelib.N_BANDS),
+            "publish": False,
+            "withheld": "held-out precision 27% < 80%",
+        }
+    )
+    store = KnowledgeStore(tmp_path / "k")
+    _write_knowledge(store, [published, withheld])
+    clock = ManualClock(0)
+    pipe = HeartbeatPipeline(clock, HeartbeatAnalyzer(), lambda e: None)
+    know = install_audio_knowledge(_Bus(), clock, pipe, store, require_trial=False)
+    assert [m.cue for m in know.detector.models] == [TrialCue.GENERATOR_COMPLETED]  # still not scored
+    assert know.detector._steps.maxlen == long_p + cuelib.AMBIENT_STEPS + 1
+    rng = np.random.default_rng(5)
+    x, _ = example(rng, 0.03, at=4.0, dur=30.0, hard=False, amp=LOUD)
+    ts = 0
+    for i in range(0, x.size - 1600, 160):
+        ts = int((i + 160) / SR * 1e9)
+        clock.set_ns(max(ts, clock.now_ns()))
+        pipe._feed16k(x[i : i + 160], ts)
+    _write_knowledge(store, [published, replace(withheld, publish=True, withheld="")])
+    assert know.reload(force=True)
+    for i in range(x.size - 1600, x.size, 160):  # 0.1 s more
+        ts = int((i + 160) / SR * 1e9)
+        clock.set_ns(max(ts, clock.now_ns()))
+        pipe._feed16k(x[i : i + 160], ts)
+    assert TrialCue.SURVIVOR_HOOKED in know.detector.last_scores
+    know.close()

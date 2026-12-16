@@ -129,7 +129,7 @@ class AudioKnowledge:
             # only models that may publish are scored live: a withheld one fires nothing and nothing reads its
             # scores (about half of the detector's CPU with five withheld models, measured 2026-12-16); the
             # front end stays warm, so a model that starts publishing after a reload has its history
-            self.detector.set_models([m for m in models if m.publish])
+            self.detector.set_models([m for m in models if m.publish], history_for=models)
             self._failed = False
         self.presence = pres
         analyzer = getattr(self.pipeline, "analyzer", None)
