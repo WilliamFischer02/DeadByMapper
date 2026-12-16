@@ -1087,6 +1087,19 @@
           "default": null,
           "description": "ISO date of the check.",
           "title": "Checked"
+        },
+        "note": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "How good the reference was (e.g. placed trials vs each other).",
+          "title": "Note"
         }
       },
       "required": [

@@ -257,6 +257,7 @@ class SpotCheck(_Base):
     p_value: float | None = Field(None, ge=0, le=1, description="Chance of a median this small from random stops.")
     verdict: Literal["better_than_chance", "no_better_than_chance", "too_few_stops"]
     checked: str | None = Field(None, description="ISO date of the check.")
+    note: str | None = Field(None, description="How good the reference was (e.g. placed trials vs each other).")
 
 
 class ExpectedLayout(_Base):

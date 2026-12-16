@@ -1,0 +1,3186 @@
+{
+ "_doc": "Curated by hand from the Dead by Daylight Wiki map / realm pages (verbatim quotes, text CC BY-NC-SA 3.0, attribution: Dead by Daylight Wiki contributors). Read by tools/import_spots.py. Public knowledge only; no datamined data. anchor: main_building | map_centre (placed on the published box) | unplaced (fact only).",
+ "schema_version": 1,
+ "accessed": "2026-12-15",
+ "general_facts": [
+  {
+   "about": "layout",
+   "claim": "The outer walls never change between iterations of a map (8 m segments).",
+   "quote": "The Wiki measures Map Sizes based on the length and structure of the outer walls surrounding all outdoor Maps, as it was discovered that they are constructed from segments that are exactly 8 metres in length (column to column) and never change between different iterations of a Map.",
+   "source_url": "https://deadbydaylight.wiki.gg/wiki/Realms",
+   "accessed": "2026-12-15",
+   "status": "read"
+  },
+  {
+   "about": "tile_slots",
+   "claim": "Minor tiles are placed and rotated randomly; major tiles with large structures tend to stay in the same location.",
+   "quote": "The Trial Grounds in Dead by Daylight come in a variety of sizes and consists of Tiles that are placed semi-procedurally between different Trials on the same Map. Minor tiles can be placed and rotated randomly, whereas major tiles with large structures tend to remain in the same location. Most Map tiles come in one of three sizes: 16x16, 16x32, or 32x32 metres.",
+   "source_url": "https://deadbydaylight.wiki.gg/wiki/Realms",
+   "accessed": "2026-12-15",
+   "status": "read"
+  },
+  {
+   "about": "generators",
+   "claim": "7 generators per ranked trial in predetermined locations; more possible locations than generators.",
+   "quote": "A regular ranked Trial spawns a total of 7 Generators in predetermined locations throughout the environment. As there are more possible spawn locations than Generators, whether one spawns in a given location or not varies between Trials on the same Map.",
+   "source_url": "https://deadbydaylight.wiki.gg/wiki/Generators",
+   "accessed": "2026-12-15",
+   "status": "read"
+  },
+  {
+   "about": "exit_gates",
+   "claim": "2 exit gates, located randomly in the outer border wall (3 in 2v8); placement logic changed in 8.1.0.",
+   "quote": "All regular Maps spawn with 2 Exit Gates, which are located randomly in the outer border wall surrounding the perimeter of the Map.",
+   "source_url": "https://deadbydaylight.wiki.gg/wiki/Exit_Gates",
+   "accessed": "2026-12-15",
+   "status": "read"
+  },
+  {
+   "about": "tile_slots",
+   "claim": "Tile CATEGORY per slot is fixed per map; which tile of the category and its rotation are random (2023 guide, 7.4.0).",
+   "quote": "the category of tile will always be in the same spot every time you load into that specific map. What is random is which tile is generated within that category, and which way it is rotated.",
+   "source_url": "https://steamcommunity.com/sharedfiles/filedetails/?id=2904838739",
+   "accessed": "2026-12-15",
+   "status": "read"
+  },
+  {
+   "about": "main_building",
+   "claim": "Main building layout fixed per map, may be rotated; the killer shack is always the same except for orientation (2023 guide, 7.4.0).",
+   "quote": "will always have the same layout on its particular map ... They may also be rotated in different orientations ... many maps always have the main building in the same orientation. / [Killer Shack] is always the same, except for orientation.",
+   "source_url": "https://steamcommunity.com/sharedfiles/filedetails/?id=2904838739",
+   "accessed": "2026-12-15",
+   "status": "read"
+  }
+ ],
+ "general_fixity": {
+  "main_building": "fixed",
+  "killer_shack": "fixed",
+  "tile_slots": "fixed",
+  "exit_gates": "varies",
+  "mirrored_or_rotated": "unknown"
+ },
+ "realms": {
+  "Autohaven Wreckers": {
+   "url": "https://deadbydaylight.wiki.gg/wiki/Autohaven_Wreckers",
+   "facts": [
+    {
+     "about": "tile_slots",
+     "claim": "The Crane, the School Bus and the Car Crusher are landmarks that are featured on all Autohaven Wreckers maps.",
+     "quote": "The Crane, the School Bus and the Car Crusher are landmarks that are featured on all Autohaven Wreckers maps.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Autohaven_Wreckers",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "tile_slots",
+     "claim": "It also updated all Realms to draw from the same pool of available Maze Tile Layouts.",
+     "quote": "It also updated all Realms to draw from the same pool of available Maze Tile Layouts.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Autohaven_Wreckers",
+     "accessed": "2026-12-15",
+     "status": "read"
+    }
+   ]
+  },
+  "Backwater Swamp": {
+   "url": "https://deadbydaylight.wiki.gg/wiki/Backwater_Swamp",
+   "facts": [
+    {
+     "about": "tile_slots",
+     "claim": "The Pier is a Landmark that is featured on all Maps of the Backwater Swamp Realm.",
+     "quote": "The Pier is a Landmark that is featured on all Maps of the Backwater Swamp Realm.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Backwater_Swamp",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "other",
+     "claim": "Adjusted the spawn logic of certain structures to better randomise items and balance the distance between Windows and Pallets.",
+     "quote": "Adjusted the spawn logic of certain structures to better randomise items and balance the distance between Windows and Pallets.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Backwater_Swamp",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "tile_slots",
+     "claim": "It also updated all Realms to draw from the same pool of available Maze Tile Layouts.",
+     "quote": "It also updated all Realms to draw from the same pool of available Maze Tile Layouts.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Backwater_Swamp",
+     "accessed": "2026-12-15",
+     "status": "read"
+    }
+   ]
+  },
+  "Coldwind Farm": {
+   "url": "https://deadbydaylight.wiki.gg/wiki/Coldwind_Farm",
+   "facts": [
+    {
+     "about": "tile_slots",
+     "claim": "The Sacrificial Tree and the Harvester are structures that are featured throughout all Coldwind Farm Maps.",
+     "quote": "The Sacrificial Tree and the Harvester are structures that are featured throughout all Coldwind Farm Maps.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Coldwind_Farm",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "tile_slots",
+     "claim": "Quality of Life: added new Maze Tiles and updated existing ones with additional Lockers.",
+     "quote": "Quality of Life: added new Maze Tiles and updated existing ones with additional Lockers.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Coldwind_Farm",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "tile_slots",
+     "claim": "It also updated all Realms to draw from the same pool of available Maze Tile Layouts.",
+     "quote": "It also updated all Realms to draw from the same pool of available Maze Tile Layouts.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Coldwind_Farm",
+     "accessed": "2026-12-15",
+     "status": "read"
+    }
+   ]
+  },
+  "Crotus Prenn Asylum": {
+   "url": "https://deadbydaylight.wiki.gg/wiki/Crotus_Prenn_Asylum",
+   "facts": [
+    {
+     "about": "tile_slots",
+     "claim": "Adjusted this Realm to reduce the safety of the main buildings, which could spawn near Maze Tiles and chain into others.",
+     "quote": "Adjusted this Realm to reduce the safety of the main buildings, which could spawn near Maze Tiles and chain into others.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Crotus_Prenn_Asylum",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "tile_slots",
+     "claim": "It also updated all Realms to draw from the same pool of available Maze Tile Layouts.",
+     "quote": "It also updated all Realms to draw from the same pool of available Maze Tile Layouts.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Crotus_Prenn_Asylum",
+     "accessed": "2026-12-15",
+     "status": "read"
+    }
+   ]
+  },
+  "The Decimated Borgo": {
+   "url": "https://deadbydaylight.wiki.gg/wiki/The_Decimated_Borgo",
+   "facts": [
+    {
+     "about": "tile_slots",
+     "claim": "It also updated all Realms to draw from the same pool of available Maze Tile Layouts.",
+     "quote": "It also updated all Realms to draw from the same pool of available Maze Tile Layouts.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/The_Decimated_Borgo",
+     "accessed": "2026-12-15",
+     "status": "read"
+    }
+   ]
+  },
+  "Dvarka Deepwood": {
+   "url": "https://deadbydaylight.wiki.gg/wiki/Dvarka_Deepwood",
+   "facts": [
+    {
+     "about": "layout",
+     "claim": "The environment has split into two distinct biomes. A rocky and bare area that will give players a more open space to explore. A destroyed vehicle encased on spiky rocks serves as a testament of a fie",
+     "quote": "The environment has split into two distinct biomes. A rocky and bare area that will give players a more open space to explore. A destroyed vehicle encased on spiky rocks serves as a testament of a fierce battle and can now serve as a landmark. On the opposite side of the map, a lush and busy jungle will give the players a claustrophobic feeling even outside.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Dvarka_Deepwood",
+     "accessed": "2026-12-15",
+     "status": "read"
+    }
+   ]
+  },
+  "Forsaken Boneyard": {
+   "url": "https://deadbydaylight.wiki.gg/wiki/Forsaken_Boneyard",
+   "facts": []
+  },
+  "Gideon Meat Plant": {
+   "url": "https://deadbydaylight.wiki.gg/wiki/Gideon_Meat_Plant",
+   "facts": []
+  },
+  "Grave of Glenvale": {
+   "url": "https://deadbydaylight.wiki.gg/wiki/Grave_of_Glenvale",
+   "facts": []
+  },
+  "Haddonfield": {
+   "url": "https://deadbydaylight.wiki.gg/wiki/Haddonfield",
+   "facts": [
+    {
+     "about": "other",
+     "claim": "Retirement: Following the retraction of The HALLOWEEN® Chapter on 19 January 2026, the Realm and its Map are longer accessible and have been retired.",
+     "quote": "Retirement: Following the retraction of The HALLOWEEN® Chapter on 19 January 2026, the Realm and its Map are longer accessible and have been retired.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Haddonfield",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "tile_slots",
+     "claim": "It also updated all Realms to draw from the same pool of available Maze Tile Layouts.",
+     "quote": "It also updated all Realms to draw from the same pool of available Maze Tile Layouts.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Haddonfield",
+     "accessed": "2026-12-15",
+     "status": "read"
+    }
+   ]
+  },
+  "Hawkins National Laboratory": {
+   "url": "https://deadbydaylight.wiki.gg/wiki/Hawkins_National_Laboratory",
+   "facts": [
+    {
+     "about": "other",
+     "claim": "The room is located behind some shutter doors in the back part of the laboratory (near the staircases to the upper floors), but only if the Basement spawned near the Rift Lab, as the same location is ",
+     "quote": "The room is located behind some shutter doors in the back part of the laboratory (near the staircases to the upper floors), but only if the Basement spawned near the Rift Lab, as the same location is also the alternate entrance to the Basement.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Hawkins_National_Laboratory",
+     "accessed": "2026-12-15",
+     "status": "read"
+    }
+   ]
+  },
+  "Léry's Memorial Institute": {
+   "url": "https://deadbydaylight.wiki.gg/wiki/L%C3%A9ry%27s_Memorial_Institute",
+   "facts": [
+    {
+     "about": "other",
+     "claim": "The Realm consists of 1 Map and is set in a mental-hospital theme.",
+     "quote": "The Realm consists of 1 Map and is set in a mental-hospital theme.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/L%C3%A9ry%27s_Memorial_Institute",
+     "accessed": "2026-12-15",
+     "status": "read"
+    }
+   ]
+  },
+  "The MacMillan Estate": {
+   "url": "https://deadbydaylight.wiki.gg/wiki/The_MacMillan_Estate",
+   "facts": [
+    {
+     "about": "tile_slots",
+     "claim": "Addition: Added 5 new Maze Tiles to the available pool for this Realm.",
+     "quote": "Addition: Added 5 new Maze Tiles to the available pool for this Realm.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/The_MacMillan_Estate",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "other",
+     "claim": "Addition: Added a Map variant to each Map of this Realm.",
+     "quote": "Addition: Added a Map variant to each Map of this Realm.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/The_MacMillan_Estate",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "tile_slots",
+     "claim": "It also updated all Realms to draw from the same pool of available Maze Tile Layouts.",
+     "quote": "It also updated all Realms to draw from the same pool of available Maze Tile Layouts.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/The_MacMillan_Estate",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "tile_slots",
+     "claim": "Reviewed all Pallet Tiles to evaluate and reduce the safety of Pallet Loops on the Maps of this Realm following the previous update.",
+     "quote": "Reviewed all Pallet Tiles to evaluate and reduce the safety of Pallet Loops on the Maps of this Realm following the previous update.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/The_MacMillan_Estate",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "tile_slots",
+     "claim": "The Tower and the Lumber Pile are both landmarks that are featured on all MacMillan Estate Maps except Shelter Woods.",
+     "quote": "The Tower and the Lumber Pile are both landmarks that are featured on all MacMillan Estate Maps except Shelter Woods.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/The_MacMillan_Estate",
+     "accessed": "2026-12-15",
+     "status": "read"
+    }
+   ]
+  },
+  "Ormond": {
+   "url": "https://deadbydaylight.wiki.gg/wiki/Ormond",
+   "facts": [
+    {
+     "about": "tile_slots",
+     "claim": "It also updated all Realms to draw from the same pool of available Maze Tile Layouts.",
+     "quote": "It also updated all Realms to draw from the same pool of available Maze Tile Layouts.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Ormond",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "other",
+     "claim": "This update adjusted the quantity and distribution of Pallets, reducing the presence of so-called \"Dead Zones\".",
+     "quote": "This update adjusted the quantity and distribution of Pallets, reducing the presence of so-called \"Dead Zones\".",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Ormond",
+     "accessed": "2026-12-15",
+     "status": "read"
+    }
+   ]
+  },
+  "Raccoon City": {
+   "url": "https://deadbydaylight.wiki.gg/wiki/Raccoon_City",
+   "facts": [
+    {
+     "about": "other",
+     "claim": "The Realm originally consisted of 1 Map (still used in 2v8), which was latter split into 2 smaller versions, each one limited to one of the two wings (West or East).",
+     "quote": "The Realm originally consisted of 1 Map (still used in 2v8), which was latter split into 2 smaller versions, each one limited to one of the two wings (West or East).",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Raccoon_City",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "other",
+     "claim": "Partial Reinstation: added the original Map to the separate pool of supersized Maps used in 2v8 Trials.",
+     "quote": "Partial Reinstation: added the original Map to the separate pool of supersized Maps used in 2v8 Trials.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Raccoon_City",
+     "accessed": "2026-12-15",
+     "status": "read"
+    }
+   ]
+  },
+  "Red Forest": {
+   "url": "https://deadbydaylight.wiki.gg/wiki/Red_Forest",
+   "facts": [
+    {
+     "about": "tile_slots",
+     "claim": "It also updated all Realms to draw from the same pool of available Maze Tile Layouts.",
+     "quote": "It also updated all Realms to draw from the same pool of available Maze Tile Layouts.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Red_Forest",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "other",
+     "claim": "Adjusted the spawn logic of certain structures to better randomise items and balance the distance between Windows and Pallets.",
+     "quote": "Adjusted the spawn logic of certain structures to better randomise items and balance the distance between Windows and Pallets.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Red_Forest",
+     "accessed": "2026-12-15",
+     "status": "read"
+    }
+   ]
+  },
+  "Silent Hill": {
+   "url": "https://deadbydaylight.wiki.gg/wiki/Silent_Hill",
+   "facts": [
+    {
+     "about": "other",
+     "claim": "The Realm consists of 1 Map and is set in an elementary-school theme.",
+     "quote": "The Realm consists of 1 Map and is set in an elementary-school theme.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Silent_Hill",
+     "accessed": "2026-12-15",
+     "status": "read"
+    }
+   ]
+  },
+  "Sleepless District": {
+   "url": "https://deadbydaylight.wiki.gg/wiki/Sleepless_District",
+   "facts": [
+    {
+     "about": "other",
+     "claim": "The Realm consists of 1 Map and is set in a Korean city theme at night.",
+     "quote": "The Realm consists of 1 Map and is set in a Korean city theme at night.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Sleepless_District",
+     "accessed": "2026-12-15",
+     "status": "read"
+    }
+   ]
+  },
+  "Springwood": {
+   "url": "https://deadbydaylight.wiki.gg/wiki/Springwood",
+   "facts": [
+    {
+     "about": "other",
+     "claim": "The Realm consists of 1 Map and is set in a sub-urban theme.",
+     "quote": "The Realm consists of 1 Map and is set in a sub-urban theme.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Springwood",
+     "accessed": "2026-12-15",
+     "status": "read"
+    }
+   ]
+  },
+  "The Subdivisions": {
+   "url": "https://deadbydaylight.wiki.gg/wiki/The_Subdivisions",
+   "facts": [
+    {
+     "about": "other",
+     "claim": "The Realm consists of 1 Map and is set in a liminal spaces theme.",
+     "quote": "The Realm consists of 1 Map and is set in a liminal spaces theme.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/The_Subdivisions",
+     "accessed": "2026-12-15",
+     "status": "read"
+    }
+   ]
+  },
+  "Withered Isle": {
+   "url": "https://deadbydaylight.wiki.gg/wiki/Withered_Isle",
+   "facts": [
+    {
+     "about": "tile_slots",
+     "claim": "It features a brand new set of tiles, including a new main building, The Theatre.",
+     "quote": "It features a brand new set of tiles, including a new main building, The Theatre.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Withered_Isle",
+     "accessed": "2026-12-15",
+     "status": "read"
+    }
+   ]
+  },
+  "Yamaoka Estate": {
+   "url": "https://deadbydaylight.wiki.gg/wiki/Yamaoka_Estate",
+   "facts": [
+    {
+     "about": "tile_slots",
+     "claim": "It also updated all Realms to draw from the same pool of available Maze Tile Layouts.",
+     "quote": "It also updated all Realms to draw from the same pool of available Maze Tile Layouts.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Yamaoka_Estate",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "tile_slots",
+     "claim": "The Arbor is a landmark that is featured on all Yamaoka Estate maps.",
+     "quote": "The Arbor is a landmark that is featured on all Yamaoka Estate maps.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Yamaoka_Estate",
+     "accessed": "2026-12-15",
+     "status": "read"
+    }
+   ]
+  }
+ },
+ "maps": {
+  "autohaven_wreckers.azarovs_resting_place": {
+   "name": "Azarov's Resting Place",
+   "url": "https://deadbydaylight.wiki.gg/wiki/Azarov%27s_Resting_Place",
+   "size_tiles": 176,
+   "last_rework": {
+    "patch": "4.4.0",
+    "quote": "Rework : opened up two chunks of previously fenced-in area, increasing the Map's size from 168 sqT to 176 sqT ."
+   },
+   "generators": [],
+   "facts": [
+    {
+     "about": "main_building",
+     "claim": "The Office is the main Landmark on the Azarov's Resting Place Map.",
+     "quote": "The Office is the main Landmark on the Azarov's Resting Place Map.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Azarov%27s_Resting_Place",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "other",
+     "claim": "The Office potentially contains a staircase leading to the Basement.",
+     "quote": "The Office potentially contains a staircase leading to the Basement.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Azarov%27s_Resting_Place",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "other",
+     "claim": "Rework: updated the Map's visuals and assets as part of The Realm Beyond - Part Three.",
+     "quote": "Rework: updated the Map's visuals and assets as part of The Realm Beyond - Part Three.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Azarov%27s_Resting_Place",
+     "accessed": "2026-12-15",
+     "status": "read"
+    }
+   ],
+   "fixity": {}
+  },
+  "autohaven_wreckers.blood_lodge": {
+   "name": "Blood Lodge",
+   "url": "https://deadbydaylight.wiki.gg/wiki/Blood_Lodge",
+   "size_tiles": 156,
+   "last_rework": {
+    "patch": "6.7.0",
+    "quote": "Rework : Updated the lay-out to reduce the concentration of low line-of-sight tiles. Updated the placement of the main building to be closer to the centre. Updated the Map's general lay-out. Added a variation of the school bus tile. Updated the maze tiles that featured unsafe loops. Updated empty fence tiles with blockers and gameplay."
+   },
+   "generators": [
+    {
+     "anchor": "main_building",
+     "anchor_name": "The Lodge (porch)",
+     "certainty": "always",
+     "quote": "The Lodge contains a Generator on the porch.",
+     "url": "https://deadbydaylight.wiki.gg/wiki/Blood_Lodge",
+     "accessed": "2026-12-15",
+     "mapping": "read",
+     "note": null
+    }
+   ],
+   "facts": [
+    {
+     "about": "main_building",
+     "claim": "The Lodge is the main Landmark on the Blood Lodge Map.",
+     "quote": "The Lodge is the main Landmark on the Blood Lodge Map.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Blood_Lodge",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "other",
+     "claim": "The Lodge potentially contains a staircase leading to the Basement.",
+     "quote": "The Lodge potentially contains a staircase leading to the Basement.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Blood_Lodge",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "main_building",
+     "claim": "Updated the placement of the main building to be closer to the centre.",
+     "quote": "Updated the placement of the main building to be closer to the centre.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Blood_Lodge",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "layout",
+     "claim": "Rework: reduced the Map's size from 168 sqT to 156 sqT.",
+     "quote": "Rework: reduced the Map's size from 168 sqT to 156 sqT.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Blood_Lodge",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "tile_slots",
+     "claim": "Added a variation of the school bus tile.",
+     "quote": "Added a variation of the school bus tile.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Blood_Lodge",
+     "accessed": "2026-12-15",
+     "status": "read"
+    }
+   ],
+   "fixity": {}
+  },
+  "autohaven_wreckers.gas_heaven": {
+   "name": "Gas Heaven",
+   "url": "https://deadbydaylight.wiki.gg/wiki/Gas_Heaven",
+   "size_tiles": 156,
+   "last_rework": {
+    "patch": "6.7.0",
+    "quote": "Rework : Updated the lay-out to reduce the concentration of low line-of-sight tiles. Updated the placement of the main building to be closer to the centre. Updated the Map's general lay-out. Updated the car piles to be able to navigate through them. Added a variation of the school bus tile. Updated the maze tiles that featured unsafe loops. Updated empty fence tiles with blockers and gameplay. Updated the Gas Station tiles to feature an open doorway in the garage section. Updated the loops inside the Gas Station."
+   },
+   "generators": [
+    {
+     "anchor": "main_building",
+     "anchor_name": "Gas Station (garage)",
+     "certainty": "always",
+     "quote": "The Gas Station contains a Generator inside the garage. Powering it will open the garage door.",
+     "url": "https://deadbydaylight.wiki.gg/wiki/Gas_Heaven",
+     "accessed": "2026-12-15",
+     "mapping": "guess",
+     "note": "The page does not call this building the main landmark in the part read; tied to the published M box by judgement."
+    }
+   ],
+   "facts": [
+    {
+     "about": "other",
+     "claim": "The Gas Station potentially contains a staircase leading to the Basement.",
+     "quote": "The Gas Station potentially contains a staircase leading to the Basement.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Gas_Heaven",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "main_building",
+     "claim": "Updated the placement of the main building to be closer to the centre.",
+     "quote": "Updated the placement of the main building to be closer to the centre.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Gas_Heaven",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "layout",
+     "claim": "Rework: reduced the Map's size from 164 sqT to 156 sqT.",
+     "quote": "Rework: reduced the Map's size from 164 sqT to 156 sqT.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Gas_Heaven",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "tile_slots",
+     "claim": "The School Bus and Crane loops could spawn instead of the Garbage Truck until the map was visually reworked in The Realm Beyond - Part Three.",
+     "quote": "The School Bus and Crane loops could spawn instead of the Garbage Truck until the map was visually reworked in The Realm Beyond - Part Three.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Gas_Heaven",
+     "accessed": "2026-12-15",
+     "status": "read"
+    }
+   ],
+   "fixity": {}
+  },
+  "autohaven_wreckers.wreckers_yard": {
+   "name": "Wreckers' Yard",
+   "url": "https://deadbydaylight.wiki.gg/wiki/Wreckers%27_Yard",
+   "size_tiles": 144,
+   "last_rework": {
+    "patch": "6.7.0 (balance) / 3.7.0 (layout)",
+    "quote": "Balance : reduced the Maze Tile count from 6 to 5 . | Patch 3.7.0: Balance : adjusted the general lay-out of the Map's tiles, making the Map more rectangular rather than elongated. This change did not affects its overall size."
+   },
+   "generators": [],
+   "facts": [
+    {
+     "about": "killer_shack",
+     "claim": "Wreckers' Yard is one of very few Maps without a significant Landmark other than the Killer Shack.",
+     "quote": "Wreckers' Yard is one of very few Maps without a significant Landmark other than the Killer Shack.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Wreckers%27_Yard",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "killer_shack",
+     "claim": "The Killer Shack is located in the centre of the map, and will always contain the Basement.",
+     "quote": "The Killer Shack is located in the centre of the map, and will always contain the Basement.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Wreckers%27_Yard",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "tile_slots",
+     "claim": "High walls won't spawn next to the shack; instead it is surrounded by low walls, pull-downs, open space, and the occasional hill. However, there usually spawns a small hill next to it.",
+     "quote": "High walls won't spawn next to the shack; instead it is surrounded by low walls, pull-downs, open space, and the occasional hill. However, there usually spawns a small hill next to it.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Wreckers%27_Yard",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "tile_slots",
+     "claim": "Most of the space is taken up by high walls of scrap broken up by scrapped vehicles such as buses, cranes, and tankers, as well as the occasional patch of trees.",
+     "quote": "Most of the space is taken up by high walls of scrap broken up by scrapped vehicles such as buses, cranes, and tankers, as well as the occasional patch of trees.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Wreckers%27_Yard",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "other",
+     "claim": "Rework: updated the Map's visuals and assets as part of The Realm Beyond - Part Three.",
+     "quote": "Rework: updated the Map's visuals and assets as part of The Realm Beyond - Part Three.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Wreckers%27_Yard",
+     "accessed": "2026-12-15",
+     "status": "read"
+    }
+   ],
+   "fixity": {}
+  },
+  "autohaven_wreckers.wretched_shop": {
+   "name": "Wretched Shop",
+   "url": "https://deadbydaylight.wiki.gg/wiki/Wretched_Shop",
+   "size_tiles": 164,
+   "last_rework": {
+    "patch": "4.4.0",
+    "quote": "Rework : updated the Map's visuals and assets as part of The Realm Beyond - Part Three ."
+   },
+   "generators": [
+    {
+     "anchor": "main_building",
+     "anchor_name": "The Garage",
+     "certainty": "always",
+     "quote": "The Garage contains a Generator.",
+     "url": "https://deadbydaylight.wiki.gg/wiki/Wretched_Shop",
+     "accessed": "2026-12-15",
+     "mapping": "read",
+     "note": null
+    }
+   ],
+   "facts": [
+    {
+     "about": "main_building",
+     "claim": "The Garage is the main Landmark on the Wretched Shop map.",
+     "quote": "The Garage is the main Landmark on the Wretched Shop map.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Wretched_Shop",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "other",
+     "claim": "The Garage potentially contains a staircase leading to the Basement.",
+     "quote": "The Garage potentially contains a staircase leading to the Basement.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Wretched_Shop",
+     "accessed": "2026-12-15",
+     "status": "read"
+    }
+   ],
+   "fixity": {}
+  },
+  "backwater_swamp.grim_pantry": {
+   "name": "Grim Pantry",
+   "url": "https://deadbydaylight.wiki.gg/wiki/Grim_Pantry",
+   "size_tiles": 168,
+   "last_rework": {
+    "patch": "2.3.0 (inferred from gallery caption 'The old Outline up to Patch 2.3.0'; the rework sentence names no patch)",
+    "quote": "Grim Pantry was reworked in size and layout alongside The Pale Rose to accommodate multiple complaints about the very large Backwater Swamp Maps. Grim Pantry 1.0 covered an area of 178 sqT . Grim Pantry 2.0 (the current iteration) covers an area of 168 sqT ."
+   },
+   "generators": [
+    {
+     "anchor": "main_building",
+     "anchor_name": "The Pantry (upper floor) + the Cursed Cabin (upper floor)",
+     "certainty": "always",
+     "quote": "Both the Pantry and the Cursed Cabin contain a Generator on their upper floors.",
+     "url": "https://deadbydaylight.wiki.gg/wiki/Grim_Pantry",
+     "accessed": "2026-12-15",
+     "mapping": "read",
+     "note": null
+    },
+    {
+     "anchor": "unplaced",
+     "anchor_name": "Cursed Cabin",
+     "certainty": "always",
+     "quote": "The Cursed Cabin is a medium-sized two-story building. Its main access is a staircase on the side of it until someone repairs the Generator inside it.",
+     "url": "https://deadbydaylight.wiki.gg/wiki/Grim_Pantry",
+     "accessed": "2026-12-15",
+     "mapping": "none",
+     "note": "Names a structure the published arrangement does not locate: not a spot."
+    }
+   ],
+   "facts": [
+    {
+     "about": "main_building",
+     "claim": "The Pantry and the Cursed Cabin are the main landmarks on Grim Pantry.",
+     "quote": "The Pantry and the Cursed Cabin are the main landmarks on Grim Pantry.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Grim_Pantry",
+     "accessed": "2026-12-15",
+     "status": "read"
+    }
+   ],
+   "fixity": {}
+  },
+  "backwater_swamp.pale_rose": {
+   "name": "The Pale Rose",
+   "url": "https://deadbydaylight.wiki.gg/wiki/The_Pale_Rose",
+   "size_tiles": 161,
+   "last_rework": {
+    "patch": "2.3.0",
+    "quote": "Rework : further reduced the Map's size from 215 sqT to 161 sqT"
+   },
+   "generators": [
+    {
+     "anchor": "main_building",
+     "anchor_name": "The Pale Rose paddle steamer (upper floor)",
+     "certainty": "always",
+     "quote": "The Pale Rose contains a Generator on the Upper Floor.",
+     "url": "https://deadbydaylight.wiki.gg/wiki/The_Pale_Rose",
+     "accessed": "2026-12-15",
+     "mapping": "guess",
+     "note": "The page does not call this building the main landmark in the part read; tied to the published M box by judgement."
+    },
+    {
+     "anchor": "unplaced",
+     "anchor_name": "Shrimp Boat",
+     "certainty": "can",
+     "quote": "The Shrimp Boat potentially contains a Generator.",
+     "url": "https://deadbydaylight.wiki.gg/wiki/The_Pale_Rose",
+     "accessed": "2026-12-15",
+     "mapping": "none",
+     "note": "Names a structure the published arrangement does not locate: not a spot."
+    }
+   ],
+   "facts": [
+    {
+     "about": "main_building",
+     "claim": "The Pale Rose is the main Landmark on The Pale Rose map.",
+     "quote": "The Pale Rose is the main Landmark on The Pale Rose map.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/The_Pale_Rose",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "other",
+     "claim": "The Pale Rose potentially contains a staircase leading to the Basement.",
+     "quote": "The Pale Rose potentially contains a staircase leading to the Basement.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/The_Pale_Rose",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "tile_slots",
+     "claim": "The Shrimp Boat is a Structure always featured on The Pale Rose Map.",
+     "quote": "The Shrimp Boat is a Structure always featured on The Pale Rose Map.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/The_Pale_Rose",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "other",
+     "claim": "Balance: increased the likelihood for Hooks to spawn in the centre part of the Map.",
+     "quote": "Balance: increased the likelihood for Hooks to spawn in the centre part of the Map.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/The_Pale_Rose",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "layout",
+     "claim": "Multiple complaints about the sheer size of the original Map, being a huge disadvantage for Killers with low mobility, lead to the Map Designers to reduce its size and move the Landmarks closer togeth",
+     "quote": "Multiple complaints about the sheer size of the original Map, being a huge disadvantage for Killers with low mobility, lead to the Map Designers to reduce its size and move the Landmarks closer together. This occurred twice, as the first size-reduction was not deemed enough.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/The_Pale_Rose",
+     "accessed": "2026-12-15",
+     "status": "read"
+    }
+   ],
+   "fixity": {}
+  },
+  "coldwind_farm.fractured_cowshed": {
+   "name": "Fractured Cowshed",
+   "url": "https://deadbydaylight.wiki.gg/wiki/Fractured_Cowshed",
+   "size_tiles": 152,
+   "last_rework": {
+    "patch": "7.1.0",
+    "quote": "Reduced the Map's size from 156 sqT to 152 sqT . | Modified the main building's layout to include new loops, including a pallet."
+   },
+   "generators": [
+    {
+     "anchor": "main_building",
+     "anchor_name": "The Barn",
+     "certainty": "always",
+     "quote": "The Barn contains a Generator.",
+     "url": "https://deadbydaylight.wiki.gg/wiki/Fractured_Cowshed",
+     "accessed": "2026-12-15",
+     "mapping": "read",
+     "note": null
+    }
+   ],
+   "facts": [
+    {
+     "about": "main_building",
+     "claim": "The Barn is the main Landmark on the Fractured Cowshed Map.",
+     "quote": "The Barn is the main Landmark on the Fractured Cowshed Map.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Fractured_Cowshed",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "other",
+     "claim": "The Barn potentially contains the entrance to the Basement.",
+     "quote": "The Barn potentially contains the entrance to the Basement.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Fractured_Cowshed",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "tile_slots",
+     "claim": "Adjusted the lay-out of the Map tiles.",
+     "quote": "Adjusted the lay-out of the Map tiles.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Fractured_Cowshed",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "other",
+     "claim": "Updated the Map's visuals and assets as part of The Realm Beyond - Part Five.",
+     "quote": "Updated the Map's visuals and assets as part of The Realm Beyond - Part Five.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Fractured_Cowshed",
+     "accessed": "2026-12-15",
+     "status": "read"
+    }
+   ],
+   "fixity": {}
+  },
+  "coldwind_farm.rancid_abattoir": {
+   "name": "Rancid Abattoir",
+   "url": "https://deadbydaylight.wiki.gg/wiki/Rancid_Abattoir",
+   "size_tiles": 140,
+   "last_rework": {
+    "patch": "7.1.0",
+    "quote": "Increased the Map's size from 136 sqT to 140 sqT . | Added new tiles to the main building."
+   },
+   "generators": [
+    {
+     "anchor": "main_building",
+     "anchor_name": "The Slaughterhouse",
+     "certainty": "potential",
+     "quote": "The Slaughterhouse potentially contains a Generator.",
+     "url": "https://deadbydaylight.wiki.gg/wiki/Rancid_Abattoir",
+     "accessed": "2026-12-15",
+     "mapping": "read",
+     "note": null
+    }
+   ],
+   "facts": [
+    {
+     "about": "main_building",
+     "claim": "The Slaughterhouse is the main Landmark on the Rancid Abattoir Map.",
+     "quote": "The Slaughterhouse is the main Landmark on the Rancid Abattoir Map.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Rancid_Abattoir",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "other",
+     "claim": "The Slaughterhouse potentially contains the entrance to the Basement.",
+     "quote": "The Slaughterhouse potentially contains the entrance to the Basement.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Rancid_Abattoir",
+     "accessed": "2026-12-15",
+     "status": "read"
+    }
+   ],
+   "fixity": {}
+  },
+  "coldwind_farm.rotten_fields": {
+   "name": "Rotten Fields",
+   "url": "https://deadbydaylight.wiki.gg/wiki/Rotten_Fields",
+   "size_tiles": 160,
+   "last_rework": {
+    "patch": "4.7.0 (visual) / 3.7.0 (layout)",
+    "quote": "Updated the Map's visuals and assets as part of The Realm Beyond - Part Five . | Patch 3.7.0: Reduced the Map's size from 176 sqT down to 160 sqT . | Adjusted the lay-out of the Map tiles."
+   },
+   "generators": [],
+   "facts": [
+    {
+     "about": "main_building",
+     "claim": "Rotten Fields is one of the few Maps without a significant landmark building.",
+     "quote": "Rotten Fields is one of the few Maps without a significant landmark building.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Rotten_Fields",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "other",
+     "claim": "On Wreckers' Yard and Rotten Fields, the Killer Shack always contains the staircase leading to the Basement as there are no other Landmarks on those Maps.",
+     "quote": "On Wreckers' Yard and Rotten Fields, the Killer Shack always contains the staircase leading to the Basement as there are no other Landmarks on those Maps.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Rotten_Fields",
+     "accessed": "2026-12-15",
+     "status": "read"
+    }
+   ],
+   "fixity": {}
+  },
+  "coldwind_farm.thompson_house": {
+   "name": "The Thompson House",
+   "url": "https://deadbydaylight.wiki.gg/wiki/The_Thompson_House",
+   "size_tiles": 152,
+   "last_rework": {
+    "patch": "4.7.0 (visual) / 3.7.0 (layout)",
+    "quote": "Updated the Map's visuals and assets as part of The Realm Beyond - Part Five . | Patch 3.7.0: Reduced the Map's size from 160 sqT down to 152 sqT . | Adjusted the lay-out of the Map tiles."
+   },
+   "generators": [
+    {
+     "anchor": "main_building",
+     "anchor_name": "The Farmhouse (upper floor)",
+     "certainty": "always",
+     "quote": "The Farmhouse contains a Generator on the Upper Floor.",
+     "url": "https://deadbydaylight.wiki.gg/wiki/The_Thompson_House",
+     "accessed": "2026-12-15",
+     "mapping": "read",
+     "note": null
+    }
+   ],
+   "facts": [
+    {
+     "about": "main_building",
+     "claim": "The Farmhouse is the main Landmark on the The Thompson House Map.",
+     "quote": "The Farmhouse is the main Landmark on the The Thompson House Map.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/The_Thompson_House",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "other",
+     "claim": "The Farmhouse potentially contains the entrance to the Basement.",
+     "quote": "The Farmhouse potentially contains the entrance to the Basement.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/The_Thompson_House",
+     "accessed": "2026-12-15",
+     "status": "read"
+    }
+   ],
+   "fixity": {}
+  },
+  "coldwind_farm.torment_creek": {
+   "name": "Torment Creek",
+   "url": "https://deadbydaylight.wiki.gg/wiki/Torment_Creek",
+   "size_tiles": 156,
+   "last_rework": {
+    "patch": "9.2.0",
+    "quote": "Change : reduced the Map size from 168 sqT to 156 sqT ."
+   },
+   "generators": [
+    {
+     "anchor": "main_building",
+     "anchor_name": "The Silo",
+     "certainty": "always",
+     "quote": "The Silo contains a Generator.",
+     "url": "https://deadbydaylight.wiki.gg/wiki/Torment_Creek",
+     "accessed": "2026-12-15",
+     "mapping": "read",
+     "note": null
+    }
+   ],
+   "facts": [
+    {
+     "about": "main_building",
+     "claim": "The Silo is the main Landmark on the Torment Creek Map.",
+     "quote": "The Silo is the main Landmark on the Torment Creek Map.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Torment_Creek",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "other",
+     "claim": "The Silo potentially contains the entrance to the Basement.",
+     "quote": "The Silo potentially contains the entrance to the Basement.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Torment_Creek",
+     "accessed": "2026-12-15",
+     "status": "read"
+    }
+   ],
+   "fixity": {}
+  },
+  "crotus_prenn_asylum.disturbed_ward": {
+   "name": "Disturbed Ward",
+   "url": "https://deadbydaylight.wiki.gg/wiki/Disturbed_Ward",
+   "size_tiles": 152,
+   "last_rework": {
+    "patch": "9.2.0",
+    "quote": "Change : reduced the Map size from 172 sqT to 152 sqT ."
+   },
+   "generators": [
+    {
+     "anchor": "main_building",
+     "anchor_name": "Shock Therapy Centre (ground floor + second floor)",
+     "certainty": "always",
+     "quote": "The Shock Therapy Centre contains a Generator on the ground floor and the second floor.",
+     "url": "https://deadbydaylight.wiki.gg/wiki/Disturbed_Ward",
+     "accessed": "2026-12-15",
+     "mapping": "read",
+     "note": null
+    }
+   ],
+   "facts": [
+    {
+     "about": "main_building",
+     "claim": "The Shock Therapy Centre is the main Landmark on the Disturbed Ward map.",
+     "quote": "The Shock Therapy Centre is the main Landmark on the Disturbed Ward map.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Disturbed_Ward",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "other",
+     "claim": "The Shock Therapy Centre potentially contains a staircase leading to the Basement.",
+     "quote": "The Shock Therapy Centre potentially contains a staircase leading to the Basement.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Disturbed_Ward",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "other",
+     "claim": "The ground floor contains three Windows (one is always blocked) and three entrances.",
+     "quote": "The ground floor contains three Windows (one is always blocked) and three entrances.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Disturbed_Ward",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "killer_shack",
+     "claim": "Shack on one of the high-structure fields at random (2017-2022 guide).",
+     "quote": "Killer Shack appears at random on one of the fields of high structures",
+     "source_url": "https://steamcommunity.com/sharedfiles/filedetails/?id=871957655",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "main_building",
+     "claim": "Main building spawn logic adjusted in 9.3.0.",
+     "quote": "Adjusted the spawn logic of certain structures (i.e. the main building in Disturbed Ward; the piers in Backwater Swamp)",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Patches/2025",
+     "accessed": "2026-12-15",
+     "status": "read"
+    }
+   ],
+   "fixity": {
+    "main_building": "varies",
+    "killer_shack": "varies"
+   }
+  },
+  "crotus_prenn_asylum.father_campbells_chapel": {
+   "name": "Father Campbell's Chapel",
+   "url": "https://deadbydaylight.wiki.gg/wiki/Father_Campbell%27s_Chapel",
+   "size_tiles": 140,
+   "last_rework": {
+    "patch": "4.5.0",
+    "quote": "Updated the Map's visuals and assets as part of The Realm Beyond - Part Four ."
+   },
+   "generators": [
+    {
+     "anchor": "main_building",
+     "anchor_name": "The Chapel (upper floor)",
+     "certainty": "always",
+     "quote": "The Chapel contains a Generator on the Upper Floor.",
+     "url": "https://deadbydaylight.wiki.gg/wiki/Father_Campbell%27s_Chapel",
+     "accessed": "2026-12-15",
+     "mapping": "read",
+     "note": null
+    },
+    {
+     "anchor": "unplaced",
+     "anchor_name": "The Clown's Caravan",
+     "certainty": "can",
+     "quote": "The Clown's Caravan potentially contains a Generator.",
+     "url": "https://deadbydaylight.wiki.gg/wiki/Father_Campbell%27s_Chapel",
+     "accessed": "2026-12-15",
+     "mapping": "none",
+     "note": "Names a structure the published arrangement does not locate: not a spot."
+    }
+   ],
+   "facts": [
+    {
+     "about": "main_building",
+     "claim": "The Chapel is the main Landmark on the Father Campbell's Chapel Map.",
+     "quote": "The Chapel is the main Landmark on the Father Campbell's Chapel Map.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Father_Campbell%27s_Chapel",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "other",
+     "claim": "The Chapel potentially contains a staircase leading to the Basement.",
+     "quote": "The Chapel potentially contains a staircase leading to the Basement.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Father_Campbell%27s_Chapel",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "tile_slots",
+     "claim": "Located outside the Chapel, The Clown's Caravan can be found, surrounded by some circus-themed assets, such a fortune-telling machine, booths and an axe-throwing target.",
+     "quote": "Located outside the Chapel, The Clown's Caravan can be found, surrounded by some circus-themed assets, such a fortune-telling machine, booths and an axe-throwing target.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Father_Campbell%27s_Chapel",
+     "accessed": "2026-12-15",
+     "status": "read"
+    }
+   ],
+   "fixity": {}
+  },
+  "decimated_borgo.forgotten_ruins": {
+   "name": "Forgotten Ruins",
+   "url": "https://deadbydaylight.wiki.gg/wiki/Forgotten_Ruins",
+   "size_tiles": 132,
+   "last_rework": {
+    "patch": "8.1.0",
+    "quote": "Survivor Quality of Life : added more Pallets to the ground level."
+   },
+   "generators": [],
+   "facts": [
+    {
+     "about": "main_building",
+     "claim": "The Rotted Tower is the main landmark on Forgotten Ruins.",
+     "quote": "The Rotted Tower is the main landmark on Forgotten Ruins.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Forgotten_Ruins",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "other",
+     "claim": "It features an extensive underground dungeon packed with surprises and Easter Eggs related to Dungeons & Dragons.",
+     "quote": "It features an extensive underground dungeon packed with surprises and Easter Eggs related to Dungeons & Dragons.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Forgotten_Ruins",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "other",
+     "claim": "Killer Quality of Life: at least 4 Hooks will now always be available in the Dungeon section of the Map.",
+     "quote": "Killer Quality of Life: at least 4 Hooks will now always be available in the Dungeon section of the Map.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Forgotten_Ruins",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "other",
+     "claim": "Killer Quality of Life: adjusted the location of Passages to avoid being directly next to Pallets or Windows.",
+     "quote": "Killer Quality of Life: adjusted the location of Passages to avoid being directly next to Pallets or Windows.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Forgotten_Ruins",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "main_building",
+     "claim": "(i.e. the Dungeon section located below the Rotted Tower Landmark main building)",
+     "quote": "(i.e. the Dungeon section located below the Rotted Tower Landmark main building)",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Forgotten_Ruins",
+     "accessed": "2026-12-15",
+     "status": "read"
+    }
+   ],
+   "fixity": {}
+  },
+  "decimated_borgo.shattered_square": {
+   "name": "The Shattered Square",
+   "url": "https://deadbydaylight.wiki.gg/wiki/The_Shattered_Square",
+   "size_tiles": 144,
+   "last_rework": {
+    "patch": "7.3.0",
+    "quote": "Reduced the Map's size from 168 sqT to 144 sqT by changing the Map's shape from a 14x12 tile rectangle to a 12x12 tile square. | Moved the main building of the Map from the centre to a corner."
+   },
+   "generators": [
+    {
+     "anchor": "main_building",
+     "anchor_name": "Gathering Hall (upper floor)",
+     "certainty": "always",
+     "quote": "The Gathering Hall contains a Generator in the upper floor.",
+     "url": "https://deadbydaylight.wiki.gg/wiki/The_Shattered_Square",
+     "accessed": "2026-12-15",
+     "mapping": "guess",
+     "note": "The page does not call this building the main landmark in the part read; tied to the published M box by judgement."
+    },
+    {
+     "anchor": "unplaced",
+     "anchor_name": "The Marketplace",
+     "certainty": "can",
+     "quote": "The Marketplace potentially contains a Generator next to it.",
+     "url": "https://deadbydaylight.wiki.gg/wiki/The_Shattered_Square",
+     "accessed": "2026-12-15",
+     "mapping": "none",
+     "note": "Names a structure the published arrangement does not locate: not a spot."
+    },
+    {
+     "anchor": "unplaced",
+     "anchor_name": "The Gallows",
+     "certainty": "can",
+     "quote": "The Gallows potentially contains a Generator next to it.",
+     "url": "https://deadbydaylight.wiki.gg/wiki/The_Shattered_Square",
+     "accessed": "2026-12-15",
+     "mapping": "none",
+     "note": "Names a structure the published arrangement does not locate: not a spot."
+    }
+   ],
+   "facts": [
+    {
+     "about": "tile_slots",
+     "claim": "The Marketplace is a secondary landmark on The Shattered Square. It is mutually exclusive with the Gallows tile.",
+     "quote": "The Marketplace is a secondary landmark on The Shattered Square. It is mutually exclusive with the Gallows tile.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/The_Shattered_Square",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "tile_slots",
+     "claim": "The Gallows is a secondary landmark on The Shattered Square. It is mutually exclusive with the Marketplace tile.",
+     "quote": "The Gallows is a secondary landmark on The Shattered Square. It is mutually exclusive with the Marketplace tile.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/The_Shattered_Square",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "tile_slots",
+     "claim": "The Tree is a secondary landmark on The Shattered Square.",
+     "quote": "The Tree is a secondary landmark on The Shattered Square.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/The_Shattered_Square",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "main_building",
+     "claim": "Moved the main building of the Map from the centre to a corner.",
+     "quote": "Moved the main building of the Map from the centre to a corner.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/The_Shattered_Square",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "other",
+     "claim": "The Gathering Hall potentially contains the entrance to the Basement.",
+     "quote": "The Gathering Hall potentially contains the entrance to the Basement.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/The_Shattered_Square",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "other",
+     "claim": "Increased the maximum number of Pallet-spawns to prevent large areas without any Pallets from spawning.",
+     "quote": "Increased the maximum number of Pallet-spawns to prevent large areas without any Pallets from spawning.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/The_Shattered_Square",
+     "accessed": "2026-12-15",
+     "status": "read"
+    }
+   ],
+   "fixity": {}
+  },
+  "dvarka_deepwood.nostromo_wreckage": {
+   "name": "Nostromo Wreckage",
+   "url": "https://deadbydaylight.wiki.gg/wiki/Nostromo_Wreckage",
+   "size_tiles": 152,
+   "last_rework": {
+    "patch": null,
+    "quote": "No change log on the page (released Patch 7.2.0)."
+   },
+   "generators": [
+    {
+     "anchor": "main_building",
+     "anchor_name": "The Nostromo",
+     "certainty": "always",
+     "quote": "The Nostromo contains up to three Generators. Two of them are guaranteed:",
+     "url": "https://deadbydaylight.wiki.gg/wiki/Nostromo_Wreckage",
+     "accessed": "2026-12-15",
+     "mapping": "guess",
+     "note": "The page does not call this building the main landmark in the part read; tied to the published M box by judgement."
+    },
+    {
+     "anchor": "unplaced",
+     "anchor_name": "Mess Hall (Nostromo)",
+     "certainty": "always",
+     "quote": "A Generator in the Mess Hall.",
+     "url": "https://deadbydaylight.wiki.gg/wiki/Nostromo_Wreckage",
+     "accessed": "2026-12-15",
+     "mapping": "none",
+     "note": "Names a structure the published arrangement does not locate: not a spot."
+    },
+    {
+     "anchor": "main_building",
+     "anchor_name": "Nostromo right-wing hallway, beside right wall",
+     "certainty": "potential",
+     "quote": "The third Generator can spawn beside the right wall of the ship in the middle of the right wing hallway next to a Window or drop.",
+     "url": "https://deadbydaylight.wiki.gg/wiki/Nostromo_Wreckage",
+     "accessed": "2026-12-15",
+     "mapping": "guess",
+     "note": "The page does not call this building the main landmark in the part read; tied to the published M box by judgement."
+    }
+   ],
+   "facts": [
+    {
+     "about": "other",
+     "claim": "The wreck of the Nostromo is a large single-story building potentially containing a staircase leading to the Basement on the outside.",
+     "quote": "The wreck of the Nostromo is a large single-story building potentially containing a staircase leading to the Basement on the outside.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Nostromo_Wreckage",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "tile_slots",
+     "claim": "The Narcissus Space Shuttle is a secondary landmark on the Nostromo Wreckage Map.",
+     "quote": "The Narcissus Space Shuttle is a secondary landmark on the Nostromo Wreckage Map.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Nostromo_Wreckage",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "tile_slots",
+     "claim": "The shuttle features four entrances and sits at the corner of the Map.",
+     "quote": "The shuttle features four entrances and sits at the corner of the Map.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Nostromo_Wreckage",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "other",
+     "claim": "The Space Shuttle potentially contains the entrance to the Basement.",
+     "quote": "The Space Shuttle potentially contains the entrance to the Basement.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Nostromo_Wreckage",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "other",
+     "claim": "The Nostromo Wreckage Map spawns the dead body of a cosmonaut in a random location.",
+     "quote": "The Nostromo Wreckage Map spawns the dead body of a cosmonaut in a random location.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Nostromo_Wreckage",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "exit_gates",
+     "claim": "The Exit Gates on the Nostromo Wreckage Map have largely predictable spawns (described from the Map outline's perspective with the main building at the top): One of them will spawn along the straight ",
+     "quote": "The Exit Gates on the Nostromo Wreckage Map have largely predictable spawns (described from the Map outline's perspective with the main building at the top): One of them will spawn along the straight wall segment on the left side of the Map. The other one will spawn along the top half of the long, straight wall segment on the right side of the Map.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Nostromo_Wreckage",
+     "accessed": "2026-12-15",
+     "status": "read"
+    }
+   ],
+   "fixity": {}
+  },
+  "dvarka_deepwood.toba_landing": {
+   "name": "Toba Landing",
+   "url": "https://deadbydaylight.wiki.gg/wiki/Toba_Landing",
+   "size_tiles": 136,
+   "last_rework": {
+    "patch": null,
+    "quote": "No change log on the page (released Patch 7.0.0)."
+   },
+   "generators": [
+    {
+     "anchor": "main_building",
+     "anchor_name": "The Base (third floor deck)",
+     "certainty": "always",
+     "quote": "The Base contains a Generator on the third floor.",
+     "url": "https://deadbydaylight.wiki.gg/wiki/Toba_Landing",
+     "accessed": "2026-12-15",
+     "mapping": "read",
+     "note": null
+    },
+    {
+     "anchor": "unplaced",
+     "anchor_name": "The Alien Flower",
+     "certainty": "always",
+     "quote": "The Alien Flower contains a Generator.",
+     "url": "https://deadbydaylight.wiki.gg/wiki/Toba_Landing",
+     "accessed": "2026-12-15",
+     "mapping": "none",
+     "note": "Names a structure the published arrangement does not locate: not a spot."
+    },
+    {
+     "anchor": "unplaced",
+     "anchor_name": "The Space Rover",
+     "certainty": "always",
+     "quote": "The Space Rover contains a Generator.",
+     "url": "https://deadbydaylight.wiki.gg/wiki/Toba_Landing",
+     "accessed": "2026-12-15",
+     "mapping": "none",
+     "note": "Names a structure the published arrangement does not locate: not a spot."
+    }
+   ],
+   "facts": [
+    {
+     "about": "tile_slots",
+     "claim": "The Alien Flower is a secondary landmark on the Toba Landing Map. It can switch places with the Space Rover, both structures always spawning in opposite corners of the Map.",
+     "quote": "The Alien Flower is a secondary landmark on the Toba Landing Map. It can switch places with the Space Rover, both structures always spawning in opposite corners of the Map.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Toba_Landing",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "other",
+     "claim": "The Base potentially contains the entrance to the Basement underneath the main structure.",
+     "quote": "The Base potentially contains the entrance to the Basement underneath the main structure.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Toba_Landing",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "main_building",
+     "claim": "The Base is the main landmark on the Toba Landing Map.",
+     "quote": "The Base is the main landmark on the Toba Landing Map.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Toba_Landing",
+     "accessed": "2026-12-15",
+     "status": "read"
+    }
+   ],
+   "fixity": {}
+  },
+  "forsaken_boneyard.dead_sands": {
+   "name": "Dead Sands",
+   "url": "https://deadbydaylight.wiki.gg/wiki/Dead_Sands",
+   "size_tiles": 140,
+   "last_rework": {
+    "patch": null,
+    "quote": "No change log on the page (released Patch 8.6.0)."
+   },
+   "generators": [],
+   "facts": [
+    {
+     "about": "killer_shack",
+     "claim": "Dead Sands is centred on the Killer Shack; it does not feature the Eyrie that its Sister Map does.",
+     "quote": "Dead Sands is centred on the Killer Shack; it does not feature the Eyrie that its Sister Map does.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Dead_Sands",
+     "accessed": "2026-12-15",
+     "status": "read"
+    }
+   ],
+   "fixity": {}
+  },
+  "forsaken_boneyard.eyrie_of_crows": {
+   "name": "Eyrie of Crows",
+   "url": "https://deadbydaylight.wiki.gg/wiki/Eyrie_of_Crows",
+   "size_tiles": 148,
+   "last_rework": {
+    "patch": "6.5.0",
+    "quote": "Reduced Map's size from 156 sqT to 148 sqT , and changed the Map's shape to be roughly square. | Distanced Maze Tiles from the Map's main building and Killer Shack in order to reduce the ability to combine them into stronger loops."
+   },
+   "generators": [
+    {
+     "anchor": "main_building",
+     "anchor_name": "The Eyrie",
+     "certainty": "always",
+     "quote": "The Eyrie contains a Generator.",
+     "url": "https://deadbydaylight.wiki.gg/wiki/Eyrie_of_Crows",
+     "accessed": "2026-12-15",
+     "mapping": "guess",
+     "note": "The page does not call this building the main landmark in the part read; tied to the published M box by judgement."
+    }
+   ],
+   "facts": [
+    {
+     "about": "main_building",
+     "claim": "The Eyrie is a large, tower-like structure located in the upper half of the Map.",
+     "quote": "The Eyrie is a large, tower-like structure located in the upper half of the Map.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Eyrie_of_Crows",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "other",
+     "claim": "The Eyrie potentially contains the entrance to the Basement.",
+     "quote": "The Eyrie potentially contains the entrance to the Basement.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Eyrie_of_Crows",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "tile_slots",
+     "claim": "Distanced Maze Tiles from the Map's main building and Killer Shack in order to reduce the ability to combine them into stronger loops.",
+     "quote": "Distanced Maze Tiles from the Map's main building and Killer Shack in order to reduce the ability to combine them into stronger loops.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Eyrie_of_Crows",
+     "accessed": "2026-12-15",
+     "status": "read"
+    }
+   ],
+   "fixity": {}
+  },
+  "gideon_meat_plant.game": {
+   "name": "The Game",
+   "url": "https://deadbydaylight.wiki.gg/wiki/The_Game",
+   "size_tiles": 142,
+   "last_rework": {
+    "patch": "4.5.0",
+    "quote": "Updated the Map's visuals and assets as part of The Realm Beyond - Part Four ."
+   },
+   "generators": [
+    {
+     "anchor": "unplaced",
+     "anchor_name": "The Bathroom (lower floor corner)",
+     "certainty": "always",
+     "quote": "The Bathroom contains a Generator.",
+     "url": "https://deadbydaylight.wiki.gg/wiki/The_Game",
+     "accessed": "2026-12-15",
+     "mapping": "none",
+     "note": "Names a structure the published arrangement does not locate: not a spot."
+    }
+   ],
+   "facts": [
+    {
+     "about": "other",
+     "claim": "The staircase leading into the Basement is always located behind the Bathroom.",
+     "quote": "The staircase leading into the Basement is always located behind the Bathroom.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/The_Game",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "main_building",
+     "claim": "The Bathroom is a narrow, elongated room located in a corner on the Lower Floor of The Game.",
+     "quote": "The Bathroom is a narrow, elongated room located in a corner on the Lower Floor of The Game.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/The_Game",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "layout",
+     "claim": "The Game is the only Map with two floors throughout its entire area.",
+     "quote": "The Game is the only Map with two floors throughout its entire area.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/The_Game",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "tile_slots",
+     "claim": "The Game is the only Map fully indoors that spawns Maze Tiles.",
+     "quote": "The Game is the only Map fully indoors that spawns Maze Tiles.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/The_Game",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "layout",
+     "claim": "Five rooms are fixed; two corners can swap.",
+     "quote": "There are 5 rooms that are always the same in the same spot though ... can swap which corner they are in.",
+     "source_url": "https://steamcommunity.com/sharedfiles/filedetails/?id=2904838739",
+     "accessed": "2026-12-15",
+     "status": "read"
+    }
+   ],
+   "fixity": {}
+  },
+  "grave_of_glenvale.dead_dawg_saloon": {
+   "name": "Dead Dawg Saloon",
+   "url": "https://deadbydaylight.wiki.gg/wiki/Dead_Dawg_Saloon",
+   "size_tiles": 136,
+   "last_rework": {
+    "patch": null,
+    "quote": "No change log on the page."
+   },
+   "generators": [
+    {
+     "anchor": "main_building",
+     "anchor_name": "The Saloon (upper porch)",
+     "certainty": "always",
+     "quote": "The Saloon contains a Generator on its upper porch.",
+     "url": "https://deadbydaylight.wiki.gg/wiki/Dead_Dawg_Saloon",
+     "accessed": "2026-12-15",
+     "mapping": "guess",
+     "note": "The page does not call this building the main landmark in the part read; tied to the published M box by judgement."
+    },
+    {
+     "anchor": "unplaced",
+     "anchor_name": "The Gallows",
+     "certainty": "always",
+     "quote": "The Gallows contains a Generator next to the hanged man.",
+     "url": "https://deadbydaylight.wiki.gg/wiki/Dead_Dawg_Saloon",
+     "accessed": "2026-12-15",
+     "mapping": "none",
+     "note": "Names a structure the published arrangement does not locate: not a spot."
+    },
+    {
+     "anchor": "unplaced",
+     "anchor_name": "Water Tower & Windmill (towards the path, or near the wooden shack at the back)",
+     "certainty": "one_of",
+     "quote": "The structure contains a Generator, spawning either towards the path or near the wooden shack at the back.",
+     "url": "https://deadbydaylight.wiki.gg/wiki/Dead_Dawg_Saloon",
+     "accessed": "2026-12-15",
+     "mapping": "none",
+     "note": "Names a structure the published arrangement does not locate: not a spot."
+    }
+   ],
+   "facts": [
+    {
+     "about": "tile_slots",
+     "claim": "The Gallows is a wooden gallows positioned near the Saloon, the Killer Shack, and the town entrance.",
+     "quote": "The Gallows is a wooden gallows positioned near the Saloon, the Killer Shack, and the town entrance.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Dead_Dawg_Saloon",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "tile_slots",
+     "claim": "The Water Tower and the Windmill are two adjacent secondary landmarks on the Dead Dawg Saloon Map.",
+     "quote": "The Water Tower and the Windmill are two adjacent secondary landmarks on the Dead Dawg Saloon Map.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Dead_Dawg_Saloon",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "other",
+     "claim": "The Saloon is a large two-story building potentially containing a staircase leading to the Basement.",
+     "quote": "The Saloon is a large two-story building potentially containing a staircase leading to the Basement.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Dead_Dawg_Saloon",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "other",
+     "claim": "Dead Dawg Saloon is one of few Maps where there is a guaranteed totem spawn location, behind the water tower.",
+     "quote": "Dead Dawg Saloon is one of few Maps where there is a guaranteed totem spawn location, behind the water tower.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Dead_Dawg_Saloon",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "exit_gates",
+     "claim": "Both Exit Gates on the Map have chimneys on them. Black smoke starts coming out of them once the Exit Gates are powered.",
+     "quote": "Both Exit Gates on the Map have chimneys on them. Black smoke starts coming out of them once the Exit Gates are powered.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Dead_Dawg_Saloon",
+     "accessed": "2026-12-15",
+     "status": "read"
+    }
+   ],
+   "fixity": {}
+  },
+  "haddonfield.lampkin_lane": {
+   "name": "Lampkin Lane",
+   "url": "https://deadbydaylight.wiki.gg/wiki/Lampkin_Lane",
+   "size_tiles": 132,
+   "last_rework": {
+    "patch": "7.7.0",
+    "quote": "Rework : Updated the Map Layout and further reduced its overall size from 152 sqT to 132 sqT . Updated the length of hedges and fences to create more openings. Adjusted various houses to reduce the strength of strong loops. Reduced the number of houses spawning on the Map. All houses now always spawn as an open, playable variant. Added Pallets and Lockers along the edge of the Map. Updated the Street tiles to feature more loops. Adjusted the loops in the Park tiles."
+   },
+   "generators": [
+    {
+     "anchor": "main_building",
+     "anchor_name": "Myers' House (second floor)",
+     "certainty": "potential",
+     "quote": "Myers' House potentially contains a Generator on the second floor.",
+     "url": "https://deadbydaylight.wiki.gg/wiki/Lampkin_Lane",
+     "accessed": "2026-12-15",
+     "mapping": "guess",
+     "note": "The page does not call this building the main landmark in the part read; tied to the published M box by judgement."
+    }
+   ],
+   "facts": [
+    {
+     "about": "other",
+     "claim": "Myers' House contains a staircase leading to the Basement.",
+     "quote": "Myers' House contains a staircase leading to the Basement.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Lampkin_Lane",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "tile_slots",
+     "claim": "The Doyle House is a secondary landmark on the Lampkin Lane Map. It is a gray two-story house with a central front balcony, located on the opposite side of the street of the Myers' House.",
+     "quote": "The Doyle House is a secondary landmark on the Lampkin Lane Map. It is a gray two-story house with a central front balcony, located on the opposite side of the street of the Myers' House.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Lampkin_Lane",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "tile_slots",
+     "claim": "The Wallace House is a secondary landmark on the Lampkin Lane Map. It is a beige two-story house with a front porch, a balcony, and a pergola. It is located on the opposite side of the street of the M",
+     "quote": "The Wallace House is a secondary landmark on the Lampkin Lane Map. It is a beige two-story house with a front porch, a balcony, and a pergola. It is located on the opposite side of the street of the Myers' House and is surrounded by the outskirt walls of the Map on one side.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Lampkin_Lane",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "tile_slots",
+     "claim": "Reduced the number of houses spawning on the Map.",
+     "quote": "Reduced the number of houses spawning on the Map.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Lampkin_Lane",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "killer_shack",
+     "claim": "Lampkin Lane was the first outdoor Map to not feature a Killer Shack and still does not after its rework.",
+     "quote": "Lampkin Lane was the first outdoor Map to not feature a Killer Shack and still does not after its rework.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Lampkin_Lane",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "other",
+     "claim": "Retirement: Following the retraction of The HALLOWEEN® Chapter on 19 January 2026, the Realm and its Map are longer accessible and have been retired.",
+     "quote": "Retirement: Following the retraction of The HALLOWEEN® Chapter on 19 January 2026, the Realm and its Map are longer accessible and have been retired.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Lampkin_Lane",
+     "accessed": "2026-12-15",
+     "status": "read"
+    }
+   ],
+   "fixity": {}
+  },
+  "hawkins_national_laboratory.underground_complex": {
+   "name": "The Underground Complex",
+   "url": "https://deadbydaylight.wiki.gg/wiki/The_Underground_Complex",
+   "size_tiles": 138,
+   "last_rework": {
+    "patch": "9.3.0",
+    "quote": "Quality of Life : Updated the general layout to improve player navigation throughout the Map . All four sides of the large rooms now feature at least one door that is permanently open. The Rift Lab now features a new access route to the Generator located atop the control room."
+   },
+   "generators": [
+    {
+     "anchor": "main_building",
+     "anchor_name": "Rift Lab (upper floor)",
+     "certainty": "potential",
+     "quote": "The Rift Lab potentially contains a Generator on the Upper Floor.",
+     "url": "https://deadbydaylight.wiki.gg/wiki/The_Underground_Complex",
+     "accessed": "2026-12-15",
+     "mapping": "guess",
+     "note": "The page does not call this building the main landmark in the part read; tied to the published M box by judgement."
+    },
+    {
+     "anchor": "unplaced",
+     "anchor_name": "Isolation Room beside the Interrogation Rooms (upper floor)",
+     "certainty": "always",
+     "quote": "The Isolation Room beside the Interrogation Rooms contain a Generator.",
+     "url": "https://deadbydaylight.wiki.gg/wiki/The_Underground_Complex",
+     "accessed": "2026-12-15",
+     "mapping": "none",
+     "note": "Names a structure the published arrangement does not locate: not a spot."
+    },
+    {
+     "anchor": "unplaced",
+     "anchor_name": "padded cell, uppermost floor",
+     "certainty": "always",
+     "quote": "The Generator Players were tasked to repair to unlock the Map's Achievement is located in a small room on the uppermost floor of The Underground Complex.",
+     "url": "https://deadbydaylight.wiki.gg/wiki/The_Underground_Complex",
+     "accessed": "2026-12-15",
+     "mapping": "none",
+     "note": "Names a structure the published arrangement does not locate: not a spot."
+    }
+   ],
+   "facts": [
+    {
+     "about": "other",
+     "claim": "The Rift Lab potentially contains an entrance to the Basement.",
+     "quote": "The Rift Lab potentially contains an entrance to the Basement.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/The_Underground_Complex",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "other",
+     "claim": "There is a hidden room behind a closed, metal door located in the Rift Lab (one of the two possible locations of the Basement staircase).",
+     "quote": "There is a hidden room behind a closed, metal door located in the Rift Lab (one of the two possible locations of the Basement staircase).",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/The_Underground_Complex",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "main_building",
+     "claim": "The Interrogation Rooms are all located on the Upper Floor of the Map.",
+     "quote": "The Interrogation Rooms are all located on the Upper Floor of the Map.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/The_Underground_Complex",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "other",
+     "claim": "One half to Map (the one closer to the Rift Lab) features the visual effects present in the Upside Down, with a grittier, darker colour palette as well as an effect similar floating pieces of ash in t",
+     "quote": "One half to Map (the one closer to the Rift Lab) features the visual effects present in the Upside Down, with a grittier, darker colour palette as well as an effect similar floating pieces of ash in the air.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/The_Underground_Complex",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "exit_gates",
+     "claim": "The Underground Complex is the first and still only Map to feature Exit Doors instead of Exit Gates.",
+     "quote": "The Underground Complex is the first and still only Map to feature Exit Doors instead of Exit Gates.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/The_Underground_Complex",
+     "accessed": "2026-12-15",
+     "status": "read"
+    }
+   ],
+   "fixity": {}
+  },
+  "lerys_memorial_institute.treatment_theatre": {
+   "name": "Treatment Theatre",
+   "url": "https://deadbydaylight.wiki.gg/wiki/Treatment_Theatre",
+   "size_tiles": 98,
+   "last_rework": {
+    "patch": "3.5.0",
+    "quote": "Completely reworked the visual look and feel of the Map."
+   },
+   "generators": [
+    {
+     "anchor": "main_building",
+     "anchor_name": "Treatment Room (ground floor)",
+     "certainty": "always",
+     "quote": "The Treatment Room contains a Generator on the ground floor.",
+     "url": "https://deadbydaylight.wiki.gg/wiki/Treatment_Theatre",
+     "accessed": "2026-12-15",
+     "mapping": "read",
+     "note": null
+    },
+    {
+     "anchor": "unplaced",
+     "anchor_name": "Library (beside the Window)",
+     "certainty": "can",
+     "quote": "The Library potentially contains a Generator beside the Window.",
+     "url": "https://deadbydaylight.wiki.gg/wiki/Treatment_Theatre",
+     "accessed": "2026-12-15",
+     "mapping": "none",
+     "note": "Names a structure the published arrangement does not locate: not a spot."
+    }
+   ],
+   "facts": [
+    {
+     "about": "main_building",
+     "claim": "The Treatment Room is the main Landmark on the Treatment Theatre Map.",
+     "quote": "The Treatment Room is the main Landmark on the Treatment Theatre Map.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Treatment_Theatre",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "other",
+     "claim": "The Treatment Room potentially contains a staircase leading to the Basement.",
+     "quote": "The Treatment Room potentially contains a staircase leading to the Basement.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Treatment_Theatre",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "other",
+     "claim": "The Library potentially contains a staircase leading to the Basement.",
+     "quote": "The Library potentially contains a staircase leading to the Basement.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Treatment_Theatre",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "layout",
+     "claim": "Removed the RNG element associated to the placement of Windows. Each room now has a static Window spawn configuration. RNG is now solely applied to the entrances to the rooms.",
+     "quote": "Removed the RNG element associated to the placement of Windows. Each room now has a static Window spawn configuration. RNG is now solely applied to the entrances to the rooms.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Treatment_Theatre",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "layout",
+     "claim": "Changed lay-out to be more rectangular.",
+     "quote": "Changed lay-out to be more rectangular.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Treatment_Theatre",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "tile_slots",
+     "claim": "Made each Tile unique.",
+     "quote": "Made each Tile unique.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Treatment_Theatre",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "main_building",
+     "claim": "The Treatment Room is a small two-story area in the building with two staircases going up.",
+     "quote": "The Treatment Room is a small two-story area in the building with two staircases going up.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Treatment_Theatre",
+     "accessed": "2026-12-15",
+     "status": "read"
+    }
+   ],
+   "fixity": {}
+  },
+  "macmillan_estate.coal_tower": {
+   "name": "Coal Tower",
+   "url": "https://deadbydaylight.wiki.gg/wiki/Coal_Tower",
+   "size_tiles": 132,
+   "last_rework": {
+    "patch": "4.3.0",
+    "quote": "Rework: updated the Map's visuals and assets as part of The Realm Beyond - Part Two."
+   },
+   "generators": [
+    {
+     "anchor": "main_building",
+     "anchor_name": "The Coal Tower / The Warehouse (Upper Floor)",
+     "certainty": "always",
+     "quote": "The Warehouse contains a Generator on the Upper Floor.",
+     "url": "https://deadbydaylight.wiki.gg/wiki/Coal_Tower",
+     "accessed": "2026-12-15",
+     "mapping": "read",
+     "note": null
+    }
+   ],
+   "facts": [
+    {
+     "about": "main_building",
+     "claim": "The Coal Tower, or The Warehouse, is the main landmark on the Coal Tower Map.",
+     "quote": "The Coal Tower, or The Warehouse, is the main landmark on the Coal Tower Map.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Coal_Tower",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "other",
+     "claim": "The Warehouse potentially contains a staircase on the Lower Floor, leading to the Basement.",
+     "quote": "The Warehouse potentially contains a staircase on the Lower Floor, leading to the Basement.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Coal_Tower",
+     "accessed": "2026-12-15",
+     "status": "read"
+    }
+   ],
+   "fixity": {}
+  },
+  "macmillan_estate.groaning_storehouse": {
+   "name": "Groaning Storehouse",
+   "url": "https://deadbydaylight.wiki.gg/wiki/Groaning_Storehouse",
+   "size_tiles": 156,
+   "last_rework": {
+    "patch": "4.3.0",
+    "quote": "Rework: updated the Map's visuals and assets as part of The Realm Beyond - Part Two."
+   },
+   "generators": [
+    {
+     "anchor": "main_building",
+     "anchor_name": "The Storehouse",
+     "certainty": "potential",
+     "quote": "The Storehouse potentially contains a Generator.",
+     "url": "https://deadbydaylight.wiki.gg/wiki/Groaning_Storehouse",
+     "accessed": "2026-12-15",
+     "mapping": "read",
+     "note": null
+    }
+   ],
+   "facts": [
+    {
+     "about": "main_building",
+     "claim": "The Storehouse is the main landmark on the Groaning Storehouse Map.",
+     "quote": "The Storehouse is the main landmark on the Groaning Storehouse Map.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Groaning_Storehouse",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "other",
+     "claim": "The Storehouse potentially contains the entrance to the Basement.",
+     "quote": "The Storehouse potentially contains the entrance to the Basement.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Groaning_Storehouse",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "layout",
+     "claim": "The Storehouse has 2 main entrances, with each entrance having two large garage doors (making 4 in total). These garage doors are sometimes closed.",
+     "quote": "The Storehouse has 2 main entrances, with each entrance having two large garage doors (making 4 in total). These garage doors are sometimes closed.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Groaning_Storehouse",
+     "accessed": "2026-12-15",
+     "status": "read"
+    }
+   ],
+   "fixity": {}
+  },
+  "macmillan_estate.ironworks_of_misery": {
+   "name": "Ironworks of Misery",
+   "url": "https://deadbydaylight.wiki.gg/wiki/Ironworks_of_Misery",
+   "size_tiles": 160,
+   "last_rework": {
+    "patch": "4.3.0",
+    "quote": "Rework: updated the Map's visuals and assets as part of The Realm Beyond - Part Two."
+   },
+   "generators": [
+    {
+     "anchor": "main_building",
+     "anchor_name": "The Foundry (Lower Floor)",
+     "certainty": "always",
+     "quote": "The Foundry contains a Generator on the Lower Floor.",
+     "url": "https://deadbydaylight.wiki.gg/wiki/Ironworks_of_Misery",
+     "accessed": "2026-12-15",
+     "mapping": "read",
+     "note": null
+    }
+   ],
+   "facts": [
+    {
+     "about": "main_building",
+     "claim": "The Foundry is the main landmark on the Ironworks of Misery Map.",
+     "quote": "The Foundry is the main landmark on the Ironworks of Misery Map.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Ironworks_of_Misery",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "tile_slots",
+     "claim": "There is an additional Water Tower landmark. The Water Tower makes creaking noises when players pass by.",
+     "quote": "There is an additional Water Tower landmark. The Water Tower makes creaking noises when players pass by.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Ironworks_of_Misery",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "other",
+     "claim": "The Foundry potentially contains a staircase leading to the Basement.",
+     "quote": "The Foundry potentially contains a staircase leading to the Basement.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Ironworks_of_Misery",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "layout",
+     "claim": "The Foundry contains 3 Windows. One of the 2 Windows on the Upper Floor is always blocked off.",
+     "quote": "The Foundry contains 3 Windows. One of the 2 Windows on the Upper Floor is always blocked off.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Ironworks_of_Misery",
+     "accessed": "2026-12-15",
+     "status": "read"
+    }
+   ],
+   "fixity": {}
+  },
+  "macmillan_estate.shelter_woods": {
+   "name": "Shelter Woods",
+   "url": "https://deadbydaylight.wiki.gg/wiki/Shelter_Woods",
+   "size_tiles": 176,
+   "last_rework": {
+    "patch": "6.6.0",
+    "quote": "Addition: added the Hunting Camp as a Landmark to Shelter Woods and created an Achievement for completing the Generator inside it and escaping the Trial alive."
+   },
+   "generators": [],
+   "facts": [
+    {
+     "about": "main_building",
+     "claim": "The main landmark of Shelter Woods is The Skull Merchant's Hunting Camp she set up in the middle of the Map.",
+     "quote": "The main landmark of Shelter Woods is The Skull Merchant's Hunting Camp she set up in the middle of the Map.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Shelter_Woods",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "tile_slots",
+     "claim": "The original landmark of Shelter Woods is a large, ancient tree growing off to one side of the Map.",
+     "quote": "The original landmark of Shelter Woods is a large, ancient tree growing off to one side of the Map.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Shelter_Woods",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "tile_slots",
+     "claim": "It was moved from the centre of the Map to make room for the Hunting Camp introduced in Patch 6.6.0.",
+     "quote": "It was moved from the centre of the Map to make room for the Hunting Camp introduced in Patch 6.6.0.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Shelter_Woods",
+     "accessed": "2026-12-15",
+     "status": "read"
+    }
+   ],
+   "fixity": {}
+  },
+  "macmillan_estate.suffocation_pit": {
+   "name": "Suffocation Pit",
+   "url": "https://deadbydaylight.wiki.gg/wiki/Suffocation_Pit",
+   "size_tiles": 160,
+   "last_rework": {
+    "patch": "4.3.0",
+    "quote": "Rework: updated the Map's visuals and assets as part of The Realm Beyond - Part Two."
+   },
+   "generators": [],
+   "facts": [
+    {
+     "about": "main_building",
+     "claim": "The Mine is the main landmark on the Suffocation Pit Map.",
+     "quote": "The Mine is the main landmark on the Suffocation Pit Map.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Suffocation_Pit",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "other",
+     "claim": "The Mine potentially contains the entrance to the Basement.",
+     "quote": "The Mine potentially contains the entrance to the Basement.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Suffocation_Pit",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "layout",
+     "claim": "The Mine contains 3 Windows. One will always be blocked off.",
+     "quote": "The Mine contains 3 Windows. One will always be blocked off.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Suffocation_Pit",
+     "accessed": "2026-12-15",
+     "status": "read"
+    }
+   ],
+   "fixity": {}
+  },
+  "ormond.mount_ormond_resort": {
+   "name": "Mount Ormond Resort",
+   "url": "https://deadbydaylight.wiki.gg/wiki/Mount_Ormond_Resort",
+   "size_tiles": 156,
+   "last_rework": {
+    "patch": "7.5.0",
+    "quote": "Rework: Updated the gameplay outside the entrance to The Chalet, making it more fluid and fitting with the loops."
+   },
+   "generators": [
+    {
+     "anchor": "main_building",
+     "anchor_name": "The Chalet",
+     "certainty": "always",
+     "quote": "The Chalet contains a Generator.",
+     "url": "https://deadbydaylight.wiki.gg/wiki/Mount_Ormond_Resort",
+     "accessed": "2026-12-15",
+     "mapping": "read",
+     "note": null
+    },
+    {
+     "anchor": "unplaced",
+     "anchor_name": "Observation Tower (removed in 4.4.0, historical)",
+     "certainty": "can",
+     "quote": "There used to be an Observation Tower on top of a Hill that could generate at the corner of the Map, under which a Generator could spawn. However, this structure was removed with the The Realm Beyond Part III on Patch 4.4.0.",
+     "url": "https://deadbydaylight.wiki.gg/wiki/Mount_Ormond_Resort",
+     "accessed": "2026-12-15",
+     "mapping": "none",
+     "note": "Names a structure the published arrangement does not locate: not a spot."
+    }
+   ],
+   "facts": [
+    {
+     "about": "main_building",
+     "claim": "The Chalet is the main landmark on the Mount Ormond Resort Map.",
+     "quote": "The Chalet is the main landmark on the Mount Ormond Resort Map.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Mount_Ormond_Resort",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "other",
+     "claim": "The Chalet potentially contains the entrance to the Basement.",
+     "quote": "The Chalet potentially contains the entrance to the Basement.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Mount_Ormond_Resort",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "tile_slots",
+     "claim": "The Snowcat is a secondary landmark on the Mount Ormond Resort Map.",
+     "quote": "The Snowcat is a secondary landmark on the Mount Ormond Resort Map.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Mount_Ormond_Resort",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "tile_slots",
+     "claim": "The Chairlift is a secondary landmark on the Mount Ormond Resort Map.",
+     "quote": "The Chairlift is a secondary landmark on the Mount Ormond Resort Map.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Mount_Ormond_Resort",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "tile_slots",
+     "claim": "It also updated all Realms to draw from the same pool of available Maze Tile Layouts.",
+     "quote": "It also updated all Realms to draw from the same pool of available Maze Tile Layouts.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Mount_Ormond_Resort",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "other",
+     "claim": "Adjusted the spawn logic of certain structures to better randomise items and balance the distance between Windows and Pallets.",
+     "quote": "Adjusted the spawn logic of certain structures to better randomise items and balance the distance between Windows and Pallets.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Mount_Ormond_Resort",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "tile_slots",
+     "claim": "At release, a structure similar to the Crane could generate on Mount Ormond Resort, but was disabled from spawning in a subsequent Patch.",
+     "quote": "At release, a structure similar to the Crane could generate on Mount Ormond Resort, but was disabled from spawning in a subsequent Patch.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Mount_Ormond_Resort",
+     "accessed": "2026-12-15",
+     "status": "read"
+    }
+   ],
+   "fixity": {}
+  },
+  "ormond.ormond_lake_mine": {
+   "name": "Ormond Lake Mine",
+   "url": "https://deadbydaylight.wiki.gg/wiki/Ormond_Lake_Mine",
+   "size_tiles": 132,
+   "last_rework": {
+    "patch": null,
+    "quote": "Release Patch | Patch 8.4.2 (no rework listed)"
+   },
+   "generators": [
+    {
+     "anchor": "main_building",
+     "anchor_name": "Mine Building (second floor)",
+     "certainty": "always",
+     "quote": "Mine Building always spawns a Generator on the second floor.",
+     "url": "https://deadbydaylight.wiki.gg/wiki/Ormond_Lake_Mine",
+     "accessed": "2026-12-15",
+     "mapping": "read",
+     "note": null
+    },
+    {
+     "anchor": "unplaced",
+     "anchor_name": "Mine Tower (next to the Mine Building)",
+     "certainty": "always",
+     "quote": "Mine Tower always spawns a Generator and a Pallet.",
+     "url": "https://deadbydaylight.wiki.gg/wiki/Ormond_Lake_Mine",
+     "accessed": "2026-12-15",
+     "mapping": "none",
+     "note": "Names a structure the published arrangement does not locate: not a spot."
+    }
+   ],
+   "facts": [
+    {
+     "about": "main_building",
+     "claim": "Mine Building is the main Landmark on Ormond Lake Mine.",
+     "quote": "Mine Building is the main Landmark on Ormond Lake Mine.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Ormond_Lake_Mine",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "tile_slots",
+     "claim": "Mine Tower is a small landmark located next to the Mine Building.",
+     "quote": "Mine Tower is a small landmark located next to the Mine Building.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Ormond_Lake_Mine",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "layout",
+     "claim": "There is also a pathway on the first floor that leads to an underground ice tunnel, which in turn leads to the Mine Tower.",
+     "quote": "There is also a pathway on the first floor that leads to an underground ice tunnel, which in turn leads to the Mine Tower.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Ormond_Lake_Mine",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "other",
+     "claim": "Located at the map border is an elevator.",
+     "quote": "Located at the map border is an elevator.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Ormond_Lake_Mine",
+     "accessed": "2026-12-15",
+     "status": "read"
+    }
+   ],
+   "fixity": {}
+  },
+  "raccoon_city.raccoon_city_police_station_east_wing": {
+   "name": "Raccoon City Police Station East Wing",
+   "url": "https://deadbydaylight.wiki.gg/wiki/Raccoon_City_Police_Station_East_Wing",
+   "size_tiles": null,
+   "last_rework": {
+    "patch": "6.2.0",
+    "quote": "It is one of two reworked versions of the much larger Raccoon City Police Station Map and was introduced with Patch 6.2.0, alongside its counterpart: Raccoon City Police Station West Wing."
+   },
+   "generators": [
+    {
+     "anchor": "unplaced",
+     "anchor_name": "Main Hall (front desk OR foot of the statue)",
+     "certainty": "one_of",
+     "quote": "It contains a Generator either down near the front desk or half-way up at the foot of the statue.",
+     "url": "https://deadbydaylight.wiki.gg/wiki/Raccoon_City_Police_Station_East_Wing",
+     "accessed": "2026-12-15",
+     "mapping": "none",
+     "note": "Names a structure the published arrangement does not locate: not a spot."
+    }
+   ],
+   "facts": [
+    {
+     "about": "main_building",
+     "claim": "The Main Hall is the main Landmark in all iterations of the Raccoon City Police Station Map.",
+     "quote": "The Main Hall is the main Landmark in all iterations of the Raccoon City Police Station Map.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Raccoon_City_Police_Station_East_Wing",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "layout",
+     "claim": "Blocked off access to the Western half of the West Wing, including the Operations Room, its adjacent room, and the Records Room, as well as the corridors surrounding them.",
+     "quote": "Blocked off access to the Western half of the West Wing, including the Operations Room, its adjacent room, and the Records Room, as well as the corridors surrounding them.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Raccoon_City_Police_Station_East_Wing",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "layout",
+     "claim": "Granted access to the Eastern outdoor area located outside the main doors, which connects to the Fire Escape.",
+     "quote": "Granted access to the Eastern outdoor area located outside the main doors, which connects to the Fire Escape.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Raccoon_City_Police_Station_East_Wing",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "other",
+     "claim": "Since there is always a Hook right behind that doorway, this change was most likely motivated by Killers who either body-blocked and/or trapped that doorway, and thus completely blocked off access to ",
+     "quote": "Since there is always a Hook right behind that doorway, this change was most likely motivated by Killers who either body-blocked and/or trapped that doorway, and thus completely blocked off access to a hooked Survivor from that side.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Raccoon_City_Police_Station_East_Wing",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "layout",
+     "claim": "Please refer to the same section on Raccoon City Police Station, the original Map, for a full list of the layout changes Dead by Daylight made to the Map from Resident Evil 2 Remake.",
+     "quote": "Please refer to the same section on Raccoon City Police Station, the original Map, for a full list of the layout changes Dead by Daylight made to the Map from Resident Evil 2 Remake.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Raccoon_City_Police_Station_East_Wing",
+     "accessed": "2026-12-15",
+     "status": "read"
+    }
+   ],
+   "fixity": {}
+  },
+  "raccoon_city.raccoon_city_police_station_west_wing": {
+   "name": "Raccoon City Police Station West Wing",
+   "url": "https://deadbydaylight.wiki.gg/wiki/Raccoon_City_Police_Station_West_Wing",
+   "size_tiles": null,
+   "last_rework": {
+    "patch": "6.2.0",
+    "quote": "It is one of two reworked versions of the much larger Raccoon City Police Station Map and was introduced with Patch 6.2.0, alongside its counterpart, Raccoon City Police Station East Wing."
+   },
+   "generators": [
+    {
+     "anchor": "unplaced",
+     "anchor_name": "Main Hall (front desk OR foot of the statue)",
+     "certainty": "one_of",
+     "quote": "It contains a Generator either down near the front desk or half-way up at the foot of the statue.",
+     "url": "https://deadbydaylight.wiki.gg/wiki/Raccoon_City_Police_Station_West_Wing",
+     "accessed": "2026-12-15",
+     "mapping": "none",
+     "note": "Names a structure the published arrangement does not locate: not a spot."
+    }
+   ],
+   "facts": [
+    {
+     "about": "main_building",
+     "claim": "The Main Hall is the main Landmark in all iterations of the Raccoon City Police Station Map.",
+     "quote": "The Main Hall is the main Landmark in all iterations of the Raccoon City Police Station Map.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Raccoon_City_Police_Station_West_Wing",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "layout",
+     "claim": "Blocked off access to the upper Eastern half of the East Wing, including the Interrogation Room, the Observation Room, the Press Room, the Toilets, and the Break Room, as well as the surrounding/conne",
+     "quote": "Blocked off access to the upper Eastern half of the East Wing, including the Interrogation Room, the Observation Room, the Press Room, the Toilets, and the Break Room, as well as the surrounding/connecting corridors.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Raccoon_City_Police_Station_West_Wing",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "layout",
+     "claim": "Removed access to the outdoor area outside the Boiler Room and the roof access.",
+     "quote": "Removed access to the outdoor area outside the Boiler Room and the roof access.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Raccoon_City_Police_Station_West_Wing",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "layout",
+     "claim": "Expanded the size of the outdoor area beyond the Safety Deposit Room and the Dark Room.",
+     "quote": "Expanded the size of the outdoor area beyond the Safety Deposit Room and the Dark Room.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Raccoon_City_Police_Station_West_Wing",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "layout",
+     "claim": "Blocked off access to the Roof and parts of the surrounding corridors.",
+     "quote": "Blocked off access to the Roof and parts of the surrounding corridors.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Raccoon_City_Police_Station_West_Wing",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "other",
+     "claim": "Since there is always a Hook right behind that doorway, this change was most likely motivated by Killers who either body-blocked and/or trapped that doorway, and thus completely blocked off access to ",
+     "quote": "Since there is always a Hook right behind that doorway, this change was most likely motivated by Killers who either body-blocked and/or trapped that doorway, and thus completely blocked off access to a hooked Survivor from that side.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Raccoon_City_Police_Station_West_Wing",
+     "accessed": "2026-12-15",
+     "status": "read"
+    }
+   ],
+   "fixity": {}
+  },
+  "red_forest.mothers_dwelling": {
+   "name": "Mother's Dwelling",
+   "url": "https://deadbydaylight.wiki.gg/wiki/Mother%27s_Dwelling",
+   "size_tiles": 152,
+   "last_rework": {
+    "patch": "7.4.0",
+    "quote": "Change: reduced the Map size from 188 sqT to 152 sqT."
+   },
+   "generators": [
+    {
+     "anchor": "main_building",
+     "anchor_name": "Hunting Cabin (second floor balcony)",
+     "certainty": "always",
+     "quote": "The Hunting Cabin contains a Generator on the second floor balcony.",
+     "url": "https://deadbydaylight.wiki.gg/wiki/Mother%27s_Dwelling",
+     "accessed": "2026-12-15",
+     "mapping": "read",
+     "note": null
+    }
+   ],
+   "facts": [
+    {
+     "about": "main_building",
+     "claim": "The Hunting Cabin and the Smoke House are the main structures on Mother's Dwelling.",
+     "quote": "The Hunting Cabin and the Smoke House are the main structures on Mother's Dwelling.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Mother%27s_Dwelling",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "other",
+     "claim": "The Hunting Cabin potentially contains the entrance to the Basement.",
+     "quote": "The Hunting Cabin potentially contains the entrance to the Basement.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Mother%27s_Dwelling",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "layout",
+     "claim": "The ground floor contains a living room with a fireplace and 2 Lockers, there are 3 entrances and 4 windows, of which one is always blocked.",
+     "quote": "The ground floor contains a living room with a fireplace and 2 Lockers, there are 3 entrances and 4 windows, of which one is always blocked.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Mother%27s_Dwelling",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "other",
+     "claim": "Rework: updated its visuals and assets as part of The Realm Beyond - Part Seven.",
+     "quote": "Rework: updated its visuals and assets as part of The Realm Beyond - Part Seven.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Mother%27s_Dwelling",
+     "accessed": "2026-12-15",
+     "status": "read"
+    }
+   ],
+   "fixity": {}
+  },
+  "red_forest.temple_of_purgation": {
+   "name": "The Temple of Purgation",
+   "url": "https://deadbydaylight.wiki.gg/wiki/The_Temple_of_Purgation",
+   "size_tiles": 136,
+   "last_rework": {
+    "patch": "7.4.0",
+    "quote": "Further reduced the Map's size from 156 sqT down to 136 sqT."
+   },
+   "generators": [
+    {
+     "anchor": "main_building",
+     "anchor_name": "The Temple",
+     "certainty": "always",
+     "quote": "The Temple contains one Generator, that activates structures and doors within the Temple upon completion.",
+     "url": "https://deadbydaylight.wiki.gg/wiki/The_Temple_of_Purgation",
+     "accessed": "2026-12-15",
+     "mapping": "guess",
+     "note": "The page does not call this building the main landmark in the part read; tied to the published M box by judgement."
+    }
+   ],
+   "facts": [
+    {
+     "about": "main_building",
+     "claim": "The Temple is a large stone building in the centre of the Map with three accessible floors. There are several entrances and exits.",
+     "quote": "The Temple is a large stone building in the centre of the Map with three accessible floors. There are several entrances and exits.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/The_Temple_of_Purgation",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "layout",
+     "claim": "Reduced the Map's size from 172 sqT down to 156 sqT.",
+     "quote": "Reduced the Map's size from 172 sqT down to 156 sqT.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/The_Temple_of_Purgation",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "tile_slots",
+     "claim": "Adjusted the lay-out of the Map tiles.",
+     "quote": "Adjusted the lay-out of the Map tiles.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/The_Temple_of_Purgation",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "other",
+     "claim": "Updated the Map's visuals and assets.",
+     "quote": "Updated the Map's visuals and assets.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/The_Temple_of_Purgation",
+     "accessed": "2026-12-15",
+     "status": "read"
+    }
+   ],
+   "fixity": {}
+  },
+  "silent_hill.midwich_elementary_school": {
+   "name": "Midwich Elementary School",
+   "url": "https://deadbydaylight.wiki.gg/wiki/Midwich_Elementary_School",
+   "size_tiles": 113.5,
+   "last_rework": {
+    "patch": "8.2.0",
+    "quote": "Rework: applied a Gameplay Pass."
+   },
+   "generators": [
+    {
+     "anchor": "map_centre",
+     "anchor_name": "The Courtyard (middle of the map)",
+     "certainty": "always",
+     "quote": "The Courtyard contains a Generator.",
+     "url": "https://deadbydaylight.wiki.gg/wiki/Midwich_Elementary_School",
+     "accessed": "2026-12-15",
+     "mapping": "read",
+     "sigma_m": 9.0,
+     "note": "The courtyard is the middle of the school (page); 64 sqT lower floor."
+    }
+   ],
+   "facts": [
+    {
+     "about": "main_building",
+     "claim": "The Courtyard sits in the middle of the Map and can be accessed from numerous entrances.",
+     "quote": "The Courtyard sits in the middle of the Map and can be accessed from numerous entrances.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Midwich_Elementary_School",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "other",
+     "claim": "On the Map, there is a Secret Room located in the Clock Tower out in the courtyard of the school.",
+     "quote": "On the Map, there is a Secret Room located in the Clock Tower out in the courtyard of the school.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Midwich_Elementary_School",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "tile_slots",
+     "claim": "Applied a pass on both the interior (classroom) and exterior tiles, updating the Gameplay and adding new exterior tiles for variation.",
+     "quote": "Applied a pass on both the interior (classroom) and exterior tiles, updating the Gameplay and adding new exterior tiles for variation.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Midwich_Elementary_School",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "layout",
+     "claim": "Revisited the school to find a better combination of obstacles and reduce the long unimpeded Line of Sight down the school corridors.",
+     "quote": "Revisited the school to find a better combination of obstacles and reduce the long unimpeded Line of Sight down the school corridors.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Midwich_Elementary_School",
+     "accessed": "2026-12-15",
+     "status": "read"
+    }
+   ],
+   "fixity": {}
+  },
+  "sleepless_district.tricksters_delusion": {
+   "name": "Trickster's Delusion",
+   "url": "https://deadbydaylight.wiki.gg/wiki/Trickster%27s_Delusion",
+   "size_tiles": null,
+   "last_rework": {
+    "patch": null,
+    "quote": "Release Patch | Patch 9.5.0 (no rework listed)"
+   },
+   "generators": [
+    {
+     "anchor": "main_building",
+     "anchor_name": "Night Club (next to the balcony over the dance floor)",
+     "certainty": "always",
+     "quote": "Night Club always spawns a Generator right next to the balcony observing the dance floor. It also always spawns a Pallet nearby the Generator.",
+     "url": "https://deadbydaylight.wiki.gg/wiki/Trickster%27s_Delusion",
+     "accessed": "2026-12-15",
+     "mapping": "read",
+     "note": null
+    },
+    {
+     "anchor": "unplaced",
+     "anchor_name": "Market (open area with an adjacent Killer Shack)",
+     "certainty": "always",
+     "quote": "Market has a guaranteed Generator spawn. There are 2 guaranteed Pallet spawns, one inside the Market itself and one in the adjacent food truck area.",
+     "url": "https://deadbydaylight.wiki.gg/wiki/Trickster%27s_Delusion",
+     "accessed": "2026-12-15",
+     "mapping": "none",
+     "note": "Names a structure the published arrangement does not locate: not a spot."
+    },
+    {
+     "anchor": "unplaced",
+     "anchor_name": "High Streets: restaurant, karaoke bar, convenience store",
+     "certainty": "can",
+     "quote": "Restaurant, karaoke bar and convenience store have potential Generator spawns. There are also various Pallet and potential Totem spawns scattered throughout.",
+     "url": "https://deadbydaylight.wiki.gg/wiki/Trickster%27s_Delusion",
+     "accessed": "2026-12-15",
+     "mapping": "none",
+     "note": "Names a structure the published arrangement does not locate: not a spot."
+    },
+    {
+     "anchor": "unplaced",
+     "anchor_name": "Low Streets: 2 convenience stores, storage unit (closer to coin laundromat), bar, record store",
+     "certainty": "can",
+     "quote": "Both convenience stores, storage unit (closer to coin laundromat), bar and record store have potential Generator spawns. There are also various Pallet and potential Totem spawns scattered throughout.",
+     "url": "https://deadbydaylight.wiki.gg/wiki/Trickster%27s_Delusion",
+     "accessed": "2026-12-15",
+     "mapping": "none",
+     "note": "Names a structure the published arrangement does not locate: not a spot."
+    }
+   ],
+   "facts": [
+    {
+     "about": "main_building",
+     "claim": "Night Club is the main Landmark on Trickster's Delusion Map.",
+     "quote": "Night Club is the main Landmark on Trickster's Delusion Map.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Trickster%27s_Delusion",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "other",
+     "claim": "It also has a potential Basement spawn.",
+     "quote": "It also has a potential Basement spawn.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Trickster%27s_Delusion",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "killer_shack",
+     "claim": "Market is an open area, with an adjacent Killer Shack.",
+     "quote": "Market is an open area, with an adjacent Killer Shack.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Trickster%27s_Delusion",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "layout",
+     "claim": "High Streets contain 5 buildings: restaurant, karaoke bar, electronic store, convenience store and a gift store.",
+     "quote": "High Streets contain 5 buildings: restaurant, karaoke bar, electronic store, convenience store and a gift store.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Trickster%27s_Delusion",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "layout",
+     "claim": "Low Streets contain 10 buildings: 2 covenience stores, 2 storage units, bar, restaurant, coin laundromat, baggage store, clothes store and a record store.",
+     "quote": "Low Streets contain 10 buildings: 2 covenience stores, 2 storage units, bar, restaurant, coin laundromat, baggage store, clothes store and a record store.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Trickster%27s_Delusion",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "layout",
+     "claim": "There are 4 Window spawns, but only 2 are selected to be spawned while the others remain blocked, those windows are:",
+     "quote": "There are 4 Window spawns, but only 2 are selected to be spawned while the others remain blocked, those windows are:",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Trickster%27s_Delusion",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "other",
+     "claim": "The map's boundaries are designated by road barriers, which makes the map feel like a small piece of a much larger, expansive city rather than a floating island.",
+     "quote": "The map's boundaries are designated by road barriers, which makes the map feel like a small piece of a much larger, expansive city rather than a floating island.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Trickster%27s_Delusion",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "exit_gates",
+     "claim": "Signs pointing to a subway station can be found on the map. This may serve as a unique Exit Gate experience, or as the spawn location for the Basement.",
+     "quote": "Signs pointing to a subway station can be found on the map. This may serve as a unique Exit Gate experience, or as the spawn location for the Basement.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Trickster%27s_Delusion",
+     "accessed": "2026-12-15",
+     "status": "read"
+    }
+   ],
+   "fixity": {}
+  },
+  "springwood.badham_preschool": {
+   "name": "Badham Preschool",
+   "url": "https://deadbydaylight.wiki.gg/wiki/Badham_Preschool",
+   "size_tiles": 144,
+   "last_rework": {
+    "patch": "4.2.0",
+    "quote": "Rework: updated its visuals and assets as part of The Realm Beyond - Part One."
+   },
+   "generators": [
+    {
+     "anchor": "main_building",
+     "anchor_name": "The Kindergarten (preschool building)",
+     "certainty": "always",
+     "quote": "The Kindergarten contains a Generator.",
+     "url": "https://deadbydaylight.wiki.gg/wiki/Badham_Preschool",
+     "accessed": "2026-12-15",
+     "mapping": "read",
+     "note": null
+    }
+   ],
+   "facts": [
+    {
+     "about": "main_building",
+     "claim": "The Kindergarten is the main Landmark in the Badham Preschool Map.",
+     "quote": "The Kindergarten is the main Landmark in the Badham Preschool Map.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Badham_Preschool",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "other",
+     "claim": "The Kindergarten potentially contains the Basement.",
+     "quote": "The Kindergarten potentially contains the Basement.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Badham_Preschool",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "other",
+     "claim": "Killer Quality of Life: the basement area of the Kindergarten is now guaranteed to spawn a Hook in the boiler room, if the Basement spawned in the Killer Shack.",
+     "quote": "Killer Quality of Life: the basement area of the Kindergarten is now guaranteed to spawn a Hook in the boiler room, if the Basement spawned in the Killer Shack.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Badham_Preschool",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "main_building",
+     "claim": "The ground floor has four entrances, one on each side of the building, each with a small hallway leading into the building, with the side entrances by default being closed off with Breakable Walls.",
+     "quote": "The ground floor has four entrances, one on each side of the building, each with a small hallway leading into the building, with the side entrances by default being closed off with Breakable Walls.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Badham_Preschool",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "main_building",
+     "claim": "Main building fixed; the two houses can swap places.",
+     "quote": "The main building is fixed on each maps, and the 2 houses can swap spots with each other.",
+     "source_url": "https://steamcommunity.com/sharedfiles/filedetails/?id=2904838739",
+     "accessed": "2026-12-15",
+     "status": "read"
+    }
+   ],
+   "fixity": {}
+  },
+  "subdivisions.hartshorne_mall": {
+   "name": "Hartshorne Mall",
+   "url": "https://deadbydaylight.wiki.gg/wiki/Hartshorne_Mall",
+   "size_tiles": null,
+   "last_rework": {
+    "patch": null,
+    "quote": "Release Patch | Patch 10.3.0 (no rework listed)"
+   },
+   "generators": [],
+   "facts": [
+    {
+     "about": "layout",
+     "claim": "Hartshorne Mall is a two-story indoor map.",
+     "quote": "Hartshorne Mall is a two-story indoor map.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Hartshorne_Mall",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "tile_slots",
+     "claim": "The Lower Floor features a Jungle Gym with 3 possible variations and the Fountain.",
+     "quote": "The Lower Floor features a Jungle Gym with 3 possible variations and the Fountain.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Hartshorne_Mall",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "tile_slots",
+     "claim": "Its variations modify the Jungle Gym itself as well as the surrounding railings and Windows featured on the Upper Floor.",
+     "quote": "Its variations modify the Jungle Gym itself as well as the surrounding railings and Windows featured on the Upper Floor.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Hartshorne_Mall",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "other",
+     "claim": "More to be added.",
+     "quote": "More to be added.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Hartshorne_Mall",
+     "accessed": "2026-12-15",
+     "status": "read"
+    }
+   ],
+   "fixity": {}
+  },
+  "withered_isle.fallen_refuge": {
+   "name": "Fallen Refuge",
+   "url": "https://deadbydaylight.wiki.gg/wiki/Fallen_Refuge",
+   "size_tiles": 128,
+   "last_rework": {
+    "patch": null,
+    "quote": "Release Patch | Patch 9.1.0 (no rework listed)"
+   },
+   "generators": [
+    {
+     "anchor": "main_building",
+     "anchor_name": "The Prison Tower",
+     "certainty": "always",
+     "quote": "The Prison Tower contains a Generator.",
+     "url": "https://deadbydaylight.wiki.gg/wiki/Fallen_Refuge",
+     "accessed": "2026-12-15",
+     "mapping": "read",
+     "note": null
+    }
+   ],
+   "facts": [
+    {
+     "about": "main_building",
+     "claim": "The Prison Tower is the main landmark of Fallen Refuge.",
+     "quote": "The Prison Tower is the main landmark of Fallen Refuge.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Fallen_Refuge",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "tile_slots",
+     "claim": "The Prison Tower layout is a twist on a Short Wall Jungle Gym Maze Tile commonly featured on various maps.",
+     "quote": "The Prison Tower layout is a twist on a Short Wall Jungle Gym Maze Tile commonly featured on various maps.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Fallen_Refuge",
+     "accessed": "2026-12-15",
+     "status": "read"
+    }
+   ],
+   "fixity": {}
+  },
+  "withered_isle.freddy_fazbears_pizza": {
+   "name": "Freddy Fazbear's Pizza",
+   "url": "https://deadbydaylight.wiki.gg/wiki/Freddy_Fazbear%27s_Pizza",
+   "size_tiles": 148,
+   "last_rework": {
+    "patch": null,
+    "quote": "Release Patch | Patch 9.0.0 (no rework listed)"
+   },
+   "generators": [],
+   "facts": [
+    {
+     "about": "main_building",
+     "claim": "The main landmark on Freddy Fazbear's Pizza is the Pizzeria.",
+     "quote": "The main landmark on Freddy Fazbear's Pizza is the Pizzeria.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Freddy_Fazbear%27s_Pizza",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "other",
+     "claim": "The ball-pit, which is located in the arcade section whenever the Basement is spawned over at the Killer Shack, is a reference to the game and Fazbear Frights story of the same name, \"Into the Pit\".",
+     "quote": "The ball-pit, which is located in the arcade section whenever the Basement is spawned over at the Killer Shack, is a reference to the game and Fazbear Frights story of the same name, \"Into the Pit\".",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Freddy_Fazbear%27s_Pizza",
+     "accessed": "2026-12-15",
+     "status": "read"
+    }
+   ],
+   "fixity": {}
+  },
+  "withered_isle.garden_of_joy": {
+   "name": "Garden of Joy",
+   "url": "https://deadbydaylight.wiki.gg/wiki/Garden_of_Joy",
+   "size_tiles": 164,
+   "last_rework": {
+    "patch": "7.4.0",
+    "quote": "Gave the Map a gameplay pass, revisiting the main structures and obstacles to reduce the strength of some tiles."
+   },
+   "generators": [
+    {
+     "anchor": "main_building",
+     "anchor_name": "The Mansion (upper floor)",
+     "certainty": "always",
+     "quote": "The Mansion always contains a Generator in the upper floor.",
+     "url": "https://deadbydaylight.wiki.gg/wiki/Garden_of_Joy",
+     "accessed": "2026-12-15",
+     "mapping": "guess",
+     "note": "The page does not call this building the main landmark in the part read; tied to the published M box by judgement."
+    },
+    {
+     "anchor": "unplaced",
+     "anchor_name": "The Parking Lot (end of the road, opposite the Killer Shack)",
+     "certainty": "can",
+     "quote": "The Parking Lot potentially contains a Generator.",
+     "url": "https://deadbydaylight.wiki.gg/wiki/Garden_of_Joy",
+     "accessed": "2026-12-15",
+     "mapping": "none",
+     "note": "Names a structure the published arrangement does not locate: not a spot."
+    },
+    {
+     "anchor": "unplaced",
+     "anchor_name": "The Gazebo (mutually exclusive with the Greenhouse)",
+     "certainty": "can",
+     "quote": "The Gazebo potentially contains a Generator.",
+     "url": "https://deadbydaylight.wiki.gg/wiki/Garden_of_Joy",
+     "accessed": "2026-12-15",
+     "mapping": "none",
+     "note": "Names a structure the published arrangement does not locate: not a spot."
+    },
+    {
+     "anchor": "unplaced",
+     "anchor_name": "The Greenhouse (mutually exclusive with the Gazebo)",
+     "certainty": "can",
+     "quote": "The Greenhouse potentially contains a Generator.",
+     "url": "https://deadbydaylight.wiki.gg/wiki/Garden_of_Joy",
+     "accessed": "2026-12-15",
+     "mapping": "none",
+     "note": "Names a structure the published arrangement does not locate: not a spot."
+    },
+    {
+     "anchor": "unplaced",
+     "anchor_name": "The Treehouse (mutually exclusive with the Train Car)",
+     "certainty": "can",
+     "quote": "The Treehouse potentially contains a Generator.",
+     "url": "https://deadbydaylight.wiki.gg/wiki/Garden_of_Joy",
+     "accessed": "2026-12-15",
+     "mapping": "none",
+     "note": "Names a structure the published arrangement does not locate: not a spot."
+    },
+    {
+     "anchor": "unplaced",
+     "anchor_name": "The Train Car (mutually exclusive with the Treehouse)",
+     "certainty": "can",
+     "quote": "The Train Car potentially contains a Generator.",
+     "url": "https://deadbydaylight.wiki.gg/wiki/Garden_of_Joy",
+     "accessed": "2026-12-15",
+     "mapping": "none",
+     "note": "Names a structure the published arrangement does not locate: not a spot."
+    }
+   ],
+   "facts": [
+    {
+     "about": "main_building",
+     "claim": "The Mansion is the primary Landmark on Garden of Joy.",
+     "quote": "The Mansion is the primary Landmark on Garden of Joy.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Garden_of_Joy",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "other",
+     "claim": "The Mansion potentially contains the entrance to the Basement.",
+     "quote": "The Mansion potentially contains the entrance to the Basement.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Garden_of_Joy",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "killer_shack",
+     "claim": "The Parking Lot is a small parking lot located at the end of the road, opposite from the Killer Shack.",
+     "quote": "The Parking Lot is a small parking lot located at the end of the road, opposite from the Killer Shack.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Garden_of_Joy",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "tile_slots",
+     "claim": "The Gazebo is a secondary landmark on the Garden of Joy Map. It is mutually exclusive with the Greenhouse tile.",
+     "quote": "The Gazebo is a secondary landmark on the Garden of Joy Map. It is mutually exclusive with the Greenhouse tile.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Garden_of_Joy",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "tile_slots",
+     "claim": "The Greenhouse is a secondary landmark on the Garden of Joy Map. It is mutually exclusive with the Gazebo tile.",
+     "quote": "The Greenhouse is a secondary landmark on the Garden of Joy Map. It is mutually exclusive with the Gazebo tile.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Garden_of_Joy",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "tile_slots",
+     "claim": "The Treehouse is a secondary landmark on the Garden of Joy Map. It is mutually exclusive with the Train Car tile.",
+     "quote": "The Treehouse is a secondary landmark on the Garden of Joy Map. It is mutually exclusive with the Train Car tile.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Garden_of_Joy",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "tile_slots",
+     "claim": "The Train Car is a secondary landmark on the Garden of Joy Map. It is mutually exclusive with the Treehouse tile.",
+     "quote": "The Train Car is a secondary landmark on the Garden of Joy Map. It is mutually exclusive with the Treehouse tile.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Garden_of_Joy",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "other",
+     "claim": "The Mansion potentially contains up to two Chests:",
+     "quote": "The Mansion potentially contains up to two Chests:",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Garden_of_Joy",
+     "accessed": "2026-12-15",
+     "status": "read"
+    }
+   ],
+   "fixity": {}
+  },
+  "withered_isle.greenville_square": {
+   "name": "Greenville Square",
+   "url": "https://deadbydaylight.wiki.gg/wiki/Greenville_Square",
+   "size_tiles": 160,
+   "last_rework": {
+    "patch": null,
+    "quote": "Release Patch | Patch 7.6.0 (no rework listed)"
+   },
+   "generators": [
+    {
+     "anchor": "main_building",
+     "anchor_name": "The Theatre, projection room",
+     "certainty": "always",
+     "quote": "The Theatre contains a Generator in the projection room.",
+     "url": "https://deadbydaylight.wiki.gg/wiki/Greenville_Square",
+     "accessed": "2026-12-15",
+     "mapping": "guess",
+     "note": "The page does not call this building the main landmark in the part read; tied to the published M box by judgement."
+    },
+    {
+     "anchor": "unplaced",
+     "anchor_name": "The Pilgrim Statue (centre of town per lore)",
+     "certainty": "can",
+     "quote": "The Pilgrim Statue potentially contains a Generator next to the statue.",
+     "url": "https://deadbydaylight.wiki.gg/wiki/Greenville_Square",
+     "accessed": "2026-12-15",
+     "mapping": "none",
+     "note": "Names a structure the published arrangement does not locate: not a spot."
+    }
+   ],
+   "facts": [
+    {
+     "about": "main_building",
+     "claim": "The Theatre is the primary Landmark on Greenville Square.",
+     "quote": "The Theatre is the primary Landmark on Greenville Square.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Greenville_Square",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "other",
+     "claim": "The Theatre potentially contains the entrance to the Basement.",
+     "quote": "The Theatre potentially contains the entrance to the Basement.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Greenville_Square",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "tile_slots",
+     "claim": "The Pilgrim Statue is a secondary landmark on Greenville Square.",
+     "quote": "The Pilgrim Statue is a secondary landmark on Greenville Square.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Greenville_Square",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "tile_slots",
+     "claim": "Those pilgrims still watch over the environment, their fierce determination lovingly portrayed in a statute that stands tall in the centre of town.",
+     "quote": "Those pilgrims still watch over the environment, their fierce determination lovingly portrayed in a statute that stands tall in the centre of town.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Greenville_Square",
+     "accessed": "2026-12-15",
+     "status": "read"
+    }
+   ],
+   "fixity": {}
+  },
+  "yamaoka_estate.family_residence": {
+   "name": "Family Residence",
+   "url": "https://deadbydaylight.wiki.gg/wiki/Family_Residence",
+   "size_tiles": 156,
+   "last_rework": {
+    "patch": "4.2.0",
+    "quote": "Rework: updated the Map's visuals and assets as part of The Realm Beyond - Part One."
+   },
+   "generators": [
+    {
+     "anchor": "main_building",
+     "anchor_name": "The Family Residence (only the Lower Floor is accessible)",
+     "certainty": "always",
+     "quote": "The Family Residence contains a Generator.",
+     "url": "https://deadbydaylight.wiki.gg/wiki/Family_Residence",
+     "accessed": "2026-12-15",
+     "mapping": "read",
+     "note": null
+    }
+   ],
+   "facts": [
+    {
+     "about": "main_building",
+     "claim": "The Family Residence is the main landmark on the Family Residence Map.",
+     "quote": "The Family Residence is the main landmark on the Family Residence Map.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Family_Residence",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "other",
+     "claim": "The Family Residence potentially contains the entrance to the Basement.",
+     "quote": "The Family Residence potentially contains the entrance to the Basement.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Family_Residence",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "main_building",
+     "claim": "The Family Residence is a Japanese-themed two-story family house with several vaulting locations. Only the Lower Floor is accessible.",
+     "quote": "The Family Residence is a Japanese-themed two-story family house with several vaulting locations. Only the Lower Floor is accessible.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Family_Residence",
+     "accessed": "2026-12-15",
+     "status": "read"
+    }
+   ],
+   "fixity": {}
+  },
+  "yamaoka_estate.sanctum_of_wrath": {
+   "name": "Sanctum of Wrath",
+   "url": "https://deadbydaylight.wiki.gg/wiki/Sanctum_of_Wrath",
+   "size_tiles": 156,
+   "last_rework": {
+    "patch": "4.2.0",
+    "quote": "Rework: updated the Map's visuals and assets as part of The Realm Beyond - Part One."
+   },
+   "generators": [
+    {
+     "anchor": "main_building",
+     "anchor_name": "The Shrine",
+     "certainty": "always",
+     "quote": "The Shrine contains a Generator.",
+     "url": "https://deadbydaylight.wiki.gg/wiki/Sanctum_of_Wrath",
+     "accessed": "2026-12-15",
+     "mapping": "read",
+     "note": null
+    }
+   ],
+   "facts": [
+    {
+     "about": "main_building",
+     "claim": "The Shrine is the main Landmark on the Sanctum of Wrath map.",
+     "quote": "The Shrine is the main Landmark on the Sanctum of Wrath map.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Sanctum_of_Wrath",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "other",
+     "claim": "The Shrine potentially contains a staircase leading to the Basement.",
+     "quote": "The Shrine potentially contains a staircase leading to the Basement.",
+     "source_url": "https://deadbydaylight.wiki.gg/wiki/Sanctum_of_Wrath",
+     "accessed": "2026-12-15",
+     "status": "read"
+    },
+    {
+     "about": "killer_shack",
+     "claim": "Only map where the shack can spawn in several places (as of 7.4.0, 2023).",
+     "quote": "Sanctum of Wrath is the only map where the Shack can spawn in multiple locations.",
+     "source_url": "https://steamcommunity.com/sharedfiles/filedetails/?id=2904838739",
+     "accessed": "2026-12-15",
+     "status": "read"
+    }
+   ],
+   "fixity": {
+    "killer_shack": "varies"
+   }
+  }
+ }
+}

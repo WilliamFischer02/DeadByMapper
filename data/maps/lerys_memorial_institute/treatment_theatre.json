@@ -352,5 +352,160 @@
     ],
     "source": "clock and words: tools/final.json of ameljavaid/dbd-clock-overlay (MIT, github.com/ameljavaid/dbd-clock-overlay), positions following Hens' callout sheets (clock system: 12 = top middle of the sheet, then clockwise; hens333.com/callouts); zones: computed by tools/import_callouts.py - this frame's bbox cut in thirds, keypad numbering 7 8 9 / 4 5 6 / 1 2 3 (as on KaiserAleex's numbered-zone maps), each at the centroid of its playable part",
     "verified": false
+  },
+  "expected": {
+    "spots": [
+      {
+        "id": "gen_landmark_1",
+        "kind": "generator",
+        "pos_m": [
+          37.6,
+          56.0
+        ],
+        "floor": "ground",
+        "sigma_m": 6.9,
+        "weight": 0.08,
+        "stability": "tile",
+        "anchor": "L",
+        "source": "Published layout (structures / tile_slots); other landmark square - guess"
+      }
+    ],
+    "main_building": "unknown",
+    "killer_shack": "unknown",
+    "tile_slots": "fixed",
+    "exit_gates": "varies",
+    "mirrored_or_rotated": "unknown",
+    "facts": [
+      {
+        "about": "layout",
+        "claim": "The outer walls never change between iterations of a map (8 m segments).",
+        "quote": "The Wiki measures Map Sizes based on the length and structure of the outer walls surrounding all outdoor Maps, as it was discovered that they are constructed from segments that are exactly 8 metres in length (column to column) and never change between different iterations of a Map.",
+        "source_url": "https://deadbydaylight.wiki.gg/wiki/Realms",
+        "accessed": "2026-12-15",
+        "status": "read"
+      },
+      {
+        "about": "tile_slots",
+        "claim": "Minor tiles are placed and rotated randomly; major tiles with large structures tend to stay in the same location.",
+        "quote": "The Trial Grounds in Dead by Daylight come in a variety of sizes and consists of Tiles that are placed semi-procedurally between different Trials on the same Map. Minor tiles can be placed and rotated randomly, whereas major tiles with large structures tend to remain in the same location. Most Map tiles come in one of three sizes: 16x16, 16x32, or 32x32 metres.",
+        "source_url": "https://deadbydaylight.wiki.gg/wiki/Realms",
+        "accessed": "2026-12-15",
+        "status": "read"
+      },
+      {
+        "about": "generators",
+        "claim": "7 generators per ranked trial in predetermined locations; more possible locations than generators.",
+        "quote": "A regular ranked Trial spawns a total of 7 Generators in predetermined locations throughout the environment. As there are more possible spawn locations than Generators, whether one spawns in a given location or not varies between Trials on the same Map.",
+        "source_url": "https://deadbydaylight.wiki.gg/wiki/Generators",
+        "accessed": "2026-12-15",
+        "status": "read"
+      },
+      {
+        "about": "exit_gates",
+        "claim": "2 exit gates, located randomly in the outer border wall (3 in 2v8); placement logic changed in 8.1.0.",
+        "quote": "All regular Maps spawn with 2 Exit Gates, which are located randomly in the outer border wall surrounding the perimeter of the Map.",
+        "source_url": "https://deadbydaylight.wiki.gg/wiki/Exit_Gates",
+        "accessed": "2026-12-15",
+        "status": "read"
+      },
+      {
+        "about": "tile_slots",
+        "claim": "Tile CATEGORY per slot is fixed per map; which tile of the category and its rotation are random (2023 guide, 7.4.0).",
+        "quote": "the category of tile will always be in the same spot every time you load into that specific map. What is random is which tile is generated within that category, and which way it is rotated.",
+        "source_url": "https://steamcommunity.com/sharedfiles/filedetails/?id=2904838739",
+        "accessed": "2026-12-15",
+        "status": "read"
+      },
+      {
+        "about": "main_building",
+        "claim": "Main building layout fixed per map, may be rotated; the killer shack is always the same except for orientation (2023 guide, 7.4.0).",
+        "quote": "will always have the same layout on its particular map ... They may also be rotated in different orientations ... many maps always have the main building in the same orientation. / [Killer Shack] is always the same, except for orientation.",
+        "source_url": "https://steamcommunity.com/sharedfiles/filedetails/?id=2904838739",
+        "accessed": "2026-12-15",
+        "status": "read"
+      },
+      {
+        "about": "other",
+        "claim": "The Realm consists of 1 Map and is set in a mental-hospital theme.",
+        "quote": "The Realm consists of 1 Map and is set in a mental-hospital theme.",
+        "source_url": "https://deadbydaylight.wiki.gg/wiki/L%C3%A9ry%27s_Memorial_Institute",
+        "accessed": "2026-12-15",
+        "status": "read"
+      },
+      {
+        "about": "main_building",
+        "claim": "The Treatment Room is the main Landmark on the Treatment Theatre Map.",
+        "quote": "The Treatment Room is the main Landmark on the Treatment Theatre Map.",
+        "source_url": "https://deadbydaylight.wiki.gg/wiki/Treatment_Theatre",
+        "accessed": "2026-12-15",
+        "status": "read"
+      },
+      {
+        "about": "other",
+        "claim": "The Treatment Room potentially contains a staircase leading to the Basement.",
+        "quote": "The Treatment Room potentially contains a staircase leading to the Basement.",
+        "source_url": "https://deadbydaylight.wiki.gg/wiki/Treatment_Theatre",
+        "accessed": "2026-12-15",
+        "status": "read"
+      },
+      {
+        "about": "other",
+        "claim": "The Library potentially contains a staircase leading to the Basement.",
+        "quote": "The Library potentially contains a staircase leading to the Basement.",
+        "source_url": "https://deadbydaylight.wiki.gg/wiki/Treatment_Theatre",
+        "accessed": "2026-12-15",
+        "status": "read"
+      },
+      {
+        "about": "layout",
+        "claim": "Removed the RNG element associated to the placement of Windows. Each room now has a static Window spawn configuration. RNG is now solely applied to the entrances to the rooms.",
+        "quote": "Removed the RNG element associated to the placement of Windows. Each room now has a static Window spawn configuration. RNG is now solely applied to the entrances to the rooms.",
+        "source_url": "https://deadbydaylight.wiki.gg/wiki/Treatment_Theatre",
+        "accessed": "2026-12-15",
+        "status": "read"
+      },
+      {
+        "about": "layout",
+        "claim": "Changed lay-out to be more rectangular.",
+        "quote": "Changed lay-out to be more rectangular.",
+        "source_url": "https://deadbydaylight.wiki.gg/wiki/Treatment_Theatre",
+        "accessed": "2026-12-15",
+        "status": "read"
+      },
+      {
+        "about": "tile_slots",
+        "claim": "Made each Tile unique.",
+        "quote": "Made each Tile unique.",
+        "source_url": "https://deadbydaylight.wiki.gg/wiki/Treatment_Theatre",
+        "accessed": "2026-12-15",
+        "status": "read"
+      },
+      {
+        "about": "main_building",
+        "claim": "The Treatment Room is a small two-story area in the building with two staircases going up.",
+        "quote": "The Treatment Room is a small two-story area in the building with two staircases going up.",
+        "source_url": "https://deadbydaylight.wiki.gg/wiki/Treatment_Theatre",
+        "accessed": "2026-12-15",
+        "status": "read"
+      }
+    ],
+    "checks": [
+      {
+        "kind": "generator",
+        "trials": 1,
+        "stops": 5,
+        "median_m": 54.8,
+        "chance_median_m": 33.9,
+        "hit_rate": 0.0,
+        "chance_hit_rate": 0.04,
+        "hit_m": 8.0,
+        "p_value": 0.9828,
+        "verdict": "no_better_than_chance",
+        "checked": "2026-12-15",
+        "note": "control: one placed trial only - the reference is unchecked"
+      }
+    ],
+    "verified": false,
+    "imported": "2026-12-15"
   }
 }

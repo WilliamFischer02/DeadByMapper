@@ -257,7 +257,51 @@ Trickster's Delusion and Hartshorne Mall (no wiki drawing). **What a picture can
 scale is right (the owner's Midwich trial dead-reckons wider than 64 m - check in game), where a drop really lands,
 and whether the stairs drawn are all the stairs.
 
+## Expected (published) spots: `expected` block (m14, Dec 2026)
+Where the PUBLIC map knowledge says generators, gates, the main building and the shack should be. Kept apart from
+`generators` / `exit_gates` on purpose: those are read by the localizer, the simulator and the match model, and
+this block is NOT. A fitter asks for it through the stable API in `world/map_model.py`:
+
+    expected_spots(m, kind=None, *, min_weight=0.0, floor=None, stabilities=None) -> list[ExpectedSpot]
+    load_expected_spots(map_id, kind=None, *, min_weight=0.0, root=None) -> list[ExpectedSpot]
+    load_spawn_rules(path=None) -> SpawnRules        # data/maps/_spawn_rules.json, .get(rule_id)
+
+`ExpectedSpot`: `kind` (generator / exit_gate / main_building / killer_shack / ...), `pos_m`, `floor`, `sigma_m`,
+`weight` (0..1, how much to trust it), `p_present` (chance a spawn is there in one trial, when the text says so),
+`stability` (`fixed` = the page says it does not move; `anchored` = moves with its building; `tile` = a published
+tile slot, whose contents the game re-rolls; `unknown`), `anchor`, `source`, `source_url`, `accessed`, `patch`,
+`quote`. The block also has `facts` (verbatim sentences about what is fixed / random, with URL), per-part `Fixity`
+(`main_building`, `killer_shack`, `tile_slots`, `exit_gates`: fixed / varies / unknown), `mirrored_or_rotated`
+(nobody publishes it: `unknown`), `checks` (below) and `verified: false` (a literal: the block can never claim
+verification; a verified spot belongs in `generators` after an in-game check).
+
+`tools/import_spots.py` builds the block from the published arrangement already in the file (tile grid `M`/`S`/`L`/
+`m` cells, else the `layout_*` / `callout_*` structures and tile slots, plus `exit_gate_hints`) and from the curated
+wiki sentences in `data/maps/_published_spots.json` ("The Lodge contains a Generator on the porch" -> a spot on the
+main-building box, weight 0.7, `mapping: guess` x0.8 where tying the named building to the box is a judgement;
+"potentially" 0.4; a building the arrangement does not locate - Gallows, Mine Tower, Alien Flower - stays a fact,
+never a spot). Generic spots: one per main building (0.25 if no sentence), shack (0.2), maze tile (0.3), landmark
+(0.2); gates on the published exit bars (0.5). With `--check <copy of a knowledge folder>` every generator stop the
+owner placed by hand (`layout_learning` manual alignments, merged within 4 m per trial) is measured to the nearest
+spot against 4000 random points inside the outline; a map whose spots are not nearer than chance (one-sided p >
+0.05) gets every generator weight x0.4 and a `checks[]` row saying so, with a control row: the placed trials of one
+map measured against each other. Only `expected` is ever written; idempotent.
+
+    uv run python tools/import_spots.py --check <knowledge copy> --report     # dry run, per-map table, pooled test
+    uv run python tools/import_spots.py --check <knowledge copy> --write
+
+Measured on 2026-12-15 (21 placed trials, 15 maps): only Mother's Dwelling beats chance (median 7.8 m vs 15.3 m,
+p 0.0015); 10 maps do not, 4 have < 3 stops. Pooled: 17 hits within 8 m of 92 stops vs 13.3 by chance (p 0.17);
+the wiki-sentence spots alone 4 vs 1.8 (p 0.10); tile spots 9 vs 9.7. The control is as bad: the owner's two or
+three placed trials of one map agree with each other no better than chance on 3 of 5 maps (Disturbed Ward 45 m vs
+33 m), so the placements cannot yet judge any published spot. None of the overlay pictures marks generator
+spots. **Do not trust these spots** until an in-game check (generators touched with F9 in a trial whose route is
+placed) confirms them.
+
 ## Per-patch checklist
+- Map reworked, or a wiki map page changed its generator sentence? Update its entry in
+  `data/maps/_published_spots.json` (verbatim quote, URL, access date; `datamined` text is never used), then
+  `tools/import_spots.py --check <knowledge copy> --report` and `--write`.
 - New chapter map? Add it to `tools/gen_map_stubs.py` MAPS and run the tool.
 - Multi-floor map reworked or newly drawn per floor on the wiki? Check `Module:Datatable` for the per-floor sizes,
   fetch the drawings, add / update its `SPECS` entry in `tools/import_floors.py`, `--report --preview`, look at every
