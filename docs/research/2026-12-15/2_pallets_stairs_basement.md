@@ -183,4 +183,67 @@ Where the object is relative to the breadcrumb:
   (walking 4 m/s); the basement lies under the building the player just left. Show it as an area at the breadcrumb
   ~2 s before the line, never a dot.
 
-Not covered here (other lane): camera cuts, carry, falls. Not wired, not registered, no event added.
+Not covered here (other lane): camera cuts, carry, falls. (The lead added `PlaceObserved` as `kind, act_ns,
+detail, confidence, source`; no offset field, no "pallet_likely" - the match model decides that.)
+
+## 6. Live (branch m12/places-vision, shipped at 2a4418e)
+
+How it runs:
+- `PerceptionPipeline` runs `ActReader` on `in_match` frames only, and only in a trial that BEGAN ON SCREEN (intro,
+  or the HUD right after a loading screen): a "trial" entered by SPECTATE from the scoreboard, or joined late, is
+  never read. It stops for the rest of the trial at the player's own death (own portrait `dead` / `escaped`: what was
+  seen is settled, then reset), and after an in-trial "menu" reading unless the own status was healthy / injured and
+  generators were left (a misread scoreboard followed by SPECTATE). Nothing is read or queued while the trial HUD
+  layout is undecided: at 16:10 the union of the candidates' feed boxes reaches the challenge tracker.
+- Presses: the vault / pallet key is read from the KeyMap (`Action.RUSH`), never a fixed code. The service's bus
+  handler only queues the time (auto-repeat dropped by key-down state); the prompt is read on the perception thread,
+  in kept crops of the prompt box (masked copies, at most 12, never whole frames), nearest to the press first: the
+  last crop before it, the first after it, then back to 0.9 s, at most 4 reads. Presses while downed / carried /
+  hooked / dead are dropped.
+- Score feed: box y 0.095-0.265 (under the key hints TAB MATCH DETAILS / F1 KILLER'S POWER at y 0.06-0.08, above
+  the challenge tracker at ~0.28). Read at 2 Hz behind a cheap gate (light grey strokes present at all; crop changed
+  since the last read), 5 Hz for 4.5 s after a press with a pallet / vault prompt. A DROP read without PALLET counts
+  for nothing (the tracker reads "DROP 1 PALLET(S) WHILE IN CHASE").
+- `ActStream` runs the same `detect_acts` over a 40 s window, at most every 0.5 s, and emits an act once its newest
+  input is 8 s old (exactly once, never contradicted later); the rest is flushed at the trial's end. Nothing of a trial
+  stays in memory after it. `PlaceObserved.act_ns` is the press (basement: the line); published 8-12 s after the act.
+- `--replay` of a learn session re-derives `PlaceObserved` (`app.REDERIVED_IN_MEDIA_REPLAY`). Checked on
+  2026-12-14_200702 from before its loading screen: layout decided, map identified, `vaulted` (fast) published.
+
+Privacy (review 11): the feed box overlaps `own_name_plate` (never_ocr, the own name in menus / on the scoreboard) by
+13 % at 1280x720 and 1920x1080. It is NOT blacked out in the feed's crop: the first feed line's text sits at y
+0.10-0.135 and 47 % of all feed stroke pixels lie above 0.120, where the plate ends (390 frames with a feed line), so
+the blackout would remove the main line. The rules above carry it: only trial frames of the player's own trial, never
+a menu, the scoreboard or a spectated player. In the trial that corner shows only the key hints.
+
+Numbers, the whole reader on the recorded video at 10 Hz (`scratchpad/m12_places/acts_final.py`), 26 sessions,
+4.94 trial-hours, code 2a4418e:
+- Streaming == whole-trial batch over the same reads in 26 of 26 sessions.
+- Held-out 9 sessions (eye labels, 1.62 trial-h): pallet drops 16 / 16 (precision 1.00, recall 1.00); vaults 23 / 33
+  (precision 1.00, recall 0.70; the offline batch of section 4 had 25 / 33). These sessions also chose two live fixes
+  (nearest-first prompt reads, the boost), so they are not fully fresh any more.
+- The other 17 sessions, against the eye-checked offline run: drops 23 of 27 kept (+1 timing shift), vaults 38 of 42.
+  Basement exits: 3 of 3.
+- Time from the act to settled: median 0.7 s, p90 2.2 s, max 3.8 s.
+- CPU, reader only, ms per second of play (24 sessions, rules before review 11, same reads otherwise): 3 Hz no gate
+  23.0; 2 Hz no gate 16.8; 2 Hz gated 7.1; 2 Hz gated + boost 7.1. Gated and ungated 2 Hz found the same acts. Final
+  code on 26 sessions: 7.9 ms/s, plus 0.4 ms/s for the rule runs: below 1 % of one core. Feed OCR 11.8 ms median per
+  read, prompt OCR 1.4 ms.
+
+Limits:
+- The first seconds of a trial on a PC without a saved layout are not read (the trial HUD layout is decided from the
+  perk diamonds in about 4 s; the calibration file keeps it per resolution afterwards). The harness read every 16:10
+  session through the decided box from its first frame, so these seconds are counted there.
+- Live analysis (10 Hz) can miss a prompt that shows for one frame (a window's VAULT, 2026-12-14_200702 316.76): the
+  act is then "feed" only, timed by the line (conf 0.75), or missed if the line is not read either.
+- Stairs are not detected (section 4.3). The basement is known only on walking out of it (BASEMENT TIME); a player
+  carried in and hooked there, or who leaves it dead, gives nothing.
+- Pallet vs window vault is not told apart here (section 4.2); the match model uses the distance to the player's own
+  dropped pallets.
+- The boost (5 Hz after a prompt press) did not change the held-out result (7.1 ms/s either way, one vault fewer, a few
+  timing shifts): keep it under review.
+
+Candidate for the next fresh trials (NOT shipped): up to 8 prompt reads per press instead of 4. Three acts lost
+against the offline run had the prompt 0.3-0.6 s before the press (2026-12-14_223818 876.9, 2026-12-14_164517 1402.6,
+2026-11-11_010429 406.3). It was picked because of acts lost on these sessions, so only new trials can judge it.
+Estimated cost +0.5 ms/s.
