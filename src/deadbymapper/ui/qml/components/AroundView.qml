@@ -182,7 +182,6 @@ Item {
             readonly property real wide: av.view3d ? Math.max(3, Math.round(0.9 * av.s)) : Math.max(1.5, 1.5 * av.k)
             // closed pieces are cut per cut (clipQ), the open piece (rebuilt every tick anyway) against the canvas now
             readonly property var rcClosed: av.viewRect(av.clipX, av.clipY, av.clipQ, wide / 2 + 1, wide / 2 * av.squash + 1)
-            readonly property var rcHead: av.viewRect(av.meX, av.meY, 0, wide / 2 + 1, wide / 2 * av.squash + 1)
             Repeater {
                 objectName: "aroundTrail"
                 model: av.review ? [] : (av.a.trail || [])
@@ -239,9 +238,12 @@ Item {
                     }
                 }
             }
+            // the open piece: its own property (bridge.aroundHead), changed every half metre walked, cut per cut (clipQ)
+            // like the closed pieces - never per tick: a new path costs the pane a second frame
+            readonly property var head: av.review ? [] : (bridge.aroundHead || [])
             Shape {
                 objectName: "aroundTrailHead"
-                visible: !av.review && (av.at.head || []).length > 1
+                visible: trailLayer.head.length > 1
                 preferredRendererType: Shape.CurveRenderer
                 ShapePath {
                     strokeColor: trailLayer.ink
@@ -249,7 +251,29 @@ Item {
                     fillColor: "transparent"
                     capStyle: ShapePath.RoundCap
                     joinStyle: ShapePath.RoundJoin
-                    PathMultiline { paths: av.clipRuns(av.at.head, trailLayer.rcHead) }
+                    PathMultiline { paths: av.clipRuns(trailLayer.head, trailLayer.rcClosed) }
+                }
+            }
+            // ... and the last leg to the dot: a plain line (moves with the dot at the tick rate, one frame per tick)
+            Rectangle {
+                id: leg
+                objectName: "aroundTrailLeg"
+                readonly property var p: trailLayer.head.length > 0 ? trailLayer.head[trailLayer.head.length - 1] : null
+                readonly property real x0: p ? Number(p.x) * av.s : 0
+                readonly property real y0: p ? Number(p.y) * av.s : 0
+                readonly property real len: p ? Math.hypot(av.meX * av.s - x0, av.meY * av.s - y0) : 0
+                visible: p !== null && len >= 0.5
+                x: x0 - trailLayer.wide / 2
+                y: y0 - trailLayer.wide / 2
+                width: len + trailLayer.wide
+                height: trailLayer.wide
+                radius: trailLayer.wide / 2
+                antialiasing: true
+                color: trailLayer.ink
+                transformOrigin: Item.TopLeft
+                transform: Rotation {
+                    origin.x: trailLayer.wide / 2; origin.y: trailLayer.wide / 2
+                    angle: Math.atan2(av.meY * av.s - leg.y0, av.meX * av.s - leg.x0) * 180 / Math.PI
                 }
             }
         }
@@ -311,7 +335,7 @@ Item {
     readonly property real arrowTip: Math.round(6 * k)
     readonly property real arrowM: arrowR + arrowTip + 2
     readonly property var arrowPins: {
-        var list = at.arrows || [], W = width - 2 * arrowM, H = height - 2 * arrowM
+        var list = bridge.aroundArrows || [], W = width - 2 * arrowM, H = height - 2 * arrowM
         if (W <= 0 || H <= 0) return []
         var P = 2 * (W + H)
         function toP(x, y) {  // clockwise from the top-left corner of the inset rectangle
@@ -375,25 +399,28 @@ Item {
     }
     Repeater {
         objectName: "aroundArrows"
-        model: av.review ? [] : av.arrowPins
+        // by count: the pins persist while their number holds and only move / turn (a new delegate per tick would
+        // rebuild its Shape every frame)
+        model: av.review ? 0 : av.arrowPins.length
         Item {
             id: arrow
+            readonly property var pin: av.arrowPins[index] || ({ x: 0, y: 0, ang: 0, kind: "", first: false, a: 1, n: 1 })
             readonly property int r: av.arrowR
             readonly property real tip: av.arrowTip
-            readonly property color rim: modelData.first ? theme.player : theme.hairlineStrong
+            readonly property color rim: pin.first ? theme.player : theme.hairlineStrong
             readonly property real a0: Math.PI * 38 / 180  // where the point leaves the disc
-            opacity: (modelData.first ? 1.0 : 0.6) * Math.max(0.3, modelData.a)
-            x: Math.round(modelData.x - r)
-            y: Math.round(modelData.y - r)
+            opacity: (pin.first ? 1.0 : 0.6) * Math.max(0.3, pin.a)
+            x: Math.round(pin.x - r)
+            y: Math.round(pin.y - r)
             width: 2 * r; height: 2 * r
             // the pin: disc and point as ONE outline (a map pin lying on its side), pointing at the find
             Shape {
                 anchors.fill: parent
-                rotation: modelData.ang * 180 / Math.PI
+                rotation: pin.ang * 180 / Math.PI
                 preferredRendererType: Shape.CurveRenderer
                 ShapePath {
                     strokeColor: arrow.rim
-                    strokeWidth: modelData.first ? 1.5 : 1
+                    strokeWidth: pin.first ? 1.5 : 1
                     fillColor: theme.bg
                     joinStyle: ShapePath.MiterJoin
                     startX: arrow.r + arrow.r * Math.cos(arrow.a0); startY: arrow.r - arrow.r * Math.sin(arrow.a0)
@@ -408,13 +435,13 @@ Item {
             }
             MarkGlyph {
                 anchors.centerIn: parent
-                kind: modelData.kind
-                g: modelData.kind === "exit_gate" ? Math.round(10 * av.k) : Math.round(8 * av.k)
+                kind: pin.kind
+                g: pin.kind === "exit_gate" ? Math.round(10 * av.k) : Math.round(8 * av.k)
             }
             Text {  // pins that overlapped: how many this one stands for
-                visible: modelData.n > 1
+                visible: pin.n > 1
                 x: Math.round(arrow.r * 0.25); y: -Math.round(arrow.r * 0.9)
-                text: modelData.n
+                text: pin.n
                 color: theme.text
                 style: Text.Outline; styleColor: theme.bg
                 font.family: theme.font

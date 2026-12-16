@@ -175,7 +175,7 @@ Window {
     // the map, never finer than 5 m: ui/around.py)
     function aroundHint() {
         var at = bridge.aroundAt || ({})
-        var arr = at.arrows || []
+        var arr = bridge.aroundArrows || []
         var first = arr.length > 0 && arr[0].first === true ? arr[0] : null
         var since = { carry: " since the carry", hook: " since the hook", unhook: " since the hook" }[(bridge.around || {}).cause || ""] || ""
         // the distance only while the find's own error is under half of it (ui/around.py arrows_view "sure")

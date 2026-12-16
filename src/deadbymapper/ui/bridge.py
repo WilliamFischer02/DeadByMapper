@@ -1200,6 +1200,8 @@ class AppBridge(QObject):
     aroundOnChanged = Signal()
     aroundLinkedChanged = Signal()
     heartBeatChanged = Signal()
+    aroundHeadChanged = Signal()
+    aroundArrowsChanged = Signal()
     aroundReviewChanged = Signal()
 
     def __init__(self, app: App, *, refresh_hz: float = 30.0) -> None:
@@ -1276,6 +1278,8 @@ class AppBridge(QObject):
             "aroundOn": False,
             "aroundLinked": [],
             "heartBeat": 1.0,
+            "aroundHead": [],
+            "aroundArrows": [],
             "aroundReview": {},
             "terror": {},
             "hud": {},
@@ -1720,6 +1724,8 @@ class AppBridge(QObject):
             if self._s["aroundAt"] and now - self._around_off_at >= AROUND_FADE_S:
                 self._set("around", dict(EMPTY_AROUND), self.aroundChanged)
                 self._set("aroundAt", {}, self.aroundAtChanged)
+                self._set("aroundHead", [], self.aroundHeadChanged)
+                self._set("aroundArrows", [], self.aroundArrowsChanged)
                 self._around_chunks = (None, ([], -1.0))
                 self._set("aroundLinked", [], self.aroundLinkedChanged)
                 self._around_linked_key = None
@@ -1774,8 +1780,12 @@ class AppBridge(QObject):
         shown = {id(d) for d in ar.on_screen(finds, (x, y), radius, arrows)}
         self._around_drawn = {n for n, d in enumerate(m.discovered) if id(d) in shown}
         self._around_radius = ar.next_radius(self._around_radius, nearest)
+        # the open piece of trail and the pointers are their OWN properties, emitted only when they change: a Shape
+        # whose path is handed a new list re-tessellates and costs a second frame, so nothing drawn as a path rides on
+        # the per-tick position (the last leg from the open piece to the dot is a plain line in QML)
         head = ar.trail_head(m.seg_trail, self._around_split[1] if self._around_split[0] == seg else -1.0)
-        head.append({"x": round(x, 2), "y": round(y, 2)})
+        self._set("aroundHead", head, self.aroundHeadChanged)
+        self._set("aroundArrows", arrows, self.aroundArrowsChanged)
         self._set(
             "aroundAt",
             {
@@ -1784,8 +1794,6 @@ class AppBridge(QObject):
                 "heading": round(heading, 1),
                 "walked": round(walked, 1),
                 "radius": self._around_radius,
-                "arrows": arrows,
-                "head": head,
                 "placed": rp is not None,
             },
             self.aroundAtChanged,
@@ -2017,6 +2025,22 @@ class AppBridge(QObject):
         # Round 4: "area" / "none" = the pane may not draw a dot. MapCanvas reads ``display`` itself: soft
         # regions (``bridge.regions``) for "area", nothing of the player for "none", plus ``reason``.
         heading = _f(p.heading_deg, -1.0)
+        if display in ("area", "none") and self._s["map"].get("w"):
+            # nothing of the player's position is drawn on a map under "area" / "none" (soft regions come from
+            # bridge.regions, "around you" from bridge.aroundAt): the dict changes only with what IS shown, and
+            # the pane repaints only when its content changes (perf review: a `player` emit on every pose)
+            return {
+                "display": display,
+                "switchSeq": _i(getattr(p, "switch_seq", 0)),
+                "reason": str(getattr(p, "reason", "") or ""),
+                "status": p.status.value,
+                "x": 0.0,
+                "y": 0.0,
+                "heading": -1.0,
+                "sigma": -1.0,
+                "conf": 0.0,
+                "relative": relative,
+            }
         return {
             "display": display,
             "switchSeq": _i(getattr(p, "switch_seq", 0)),
@@ -2097,6 +2121,9 @@ class AppBridge(QObject):
     # route after it ended (ui/around.py linked_view / review_view)
     # 1.0 = between beats .. 0.45 = the low of a beat (10 Hz steps while a heartbeat is heard, else 1.0)
     heartBeat = Property(float, lambda self: self._s["heartBeat"], notify=heartBeatChanged)
+    # the open piece of the segment's trail (to the dot, which QML joins with a line) and the edge pointers
+    aroundHead = Property("QVariantList", lambda self: self._s["aroundHead"], notify=aroundHeadChanged)
+    aroundArrows = Property("QVariantList", lambda self: self._s["aroundArrows"], notify=aroundArrowsChanged)
     aroundLinked = Property("QVariantList", lambda self: self._s["aroundLinked"], notify=aroundLinkedChanged)
     aroundReview = Property("QVariantMap", lambda self: self._s["aroundReview"], notify=aroundReviewChanged)
     # the 3-D map's layers for the pane (ui/map3d/live.py), rebuilt on change only; and where the player is in

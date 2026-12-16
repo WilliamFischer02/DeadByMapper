@@ -145,9 +145,9 @@ def test_around_you_from_the_first_second_a_carry_and_a_lock(qt, live, monkeypat
     t = now()
     _publish(app, _rel(t, 0.0), CheckpointObserved(ts_ns=int((t + 0.05) * S), kind="generator", source="label"))
     _publish(app, *_walk(t + 0.1, 0.0, 41.0))
-    assert _wait(qt, bridge, lambda: len(bridge.around.get("finds", [])) == 1 and bridge.aroundAt.get("arrows"))
+    assert _wait(qt, bridge, lambda: len(bridge.around.get("finds", [])) == 1 and bridge.aroundArrows)
     assert bridge.aroundAt["placed"] is True and bridge.aroundAt["heading"] == 0.0
-    (arrow,) = bridge.aroundAt["arrows"]
+    (arrow,) = bridge.aroundArrows
     assert arrow["first"] and arrow["label"] == "40 m" and arrow["bearing"] == 270.0
     assert "Generator ~40 m" in find("paneHint").property("text")
     assert bridge.noted["generator"] == 0  # drawn: not in the tally
@@ -162,7 +162,7 @@ def test_around_you_from_the_first_second_a_carry_and_a_lock(qt, live, monkeypat
     assert _wait(
         qt, bridge, lambda: bridge.noted.get("generator") == 2 and bridge.noted.get("word") == "before the carry"
     )
-    assert bridge.aroundAt["arrows"] == []
+    assert bridge.aroundArrows == []
 
     # a LOCKED dot held: the map view takes over (TO_MAP_S shortened for the test)
     t = now()
