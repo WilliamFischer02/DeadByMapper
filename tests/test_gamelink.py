@@ -51,6 +51,50 @@ def test_tailer_missing_file(tmp_path: Path):
     assert LogTailer(tmp_path / "nope.log").poll() == []
 
 
+def test_tailer_reads_only_through_the_shared_read(tmp_path: Path, monkeypatch):
+    """The game's log is opened with read / write / DELETE shared and held for one read only
+    (``game_config.read_bytes_shared``), never with Python's own open (no delete sharing)."""
+    from deadbymapper.gamelink import game_config
+
+    log = tmp_path / "DeadByDaylight.log"
+    log.write_bytes(b"old line\n")
+    real, calls = game_config.read_bytes_shared, []
+
+    def spy(path, offset=0, limit=game_config.MAX_INI_BYTES):
+        calls.append((Path(path).name, offset, limit))
+        with open(path, "rb") as f:  # (builtins.open: the spy's own read, not the code under test)
+            f.seek(offset)
+            return f.read(limit)
+
+    def no_path_open(self, *a, **k):
+        if self.name == "DeadByDaylight.log" and "a" not in (a[0] if a else k.get("mode", "r")):
+            raise AssertionError("the game's log opened with Path.open")
+        return real_open(self, *a, **k)
+
+    real_open = Path.open
+    monkeypatch.setattr(game_config, "read_bytes_shared", spy)
+    monkeypatch.setattr(Path, "open", no_path_open)
+    t = LogTailer(log)
+    assert t.poll() == []
+    with log.open("ab") as f:
+        f.write(b"new A\n")
+    assert t.poll() == ["new A"]
+    assert calls[0] == ("DeadByDaylight.log", 0, 4096)  # the sniff: the head only
+    assert calls[-1] == ("DeadByDaylight.log", len("old line\n"), len("new A\n"))  # only the new bytes
+    assert real is not spy
+
+
+def test_shared_read_takes_an_offset_and_a_limit(tmp_path: Path):
+    from deadbymapper.gamelink.game_config import read_bytes_shared
+
+    f = tmp_path / "x.bin"
+    f.write_bytes(bytes(range(100)))
+    assert read_bytes_shared(f) == bytes(range(100))
+    assert read_bytes_shared(f, 10, 5) == bytes(range(10, 15))
+    assert read_bytes_shared(f, 95, 50) == bytes(range(95, 100))
+    assert read_bytes_shared(f, 200, 5) == b""
+
+
 # --------------------------------------------------------------------------- parsing
 def test_log_parser_rules_and_events():
     import re

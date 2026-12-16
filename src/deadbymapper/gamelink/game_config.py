@@ -63,16 +63,19 @@ def parse_ini(text: str, path: Path | None = None) -> IniFile:
 MAX_INI_BYTES = 4 * 1024 * 1024  # a config file is a few kB; never slurp something else
 
 
-def read_bytes_shared(path: Path) -> bytes:
+def read_bytes_shared(path: Path, offset: int = 0, limit: int = MAX_INI_BYTES) -> bytes:
     """Read a file the GAME owns without getting in its way: opened for reading only, sharing read, write
     AND delete. Python's own ``open`` on Windows shares read and write but not delete, which would stop
     the game from renaming or deleting its own file during our read (review 8). Windows refuses to
     REPLACE a file anybody holds open, whatever the reader shares - so the handle lives only for this
     one read (well under a millisecond) and the watcher reads only after a change has held still.
-    We never write, lock or keep the handle."""
+    We never write, lock or keep the handle. ``offset`` / ``limit``: at most ``limit`` bytes from
+    ``offset`` on (the log tail reads its new bytes this way)."""
+    offset, limit = max(0, int(offset)), max(0, int(limit))
     if sys.platform != "win32":
         with path.open("rb") as f:
-            return f.read(MAX_INI_BYTES)
+            f.seek(offset)
+            return f.read(limit)
     import ctypes
     import msvcrt
     from ctypes import wintypes
@@ -95,7 +98,8 @@ def read_bytes_shared(path: Path) -> bytes:
         close(handle)  # never leave a handle on the game's file behind
         raise
     with os.fdopen(fd, "rb") as f:
-        return f.read(MAX_INI_BYTES)
+        f.seek(offset)
+        return f.read(limit)
 
 
 def read_ini(path: Path) -> IniFile:
