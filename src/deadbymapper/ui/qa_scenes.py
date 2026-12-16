@@ -43,6 +43,7 @@ SCENES = (
     "estimate",
     "locked",
     "locked_zoom",  # the same lock held 3 s: the pane has zoomed in on the player (ui.lock_zoom)
+    "locked_hint",  # zoomed, walked to the corner farthest from the next generator: the edge hint points to it
     "gates",
     "post",
     "learn_empty",
@@ -90,9 +91,40 @@ SCENES = (
     "places_area",
     "places_crumbs",
     "routes_places",
+    # the 3-D map (m14/ui, docs/UI_DESIGN.md "3-D map"): the pane under a lock with the finds as models, under an
+    # estimate, under an area (soft ground patches, no dot, no models through it), synthetic observed walls at
+    # map position (dot) and in the "around you" inset (area); the Maps page in 3-D on an outline map, the Test
+    # Arena and a two-floor map
+    "places_3d",
+    "walls_3d",
+    "places_3d_estimate",
+    "area_3d",
+    "walls_inset",
+    "maps_3d",
+    "maps_3d_arena",
+    "maps_3d_midwich",
+    # 2-D and 3-D side by side (docs/UI_DESIGN.md "3-D map"): the same moment in both views - the Test Arena locked
+    # (lock zoom off, then on), The Thompson House under an area, Midwich (two floors) under an area; the Maps page
+    # on the three maps (the model opens turned a third round), and the Test Arena's model dragged back to north-up
+    "cmp_arena_2d",
+    "cmp_arena_3d",
+    "cmp_arena_zoom_2d",
+    "cmp_arena_zoom_3d",
+    "cmp_thompson_2d",
+    "cmp_thompson_3d",
+    "cmp_midwich_2d",
+    "cmp_midwich_3d",
+    "cmp_maps_arena_2d",
+    "cmp_maps_arena_3d",
+    "cmp_maps_thompson_2d",
+    "cmp_maps_thompson_3d",
+    "cmp_maps_midwich_2d",
+    "cmp_maps_midwich_3d",
+    "cmp_maps_arena_north",
 )
 ARENA = "test_realm.test_arena"
 THOMPSON = "coldwind_farm.thompson_house"  # a real outline-only map: no generator / gate spots
+MIDWICH = "silent_hill.midwich_elementary_school"  # two floors in one frame: an area at most
 # route frame -> map for the scripted routes: map = R(35 deg) @ r + (20, 75)
 ROUTE_TRUE = (20.0, 75.0, 35.0)
 PANE_TITLE = "DeadByMapper - Minimap"
@@ -779,6 +811,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--frames", nargs="*", type=Path, default=[], help="game screenshots for see-through composites")
     ap.add_argument("--opacity", type=float, default=None, help="override settings.ui.pane_opacity")
     ap.add_argument("--pane-size", type=int, default=None, help="override settings.ui.pane_size (270 ... 630)")
+    ap.add_argument("--dash-size", default=None, help="the dashboard's size, WxH (e.g. 960x680)")
+    ap.add_argument(
+        "--fast",
+        action="store_true",
+        help="run only the steps of the scenes asked for (self-contained scenes, e.g. cmp_*), not the whole timeline",
+    )
     args = ap.parse_args(argv)
     _env()
 
@@ -908,6 +946,15 @@ def main(argv: list[str] | None = None) -> int:
 
         return go
 
+    def locked_hint() -> None:
+        nxt = next((g for g in bridge.gens if g.get("rank") == 1), None)
+        if nxt is None:
+            return
+        cx = 8.0 if nxt["x"] > 48 else 88.0
+        cy = 8.0 if nxt["y"] > 48 else 88.0
+        x0, y0 = 60.0, 44.0
+        director.walk([(x0 + (cx - x0) * i / 12, y0 + (cy - y0) * i / 12) for i in range(13)])
+
     def routes_detail() -> None:
         from deadbymapper.core.events import MatchState, MatchStateChanged
 
@@ -976,6 +1023,101 @@ def main(argv: list[str] | None = None) -> int:
             stub, crumb_route, {4: "pallet_dropped", 12: "vaulted", 18: "basement_exit", 26: "vaulted"}, relative=True
         )
 
+    def view3d(step: Callable[[], None]) -> Callable[[], None]:
+        def go() -> None:
+            bridge.setMapView("3d")
+            step()
+
+        return go
+
+    def synthetic_walls(seq: int, around: tuple[float, float] = (30.0, 42.0)) -> Any:
+        """Walls as the depth lane would report them (ROUTE frame = map - (10, 60) in these scenes): a corner
+        north-east of the player, a long wall to the west and a short one being confirmed (low confidence)."""
+        from deadbymapper.ui.map3d.live import ObservedMap, ObservedWall
+
+        ax, ay = around
+
+        def r(pts: list[tuple[float, float]]) -> tuple[tuple[float, float], ...]:
+            return tuple((ax + x - 10.0, ay + y - 60.0) for x, y in pts)
+
+        walls = (
+            ObservedWall(r([(3.0, -8.0), (9.0, -8.0), (9.0, -2.0)]), 0.9),
+            ObservedWall(r([(-6.0, -9.0), (-6.0, 5.0)]), 0.75, 2.6),
+            ObservedWall(r([(2.0, 4.0), (6.0, 6.0)]), 0.35),
+        )
+        cells = tuple((ax + x - 10.0, ay + y - 60.0, c) for x, y, c in ((-2.0, -5.0, 0.8), (-1.0, -5.0, 0.6)))
+        return ObservedMap(seq=seq, walls=walls, cells=cells, cell_m=1.0)
+
+    def walls_3d() -> None:
+        bridge.set_observed(synthetic_walls(1))
+
+    def walls_inset() -> None:
+        bridge.setMapView("3d")
+        director.places(ARENA, loop, loop_acts, display="area", regions=((32.0, 44.0, 12.0, 0.6),), reason="rough")
+        bridge.set_observed(synthetic_walls(2))
+
+    def area_3d() -> None:
+        bridge.set_observed(None)
+        director.places(
+            THOMPSON, loop, loop_acts, display="area", locked=False, regions=((60.0, 40.0, 14.0, 0.5),), reason="?"
+        )
+
+    def maps_3d(map_id: str) -> Callable[[], None]:
+        def go() -> None:
+            from deadbymapper.core.events import MatchState, MatchStateChanged
+
+            bridge.set_observed(None)
+            director.pub(MatchStateChanged(ts_ns=director.now(), state=MatchState.MENU))
+            bridge.setMapView("3d")
+            maps_sel(map_id)()
+
+        return go
+
+    def cmp_arena(view: str, zoom: bool) -> Callable[[], None]:
+        def go() -> None:
+            from deadbymapper.core.events import MatchState, MatchStateChanged
+
+            bridge.set_observed(None)
+            bridge.setPaneWindow("overlay")
+            bridge.setPaneMode("auto")
+            bridge.setMapCallouts("clock")
+            bridge.setMapTiles(True)
+            bridge.setLockZoom(zoom)
+            bridge.setMapView(view)
+            director.pub(MatchStateChanged(ts_ns=director.now(), state=MatchState.LOADING))
+            director.arena_trial()
+            director.locked()
+
+        return go
+
+    def cmp_area(map_id: str, view: str, region: tuple[float, float, float, float]) -> Callable[[], None]:
+        def go() -> None:
+            bridge.set_observed(None)
+            bridge.setLockZoom(True)
+            bridge.setMapView(view)
+            places(map_id, display="area", locked=False, regions=(region,), reason="not sure yet")()
+
+        return go
+
+    def cmp_maps(map_id: str, view: str, yaw: float | None = None) -> Callable[[], None]:
+        def go() -> None:
+            from PySide6.QtCore import QObject
+
+            from deadbymapper.core.events import MatchState, MatchStateChanged
+
+            bridge.set_observed(None)
+            director.pub(MatchStateChanged(ts_ns=director.now(), state=MatchState.MENU))
+            bridge.setMapView(view)
+            maps_sel(map_id)()
+            pump(0.4)
+            for win in qapp.topLevelWindows():
+                if win.title() == DASH_TITLE:
+                    mp = win.findChild(QObject, "mapsPage")
+                    if mp is not None and yaw is not None:
+                        mp.setProperty("yaw3d", yaw)
+
+        return go
+
     def routes_places() -> None:
         from deadbymapper.config.paths import recordings_dir
         from deadbymapper.core.events import MatchState, MatchStateChanged
@@ -996,6 +1138,7 @@ def main(argv: list[str] | None = None) -> int:
         "estimate": (director.estimate, ("pane", "dashboard")),  # + the Live page's quality block
         "locked": (director.locked, ("pane", "dashboard")),
         "locked_zoom": (lambda: None, ("pane",)),
+        "locked_hint": (locked_hint, ("pane",)),
         "gates": (director.gates, ("pane",)),
         "post": (director.post, ("pane", "dashboard")),
         "learn_empty": (director.learn_empty, ("dashboard",)),
@@ -1056,10 +1199,49 @@ def main(argv: list[str] | None = None) -> int:
         ),
         "places_crumbs": (places_crumbs, ("pane",)),
         "routes_places": (routes_places, ("dashboard",)),
+        "places_3d": (view3d(places(ARENA)), ("pane",)),
+        "walls_3d": (walls_3d, ("pane",)),
+        "places_3d_estimate": (view3d(places(THOMPSON, locked=False)), ("pane",)),
+        "area_3d": (area_3d, ("pane",)),
+        "walls_inset": (walls_inset, ("pane",)),
+        "maps_3d": (maps_3d(THOMPSON), ("dashboard",)),
+        "maps_3d_arena": (maps_3d(ARENA), ("dashboard",)),
+        "maps_3d_midwich": (maps_3d("silent_hill.midwich_elementary_school"), ("dashboard",)),
+        "cmp_arena_2d": (cmp_arena("2d", False), ("pane",)),
+        "cmp_arena_3d": (cmp_arena("3d", False), ("pane",)),
+        "cmp_arena_zoom_2d": (cmp_arena("2d", True), ("pane",)),
+        "cmp_arena_zoom_3d": (cmp_arena("3d", True), ("pane",)),
+        "cmp_thompson_2d": (cmp_area(THOMPSON, "2d", (60.0, 40.0, 14.0, 0.5)), ("pane",)),
+        "cmp_thompson_3d": (cmp_area(THOMPSON, "3d", (60.0, 40.0, 14.0, 0.5)), ("pane",)),
+        "cmp_midwich_2d": (cmp_area(MIDWICH, "2d", (40.0, 50.0, 14.0, 0.5)), ("pane",)),
+        "cmp_midwich_3d": (cmp_area(MIDWICH, "3d", (40.0, 50.0, 14.0, 0.5)), ("pane",)),
+        "cmp_maps_arena_2d": (cmp_maps(ARENA, "2d"), ("dashboard",)),
+        "cmp_maps_arena_3d": (cmp_maps(ARENA, "3d"), ("dashboard",)),
+        "cmp_maps_thompson_2d": (cmp_maps(THOMPSON, "2d"), ("dashboard",)),
+        "cmp_maps_thompson_3d": (cmp_maps(THOMPSON, "3d"), ("dashboard",)),
+        "cmp_maps_midwich_2d": (cmp_maps(MIDWICH, "2d"), ("dashboard",)),
+        "cmp_maps_midwich_3d": (cmp_maps(MIDWICH, "3d"), ("dashboard",)),
+        "cmp_maps_arena_north": (cmp_maps(ARENA, "3d", 0.0), ("dashboard",)),
     }
-    delays = {"switch_mid": 0.18, "area_marks": 0.6, "area_tally": 2.0, "dot_marks": 0.6, "locked_zoom": 3.0}
+    delays = {
+        "switch_mid": 0.18,
+        "area_marks": 0.6,
+        "area_tally": 2.0,
+        "dot_marks": 0.6,
+        "locked_zoom": 3.0,
+        "locked_hint": 2.0,
+        "cmp_arena_zoom_2d": 3.6,
+        "cmp_arena_zoom_3d": 3.6,
+    }
+    if args.dash_size:
+        dw, dh = (int(v) for v in args.dash_size.lower().split("x"))
+        for win in qapp.topLevelWindows():
+            if win.title() == DASH_TITLE:
+                win.resize(dw, dh)
     try:
         for name in SCENES:  # fixed order: the scenes are one trial's timeline
+            if args.fast and name not in args.scenes:
+                continue
             step, wins = steps[name]
             step()
             pump(delays.get(name, 1.2))

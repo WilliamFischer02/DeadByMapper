@@ -179,6 +179,13 @@ def norm_map_callouts(v: Any) -> str:
     return v if v in MAP_CALLOUTS else "clock"
 
 
+MAP_VIEWS = ("2d", "3d")
+
+
+def norm_map_view(v: Any) -> str:
+    return v if v in MAP_VIEWS else "3d"
+
+
 def pane_visible(pane_mode: str, mode: str, *, dismissed: bool = False) -> bool:
     """Is the minimap pane shown? "on"/"off" are the player's word; "auto" follows the trial."""
     if pane_mode == "on":
@@ -1033,6 +1040,85 @@ def _i(v: Any, default: int = 0) -> int:
         return default
 
 
+EMPTY_MAP3D: dict[str, Any] = {
+    "on": False,
+    "id": "",
+    "base": [],
+    "objects": [],
+    "walls": [],
+    "inset": [],
+    "wallsAt": "",
+    "zReserve": 0.0,
+    "squash": 1.0,
+    "zk": 0.0,
+    "genTop": 0.0,
+    "symbolM": 0.0,
+    "models": [],
+    "floors": [],
+}
+GEN_PERCEIVED = ("spawned", "completed", "regressing")
+GATE_PERCEIVED = ("found", "opened")
+
+
+def map3d_dot(pose: Any) -> bool:
+    """The 2-D pane draws a LOCKED dot for this pose, so the 3-D map may build on it (a roof cut, walls at map
+    position): the display is a dot (or ungoverned) and the pose is LOCKED. An estimate (a dot labelled as one), an
+    area, nothing: no - walls placed through a guess would look like a fact."""
+    if pose is None or pose.relative:
+        return False
+    disp = getattr(pose, "display", "") or ""
+    return disp in ("dot", "") and pose.status == PoseStatus.LOCKED
+
+
+def map3d_spots(gens: list[dict[str, Any]], gates: list[dict[str, Any]]) -> list[Any]:
+    """bridge.gens / bridge.gates -> 3-D spots: perceived this trial (worked on / seen) or learned from the player's
+    trials (``learned_*`` ids, confidence from their spread); an authored candidate stays a 2-D hollow diamond."""
+    from .map3d.live import Spot, spot_conf
+
+    out = []
+    for g in gens:
+        st = str(g.get("state", ""))
+        if st == "not_spawned":
+            continue
+        src = "perceived" if st in GEN_PERCEIVED else "learned" if str(g.get("id", "")).startswith("learned_") else ""
+        if src:
+            out.append(
+                Spot(str(g["id"]), "generator", _f(g["x"]), _f(g["y"]), src, spot_conf(_f(g.get("sigma"), 4.0)), st)
+            )
+    for e in gates:
+        st = str(e.get("state", ""))
+        src = "perceived" if st in GATE_PERCEIVED else "learned" if str(e.get("id", "")).startswith("learned_") else ""
+        if src:
+            out.append(
+                Spot(str(e["id"]), "exit_gate", _f(e["x"]), _f(e["y"]), src, 1.0, st, facing=_f(e.get("facing"), -1.0))
+            )
+    return out
+
+
+def map3d_finds(items: list[dict[str, Any]]) -> list[Any]:
+    """bridge.discovered items (already only the ones with a pin) -> 3-D finds."""
+    from .map3d.live import Find
+
+    return [
+        Find(
+            str(it.get("id", i)),
+            str(it.get("kind", "")),
+            round(_f(it.get("x")), 1),
+            round(_f(it.get("y")), 1),
+            bool(it.get("approx")),
+            _f(it.get("facing"), -1.0),
+        )
+        for i, it in enumerate(items)
+        if it.get("x") is not None and it.get("y") is not None
+    ]
+
+
+def _inside(p: tuple[float, float], poly: Any) -> bool:
+    from .map3d.scene import point_in_polygon
+
+    return point_in_polygon(p, poly)
+
+
 class AppBridge(QObject):
     modeChanged = Signal()
     linkChanged = Signal()
@@ -1045,6 +1131,8 @@ class AppBridge(QObject):
     crumbsChanged = Signal()
     hypothesesChanged = Signal()
     regionsChanged = Signal()
+    map3dChanged = Signal()
+    map3dAtChanged = Signal()
     terrorChanged = Signal()
     hudChanged = Signal()
     libraryChanged = Signal()
@@ -1079,9 +1167,12 @@ class AppBridge(QObject):
         self._pane_window = norm_pane_window(ui.pane_window)
         self._map_callouts = norm_map_callouts(ui.map_callouts)
         self._map_tiles = bool(ui.map_tiles)
-        # Zoom on lock (docs/UI_DESIGN.md "Zoom on lock"): on by default. `ui.lock_zoom` is a settings
-        # field proposed to the lead; until it exists the switch lives in memory for this run.
-        self._lock_zoom = bool(getattr(ui, "lock_zoom", True))
+        # Zoom on lock (docs/UI_DESIGN.md "Zoom on lock"): on by default, saved in `ui.lock_zoom`.
+        self._lock_zoom = bool(ui.lock_zoom)
+        # 2-D or 3-D map (docs/UI_DESIGN.md "3-D map"), saved in `ui.map_view`; anything else is 3-D (the default).
+        self._map_view = norm_map_view(ui.map_view)
+        self._map3d_keys: dict[str, Any] = {}
+        self._observed: Any = None
         self._map_cache: tuple[Any, dict[str, Any]] = (None, map_view(None))
         self._dismissed = False  # window mode closed by the player: hidden until the next trial
         # The in-game key's wish for NOW (True shown / False hidden / None: follow the mode). Never
@@ -1124,6 +1215,8 @@ class AppBridge(QObject):
             "crumbs": [],
             "hyp": [],
             "regions": [],
+            "map3d": dict(EMPTY_MAP3D),
+            "map3dAt": {},
             "terror": {},
             "hud": {},
             "library": {},
@@ -1263,6 +1356,14 @@ class AppBridge(QObject):
         )
         self._set("player", self._player(snap), self.playerChanged)
         self._set("regions", regions_view(m.pose), self.regionsChanged)
+        if self._map_view == "3d":
+            # the 3-D layers rebuild only when what they show changed (keys inside _map3d)
+            if self._tick % 3 == 0 or self._s["map3d"].get("id") != (snap.match.map.id if snap.match.map else ""):
+                self._set("map3d", self._map3d(snap, mode), self.map3dChanged)
+            self._set("map3dAt", self._map3d_at(snap.match.pose), self.map3dAtChanged)
+        elif self._s["map3d"].get("on"):
+            self._map3d_keys = {}
+            self._set("map3d", dict(EMPTY_MAP3D), self.map3dChanged)
         if self._tick % 3 == 0:
             self._set("quality", self._quality(snap), self.qualityChanged)
         new_mark = m.mark_seq != self._mark_seen
@@ -1518,6 +1619,177 @@ class AppBridge(QObject):
             turn_rough=bool(self._s["calibration"].get("rough", False)),
         )
 
+    # ---- the 3-D map (docs/UI_DESIGN.md "3-D map")
+    def set_observed(self, obs: Any) -> None:
+        """Walls the depth lane observed (``ui.map3d.live.ObservedMap``, ROUTE frame) - None clears them. Qt thread
+        only; the app side (lead) feeds it once the depth lane is wired; QA scenes feed synthetic data."""
+        self._observed = obs
+
+    def _map3d(self, snap: AppSnapshot, mode: str) -> dict[str, Any]:
+        from .map3d import live
+
+        mp = snap.match.map
+        if mp is None or not mp.floors:
+            self._map3d_keys = {}
+            return dict(EMPTY_MAP3D)
+        th = self._theme3d()
+        pose = snap.match.pose
+        dot = map3d_dot(pose)
+        keys = self._map3d_keys
+        out = dict(self._s["map3d"]) if self._s["map3d"].get("id") == mp.id else dict(EMPTY_MAP3D)
+        t0 = time.perf_counter()
+        changed = []
+        # the map: its roof comes off the building the dot is in (only with a dot; an area is not a place)
+        pos = (float(pose.x), float(pose.y)) if dot and pose is not None and not mp.is_multi_floor else None
+        home = next((st.id for st in mp.structures if pos is not None and _inside(pos, st.polygon_m)), "")
+        kb = (id(mp), self._map_tiles, home)
+        if keys.get("base") != kb:
+            keys["base"] = kb
+            out["zReserve"] = live.z_reserve(mp)
+            out["base"] = live.base_layer(mp, th, level=None, reference=self._map_tiles, pos_m=pos if home else None)
+            changed.append("base")
+        # spots and the finds with a pin: the same lists the 2-D layers draw from
+        spots = map3d_spots(self._s["gens"], self._s["gates"])
+        disc = self._s["discovered"] or {}
+        finds = (
+            map3d_finds(disc.get("items") or [])
+            if disc.get("frame") == "map" and not (pose is not None and pose.relative) and mode != "loading"
+            else []
+        )
+        ko = (id(mp), tuple(spots), tuple(finds))
+        if keys.get("objects") != ko:
+            keys["objects"] = ko
+            out["objects"] = live.object_layer(mp, th, spots, finds)
+            # the generators standing as models: their 2-D badge stands on the model's top
+            out["models"] = [sp.id for sp in spots if sp.kind == "generator"]
+            changed.append("objects")
+        # observed walls: on the map only with a dot, else in the inset in the route frame
+        obs = getattr(self, "_observed", None)
+        at, xf_key = "", None
+        if obs is not None and (obs.walls or obs.cells):
+            if dot and pose is not None and route_to_map(0.0, 0.0, pose) is not None:
+                o, ux = route_to_map(0.0, 0.0, pose), route_to_map(1.0, 0.0, pose)
+                at = "map"
+                xf_key = (round(o[0] * 4), round(o[1] * 4), round(math.degrees(math.atan2(ux[1] - o[1], ux[0] - o[0]))))  # type: ignore[index]
+            else:
+                at = "inset"
+        kw = (getattr(obs, "seq", None), at, xf_key)
+        if keys.get("walls") != kw:
+            keys["walls"] = kw
+            if at == "map":
+                out["walls"], out["inset"] = live.wall_layer(obs, th, lambda x, y: route_to_map(x, y, pose)), []
+            elif at == "inset":
+                out["walls"], out["inset"] = [], live.wall_layer(obs, th, None)
+            else:
+                out["walls"], out["inset"] = [], []
+            changed.append("walls")
+        if not changed and out.get("id") == mp.id:
+            return self._s["map3d"]
+        ms = (time.perf_counter() - t0) * 1000.0
+        out.update(
+            {
+                "on": True,
+                "id": mp.id,
+                **live.view_params(),
+                "w": float(mp.width_m or 96.0),
+                "h": float(mp.height_m or 96.0),
+                "floors": live.floors_of(mp),
+                "wallsAt": at,
+                "ms": round(ms, 2),
+            }
+        )
+        log.debug("map3d rebuilt %s in %.1f ms", "+".join(changed), ms)
+        return out
+
+    def _map3d_at(self, pose: Any) -> dict[str, Any]:
+        """Where the player is in the ROUTE frame, and facing where (for the inset). Empty without walls."""
+        obs = getattr(self, "_observed", None)
+        if obs is None or pose is None or self._s["map3d"].get("wallsAt") != "inset":
+            return {}
+        if pose.relative:
+            rx, ry = _f(pose.x), _f(pose.y)
+            hd = _f(pose.heading_deg)
+        elif pose.rel_xy is not None:
+            rx, ry = _f(pose.rel_xy[0]), _f(pose.rel_xy[1])
+            hd = (_f(pose.heading_deg) - _f(pose.psi_deg)) % 360.0
+        else:
+            return {}
+        return {"x": round(rx, 2), "y": round(ry, 2), "heading": round(hd, 1)}
+
+    def _theme3d(self) -> dict[str, object]:
+        th = getattr(self, "_theme_cache", None)
+        if th is None:
+            from .theme import theme
+
+            th = self._theme_cache = theme(self._app.settings.ui.palette)
+        return th
+
+    @Slot(str, int, float, result="QVariantMap")
+    def map3dFor(self, map_id: str, level: int, yaw: float = 0.0) -> dict[str, Any]:
+        """The 3-D map of any map for the Maps page: the map with its reference layout and the spots learned from
+        the player's trials. ``level``: the floor shown on a two-floor map (-1 = not chosen: every floor a ghost).
+        ``yaw``: the page's turn (degrees; dragging turns the model, a double-click resets it to 0)."""
+        from .map3d import live
+
+        reg = getattr(self._app, "maps", None) or self._app.registry
+        try:
+            mp = reg.get(map_id) if map_id and map_id in reg else None
+        except Exception:
+            mp = None
+        if mp is None or not mp.floors:
+            return dict(EMPTY_MAP3D)
+        th = self._theme3d()
+        t0 = time.perf_counter()
+        lvl = int(level) if int(level) >= 0 and mp.is_multi_floor else None
+        spots = [
+            live.Spot(
+                g.id,
+                "generator",
+                _f(g.pos_m[0]),
+                _f(g.pos_m[1]),
+                "learned",
+                live.spot_conf(_f(g.sigma_m, 4.0)),
+                floor=g.floor,
+            )
+            for g in mp.generators
+            if str(g.id).startswith("learned_")
+        ] + [
+            live.Spot(
+                e.id,
+                "exit_gate",
+                _f(e.pos_m[0]),
+                _f(e.pos_m[1]),
+                "learned",
+                live.spot_conf(_f(e.sigma_m, 4.0)),
+                facing=_f(getattr(e, "facing_deg", None), -1.0),
+                floor=getattr(e, "floor", "ground"),
+            )
+            for e in mp.exit_gates
+            if str(e.id).startswith("learned_")
+        ]
+        turn = live.Turn.of(mp, float(yaw))
+        base = live.base_layer(mp, th, level=lvl, reference=True, turn=turn)
+        objects = live.object_layer(mp, th, spots, [], turn=turn)
+        return {
+            "on": True,
+            "id": mp.id,
+            "base": base,
+            "objects": objects,
+            "models": [sp.id for sp in spots if sp.kind == "generator"],
+            "walls": [],
+            "inset": [],
+            "wallsAt": "",
+            "zReserve": live.z_reserve(mp),
+            **live.view_params(),
+            "yaw": round(float(yaw) % 360.0, 2),
+            "w": turn.w if turn is not None else float(mp.width_m or 96.0),
+            "h": turn.h if turn is not None else float(mp.height_m or 96.0),
+            "floors": live.floors_of(mp),
+            "level": -1 if lvl is None else lvl,
+            "learned": len(spots),
+            "ms": round((time.perf_counter() - t0) * 1000.0, 2),
+        }
+
     def _registry_map(self, map_id: str) -> MapData | None:
         reg = self._app.registry
         try:
@@ -1617,7 +1889,11 @@ class AppBridge(QObject):
     mapCallouts = Property(str, lambda self: self._map_callouts, notify=mapDetailChanged)  # clock | zones | off
     mapTiles = Property(bool, lambda self: self._map_tiles, notify=mapDetailChanged)
     lockZoom = Property(bool, lambda self: self._lock_zoom, notify=mapDetailChanged)
-    lockZoomSaved = Property(bool, lambda self: "lock_zoom" in type(self._app.settings.ui).model_fields, constant=True)
+    mapView = Property(str, lambda self: self._map_view, notify=mapDetailChanged)  # 2d | 3d
+    # the 3-D map's layers for the pane (ui/map3d/live.py), rebuilt on change only; and where the player is in
+    # the ROUTE frame (the "around you" inset moves its content, it never rebuilds it per frame)
+    map3d = Property("QVariantMap", lambda self: self._s["map3d"], notify=map3dChanged)
+    map3dAt = Property("QVariantMap", lambda self: self._s["map3dAt"], notify=map3dAtChanged)
     quitting = Property(bool, lambda self: getattr(self, "_quitting", False), notify=quittingChanged)
     calibration = Property("QVariantMap", lambda self: self._s["calibration"], notify=calibrationChanged)
     discovered = Property("QVariantMap", lambda self: self._s["discovered"], notify=discoveredChanged)
@@ -1809,9 +2085,19 @@ class AppBridge(QObject):
         if v == self._lock_zoom:
             return
         self._lock_zoom = v
-        if "lock_zoom" in type(self._app.settings.ui).model_fields:
-            self._app.settings.ui.lock_zoom = v  # type: ignore[attr-defined]
-            self.request_save()
+        self._app.settings.ui.lock_zoom = v
+        self.request_save()
+        self.mapDetailChanged.emit()
+
+    @Slot(str)
+    def setMapView(self, view: str) -> None:
+        """The map drawn top-down ("2d") or oblique ("3d") on the Maps page and the pane."""
+        v = norm_map_view(view)
+        if v == self._map_view:
+            return
+        self._map_view = v
+        self._app.settings.ui.map_view = v
+        self.request_save()
         self.mapDetailChanged.emit()
 
     @Slot(bool)

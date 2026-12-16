@@ -247,12 +247,14 @@ reads larger.
 - Never for an area, an estimate, a breadcrumb or a two-floor map (`map.multiFloor`), whatever the status,
   and not once the exit gates are powered: the gates are at the map's edges and the hint sends the player
   to one (the first render had the remembered gate off the zoomed view).
+- Zoomed, when the ringed NEXT generator is outside the view, a tab stands in for it at the edge, where the
+  line from the dot to it leaves the view: the generator's own diamond (upright, its state) in a dark disc
+  ringed like the marker (breathing with it) and a pointer on the disc towards it. The camera never moves
+  for it; in view, unzoomed, gates powered or no next generator: no tab (`nextGenHint`, scene `locked_hint`).
 - Zoomed, a marker whose box would cross the canvas edge is not drawn (a vector glyph is not clipped by
   every backend). The software scene graph (offscreen QA) still draws long structure / outline strokes past
   the canvas edge while zoomed; the GPU backend the app runs on clips them.
-- The setting: `ui.lock_zoom` (default on) is PROPOSED to the lead (config/settings.py is the lead's);
-  until the field exists the switch works for the running session and is not saved
-  (`bridge.lockZoomSaved` says which). QA: scene `locked_zoom` (`qa_scenes`), the demo zooms once its
+- The setting: `ui.lock_zoom` (default on, saved; Minimap card ZOOM "On lock" | "Off"). QA: scene `locked_zoom` (`qa_scenes`), the demo zooms once its
   lock has held.
 
 ### Data quality, at all times (`bridge.quality`, `ui/quality.py`)
@@ -440,12 +442,18 @@ The live pool grouped by realm, with status badges, on the left; the selected ma
 legend inside the map. A map without a layout says so ("the pane shows your route as a breadcrumb").
 
 **Map training** (`TrainingBar`, learning/readiness.py, docs/LEARNING.md "Map training"): every list row
-carries a 40 px bar - fill = the score 0..1, two hairline notches where "Finds areas" (0.35) and "Locks on"
-(0.70) begin; the map's own panel adds the stage word, "Limited by: ..." and "Likely left: ... (basis)".
-The Learning page lists every map played in learn mode, best trained first (`MapTrainingCard`). Meaning is
-never colour-only: the word, the fill length and the notches carry it; the colour repeats it (amber
-Learning, blue Finds areas, green Locks on, muted No data / Outline only). An untouched map is an empty
-track. No percentages: the score is a guess-laden model, the stage and the limit are what to read.
+carries a 120 x 6 px bar (the owner's "accuracy bar on each map", 2026-12-15) - fill = the score 0..1, two
+notches where "Finds areas" (0.35) and "Locks on" (0.70) begin - and the score in percent beside it,
+right-aligned in a fixed column so the list reads as a column of numbers. An untouched map is an empty
+track and "0 %". A short row shortens the bar first (down to 40 px, 4 px high below 96 px); the map-data
+status pill (stub / partial / verified) stays in a row only where name + bar + percent + pill all fit,
+and is always on the map's own panel, right of the TRAINING line. That panel adds the stage word,
+"Limited by: ..." and "Likely left: ... (basis)". The list can be ordered "By realm" (headers) or "Best
+trained" (flat, score then name; a view choice, not saved). The Learning page lists every map played in
+learn mode, best trained first (`MapTrainingCard`, bar + percent + stage). Meaning is never colour-only:
+the number, the fill length, the notches and the word carry it; the colour repeats it (amber Learning,
+blue Finds areas, green Locks on, muted No data / Outline only). The percent is the readiness model's
+score, not a measured accuracy: the stage and the limit say what it rests on.
 
 ### Small windows (a layout system, not per-page patches)
 The owner keeps the dashboard on a small side screen. Every page is usable from **640 x 400 logical px**
@@ -477,8 +485,10 @@ come from breakpoints in `ui/theme.py`, read by every page:
 - **The window comes up fully visible** (`ui/dashboard_window.py`): never larger than its screen's
   available area (down to the minimum), pushed back onto a screen when it is partly off one, moved to the
   primary screen when its screen is unplugged, refitted when the screen's area changes. A window that
-  already fits is never touched. (The dashboard's size and place are not saved yet: that needs settings
-  fields - proposed to the lead.)
+  already fits is never touched. Where the PLAYER puts and sizes it is saved (`ui.dashboard_x/y/w/h`, not the
+  pane's `window_*`) and restored at the next start, fitted to the screens there are then; a geometry the
+  fitter set itself (its screen was gone) is never saved, so the spot on the side screen survives a start
+  without it. Maximised / minimised states are not saved.
 - The map picker's popup is never larger than the window.
 - **Checked by a machine, then by eye**: `ui/layout_audit.py` walks the rendered item tree and fails on
   text wider than its box, wrapped text taller than its box, text on text, a control on a control or a
@@ -547,15 +557,60 @@ The dashboard may be denser, but still uses the same tokens and type ramp:
   - F6 = I'm changing floor here (stairs / a drop; "Floor change noted", a step glyph; never a find).
 - No key toggles the pane yet: any new observed key needs the player's explicit OK (FAIR_PLAY).
 
-## 3-D map (SCAFFOLD, off, unreachable - docs/research/2026-12-15/3_map3d.md)
-`ui/map3d/` builds a 3-D scene from the map data (our own low-poly models, no assets) and draws it in the 2-D
-scene graph (`Map3DView.qml`, oblique projection: the floor plan is exactly the 2-D map, height goes up-right).
-Cut-away: inside a building the roof and everything above the player's level are hidden and the storey on view
-is cut open to its 1.2 m wall band; on stairs the upper floor appears at 0.58 / disappears at 0.42 of the flight;
-a floor that is not known is its own state (every floor a ghost outline, a thing of unknown floor a plumb line).
-Reference material is dashed and unfilled. No page shows it and no setting reaches it (`ENABLED = False`, pinned
-by tests/test_map3d.py); the full version keeps the marker language above as its overlay. Prototype renders:
-`uv run python -m deadbymapper.ui.map3d.proto --out <dir>`.
+## 3-D map (`ui.map_view` "3d" | "2d", default "3d"; VIEW on the Minimap card, 2D | 3D on the Maps page)
+One setting, both places; 2D stays one click away (a file that says "2d" keeps it). The renderer is our own
+(docs/research/2026-12-15/3_map3d.md, option B: low-poly models, parallel projection, painter's order, Qt Quick
+Shapes - no new dependency, renders offscreen).
+
+**The projection: from the south, tilted, yaw 0 on the pane.**
+
+    px = ox + x * s
+    py = oy + (y * sin(t) - z * Z_EXAG * cos(t)) * s        t = 45 deg, Z_EXAG = 1.8
+
+Ground y is squashed by sin t, height goes straight up. `Z_EXAG` is a DRAWING STYLE (walls and symbols read at a
+glance; nothing is measured from it), as are the 3.5 m outer wall, the 1 m floor plates and a two-floor map's floors
+drawn 7 m apart. px(x) and py(y) stay SEPARABLE: on the ground (z = 0) it is the 2-D mapping with a smaller y scale
+`sy = s * sin t`. `MapCanvas` has `s` and `sy`, and every 2-D layer uses `sy` for y: ground circles become ellipses
+(soft regions, terror ring, the halo), the heading cone and the trail are squashed with the ground, icons and labels
+stay upright and unsquashed, and the hit test (`tapMap`), the lock zoom (dead zone, clamp) and the edge tab use the
+same mapping - zoom on lock works in 3-D too. `ui/map3d/live.py` returns faces in ground metres
+`(u, v) = (x, y - z * ZK)`, `ZK = Z_EXAG cos t / sin t`; `Faces3D.qml` maps them with the canvas's `ox + u s`,
+`oy + v sy`, so a ground point lands exactly where the 2-D layers draw it (tested: the dot, a generator and the main
+building's corner undo to the same metres in 2-D and 3-D; a region covers the same metres).
+
+Everything that depends on where the player is - the dot, the trail, the soft regions, the terror ring, the badges
+of generators / gates / finds, the edge tab - is still drawn by the 2-D layers on the ground, under the same governor
+gates: "nothing appears in 3-D that 2-D would refuse" holds by construction, not by a second copy of the rules.
+
+| Layer (`bridge.map3d`) | What | Look |
+|---|---|---|
+| ground (2-D) | the canvas's own outline fill and 8 m grid, squashed | drawn first; what stands on the ground covers the grid |
+| `base` | the outer wall in 6 m pieces (`OUTER_WALL_H` 3.5 m; a piece facing the viewer 0.5 m, so it never hides the floor) with a light top edge (`m3dWallTop`); buildings; a short ground shadow (`m3dShadow`, down-right); two-floor maps as plates | three tones per solid from `m3dStruct`: roof / top 1.0 (a north roof slope 0.86), south wall 0.74, sides and inside 0.52; dark 1 px edges (`m3dEdge`). Reference buildings / shack (`fixed: false`) are translucent volumes (`m3dRefFill`, 45 %) with a dashed `refStroke` edge and a half shadow - on the pane only under TILES, as in 2-D. Faces edge-on to the view (east / west walls at yaw 0) have no area and are not drawn |
+| `objects` | learned generator / gate spots (`learned_*`, confidence from their spread: 1 at <= 2 m, 0.5 at 4 m), perceived ones (worked on / found), the finds of this trial WITH a pin (dropped pallet, vault window, gate, basement, generator) | models standing on the ground in the 2-D colours; a generator has a flat diamond base mark at its true spot and its 2-D badge stands on the model's top (`genTop`); a learned spot's alpha = 0.3 + 0.7 x confidence; an `approx` pin is dashed and translucent; an authored candidate gets no model. Under ~10 px per model (`symbolM * s < 10`) there are no models, only the flat glyphs: nothing piles up at 270 px |
+| `walls` / `inset` | walls the depth lane observed (`live.ObservedMap`, ROUTE frame) | the player's hue (`m3dSeen`), alpha by confidence (dashed below 0.5). On the map only with a LOCKED dot (through the pose's route -> map transform); otherwise in the "around you" inset (bottom left, 24 m across, centred on the player, route-frame orientation, tilted like the map) |
+
+- Two floors: the upper floor is a plate floating above the ground floor (dashed plumb lines at its corners show
+  the gap). Pane: the floor is not known (no floor state yet) - every plate a ghost, nothing preferred. Maps page:
+  a floor switch (Ground | Upper); the floor not shown is drawn at 25 %.
+- The building the LOCKED dot is in loses its roof (cut-away). No dot (area, estimate, nothing): no building is
+  "yours".
+- The fit keeps `live.z_reserve(map)` metres of height above the map (one number per map: nothing that appears
+  later moves the map). A square map in a square pane is wider than tall once tilted: the map fills the width and
+  leaves a band above and below (the map is never cropped east / west - gates and generators sit at its edges).
+- Maps page only (no live layers there): drag left / right turns the model about the map's middle (`live.Turn`);
+  it opens a third of a turn round (30 deg, a three-quarter view in which every wall shows), a double-click goes
+  back there, dragged to 0 it is the pane's view. Turned, the model draws its own ground and grid and the 2-D labels
+  give way (they are not turned).
+- Cost: rebuilt on CHANGE only (map / tiles / the dot's building; spots and pinned finds; observed walls' `seq` or
+  the route -> map transform; the Maps page's turn, at most every 30 ms while dragging), never per frame.
+- The depth lane's contract: `ObservedMap(seq, walls=(ObservedWall(pts, confidence, height_m),...), cells=((x, y,
+  confidence),...), cell_m)`, ROUTE frame metres; `cells_from_grid` turns a log-odds grid into merged cells (at most
+  600 drawn). `bridge.set_observed(obs)` takes it on the Qt thread (the app side is the lead's to wire).
+- QA: `cmp_*` scenes render the same moment in 2-D and 3-D (Test Arena locked with lock zoom off / on, Thompson
+  House and Midwich under an area, the Maps page on the three maps, the arena dragged to north-up); `--fast` runs
+  only the scenes asked for, `--dash-size WxH` sizes the dashboard. Older scenes: `places_3d`, `walls_3d`,
+  `places_3d_estimate`, `area_3d`, `walls_inset`, `maps_3d*`. The prototype view `Map3DView.qml` and `map3d.proto`
+  stay a prototype.
 
 ## Visual QA workflow for agents
 ```

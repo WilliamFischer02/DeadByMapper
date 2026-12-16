@@ -19,6 +19,9 @@ import QtQuick.Window
 Item {
     id: cv
     clip: true
+    // zoomed, shapes reach past the canvas: the software scene graph (offscreen QA) does not clip Shapes - one
+    // layer at 1:1 does (as the inset and PageScroll); the hardware backends clip by themselves
+    layer.enabled: zt > 0 && GraphicsInfo.api === GraphicsInfo.Software && Screen.devicePixelRatio === 1
 
     property bool live: true
     property real k: 1
@@ -58,22 +61,40 @@ Item {
     readonly property real mapH: hasMap ? mapData.h : 96
     readonly property real pad: 10
     // the whole map fitted to the canvas ...
-    readonly property real s0: Math.max(0.01, Math.min((width - 2 * pad) / mapW, (height - 2 * pad) / mapH))
+    readonly property real s0: Math.max(0.01, Math.min((width - 2 * pad) / fitW, (height - 2 * pad) / ((fitH + e3y) * squash)))
+    // ---- 3-D map (docs/UI_DESIGN.md "3-D map", ui/map3d/live.py): the map seen from the south, tilted - ground y
+    // is squashed (sy = s * squash), heights go straight up; px(x) and py(y) stay separable, so every 2-D layer
+    // (dot, trail, regions, badges, hit test, zoom) keeps its code with `sy` for y and lands on the same ground as
+    // the 3-D faces. Nothing appears in 3-D that the 2-D view would refuse. The fit keeps room above the map for
+    // heights (e3y, ground metres). The Maps page may turn the model (`turned`): then only the 3-D faces draw.
+    property var m3d: live ? bridge.map3d : ({})
+    readonly property bool view3d: bridge.mapView === "3d" && !!m3d && m3d.on === true && hasMap
+    readonly property real squash: view3d ? Number(m3d.squash || 1) : 1
+    readonly property real e3y: view3d ? Number(m3d.zk || 0) * Number(m3d.zReserve || 0) : 0
+    readonly property bool turned: view3d && Number(m3d.yaw || 0) !== 0
+    readonly property real fitW: turned ? Number(m3d.w || mapW) : mapW
+    readonly property real fitH: turned ? Number(m3d.h || mapH) : mapH
+    // generators stand as models when one is at least ~10 px wide; smaller, the flat glyph only (no pile)
+    readonly property bool models3d: view3d && Number(m3d.symbolM || 0) * s >= 10
+    readonly property var modelIds: models3d ? (m3d.models || []) : []
+    readonly property real genLift: models3d ? Number(m3d.genTop || 0) * sy : 0
     // ... and, only while a LOCKED dot is shown, a little closer (docs/UI_DESIGN.md "Zoom on lock"):
     // `zoom` eases 1 -> zoomK, the view centres on the player (a dead-zone camera that re-centres only
     // when the player leaves the middle of the view) and never shows space beyond the map's border.
     readonly property real s: s0 * zoom
+    readonly property real sy: s * squash
     readonly property real zt: zoomK > 1 ? Math.max(0, Math.min(1, (zoom - 1) / (zoomK - 1))) : 0
     readonly property real viewCX: (mapW / 2) * (1 - zt) + camX * zt
     readonly property real viewCY: (mapH / 2) * (1 - zt) + camY * zt
-    readonly property real ox: Math.round(axisOrigin(width, mapW, viewCX))
-    readonly property real oy: Math.round(axisOrigin(height, mapH, viewCY))
-    // where the map's 0 lands on one axis for a view centred on `c` metres: the map fills the view
-    // (clamped at its border) when it is larger than the view, and is centred when it is not
-    function axisOrigin(view, len, c) {
-        var span = len * s
+    readonly property real ox: Math.round(axisOrigin(width, fitW, viewCX, s))
+    // in 3-D the drawing starts e3y above the map's 0 (the heights of whatever stands at its top edge)
+    readonly property real oy: Math.round(axisOrigin(height, fitH + e3y, viewCY + e3y, sy) + e3y * sy)
+    // where the start of `len` metres lands on one axis (`sc` px per metre) for a view centred on `c` metres
+    // from that start: the map fills the view (clamped at its border) when it is larger, centred when not
+    function axisOrigin(view, len, c, sc) {
+        var span = len * sc
         if (span <= view - 2 * pad) return (view - span) / 2
-        return Math.min(pad, Math.max(view - pad - span, view / 2 - c * s))
+        return Math.min(pad, Math.max(view - pad - span, view / 2 - c * sc))
     }
 
     // ---- zoom on lock: never for an area, an estimate, a breadcrumb or a two-floor map, and not once the
@@ -98,15 +119,16 @@ Item {
     onZoomForbiddenChanged: if (zoomForbidden) { zoomIn.stop(); zoomOut.stop(); zoomed = false }
     Timer { id: zoomIn; interval: 2000; onTriggered: if (cv.zoomWanted) { cv.aimCamera(true); cv.zoomed = true } }
     Timer { id: zoomOut; interval: 1500; onTriggered: if (!cv.zoomWanted) cv.zoomed = false }
-    // the camera centre (metres) for the player at (x, y), clamped so the zoomed view stays on the map
-    function camAxis(c, view, len) {
-        var half = (view / 2 - pad) / (s0 * zoomK)
-        return len <= 2 * half ? len / 2 : Math.max(half, Math.min(len - half, c))
+    // the camera centre (metres) for the player at c on one axis whose drawing spans lo..hi metres (`sc` px per
+    // metre before the zoom), clamped so the zoomed view stays on the map
+    function camAxis(c, view, lo, hi, sc) {
+        var half = (view / 2 - pad) / (sc * zoomK)
+        return hi - lo <= 2 * half ? (lo + hi) / 2 : Math.max(lo + half, Math.min(hi - half, c))
     }
     // dead zone: re-centre an axis only when the player has left the middle 40 % of the view on it
     function aimCamera(force) {
-        var tx = camAxis(shownMX, width, mapW), ty = camAxis(shownMY, height, mapH)
-        var dx = (shownMX - camX) * s0 * zoomK, dy = (shownMY - camY) * s0 * zoomK
+        var tx = camAxis(shownMX, width, 0, mapW, s0), ty = camAxis(shownMY, height, -e3y, mapH, s0 * squash)
+        var dx = (shownMX - camX) * s0 * zoomK, dy = (shownMY - camY) * s0 * squash * zoomK
         if (force || (Math.abs(dx) > 0.2 * width && Math.abs(tx - camX) > 0.5)) camX = tx
         if (force || (Math.abs(dy) > 0.2 * height && Math.abs(ty - camY) > 0.5)) camY = ty
     }
@@ -237,7 +259,7 @@ Item {
     }
 
     function px(xm) { return ox + xm * s }
-    function py(ym) { return oy + ym * s }
+    function py(ym) { return oy + ym * sy }
     // Hairlines are snapped in DEVICE pixels (the canvas origin sits on the 4 px grid, so it is on a
     // device pixel at 100/125/150/175/200 %): one hairline = floor(dpr) device px, never 1.5 px.
     readonly property real dpr: Screen.devicePixelRatio > 0 ? Screen.devicePixelRatio : 1
@@ -301,13 +323,14 @@ Item {
     MouseArea {
         anchors.fill: parent
         enabled: cv.live && !cv.idle && !bridge.clickThrough && cv.hasMap
-        onClicked: (mouse) => bridge.tapMap((mouse.x - cv.ox) / cv.s, (mouse.y - cv.oy) / cv.s)
+        onClicked: (mouse) => bridge.tapMap((mouse.x - cv.ox) / cv.s, (mouse.y - cv.oy) / cv.sy)
     }
 
     // ------------------------------------------------------------ map layer
+    // the ground: in 3-D (not turned) too - the tilted ground is this outline with the y squash
     Shape {
         anchors.fill: parent
-        visible: cv.hasMap
+        visible: cv.hasMap && !cv.turned
         ShapePath {
             fillColor: theme.mapFillGlass
             strokeColor: theme.mapStroke
@@ -321,9 +344,9 @@ Item {
     // Absent file = no underlay (bridge.underlay is empty). Downscaled with mipmaps, never upscaled art.
     Item {
         id: underlay
-        visible: cv.hasMap && !!cv.under.url
+        visible: cv.hasMap && !!cv.under.url && !cv.turned
         x: cv.ox; y: cv.oy
-        width: Math.round(cv.mapW * cv.s); height: Math.round(cv.mapH * cv.s)
+        width: Math.round(cv.mapW * cv.s); height: Math.round(cv.mapH * cv.sy)
         clip: true
         opacity: (cv.under.opacity || 0) * cv.glass
         Image {
@@ -336,7 +359,7 @@ Item {
             // image pixel (px, py) -> metres (a px + b py + c, d px + e py + f) -> canvas (x s)
             transform: Matrix4x4 {
                 matrix: Qt.matrix4x4(cv.s * (cv.under.a || 0), cv.s * (cv.under.b || 0), 0, cv.s * (cv.under.c || 0),
-                                     cv.s * (cv.under.d || 0), cv.s * (cv.under.e || 0), 0, cv.s * (cv.under.f || 0),
+                                     cv.sy * (cv.under.d || 0), cv.sy * (cv.under.e || 0), 0, cv.sy * (cv.under.f || 0),
                                      0, 0, 1, 0,
                                      0, 0, 0, 1)
             }
@@ -346,17 +369,17 @@ Item {
     // one faint square = one 8 m border-wall segment (the game's own distance unit); under the tiles
     // switch every second line is the 16 m tile lattice, a step brighter
     Repeater {
-        model: cv.hasMap ? Math.floor((cv.mapW - cv.gx0) / 8) + 1 : 0
+        model: cv.hasMap && !cv.turned ? Math.floor((cv.mapW - cv.gx0) / 8) + 1 : 0
         Rectangle {
             readonly property real at: cv.gx0 + index * 8
             x: cv.snap(cv.px(at)); y: cv.oy
-            width: cv.hair; height: Math.round(cv.mapH * cv.s)
+            width: cv.hair; height: Math.round(cv.mapH * cv.sy)
             color: cv.showTiles ? (cv.isLattice(at, cv.lx0) ? theme.lattice : theme.grid)
                                 : (index % 4 === 0 ? theme.gridMajor : theme.grid)
         }
     }
     Repeater {
-        model: cv.hasMap ? Math.floor((cv.mapH - cv.gy0) / 8) + 1 : 0
+        model: cv.hasMap && !cv.turned ? Math.floor((cv.mapH - cv.gy0) / 8) + 1 : 0
         Rectangle {
             readonly property real at: cv.gy0 + index * 8
             x: cv.ox; y: cv.snap(cv.py(at))
@@ -369,7 +392,7 @@ Item {
     // 3 x 3 keypad zones: faint dividers, clipped to the outline (bridge: zoneLines)
     Shape {
         anchors.fill: parent
-        visible: cv.hasMap && cv.callouts === "zones"
+        visible: cv.hasMap && cv.callouts === "zones" && !cv.turned
         ShapePath {
             fillColor: "transparent"
             strokeColor: theme.zoneLine
@@ -383,7 +406,7 @@ Item {
     Shape {
         objectName: "tileRefs"
         anchors.fill: parent
-        visible: cv.showTiles && (cv.tg.refs || []).length > 0
+        visible: cv.showTiles && (cv.tg.refs || []).length > 0 && !cv.turned
         ShapePath {
             fillColor: "transparent"
             strokeColor: theme.refStroke
@@ -394,8 +417,17 @@ Item {
         }
     }
 
+    // 3-D: what stands on the ground (over the grid, which lies on it) - the outer wall, buildings in three tones
+    // with short shadows, reference buildings as translucent volumes, two-floor plates
+    Faces3D {
+        objectName: "m3dBase"
+        anchors.fill: parent
+        visible: cv.view3d
+        faces: cv.view3d ? (cv.m3d.base || []) : []
+        s: cv.s; sy: cv.sy; ox: cv.ox; oy: cv.oy
+    }
     Repeater {
-        model: cv.mapData.structures || []
+        model: cv.view3d ? [] : (cv.mapData.structures || [])  // in 3-D the base layer draws them
         Shape {
             anchors.fill: parent
             readonly property bool ref: modelData.fixed === false
@@ -416,7 +448,7 @@ Item {
     // ------------------------------------------------------------ detail labels (under every marker)
     // letters on structures and reference squares: under the tiles switch, only where they fit
     Repeater {
-        model: cv.hasMap && cv.tiles && !cv.small ? (cv.mapData.structures || []) : []
+        model: cv.hasMap && cv.tiles && !cv.small && !cv.turned ? (cv.mapData.structures || []) : []
         MapLabel {
             readonly property var bb: cv.bboxCentre(modelData.points)
             visible: (modelData.label || "") !== "" && (!cv.live || modelData.fixed !== false || cv.tiles)
@@ -431,7 +463,7 @@ Item {
         }
     }
     Repeater {
-        model: cv.showTiles && !cv.small && cv.tilePx >= 24 * cv.k ? (cv.tg.refs || []) : []
+        model: cv.showTiles && !cv.small && !cv.turned && cv.tilePx >= 24 * cv.k ? (cv.tg.refs || []) : []
         MapLabel {
             visible: modelData.letter !== ""
             x: Math.round(cv.px(modelData.x)); y: Math.round(cv.py(modelData.y))
@@ -445,7 +477,7 @@ Item {
     }
     // callout words (MID, TOP MID ...): dim, and only while a tile is wide enough to hold one
     Repeater {
-        model: cv.hasMap && cv.callouts !== "off" && cv.tilePx >= 40 * cv.k ? (cv.mapData.words || []) : []
+        model: cv.hasMap && cv.callouts !== "off" && !cv.turned && cv.tilePx >= 40 * cv.k ? (cv.mapData.words || []) : []
         MapLabel {
             x: Math.round(cv.px(modelData.x)); y: Math.round(cv.py(modelData.y))
             text: modelData.t
@@ -457,7 +489,7 @@ Item {
         }
     }
     Repeater {
-        model: cv.hasMap && cv.callouts === "zones" ? (cv.mapData.zones || []) : []
+        model: cv.hasMap && cv.callouts === "zones" && !cv.turned ? (cv.mapData.zones || []) : []
         MapLabel {
             x: Math.round(cv.px(modelData.x)); y: Math.round(cv.py(modelData.y))
             text: modelData.t
@@ -470,7 +502,7 @@ Item {
     }
     // clock numbers just inside the outline; on a map too small for twelve, only 12 / 3 / 6 / 9
     Repeater {
-        model: cv.hasMap && cv.callouts === "clock" ? (cv.mapData.clock || []) : []
+        model: cv.hasMap && cv.callouts === "clock" && !cv.turned ? (cv.mapData.clock || []) : []
         MapLabel {
             visible: cv.tilePx >= 28 * cv.k || ["12", "3", "6", "9"].indexOf(modelData.t) >= 0
             x: Math.round(cv.px(modelData.x)); y: Math.round(cv.py(modelData.y))
@@ -487,7 +519,7 @@ Item {
     Item {
         visible: cv.hasMap
         x: cv.ox + 4
-        y: Math.round(cv.oy + cv.mapH * cv.s) - Math.round(22 * cv.k)
+        y: Math.round(cv.oy + cv.fitH * cv.sy) - Math.round(22 * cv.k)
         Rectangle {
             width: Math.round(8 * cv.s) + scaleTxt.implicitWidth + 17; height: Math.round(18 * cv.k)
             radius: 4
@@ -514,8 +546,8 @@ Item {
         objectName: "refLegend"
         visible: cv.legendInside && (cv.refShown || cv.hostPlaces.length > 0)
         width: legendRow.width + 12; height: Math.round(18 * cv.k)
-        x: Math.round(cv.ox + cv.mapW * cv.s) - width - 4
-        y: Math.round(cv.oy + cv.mapH * cv.s) - Math.round(22 * cv.k)
+        x: Math.round(cv.ox + cv.fitW * cv.s) - width - 4
+        y: Math.round(cv.oy + cv.fitH * cv.sy) - Math.round(22 * cv.k)
         Rectangle { anchors.fill: parent; radius: 4; color: theme.mapLabelBack }
         Row {
             id: legendRow
@@ -525,6 +557,23 @@ Item {
             PlaceLegend { objectName: "mapPlaceLegend"; visible: cv.hostPlaces.length > 0; kinds: cv.hostPlaces; k: cv.k }
             RefLegend { visible: cv.refShown; k: cv.k }
         }
+    }
+
+    // 3-D: solid models of the learned / perceived spots and of the finds with a pin, then the walls the
+    // depth lane observed (on the map only with a dot) - under every 2-D badge
+    Faces3D {
+        objectName: "m3dObjects"
+        anchors.fill: parent
+        visible: cv.models3d
+        faces: cv.models3d ? (cv.m3d.objects || []) : []
+        s: cv.s; sy: cv.sy; ox: cv.ox; oy: cv.oy
+    }
+    Faces3D {
+        objectName: "m3dWalls"
+        anchors.fill: parent
+        visible: cv.view3d && cv.m3d.wallsAt === "map"
+        faces: visible ? (cv.m3d.walls || []) : []
+        s: cv.s; sy: cv.sy; ox: cv.ox; oy: cv.oy
     }
 
     // ------------------------------------------------------------ what you did at places this trial
@@ -563,12 +612,95 @@ Item {
     Repeater {
         model: cv.live && !cv.idle ? bridge.gens : []
         GenMarker {
+            // in 3-D a generator standing as a model wears its badge on top (the model's base mark is the spot)
+            readonly property real lift: cv.modelIds.indexOf(modelData.id) >= 0 ? cv.genLift + size / 2 + 1 : 0
             size: 2 * Math.round(6 * cv.k)
             x: Math.round(cv.px(modelData.x) - size / 2)
-            y: Math.round(cv.py(modelData.y) - size / 2)
+            y: Math.round(cv.py(modelData.y) - size / 2 - lift)
             genState: modelData.state
             rank: cv.gatesPowered || cv.review ? 0 : modelData.rank
             visible: modelData.state !== "not_spawned" && cv.inView(x + size / 2, y + size / 2, size + 4 * cv.k)
+        }
+    }
+    // Zoomed, the ringed next generator may be outside the view: a tab at the edge stands in for it, where the
+    // line from the dot (else the view's middle) to it leaves the view - the generator's own diamond (upright,
+    // its state colour) in a dark disc, ringed in the ring's colour and breathing with it, and a pointer on the
+    // disc towards the generator. The camera never moves for it (docs/UI_DESIGN.md "Zoom on lock").
+    readonly property var nextGen: {
+        if (!live || idle || review || gatesPowered) return null
+        var g = bridge.gens || []
+        for (var i = 0; i < g.length; ++i)
+            if (g[i].rank === 1 && g[i].state !== "completed" && g[i].state !== "not_spawned") return g[i]
+        return null
+    }
+    Item {
+        id: edgeHint
+        objectName: "nextGenHint"
+        readonly property real gx: cv.nextGen ? cv.px(cv.nextGen.x) : 0
+        readonly property real gy: cv.nextGen ? cv.py(cv.nextGen.y) : 0
+        readonly property int gs: 2 * Math.round(6 * cv.k)             // the generator marker's size
+        readonly property int r: Math.round(gs / 2 + 6)                 // the disc = the marker's ring
+        readonly property real tip: Math.round(7 * cv.k)                // the pointer beyond the disc
+        readonly property real fx: cv.playerDrawn ? cv.ppx : cv.width / 2
+        readonly property real fy: cv.playerDrawn ? cv.ppy : cv.height / 2
+        readonly property real ang: Math.atan2(gy - fy, gx - fx)
+        // where the ray from the dot to the generator leaves the view, inset by the disc and its pointer
+        readonly property real t: {
+            var dx = gx - fx, dy = gy - fy, m = r + tip + 2, tt = 1
+            if (dx > 0) tt = Math.min(tt, (cv.width - m - fx) / dx)
+            if (dx < 0) tt = Math.min(tt, (m - fx) / dx)
+            if (dy > 0) tt = Math.min(tt, (cv.height - m - fy) / dy)
+            if (dy < 0) tt = Math.min(tt, (m - fy) / dy)
+            return Math.max(0, tt)
+        }
+        visible: cv.nextGen !== null && cv.zt > 0.5 && !cv.inView(gx, gy, gs + 4 * cv.k)
+        x: Math.round(fx + t * (gx - fx) - r)
+        y: Math.round(fy + t * (gy - fy) - r)
+        width: 2 * r; height: 2 * r
+        // the pointer: a solid triangle on the disc's rim, turned towards the generator
+        Item {
+            anchors.fill: parent
+            rotation: edgeHint.ang * 180 / Math.PI
+            Shape {
+                anchors.fill: parent
+                preferredRendererType: Shape.CurveRenderer
+                ShapePath {
+                    strokeColor: theme.bg
+                    strokeWidth: 1
+                    fillColor: theme.player
+                    joinStyle: ShapePath.MiterJoin
+                    startX: edgeHint.r * 2 - 2; startY: edgeHint.r - 5 * cv.k
+                    PathLine { x: edgeHint.r * 2 + edgeHint.tip; y: edgeHint.r }
+                    PathLine { x: edgeHint.r * 2 - 2; y: edgeHint.r + 5 * cv.k }
+                    PathLine { x: edgeHint.r * 2 - 2; y: edgeHint.r - 5 * cv.k }
+                }
+            }
+        }
+        Rectangle {
+            anchors.fill: parent
+            radius: width / 2
+            color: theme.bg
+            border.width: 1
+            border.color: theme.hairlineStrong
+        }
+        Rectangle {
+            anchors.fill: parent
+            radius: width / 2
+            color: "transparent"
+            border.color: theme.player
+            border.width: 1.5
+            SequentialAnimation on opacity {
+                running: edgeHint.visible
+                loops: Animation.Infinite
+                NumberAnimation { to: 0.45; duration: 1400; easing.type: Easing.InOutSine }
+                NumberAnimation { to: 1.0; duration: 1400; easing.type: Easing.InOutSine }
+            }
+        }
+        GenMarker {
+            size: edgeHint.gs
+            x: edgeHint.r - size / 2; y: edgeHint.r - size / 2
+            genState: cv.nextGen ? cv.nextGen.state : "candidate"
+            rank: 0                                                  // the disc is its ring
         }
     }
 
@@ -617,6 +749,7 @@ Item {
                  && cv.terror.calibrated !== false && cv.showDot
         opacity: cv.governed ? cv.fade : 1
         x: cv.px(cv.shownMX); y: cv.py(cv.shownMY)
+        squash: cv.squash
         innerPx: Number(cv.terror.inner || 0) * cv.s
         outerPx: Number(cv.terror.outer || 0) * cv.s
         bpm: Number(cv.terror.bpm || 0)
@@ -652,6 +785,7 @@ Item {
             RegionMarker {
                 x: Math.round(cv.px(modelData.x)); y: Math.round(cv.py(modelData.y))
                 r: cv.regionPx(modelData.r)
+                squash: cv.squash
                 strength: cv.regionWMax > 0 ? Number(modelData.w || 0) / cv.regionWMax : 1
                 hair: cv.hair
             }
@@ -662,6 +796,7 @@ Item {
             scale: cv.k
             heading: cv.ghost.heading
             sigmaPx: (cv.ghost.sigma > 0 ? cv.ghost.sigma : 0) * cv.s
+            squash: cv.squash
             poseStatus: cv.ghost.status
         }
     }
@@ -673,6 +808,7 @@ Item {
         RegionMarker {
             x: Math.round(cv.px(modelData.x)); y: Math.round(cv.py(modelData.y))
             r: cv.regionPx(modelData.r)
+            squash: cv.squash
             strength: cv.regionWMax > 0 ? Number(modelData.w || 0) / cv.regionWMax : 1
             hair: cv.hair
             opacity: cv.fade * (0.35 + 0.65 * Math.max(0, Math.min(1, strength)))
@@ -690,6 +826,7 @@ Item {
         Behavior on y { enabled: cv.glide; NumberAnimation { duration: 40 } }
         heading: cv.player.heading
         sigmaPx: (cv.player.sigma > 0 ? cv.player.sigma : 0) * cv.s
+        squash: cv.squash
         poseStatus: cv.player.status
     }
 
@@ -748,6 +885,45 @@ Item {
             heading: cv.player.heading
             poseStatus: "locked"
             scale: cv.k
+        }
+    }
+    // ------------------------------------------------------------ 3-D: "around you" (observed walls without a dot)
+    // The walls the depth lane observed, in the ROUTE frame, centred on the player (the content MOVES, it is not
+    // rebuilt per frame); orientation = the route frame's, the cone shows where the camera looks. Never at map
+    // position without a dot: an area is not a place.
+    Rectangle {
+        id: around
+        objectName: "m3dInset"
+        readonly property real size: Math.round(0.36 * Math.min(cv.width, cv.height))
+        readonly property real si: size / 24  // 24 m across
+        readonly property var at: bridge.map3dAt || ({})
+        visible: cv.live && cv.view3d && cv.m3d.wallsAt === "inset" && (cv.m3d.inset || []).length > 0
+                 && at.x !== undefined
+        x: 6; y: cv.height - size - 6
+        width: size; height: size
+        radius: 4
+        color: theme.paneBase
+        border.width: 1
+        border.color: theme.hairlineStrong
+        clip: true
+        // the software scene graph does not clip Shapes (offscreen QA): one layer at 1:1 does (see PageScroll)
+        layer.enabled: visible && GraphicsInfo.api === GraphicsInfo.Software && Screen.devicePixelRatio === 1
+        Item {
+            x: Math.round(around.size / 2 - Number(around.at.x || 0) * around.si)
+            y: Math.round(around.size / 2 - Number(around.at.y || 0) * around.si * cv.squash)
+            Faces3D {
+                objectName: "m3dInsetFaces"
+                faces: around.visible ? (cv.m3d.inset || []) : []
+                s: around.si
+                sy: around.si * cv.squash
+            }
+        }
+        PlayerMarker {
+            x: around.size / 2; y: around.size / 2
+            squash: cv.squash
+            heading: Number(around.at.heading === undefined ? -1 : around.at.heading)
+            poseStatus: "locked"
+            scale: 0.8 * cv.k
         }
     }
 }

@@ -57,8 +57,8 @@ Card {
             TrainingBar {
                 id: tbar
                 x: parent.width - width
-                width: Math.min(150, Math.round(parent.width * 0.42))
-                barW: Math.max(36, width - 78)
+                width: Math.min(250, Math.round(parent.width * 0.55))
+                barW: Math.max(40, Math.min(120, width - pctW - 18 - 74))
                 height: 18
                 train: modelData
             }

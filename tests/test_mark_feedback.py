@@ -210,7 +210,9 @@ def live(monkeypatch):
     from deadbymapper.config.settings import Settings
 
     monkeypatch.setattr(app_mod.App, "_build_live", lambda self: None)  # no Win32 sensors in CI
-    app = app_mod.App("live", Settings())
+    settings = Settings()
+    settings.ui.map_view = "2d"  # the toast's place is checked against the 2-D dot
+    app = app_mod.App("live", settings)
     app.start()
     yield app
     app.stop()

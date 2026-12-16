@@ -300,6 +300,64 @@
           "default": true,
           "title": "Map Tiles",
           "type": "boolean"
+        },
+        "lock_zoom": {
+          "default": true,
+          "title": "Lock Zoom",
+          "type": "boolean"
+        },
+        "map_view": {
+          "default": "3d",
+          "title": "Map View",
+          "type": "string"
+        },
+        "dashboard_x": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Dashboard X"
+        },
+        "dashboard_y": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Dashboard Y"
+        },
+        "dashboard_w": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Dashboard W"
+        },
+        "dashboard_h": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Dashboard H"
         }
       },
       "title": "UiSettings",

@@ -51,13 +51,17 @@ OKABE_ITO = {
     "regionEdge": "#B3F2F5F8",  # dashed rim, 70 %
     "trail": "#66F2F5F8",
     "route": "#B3F2F5F8",  # post-match route, 70 % (the whole trial, drawn bolder than the live trail)
-    # 3-D map SCAFFOLD (ui/map3d, off and unreachable): faces are these tokens with RGB scaled per facing
-    # (top 1.0 / lit side 0.8 / dark side 0.62, project.shade) - no other colour is made up
-    "m3dStruct": "#4A5A6E",  # walls, roofs, stairs, window frames (tops; sides darker by shading)
-    "m3dEdge": "#7A8A9C",  # 1 px edge of a solid structure face
+    # 3-D map (ui/map3d, docs/UI_DESIGN.md "3-D map"): faces are these tokens with RGB scaled per facing
+    # (ui/map3d/live.py: top 1.0 / south wall 0.74 / sides and inside 0.52) - no other colour is made up
+    "m3dStruct": "#8595A8",  # walls, roofs, stairs, window frames: the roof tone; walls darker by facing
+    "m3dEdge": "#1E262F",  # 1 px edge of a solid face: dark, so light faces read as crisp volumes
+    "m3dWallTop": "#B4BFCB",  # the outer wall's top edge (the line the eye follows round the map)
+    "m3dShadow": "#59000000",  # a building's short ground shadow, black 35 %
     "m3dSlab": "#D918202B",  # an upper floor's surface, `surface2` at 85 %: what lies under it stays under it
     "m3dSlabRef": "#8C18202B",  # a floor whose outline is not verified, 55 % (with a dashed `refStroke` edge)
     "m3dGhost": "#59A7B0BC",  # ghost (a floor of unknown height, a thing upstairs): dashed edge, `textDim` 35 %
+    "m3dRefFill": "#738595A8",  # a reference building / shack in 3-D: `m3dStruct` at 45 %, seen through (dashed edge)
+    "m3dSeen": "#66F2F5F8",  # walls the depth lane observed on this walk: the `player` hue at 40 % (alpha x confidence)
     "pallet": "#F0E442",  # Okabe-Ito yellow - pallet (a board: standing = up, lying = dropped)
     # semantic markers
     "player": "#F2F5F8",
