@@ -683,7 +683,7 @@ def _wander(carry: tuple[float, float] | None = None):
     t = np.arange(n) * 0.25
     h = np.cumsum(rng.normal(0, 4, n))
     x, y = np.cumsum(np.sin(np.radians(h))), np.cumsum(-np.cos(np.radians(h)))
-    gaps = (re_.Gap(carry[0], carry[1], "carry", 40.0),) if carry else ()
+    gaps = (re_.Gap(carry[0], carry[1], "carry", 200.0),) if carry else ()  # far from its limit
     return re_.RouteInput(t, x, y, np.arange(n) * 1.0, gaps)
 
 
@@ -777,3 +777,33 @@ def test_holds_never_outvote_two_keyframes_after_many_generator_drags():
     assert float(np.median(np.hypot(sol.x - tx, sol.y - ty))) < 1.0
     saved = s.save_args()["anchors"]
     assert all(a.get("source") == "auto" for a in saved if round(a["t"], 2) in s.state.handles)
+
+
+@pytest.mark.parametrize("per_piece", [2, 3])
+def test_a_guess_of_the_right_shape_at_the_wrong_size_follows_the_keyframes_by_itself(per_piece):
+    """The solver takes the size as given: the page fits it from the player's keyframes (auto size, switched on by the
+    change that first lets two of them tell it). Right shape, 1.3 x too large, three pieces: after the last keyframe the
+    route is where the keyframes say, nothing pressed."""
+    rng = np.random.default_rng(3)
+    n = 1200
+    t = np.arange(n) * 0.25
+    h = np.cumsum(rng.normal(0, 4, n))
+    x, y = np.cumsum(np.sin(np.radians(h))), np.cumsum(-np.cos(np.radians(h)))
+    gaps = (re_.Gap(95.0, 100.0, "carry", 40.0), re_.Gap(195.0, 200.0, "carry", 40.0))
+    inp = re_.RouteInput(t, x, y, np.arange(n) * 1.0, gaps)
+    assert len(inp.pieces) == 3
+    tx, ty = _turned(inp, 10, 300, 300)  # the truth at size 1
+    gx, gy = 1.3 * (tx - 300) + 300, 1.3 * (ty - 300) + 300  # the guess: right shape, 1.3 x
+    idx = np.linspace(20, n - 20, 30).astype(int)
+    auto = tuple(Anchor(round(float(t[i]), 2), "point", float(gx[i]), float(gy[i]), 4.0, None, "auto") for i in idx)
+    s = red.EditSession("z#0", inp, True, _BIG, None, origin="centre")
+    assert s.set_proposals((Proposal(RouteEdit(300.0, 300.0, 10.0, 1.3, auto), 0.3),))
+    for i0, i1 in inp.pieces:
+        for f in np.linspace(0.15, 0.85, per_piece):
+            i = int(i0 + f * (i1 - 1 - i0))
+            k = round(float(t[i]), 2)
+            s.apply("add_key", {"t": k})
+            s.apply("move_anchor", {"t": k, "x": float(tx[i]), "y": float(ty[i]), "snap": False})
+    sol = s.solved()
+    assert s.state.auto_size and abs(s.edit.scale - 1.0) < 0.01
+    assert float(np.median(np.hypot(sol.x - tx, sol.y - ty))) < 1.0

@@ -48,6 +48,7 @@ SIGMA_HOLD = SIGMA_OBJECT  # ... held as firmly as a generator the player put (n
 # evidence). They only say where an UNTOUCHED piece lies and never argue with the player (lead, 2026-12-16: 30 of the
 # placer's points held a wrong guess 150 m off two perfect keyframes, with no warning): ``EditSession._effective``.
 SIGMA_GUESS = 1.0
+KEY_KINDS = ("point", "corner")  # what a keyframe is (a generator / gate the player put is an object)
 GUESS_AT = (0.0, 1.0)  # where along a piece (share of its samples) its two guess points sit
 SAME_KEY_S = 0.5  # "I was here" this close to a keyframe selects it instead of adding one
 COALESCE_S = 0.8  # repeated keys with the same words within this are one undo step
@@ -510,7 +511,8 @@ class EditSession:
     guide_avoid: set[float] = field(default_factory=set)  # moments answered "not sure" / "not a place I know"
     _gesture: tuple[str, State] | None = None
     _last: tuple[str, float] = ("", 0.0)
-    _cache: tuple[RouteEdit, Solved, float] | None = None
+    _cache: tuple[tuple[RouteEdit, frozenset[float]], Solved, float] | None = None
+    _warm: Solved | None = None  # the last solve of this session, handed to the next (``route_edit.solve(warm=)``)
 
     def __post_init__(self) -> None:
         self.outline = np.asarray(self.outline, dtype=np.float64).reshape(-1, 2)
@@ -621,18 +623,41 @@ class EditSession:
         anchors = tuple(sorted(e.anchors, key=lambda a: a.t))
         times = {a.t for a in anchors}
         auto = st.auto_size
-        ks = keyframe_scale(self.inp, anchors) if self.timed else None
+        ks = self._size_from(anchors, st.handles)
         if (
             ks is not None
             and not auto
             and not st.size_by_hand
             and prev is not None
-            and keyframe_scale(self.inp, prev.edit.anchors) is None
+            and self._size_from(prev.edit.anchors, prev.handles) is None
         ):
             auto = True
         scale = ks if (auto and ks is not None) else e.scale
         e = replace(e, anchors=anchors, scale=float(min(max(scale, SIZE_RANGE[0]), SIZE_RANGE[1])), psi=e.psi % 360.0)
         return replace(st, edit=e, handles=st.handles & times, auto_size=auto)
+
+    def _size_from(self, anchors: Sequence[Anchor], handles: frozenset[float]) -> float | None:
+        """The size the player's points tell: what the solver is given of them (``_effective``: the page's holds count
+        only where the player has not put two keyframes)."""
+        if not self.timed:
+            return None
+        drop = self._outvoted_holds(anchors, handles)
+        return keyframe_scale(self.inp, [a for a in anchors if a.t not in drop])
+
+    def _outvoted_holds(self, anchors: Sequence[Anchor], handles: frozenset[float]) -> set[float]:
+        """The page's holds in pieces with two or more of the player's keyframes: never given to the solver there."""
+        if not handles or not self.inp.pieces:
+            return set()
+        out: set[float] = set()
+        for i0, i1 in self.inp.pieces:
+            t0, t1 = float(self.inp.t[i0]), float(self.inp.t[i1 - 1])
+            keys = [
+                a for a in anchors
+                if t0 <= a.t <= t1 and a.t not in handles and a.source != "auto" and a.kind in KEY_KINDS
+            ]  # fmt: skip
+            if len(keys) >= 2:
+                out |= {a.t for a in anchors if a.t in handles and t0 <= a.t <= t1}
+        return out
 
     def _change(self, words: str, new: State, *, coalesce: bool = False) -> None:
         new = self._normal(new, self.state)
@@ -874,10 +899,10 @@ class EditSession:
         already holds that stretch. Only in a piece the player has put somewhere (a saved placement, a keyframe, a move
         by hand): on a guess the one point they know carries its piece along, as it should.
 
-        TEMPORARY (M16, lead's call): a stand-in for locality the solver does not guarantee yet (lane solver:
-        idempotence, continuity during a drag, locality between pieces, a stable per-trial scale). Holds only the
-        dragged piece. When route_solve keeps an untouched stretch still by itself, delete this method, its one call in
-        ``_move_object`` and HOLD_NEAR_S / SIGMA_HOLD; the guard stays:
+        Why it stays (lead, M16): a saved placement is evidence - the page's statement that the rest of the piece is
+        where the player left it, not the solver's choice. Holds only the dragged piece, are never learned from (saved
+        as source "auto", read back as holds) and never outvote the player: in a piece with two of the player's
+        keyframes they are not given to the solver (``_effective``). Guard:
         tests/test_ui_route_editor.py::test_a_drop_never_moves_a_piece_that_was_not_touched_and_has_two_keyframes."""
         if not self.timed:
             return st
@@ -1400,13 +1425,16 @@ class EditSession:
         sol = None
         try:
             eff = self._effective(edit, handles)
-            sol = re_.solve(self.inp, eff, self.outline if len(self.outline) >= 3 else None)
+            # warm: the last result of THIS session (one route input, one outline): the solver reuses what did not
+            # change and checks the input itself - bit-identical to a cold solve, a drag step 5-8 ms instead of 12-16
+            sol = re_.solve(self.inp, eff, self.outline if len(self.outline) >= 3 else None, warm=self._warm)
             n = len(self.inp.t)
             if len(sol.x) != n or len(sol.y) != n or not (np.isfinite(sol.x).all() and np.isfinite(sol.y).all()):
                 raise ValueError("the solver returned a route of another length or non-finite points")
         except Exception:
             log.exception("route solve failed for %s", self.key)
             sol = _rigid_solved(self.inp, edit)
+        self._warm = sol if sol.warm is not None else None
         ms = (time.perf_counter() - t0) * 1000.0
         self._cache = ((edit, handles), sol, ms)
         return sol, ms
@@ -1422,22 +1450,45 @@ class EditSession:
             return edit
         rest = [a for a in edit.anchors if a.source != "auto"]
         mine = [a for a in rest if a.t not in handles]
-        drop: set[float] = set()
+        drop = self._outvoted_holds(edit.anchors, handles)  # holds never outvote two keyframes of the player's
         keep: list[Anchor] = []
         for i0, i1 in self.inp.pieces:
             t0, t1 = float(self.inp.t[i0]), float(self.inp.t[i1 - 1])
             pts = [a for a in mine if t0 <= a.t <= t1]
-            keys = [a for a in pts if a.kind in ("point", "corner")]
-            if len(keys) >= 2:  # holds (from generator drags) never outvote two keyframes of the player's
-                drop |= {a.t for a in rest if a.t in handles and t0 <= a.t <= t1}
             au = [a for a in autos if t0 <= a.t <= t1]
             if not au or len(pts) >= 2:
                 continue
             keep += _rigid_guess(self.inp, au, edit.scale, pts[0] if pts else None)
-        if not autos and not drop:
+        out = sorted([a for a in rest if a.t not in drop] + keep, key=lambda a: a.t)
+        eff = replace(edit, anchors=tuple(out)) if (autos or drop) else edit
+        return self._base_from_anchors(eff, handles)
+
+    def _base_from_anchors(self, edit: RouteEdit, handles: frozenset[float]) -> RouteEdit:
+        """The placement the solver starts from agrees with what the first piece's points say: the solver takes the
+        placement's turn (and size) as a PRIOR, and a guess's turn left there bent the route between two perfect
+        keyframes (25 deg off: median 6.5 m, 77 m at the piece's end; M16 solver round 2). Turn and place only, from a
+        rigid fit at the route's size of the first piece's keyframes (the player's, or the guess's own) when two of them
+        are far enough apart; a moved generator bends its stretch and the page's holds keep the rest, neither re-turns
+        the route. The size is the page's auto size (``_normal``)."""
+        i0, i1 = self.inp.pieces[0]
+        t0, t1 = float(self.inp.t[i0]), float(self.inp.t[i1 - 1])
+        pts = [a for a in edit.anchors if t0 <= a.t <= t1 and a.kind in KEY_KINDS and a.t not in handles]
+        if len(pts) < 2:
             return edit
-        out = [a for a in rest if a.t not in drop] + keep
-        return replace(edit, anchors=tuple(sorted(out, key=lambda a: a.t)))
+        q = np.array([complex(a.x, a.y) for a in pts])
+        if float(np.max(np.abs(q - q.mean()))) * 2.0 < KEY_SIZE_SPAN_M:
+            return edit
+        p = np.array([complex(*_route_at(self.inp, a.t)) for a in pts]) * edit.scale
+        w = np.array([1.0 / max(a.sigma_m, 0.1) ** 2 for a in pts])
+        pc, qc = np.sum(w * p) / w.sum(), np.sum(w * q) / w.sum()
+        rot = np.sum(w * (q - qc) * np.conj(p - pc))
+        if abs(rot) < 1e-9:
+            return edit
+        rot /= abs(rot)
+        tr = qc - rot * pc
+        return replace(
+            edit, x0=float(tr.real), y0=float(tr.imag), psi=math.degrees(math.atan2(rot.imag, rot.real)) % 360.0
+        )
 
     def solved(self) -> Solved:
         return self._solve(self.edit)[0]
