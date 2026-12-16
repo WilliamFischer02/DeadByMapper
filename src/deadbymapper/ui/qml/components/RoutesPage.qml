@@ -382,7 +382,7 @@ Item {
                 height: body.videoBlockH
                 pb: page.pbSel
                 showList: body.wide
-                keys: (page.ev.anchors || []).filter(a => !a.object && !a.handle)
+                keys: (page.ev.anchors || []).filter(a => !a.object && !a.handle && a.source !== "auto")
                 canKey: page.editable && page.ev.timed === true && !page.blind
                 winFrom: page.blind && page.gd.from >= 0 ? page.gd.from : -1
                 winTo: page.blind && page.gd.to >= 0 ? page.gd.to : -1

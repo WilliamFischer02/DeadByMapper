@@ -1486,7 +1486,9 @@ class EditSession:
                     "locked": x.t in _locked(st),
                     "handle": x.t in st.handles,
                     # a hold the page put on a generator / gate stop: the object's marker is the thing to click
-                    "hidden": x.t in st.handles and round(x.t, 2) in stop_ts,
+                    # a guess's own points are how the program placed it, not keyframes: never drawn or grabbed
+                    # (34 rings and "Keyframes (34)" on Sanctum after the placer merge)
+                    "hidden": (x.t in st.handles and round(x.t, 2) in stop_ts) or x.source == "auto",
                     "source": x.source,
                     "miss": round(miss, 1),
                     "missWord": miss_word(miss),
@@ -1557,7 +1559,8 @@ class EditSession:
             "looking": self.looking,
             "fitSeq": self.fit_seq,
             "interacted": self.interacted,
-            "canAccept": self.saved is None and self.origin == "proposal" and not self.dirty and not self.accepted,
+            "canAccept": self.saved is None and self.origin == "proposal" and not self.dirty and not self.accepted
+            and not self.looking,
             "placed": self.saved is not None,
             "origin": self.origin,
             "canUndo": bool(self.undo_stack) and self._gesture is None,

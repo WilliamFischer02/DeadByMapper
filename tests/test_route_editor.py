@@ -659,3 +659,13 @@ def test_placements_that_agree_do_not_end_the_questions_while_a_piece_has_no_poi
     assert s.set_question(s.guide_seq, None)
     g = s.view()["guide"]
     assert g["end"] != "good" and g["t"] >= 0.0 and g["blind"]
+
+
+def test_a_guesss_own_points_are_not_keyframes_and_the_players_word_replaces_one():
+    auto = tuple(Anchor(float(t), "point", 10.0 + t, 20.0, 4.0, None, "auto") for t in (5.0, 20.0))
+    s = _session()
+    assert s.set_proposals((Proposal(RouteEdit(30.0, 20.0, 0.0, 1.0, anchors=auto), 0.3),))
+    v = s.view()
+    assert [a["hidden"] for a in v["anchors"]] == [True, True] and v["playerKeys"] == 0
+    s.apply("add_key", {"t": 5.0})  # on the guess's own point: the player's keyframe replaces it
+    assert [(a.t, a.source) for a in s.edit.anchors] == [(5.0, "player"), (20.0, "auto")]
