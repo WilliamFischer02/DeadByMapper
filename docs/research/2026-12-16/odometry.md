@@ -264,6 +264,33 @@ plus 3 m noise. A closed loop fixes the turn-rate scale k and the speed RATIOS o
 Together about half of the 16-24 % excess. Not on both machines -> no change proposed. Generator returns were not
 scored (no confirmed list besides the closures).
 
+### 2e. Where the heading is lost: a per-session turn-rate SCALE, not events (MEASURED)
+
+- **2026-11-11_172957, the 65-deg chase.** A heading audit with no limit on the walked distance inside 290-420 s (gain-free
+  view pairs, `view_shift`, clusters of 60 points or more beyond 20 m) gives a loss of about 0 deg from 305 to 350 s and
+  -56 to -65 deg once the player is back at 380-408 s (148 pairs, 112 m walked). This confirms the landmarks lane on its own.
+  Between those times nothing overlaps: it is a chase, and **inside it the picture is too noisy to put the loss on a
+  moment.** A chain of weak 1-3 s pairs gives +50, the wrong sign; tracked-point rotation follows 0.35 of the counts,
+  the band phase correlation 0.75. Over 350-380 s the player turned +545 deg by the counts, so a scale of +11 % alone
+  makes -60. The trial's second return turned the other way (counted -320 deg, error +37..+45): **the error changes
+  sign with the turn**, as a scale error does and an event would not. One scale (+9.6 %) brings its 13 closures from a
+  61-deg to a 3-deg median.
+- **Per trial (97 closures without a break, 16 trials):** 2026-11-11_174648 has +9.9 % (34 -> 2 deg; its own 360-deg
+  closure in `mouse_yaw` reads 0.1152 deg/count). The other desktop trials range from -4 to +5 %, the laptop from -4 to +3 %
+  (2026-12-15_220254 -4 %; mouse_yaw 0.1239). Fitting by speed band (< 100 ... >= 600 deg/s) gives the same coefficient
+  at every speed, so this is not acceleration and not dropped flicks. The input looks the same in the +10 % sessions:
+  a 125 Hz mouse, about 8.1 ms between reports, no gaps, no change of focus. No game-frame-rate signal survives in the
+  15 fps stored video, so mouse smoothing that depends on the frame rate is a GUESS that cannot be tested here.
+- **Steps over 8 deg** (audit, 172957): 11 found. 8 of them rest on 1-4 pairs, so they are not shown to be real. The
+  other 3 are the known +-9-deg swings during a generator stop. Pairs cover 16 % of moving time, so steps cannot be
+  counted by cause from the picture. Mouse polling, gaps, focus and capture were all clean on the trials checked.
+- **Rule (proposal, offline score):** re-estimate the turn scale inside the trial from its own returns, shrunk to the
+  learned value (sigma 3 %, 10 deg per return), and use it for the next return. Each later return predicted from the earlier ones:
+  desktop 19 closures, median 34 -> 23 deg (95 % better, none worse by > 5 deg); laptop 31, 7.1 -> 4.0 (3 % worse by
+  > 5 deg). Weak points: four settings were tried on the same data, the desktop rests on 2-3 trials, and live
+  returns need the place matcher. It would touch the localizer, so it needs a false-LOCKED row in which the turn
+  scale varies by +-10 % per run.
+
 Outputs for other lanes (scratch only, numbers): `scratchpad/m14/odometry/recon/<trial>/frames_v2.npz` +
 `README_v2.md` (mouse heading, unchained metric chunks, raw chunk poses, 160-px depth + confidence, per-trial
 scale factor, measured trust spans).
