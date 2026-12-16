@@ -129,6 +129,19 @@ ROUTES_LIMIT = 60  # every trial so far (24 on 2026-12-15, 1.4 s on a worker); 2
 FOOTAGE_GB = (10.0, 20.0, 30.0, 50.0)
 # F9 / F10 / F8: how long the pane confirms a press ("Generator noted"), long enough for one glance.
 MARK_FLASH_S = 2.0
+BEAT_LOW = 0.45  # the heartbeat meter's low between beats
+
+
+def beat_at(t_ms: float, bpm: float) -> float:
+    """The beat at ``t_ms``: one per 60 / bpm s, 110 ms at full, then down to BEAT_LOW (OutCubic); 0.05 steps."""
+    period = 60000.0 / max(bpm, 30.0)
+    ph = t_ms % period
+    if ph < 110.0:
+        return 1.0
+    u = min(1.0, (ph - 110.0) / max(220.0, period - 110.0))
+    return round((1.0 - (1.0 - BEAT_LOW) * (1.0 - (1.0 - u) ** 3)) * 20.0) / 20.0
+
+
 AROUND_FADE_S = 0.3  # the "around you" view's fade-out (250 ms in QML) and a little: its content stays that long
 DISCOVERED_KINDS = ("generator", "exit_gate", "chest", "totem", "hook", "pallet", "vault", "basement")
 # What the player did at a place (PlaceObserved, match_model._on_place): a pallet they dropped, a vault (a window
@@ -1186,6 +1199,7 @@ class AppBridge(QObject):
     aroundAtChanged = Signal()
     aroundOnChanged = Signal()
     aroundLinkedChanged = Signal()
+    heartBeatChanged = Signal()
     aroundReviewChanged = Signal()
 
     def __init__(self, app: App, *, refresh_hz: float = 30.0) -> None:
@@ -1261,6 +1275,7 @@ class AppBridge(QObject):
             "aroundAt": {},
             "aroundOn": False,
             "aroundLinked": [],
+            "heartBeat": 1.0,
             "aroundReview": {},
             "terror": {},
             "hud": {},
@@ -1460,6 +1475,11 @@ class AppBridge(QObject):
             else {"active": False}
         )
         self._set("terror", terror, self.terrorChanged)
+        # the heartbeat's beat, stepped at 10 Hz IN this refresh: it lands in the same frame as everything else the
+        # tick changes, so the pane still repaints at most 30 times a second (a QML tween or timer would add its own)
+        if self._tick % 3 == 0:
+            bpm = _f(terror.get("bpm"), 0.0) if terror.get("active") and not terror.get("chase") else 0.0
+            self._set("heartBeat", beat_at(time.monotonic() * 1000.0, bpm) if bpm > 0 else 1.0, self.heartBeatChanged)
         top = m.strategy.ranking[0] if m.strategy and m.strategy.ranking else None
         flashing = time.monotonic() < self._mark_until and m.match_state == MatchState.IN_MATCH
         if m.match_state == MatchState.IN_MATCH:
@@ -2075,6 +2095,8 @@ class AppBridge(QObject):
     aroundOn = Property(bool, lambda self: self._s["aroundOn"], notify=aroundOnChanged)
     # earlier segments' trails a relink brought back (route frame of the current segment), and the whole trial's own
     # route after it ended (ui/around.py linked_view / review_view)
+    # 1.0 = between beats .. 0.45 = the low of a beat (10 Hz steps while a heartbeat is heard, else 1.0)
+    heartBeat = Property(float, lambda self: self._s["heartBeat"], notify=heartBeatChanged)
     aroundLinked = Property("QVariantList", lambda self: self._s["aroundLinked"], notify=aroundLinkedChanged)
     aroundReview = Property("QVariantMap", lambda self: self._s["aroundReview"], notify=aroundReviewChanged)
     # the 3-D map's layers for the pane (ui/map3d/live.py), rebuilt on change only; and where the player is in

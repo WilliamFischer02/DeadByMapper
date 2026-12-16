@@ -20,6 +20,7 @@ Item {
     Behavior on outerPx { NumberAnimation { duration: 380; easing.type: Easing.OutCubic } }
 
     Item {
+        opacity: tr.beatO
         transform: Scale { yScale: tr.squash }
         Rectangle {
             id: band
@@ -32,6 +33,7 @@ Item {
         }
     }
     Shape {
+        opacity: tr.beatO
         ShapePath {
             fillColor: "transparent"
             strokeColor: theme.dangerEdge
@@ -52,10 +54,7 @@ Item {
         }
     }
 
-    SequentialAnimation on opacity {
-        running: tr.bpm > 0 && tr.visible
-        loops: Animation.Infinite
-        NumberAnimation { to: 1.0; duration: 110 }
-        NumberAnimation { to: 0.55; duration: Math.max(220, 60000 / Math.max(tr.bpm, 30) - 110); easing.type: Easing.OutCubic }
-    }
+    // the beat: bridge.heartBeat (10 Hz steps inside the bridge's refresh), from 1.0 down to 0.55 here
+    // (on the parts, so a caller's own opacity on the ring still applies)
+    readonly property real beatO: visible && bpm > 0 ? 1.0 - (1.0 - Number(bridge.heartBeat || 1)) * (0.45 / 0.55) : 1.0
 }

@@ -251,9 +251,15 @@ Window {
                 color: (pane.lockedShown && !pane.loading) || pane.outcome === "escaped" ? theme.player : "transparent"
                 border.color: (pane.lockedShown && !pane.loading) || pane.outcome === "escaped" ? theme.player : theme.textDim
                 border.width: 1.5 * pane.k
+                // busy (searching, narrowing down, loading ...): 3 pulses when the status word changes, then a still
+                // hollow pip - nothing animates while nothing changes (a whole trial at 165 Hz before)
+                readonly property string pulseKey: pane.busy ? statusWord.text : ""
+                onPulseKeyChanged: pulseKey !== "" ? pipPulse.restart() : pipPulse.stop()
+                Component.onCompleted: if (pulseKey !== "") pipPulse.restart()
                 SequentialAnimation on opacity {
-                    running: pane.busy
-                    loops: Animation.Infinite
+                    id: pipPulse
+                    running: false
+                    loops: 3
                     NumberAnimation { to: 0.25; duration: 700; easing.type: Easing.InOutSine }
                     NumberAnimation { to: 1.0; duration: 700; easing.type: Easing.InOutSine }
                     onStopped: pip.opacity = 1

@@ -699,7 +699,7 @@ Item {
             border.width: 1.5
             SequentialAnimation on opacity {
                 running: edgeHint.visible
-                loops: Animation.Infinite
+                loops: 3  // nothing animates while nothing changes: a change pulses 3 times, then a still mark
                 NumberAnimation { to: 0.45; duration: 1400; easing.type: Easing.InOutSine }
                 NumberAnimation { to: 1.0; duration: 1400; easing.type: Easing.InOutSine }
             }
@@ -830,8 +830,8 @@ Item {
         opacity: cv.governed ? cv.fade : 1
         x: cv.px(cv.shownMX); y: cv.py(cv.shownMY)
         scale: cv.k
-        Behavior on x { enabled: cv.glide; NumberAnimation { duration: 40 } }
-        Behavior on y { enabled: cv.glide; NumberAnimation { duration: 40 } }
+        // no glide: a 40 ms tween on every 30 Hz pose kept the pane repainting at the screen's rate; the dot moves
+        // as often as its content changes (at most 30 Hz)
         heading: cv.player.heading
         sigmaPx: (cv.player.sigma > 0 ? cv.player.sigma : 0) * cv.s
         squash: cv.squash

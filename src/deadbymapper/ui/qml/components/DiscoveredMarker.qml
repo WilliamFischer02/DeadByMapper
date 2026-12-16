@@ -188,7 +188,7 @@ Item {
             SequentialAnimation on opacity {
                 running: gateRing.visible && !dm.calm
                 onStopped: gateRing.opacity = 0.9
-                loops: Animation.Infinite
+                loops: 3  // nothing animates while nothing changes: a change pulses 3 times, then a still mark
                 NumberAnimation { to: 0.3; duration: 1400; easing.type: Easing.InOutSine }
                 NumberAnimation { to: 0.9; duration: 1400; easing.type: Easing.InOutSine }
             }

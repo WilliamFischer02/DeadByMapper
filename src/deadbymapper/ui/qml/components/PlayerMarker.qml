@@ -48,8 +48,7 @@ Item {
         transform: Scale { yScale: p.squash }
         Item {
             visible: p.heading >= 0
-            rotation: p.heading
-            Behavior on rotation { RotationAnimation { duration: 90; direction: RotationAnimation.Shortest } }
+            rotation: p.heading  // no tween: the cone turns as often as the heading changes (at most 30 Hz)
             Shape {
                 id: cone
                 readonly property real rr: p.coneR
