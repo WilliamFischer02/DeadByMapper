@@ -39,7 +39,7 @@ Item {
             sugIdx = -1
         }
         loaded = sig
-        placer.place(sel.start)
+        placer.place(sel.start, sel.state !== "placed", sel.centroid)
         bridge.openPlayback(sel.session, sel.trial)
         checkTimer.restart()
     }
@@ -425,7 +425,7 @@ Item {
                         text: "Reset"
                         enabledLook: actionsRow.on && page.changed
                         Accessible.name: "Back to where it started"
-                        onClicked: { placer.mark(false); placer.place(page.sel.start); page.sugIdx = -1; checkTimer.restart() }
+                        onClicked: { placer.mark(false); placer.place(page.sel.start, page.sel.state !== "placed", page.sel.centroid); page.sugIdx = -1; checkTimer.restart() }
                     }
                 }
                 // the selected generator / exit gate: say it is right as it is, or put it back on the route

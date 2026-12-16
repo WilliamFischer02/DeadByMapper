@@ -165,13 +165,21 @@ FocusScope {
         restore(s)
     }
 
-    function place(start) {
+    // `fresh`: not the player's own placement - its middle is kept on the map. `middle` is the NEW route's: this runs
+    // from the page's selection change, when `route` (and cx / cy) may still be the route shown before. Clamping
+    // with that one moved saved routes on opening (28 m on Greenville Square, 2026-12-15).
+    function place(start, fresh, middle) {
         x0 = start ? start.x0 : 0
         y0 = start ? start.y0 : 0
         psi = start ? start.psi : 0
         size = start && start.scale > 0 ? start.scale : 1
         pins = start && start.pins ? start.pins : []
-        clampCentroid()
+        if (fresh && middle && base.hasMap) {
+            var c = Math.cos(psi * Math.PI / 180), s = Math.sin(psi * Math.PI / 180)
+            var px = size * (c * middle.x - s * middle.y) + x0, py = size * (s * middle.x + c * middle.y) + y0
+            x0 += Math.min(Math.max(px, 0), base.mapW) - px
+            y0 += Math.min(Math.max(py, 0), base.mapH) - py
+        }
         undoStack = []
         redoStack = []
     }

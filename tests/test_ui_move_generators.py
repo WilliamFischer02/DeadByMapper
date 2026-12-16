@@ -14,6 +14,7 @@ from test_ui_routes_playback import (
     DPC,
     SID,
     _pump,
+    _route_item,
     _track_item,
     _wait,
     _window,
@@ -181,6 +182,49 @@ def test_a_generator_is_dragged_the_path_follows_and_it_is_saved(qt, live):  # n
         assert key and g1["movable"] and g2["movable"] and gate["movable"]
         assert json.dumps(bridge.checkPlacement(key, *base, pins()))  # plain types only
         assert warnings == []
+    finally:
+        bridge.flush()
+        del engine
+
+
+@pytest.mark.gui
+def test_a_saved_route_opens_exactly_where_it_was_saved(qt, live, monkeypatch):  # noqa: F811
+    """Switching routes used the route shown BEFORE to keep the new one on the map: Greenville Square opened 28 m
+    beside its saved place and "changed" (2026-12-15)."""
+    import dataclasses
+
+    from PySide6.QtCore import QObject, QUrl
+    from PySide6.QtQml import QQmlApplicationEngine
+
+    from deadbymapper.config.paths import qml_dir
+    from deadbymapper.learning import placement
+    from deadbymapper.ui.bridge import AppBridge
+    from deadbymapper.ui.theme import theme
+
+    near = dataclasses.replace(_route_item(), placed=(30.0, 90.0, 0.0), suggestion=None)
+    far = dataclasses.replace(
+        near, trial=1, route=((-500.0, 40.0), (-520.0, 40.0), (-510.0, 60.0)), placed=(560.0, 10.0, 0.0), stops=()
+    )
+    monkeypatch.setattr(placement, "trial_routes", lambda _s, _r, *, limit=20: [near, far])
+    bridge = AppBridge(live)
+    engine = QQmlApplicationEngine()
+    engine.rootContext().setContextProperty("bridge", bridge)
+    engine.rootContext().setContextProperty("theme", theme())
+    bridge.install_frame_provider(engine)
+    engine.load(QUrl.fromLocalFile(str(qml_dir() / "Main.qml")))
+    try:
+        dash = _window(qt, "DeadByMapper")
+        dash.setProperty("page", "routes")
+        placer = dash.findChild(QObject, "routePlacer")
+        assert _wait(qt, bridge, lambda: len(bridge.routes.get("items", [])) == 2 and placer.property("hasMap"))
+        page = placer.parent()
+        while page.property("selKey") is None:
+            page = page.parent()
+        for trial, want in ((1, (560.0, 10.0)), (0, (30.0, 90.0)), (1, (560.0, 10.0))):
+            page.setProperty("selKey", f"{SID}#{trial}")
+            _pump(qt, bridge, 3)
+            assert (placer.property("x0"), placer.property("y0")) == want
+            assert page.property("changed") is False
     finally:
         bridge.flush()
         del engine
