@@ -96,6 +96,10 @@ class UiSettings(_Base):
     # docs/UI_DESIGN.md "3-D map") or "2d" (top-down). A plain string like pane_mode: an unknown value is "3d"
     # in the UI and never invalidates the settings file; a file that says "2d" keeps it.
     map_view: str = "3d"
+    # What the pane centres on in a trial while the position is not LOCKED: "you" (the "around you" view - your
+    # own trail and finds in the route frame, the published map as a small inset; docs/UI_DESIGN.md) or "map"
+    # (the map as before, its soft area). LOCKED always shows the map. A plain string: anything else is "you".
+    pane_center: str = "you"
     # The dashboard window's own geometry (logical px; None = not placed yet: Qt's default size, centred).
     # Fitted to the screens on restore (ui/dashboard_window.py). Not the pane's window_x/y/w/h above.
     dashboard_x: int | None = None

@@ -37,6 +37,7 @@ from ..learning.readiness import Readiness, ReadinessInput, readiness
 from ..learning.view import LearnView, MapProgress, map_progress, training_pace
 from ..localization.route_bend import KNOT_KINDS, pins_from
 from ..world.map_model import MapData
+from . import around as ar
 from .pane_window import PANE_SIZE_STEPS, snap_pane_size
 from .playback import (
     FrameStore,
@@ -1040,6 +1041,28 @@ def _i(v: Any, default: int = 0) -> int:
         return default
 
 
+def _squash3d() -> float:
+    from .map3d.live import SQUASH
+
+    return round(SQUASH, 6)
+
+
+def _symbol_m() -> float:
+    from .map3d.live import SYMBOL_M
+
+    return float(SYMBOL_M)
+
+
+# "around you" (ui/around.py): nothing to draw (out of a trial, LOCKED, or the player chose the map)
+EMPTY_AROUND: dict[str, Any] = {
+    "seg": 0,
+    "cause": "",
+    "before": {"n": 0, "text": ""},
+    "faded": 0,
+    "finds": [],
+    "trail": [],
+}
+
 EMPTY_MAP3D: dict[str, Any] = {
     "on": False,
     "id": "",
@@ -1158,6 +1181,9 @@ class AppBridge(QObject):
     playCursorChanged = Signal()
     keepMediaChanged = Signal()
     qualityChanged = Signal()
+    aroundChanged = Signal()
+    aroundAtChanged = Signal()
+    aroundOnChanged = Signal()
 
     def __init__(self, app: App, *, refresh_hz: float = 30.0) -> None:
         super().__init__()
@@ -1171,6 +1197,14 @@ class AppBridge(QObject):
         self._lock_zoom = bool(ui.lock_zoom)
         # 2-D or 3-D map (docs/UI_DESIGN.md "3-D map"), saved in `ui.map_view`; anything else is 3-D (the default).
         self._map_view = norm_map_view(ui.map_view)
+        # What the pane centres on while not LOCKED (docs/UI_DESIGN.md "Around you"), saved in `ui.pane_center`.
+        self._pane_center = ar.norm_center(getattr(ui, "pane_center", "you"))
+        self._around_switch = ar.AroundSwitch()
+        self._around_radius: float | None = None
+        self._around_models: dict[str, list] = {}
+        self._around_split: tuple[int, float] = (0, -1.0)  # (segment, walked at the end of its last closed piece)
+        self._around_drawn: set[int] | None = None  # indices of the finds the "around you" view draws (None: off)
+        self._around_before = False  # finds of earlier segments exist (the tally says "before the hook")
         self._map3d_keys: dict[str, Any] = {}
         self._observed: Any = None
         self._map_cache: tuple[Any, dict[str, Any]] = (None, map_view(None))
@@ -1217,6 +1251,9 @@ class AppBridge(QObject):
             "regions": [],
             "map3d": dict(EMPTY_MAP3D),
             "map3dAt": {},
+            "around": dict(EMPTY_AROUND),
+            "aroundAt": {},
+            "aroundOn": False,
             "terror": {},
             "hud": {},
             "library": {},
@@ -1356,6 +1393,7 @@ class AppBridge(QObject):
         )
         self._set("player", self._player(snap), self.playerChanged)
         self._set("regions", regions_view(m.pose), self.regionsChanged)
+        self._refresh_around(snap, mode)
         if self._map_view == "3d":
             # the 3-D layers rebuild only when what they show changed (keys inside _map3d)
             if self._tick % 3 == 0 or self._s["map3d"].get("id") != (snap.match.map.id if snap.match.map else ""):
@@ -1381,7 +1419,12 @@ class AppBridge(QObject):
             view = discovered_view(m.discovered, pose, m.gens, m.gates)
             self._set("discovered", view, self.discoveredChanged)
             self._drawn = drawn_finds(view, bool(self._s["map"].get("w")) and bool(self._s["map"].get("h")))
-            self._set("noted", noted_view(m.discovered, self._drawn), self.notedChanged)
+            noted: dict[str, Any] = {}
+            if self._around_drawn is not None:
+                # "around you": what it draws is drawn; the rest (earlier segments, faded) is counted - never placed
+                self._drawn = self._around_drawn
+                noted["word"] = ar.CAUSE_TALLY.get(m.segment_cause, "noted") if self._around_before else "noted"
+            self._set("noted", {**noted_view(m.discovered, self._drawn), **noted}, self.notedChanged)
         if self._tick % 6 == 0:
             p = m.pose
             hyp = []
@@ -1624,6 +1667,93 @@ class AppBridge(QObject):
         """Walls the depth lane observed (``ui.map3d.live.ObservedMap``, ROUTE frame) - None clears them. Qt thread
         only; the app side (lead) feeds it once the depth lane is wired; QA scenes feed synthetic data."""
         self._observed = obs
+
+    def _refresh_around(self, snap: AppSnapshot, mode: str) -> None:
+        """The "around you" view (ui/around.py): which view the pane shows (with hysteresis), the current
+        segment's finds and trail (changes only), and where the player is (every tick, change-only). ROUTE frame
+        only: nothing here is converted to or from the map frame."""
+        m = snap.match
+        on = self._around_switch.update(
+            enabled=self._pane_center == "you",
+            in_trial=mode == "match",
+            locked=ar.pose_locked(m.pose),
+            now=time.monotonic(),
+        )
+        self._set("aroundOn", on, self.aroundOnChanged)
+        if not on:
+            self._around_radius = None
+            self._around_drawn = None
+            if self._s["aroundAt"]:
+                self._set("around", dict(EMPTY_AROUND), self.aroundChanged)
+                self._set("aroundAt", {}, self.aroundAtChanged)
+            return
+        walked = _f(m.walked_m, 0.0)
+        seg = _i(m.segment)
+        finds, before, faded = ar.current_finds(m.discovered, seg, walked)
+        ids = {id(d) for d in finds}
+        self._around_drawn = {n for n, d in enumerate(m.discovered) if id(d) in ids}
+        self._around_before = bool(before)
+        if self._tick % 3 == 0 or not self._s["aroundAt"]:
+            closed, _head = ar.trail_chunks(m.seg_trail, walked)
+            self._around_split = (seg, closed[-1]["w"] if closed else -1.0)
+            models = self._around_model_faces() if self._map_view == "3d" else None
+            self._set(
+                "around",
+                {
+                    "seg": seg,
+                    "cause": m.segment_cause,
+                    "before": ar.before_view(before, m.segment_cause),
+                    "faded": faded,
+                    "finds": [
+                        {**it, "r": BASEMENT_AREA_M} if it["kind"] == "basement" else it
+                        for it in ar.finds_view(finds, walked, models)
+                    ],
+                    "trail": closed,
+                    "errBase": ar.ERR_BASE_M,
+                    "errPer": ar.ERR_PER_M,
+                    "fadeSharp": ar.FADE_SHARP_M,
+                    "fadeFloorM": ar.FADE_FLOOR_M,
+                    "fadeFloor": ar.FADE_FLOOR,
+                    "errDrop": ar.ERR_DROP_M,
+                    "squash": _squash3d() if models is not None else 1.0,
+                    "symbolM": _symbol_m(),
+                    "view3d": models is not None,
+                },
+                self.aroundChanged,
+            )
+        rp = ar.route_pose(m.pose)
+        # no pose yet: the route's origin, looking "up" - the route frame's up IS the way the player looks at the start
+        x, y, heading = rp if rp is not None else (0.0, 0.0, 0.0)
+        # (the heading in the ROUTE frame is the counted turn since the start: no world-heading sigma applies)
+        arrows, nearest = ar.arrows_view(finds, (x, y), walked, self._around_radius or ar.RADIUS_MIN_M)
+        self._around_radius = ar.next_radius(self._around_radius, nearest)
+        head = ar.trail_head(m.seg_trail, self._around_split[1] if self._around_split[0] == seg else -1.0)
+        head.append({"x": round(x, 2), "y": round(y, 2)})
+        self._set(
+            "aroundAt",
+            {
+                "x": round(x, 2),
+                "y": round(y, 2),
+                "heading": round(heading, 1),
+                "walked": round(walked, 1),
+                "radius": self._around_radius,
+                "arrows": arrows,
+                "head": head,
+                "placed": rp is not None,
+            },
+            self.aroundAtChanged,
+        )
+
+    def _around_model_faces(self) -> dict[str, list]:
+        """3-D models per (kind, state) for the "around you" view - built once (theme tokens are constant)."""
+        if not self._around_models:
+            from .map3d import live
+
+            th = self._theme3d()
+            for kind in ("generator", "exit_gate", "pallet", "vault"):
+                for state in ("", "completed") if kind == "generator" else ("",):
+                    self._around_models[ar.model_key(kind, state)] = live.find_model(kind, state, th)
+        return self._around_models
 
     def _map3d(self, snap: AppSnapshot, mode: str) -> dict[str, Any]:
         from .map3d import live
@@ -1890,6 +2020,10 @@ class AppBridge(QObject):
     mapTiles = Property(bool, lambda self: self._map_tiles, notify=mapDetailChanged)
     lockZoom = Property(bool, lambda self: self._lock_zoom, notify=mapDetailChanged)
     mapView = Property(str, lambda self: self._map_view, notify=mapDetailChanged)  # 2d | 3d
+    paneCenter = Property(str, lambda self: self._pane_center, notify=mapDetailChanged)  # you | map
+    around = Property("QVariantMap", lambda self: self._s["around"], notify=aroundChanged)
+    aroundAt = Property("QVariantMap", lambda self: self._s["aroundAt"], notify=aroundAtChanged)
+    aroundOn = Property(bool, lambda self: self._s["aroundOn"], notify=aroundOnChanged)
     # the 3-D map's layers for the pane (ui/map3d/live.py), rebuilt on change only; and where the player is in
     # the ROUTE frame (the "around you" inset moves its content, it never rebuilds it per frame)
     map3d = Property("QVariantMap", lambda self: self._s["map3d"], notify=map3dChanged)
@@ -2097,6 +2231,17 @@ class AppBridge(QObject):
             return
         self._map_view = v
         self._app.settings.ui.map_view = v
+        self.request_save()
+        self.mapDetailChanged.emit()
+
+    @Slot(str)
+    def setPaneCenter(self, center: str) -> None:
+        """In a trial without a LOCKED dot the pane centres on the player ("you") or shows the map ("map")."""
+        v = ar.norm_center(center)
+        if v == self._pane_center:
+            return
+        self._pane_center = v
+        self._app.settings.ui.pane_center = v
         self.request_save()
         self.mapDetailChanged.emit()
 

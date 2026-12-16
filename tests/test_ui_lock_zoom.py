@@ -45,6 +45,7 @@ def rig(qt, monkeypatch, tmp_path):
     settings.learn.auto_digest = False
     settings.ui.pane_mode = "on"
     settings.ui.map_view = "2d"  # the 2-D geometry (3-D: tests/test_ui_map3d.py)
+    settings.ui.pane_center = "map"  # the map view without a dot ("around you": tests/test_ui_around_pane.py)
     app = app_mod.App("live", settings)
     app.start()
     bridge = AppBridge(app)

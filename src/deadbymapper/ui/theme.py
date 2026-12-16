@@ -51,6 +51,9 @@ OKABE_ITO = {
     "regionEdge": "#B3F2F5F8",  # dashed rim, 70 %
     "trail": "#66F2F5F8",
     "route": "#B3F2F5F8",  # post-match route, 70 % (the whole trial, drawn bolder than the live trail)
+    "trailRibbon": "#47F2F5F8",  # "around you" in 3-D: the trail as a ribbon on the tilted ground, 28 %
+    "aroundGrid": "#0FFFFFFF",  # "around you": the light ground grid that moves under the dot, 6 %
+    "aroundGridMajor": "#1AFFFFFF",  # ... every 4th line, 10 %
     # 3-D map (ui/map3d, docs/UI_DESIGN.md "3-D map"): faces are these tokens with RGB scaled per facing
     # (ui/map3d/live.py: top 1.0 / south wall 0.74 / sides and inside 0.52) - no other colour is made up
     "m3dStruct": "#8595A8",  # walls, roofs, stairs, window frames: the roof tone; walls darker by facing

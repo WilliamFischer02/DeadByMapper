@@ -121,6 +121,11 @@ SCENES = (
     "cmp_maps_midwich_2d",
     "cmp_maps_midwich_3d",
     "cmp_maps_arena_north",
+    "around_start",  # "around you": a trial's first second, no pose yet - the dot, the map as an inset
+    "around_2d",  # three generators along a 150 m walk, a gate seen, pallets: a pointer, fading, soft bases
+    "around_3d",
+    "around_area_3d",  # the same while the map shows a rough area (the inset's caption)
+    "around_hook_2d",  # after a hook: a new segment, the earlier finds only counted
 )
 ARENA = "test_realm.test_arena"
 THOMPSON = "coldwind_farm.thompson_house"  # a real outline-only map: no generator / gate spots
@@ -749,6 +754,86 @@ class Director:
                     self.app.bus.publish(PlaceObserved(ts_ns=ts, kind=kind, act_ns=stamps[j], source="qa"))
         time.sleep(0.3)
 
+    def around(self, map_id: str, *, hook: bool = False, area: bool = False, walk: bool = True) -> None:
+        """A fresh trial for the "around you" view: route-frame poses only (relative, NO FIX) or an AREA pose;
+        generators worked on along a winding 150 m walk, an exit gate stood at, a pallet dropped; ``hook``: then
+        carried and hooked, unhooked, a little walk and one generator."""
+        from deadbymapper.core.events import (
+            CheckpointObserved,
+            MatchState,
+            MatchStateChanged,
+            PlaceObserved,
+            PlayerStatus,
+            PlayerStatusObserved,
+            PoseEstimate,
+            PoseStatus,
+            Role,
+            UserMapOverride,
+        )
+
+        self.pub(MatchStateChanged(ts_ns=self.now(), state=MatchState.MENU))
+        self.pub(MatchStateChanged(ts_ns=self.now(), state=MatchState.LOADING))
+        self.pub(MatchStateChanged(ts_ns=self.now(), state=MatchState.IN_MATCH, role=Role.SURVIVOR))
+        self.pub(UserMapOverride(ts_ns=self.now(), map_id=map_id))
+        if not walk:
+            return
+        pts = [(0.0, 0.0)]
+        hd = 0.0
+        for i in range(300):  # 0.5 m steps, a slow turn and a wiggle
+            hd += 2.4 if i < 120 else (-3.0 if i < 200 else 1.5)
+            r = math.radians(hd)
+            pts.append((pts[-1][0] + 0.5 * math.sin(r), pts[-1][1] - 0.5 * math.cos(r)))
+        events = {
+            20: ("cp", "generator"),
+            110: ("cp", "generator"),
+            170: ("place", "pallet_dropped"),
+            215: ("cp", "exit_gate"),
+            280: ("cp", "generator"),
+        }
+
+        def pose(ts: int, x: float, y: float, h: float) -> Any:
+            if area:
+                return PoseEstimate(
+                    ts_ns=ts,
+                    status=PoseStatus.SEARCHING,
+                    x=x + 40.0,
+                    y=y + 60.0,
+                    heading_deg=h,
+                    heading_sigma_deg=30.0,
+                    sigma_m=14.0,
+                    confidence=0.2,
+                    psi_deg=0.0,
+                    rel_xy=(x, y),
+                    display="area",
+                    regions=((x + 40.0, y + 60.0, 16.0, 0.5), (x + 70.0, y + 30.0, 12.0, 0.25)),
+                )
+            return PoseEstimate(ts_ns=ts, status=PoseStatus.NO_FIX, x=x, y=y, heading_deg=h, relative=True)
+
+        for i, (x, y) in enumerate(pts):
+            nx, ny = pts[min(i + 1, len(pts) - 1)]
+            h = math.degrees(math.atan2(nx - x, -(ny - y))) % 360
+            ts = self.now() + 120_000_000
+            self.t = ts
+            self.app.bus.publish(pose(ts, x, y, h))
+            ev = events.get(i)
+            if ev and ev[0] == "cp":
+                self.app.bus.publish(CheckpointObserved(ts_ns=ts + 1, kind=ev[1], source="label", confidence=0.9))
+            elif ev:
+                self.app.bus.publish(PlaceObserved(ts_ns=ts + 1, kind=ev[1], act_ns=ts, source="qa"))
+            if i % 50 == 0:
+                time.sleep(0.02)
+        if hook:
+            for st in (PlayerStatus.DOWNED, PlayerStatus.CARRIED, PlayerStatus.HOOKED, PlayerStatus.INJURED):
+                self.pub(PlayerStatusObserved(ts_ns=self.now(), status=st))
+            x, y = pts[-1]
+            for i in range(40):
+                ts = self.now() + 120_000_000
+                self.t = ts
+                self.app.bus.publish(pose(ts, x - 0.5 * i, y + 0.2 * i, 250.0))
+                if i == 10:
+                    self.app.bus.publish(CheckpointObserved(ts_ns=ts + 1, kind="generator", source="label"))
+        time.sleep(0.3)
+
     def underlay(self) -> None:
         from deadbymapper.config.paths import overlays_dir
         from deadbymapper.core.events import (
@@ -1099,6 +1184,17 @@ def main(argv: list[str] | None = None) -> int:
 
         return go
 
+    def around(view: str, **kw: Any) -> Callable[[], None]:
+        def go() -> None:
+            bridge.set_observed(None)
+            bridge.setPaneWindow("overlay")
+            bridge.setPaneMode("auto")
+            bridge.setPaneCenter("you")
+            bridge.setMapView(view)
+            director.around(THOMPSON, **kw)
+
+        return go
+
     def cmp_maps(map_id: str, view: str, yaw: float | None = None) -> Callable[[], None]:
         def go() -> None:
             from PySide6.QtCore import QObject
@@ -1222,6 +1318,11 @@ def main(argv: list[str] | None = None) -> int:
         "cmp_maps_midwich_2d": (cmp_maps(MIDWICH, "2d"), ("dashboard",)),
         "cmp_maps_midwich_3d": (cmp_maps(MIDWICH, "3d"), ("dashboard",)),
         "cmp_maps_arena_north": (cmp_maps(ARENA, "3d", 0.0), ("dashboard",)),
+        "around_start": (around("2d", walk=False), ("pane",)),
+        "around_2d": (around("2d"), ("pane",)),
+        "around_3d": (around("3d"), ("pane",)),
+        "around_area_3d": (around("3d", area=True), ("pane",)),
+        "around_hook_2d": (around("2d", hook=True), ("pane",)),
     }
     delays = {
         "switch_mid": 0.18,

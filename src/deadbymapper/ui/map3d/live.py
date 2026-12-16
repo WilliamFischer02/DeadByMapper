@@ -547,6 +547,32 @@ def object_layer(
     return _project(items, turn)
 
 
+def find_model(kind: str, state: str, theme: Mapping[str, object]) -> list[dict]:
+    """ONE find's model standing at (0, 0) of its own ground (yaw 0, painter-ordered faces) - the pane's "around
+    you" view places a copy per find and fades each by itself (ui/around.py); nothing is rebuilt as the player
+    walks. A generator stands on its flat base diamond; "basement" has no model there (an area)."""
+    t = lambda k: str(theme[k])  # noqa: E731
+    name = FIND_MODEL.get(kind)
+    if name is None or kind == "basement":
+        return []
+    items: list[Styled] = []
+    if kind == "generator":
+        fill = t(GEN_FILL.get(state, "gen"))
+        r = BASE_MARK_M
+        dia = mesh.slab([(0.0, -r), (r, 0.0), (0.0, r), (-r, 0.0)], 0.02)
+        flat = {"fill": with_alpha(fill, 0.45), "stroke": fill, "flat": True, "sub": 0.0}
+        items.append((Part("base", "slab", 0, (dia,)), 0, flat, 0.0))
+        style = _solid(fill, t("onLight"), 1.0)
+    else:
+        paint = mesh.MODEL_LIBRARY[name]().parts[0].paint
+        fill_tok = PAINT.get(paint, PAINT["struct"])[0] or "m3dStruct"
+        style = _solid(t(fill_tok), t("onLight") if paint in ("gen", "gate", "pallet") else t("m3dEdge"), 1.0)
+    model = mesh.transform(mesh.MODEL_LIBRARY[name](), 0.0, 0.0, 0.0, 0.0, SYMBOL_SCALE.get(name, 1.0))
+    for part in model.parts:
+        items.append((part, 0, style, 1.0))
+    return _project(items)
+
+
 def _solid(fill: str, edge: str, a: float) -> dict:
     return {"fill": with_alpha(fill, a), "stroke": with_alpha(edge, a), "dash": False}
 

@@ -11,6 +11,7 @@ Row {
     property int gates: 0
     property int pallets: 0
     property real k: 1
+    property string word: "noted"  // "around you" with finds of earlier segments: "before the hook"
     readonly property int g: Math.round(9 * k)
     readonly property int maxEach: 7
     readonly property int maxPallets: 3
@@ -53,7 +54,7 @@ Row {
     Text {
         height: nt.height
         verticalAlignment: Text.AlignVCenter
-        text: (nt.more ? "+ " : "") + "noted"
+        text: (nt.more ? "+ " : "") + nt.word
         color: theme.textDim
         font.family: theme.font
         font.pixelSize: Math.round(11 * nt.k)
