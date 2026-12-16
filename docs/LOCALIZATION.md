@@ -1301,9 +1301,14 @@ with the trail so that they stay on it. Not wired: a live merge by COUNTING (8th
 worse live, and on the owner's trials the new rule never needs one inside a segment.
 
 ## Placing a route automatically (2026-12-16, M16 lane `placer`, `localization/route_autoplace.py`)
-The Routes page asks `propose(inp, map, learned, edit=None, limit=5)` off the Qt thread for the best placements of a trial,
+The Routes page asks `propose(inp, map, learned, edit=None, limit=5, *, exclude=None)` off the Qt thread for the best placements of a trial,
 best first, each a `RouteEdit` (the player's anchors in `edit` kept as the same objects), a `share` and plain reasons, and
-`ask_next(...)` for the one moment worth the player's answer. Pure and deterministic: nothing is written, nothing is learned
+`ask_next(inp, map, learned, edit=None, proposals=None, *, showable=None, exclude=None)` for the one moment worth the
+player's answer. `inp.exit_t` (exit_tail.exit_open_t: from when the route MAY run past the wall) and `inp.escaped` come
+with the route. `exclude` = the trial itself ((session, start_ns): every trial of that session; or "<session>#<trial>"):
+its own visits are taken out of every learned place (weight by their share; a place only it made is gone). Without
+`exclude` only places with two or more trials behind them are used, so forgetting it cannot make a trial confirm itself
+(test `test_a_trial_is_not_placed_by_its_own_earlier_placement`). Pure and deterministic: nothing is written, nothing is learned
 from a proposal, `AUTO_PLACE` stays False, the last two runs are kept in memory (`_RUNS`, keyed by the identity of the
 caller's objects: ask `propose` and `ask_next` with the SAME objects). `()` / None when there is nothing to say (no
 outline, two floors, `{"waiting_for": "floors"}`, odd input - it never raises).
@@ -1337,7 +1342,7 @@ well each explains the trial.
 | `SEG_M` | 80 m | rigid pieces were confidently wrong (one 371 m piece: 18 m rms residual of its own best rigid fit, 80 m off at share 0.78); 50 / 120 m in the ablation |
 | `HEAD_CORE_DEG` / `HEAD_JUMP_DEG` / `HEAD_JUMP_RATE_S` | 4 / 20 / 1/60 s | turn-rate error over one segment / heading audit jumps (10-25 deg) / autofit's rate |
 | `OUT_TOL_M`, `OUT_COST_PER_M`, `OUT_CAP`, `OUT_WEIGHT` | 2 m, 1.2, 4, 0.5 | the outline's drawing error, global_match's cost, a capped corner, points 4 m apart are not independent |
-| `ESCAPE_WALL_M` | 4 m | an escaped route ends past the wall or this close inside |
+| `ESCAPE_WALL_M` / `P_GATE_ESCAPE` | 4 m / 0.75 | with the gates open (`exit_t` known) an escape ends past the wall or this close inside with probability 0.75, else anywhere inside (the hatch): "escaped" never forces the end to the wall (test `test_an_escape_through_the_hatch_is_not_forced_to_the_wall`); without `exit_t` no escape term at all |
 | `ROUTE_SIGMA_M` + `ROUTE_SIGMA_FRAC` | 2 m + 2 % of the segment | where a stop lies in its segment |
 | `P_OFF_LIST_MIN` | 0.3 | a generator is on none of the listed places at least this often (missing places) |
 | `LIST_TRUST` | 0.7 | prior that the list holds for this trial; 1.0 = the list believed whole (row trust1) |
@@ -1353,7 +1358,55 @@ then the moment where the remaining placements lie farthest apart (the posterior
 marginals); None when that spread is under `ASK_SPREAD_M` everywhere. Never inside a gap (+-0.5 s), never within 3 s of a
 point the player set, never where `showable(t)` says no picture (the caller's predicate: downed, carried, no video).
 
-BENCH_PLACEHOLDER
+**Bench** (`tools/bench_autoplace.py`; simulator on six real outlines, 14 Poisson generator places, two gates on the
+wall, 70 % of trials carried, half escaped, every third with an extra gap, turn rate off by up to +-5 %, speed by
++-4 %). Lists: `pool` = the 14 true places, `miss25` = a quarter of them missing, `wrong` = the true ones plus as many
+false ones, `none`, and the controls `shuffled` (places drawn anywhere) and a wrong map's outline. "Right" = within 8 m
+(median) and 20 deg per piece. Chosen on seeds 5000-5029 (and 24 seeds for the size bank), scored ONCE on fresh seeds
+7000-7049:
+
+| row (50 fresh seeds) | first piece right | all pieces right | right in top 3 | share >= 0.5: n / right | ms p50 / p90 |
+|---|---|---|---|---|---|
+| today (batch_trial) pool / miss25 / none | 32 / 20 / 2 % | 10 / 6 / 0 % | - | - | - |
+| autofit (m14) pool / miss25 | 40 / 18 % | 6 / 2 % | - | - | - |
+| **placer** pool / miss25 / wrong / none | 36 / 18 / 22 / 4 % | 14 / 8 / 10 / 2 % | 24 / 12 / 16 / 4 % | 6/67 %, 3/33 %, 4/50 %, 0 | 570 / 1170 |
+| placer, shuffled list (control) | 0 % | 0 % | 4 % | 1 / 0 % (trust1: 4 / 0 %) | |
+| placer, wrong map (control) | - | - | - | 0 (mean share 0.02) | |
+| + 1 / 2 / 3 player anchors, list miss25 | 42 / 46 / 70 % | 20 / 24 / 36 % | 26 / 34 / 48 % | 9/67, 15/67, 18/72 % | |
+| + 1 / 2 / 3 player anchors, no list | 28 / 34 / 62 % | 14 / 10 / 26 % | 16 / 20 / 36 % | 7/57, 9/44, 13/77 % | |
+
+Ablation on `miss25` (first / all pieces right, base 18 / 8 %): outline OFF 2 / 2, learned places OFF 4 / 2, rigid pieces
+(`SEG_M` 0) 10 / 2 with 5 sure and 0 right, `SEG_M` 50: 22 / 10 at 1.5x the cost, 120: 16 / 6; gates, escape, two
+gates, generators apart, published spots, gap links OFF: within one seed (16-18 / 6-8). The size bank 10 / 8 at 2.8x the
+cost. The list-doubt mixture (`LIST_TRUST`): with the list believed whole a shuffled list gave 4 sure placements, all
+wrong; with the mixture 1. Only the outline, the places and the segments carry the result today; the terms that
+measure nothing here (gates, escape, gens apart) stay because they are the rules the player knows, cost nothing, and the
+simulator's gates are random points on the wall.
+
+Calibration on the fresh seeds (all lists incl. the shuffled control): share 0-0.2 -> 3 % right (n 210), 0.2-0.4 -> 9 %
+(22), 0.4-0.6 -> 44 % (9), 0.6-0.8 -> 40 % (5), 0.8-1.0 -> 75 % (4); with anchors 0.9 -> 80 % (41). On the tuning seeds
+the same bins read 2 / 36 / 60 / 100 / 83 %: the share is somewhat OVERconfident on fresh seeds above 0.2 (few cases).
+`TEMPER` stays 1.0; fitting it needs a third seed set. The page must keep "a guess" below 0.5 and show the alternatives.
+
+Real trials (owner's 44 stored trials on a copy of the knowledge folder, each without its own places): 0 of 44 get a
+share >= 0.5 - every one is shown as a guess. Agreement with the owner's rigid placement on the first piece (13 of the
+placed ones; agreement, not accuracy - those placements are rigid and twisted after carries): within 8 m on 2
+(Disturbed Ward 2026-12-14_223818 8 m, Ormond 2026-11-09_225642 7 m), 20 m on one, 39-120 m on the rest. The pinned trial
+2026-12-15_221311 (Coal Tower, 5 pins, 3 pieces): with no pin the best proposal finds 1 of 5 within 8 m; with one pin
+in the first piece (111 s or 135 s) 3 of the other 4; pins in the second / third piece are found only when a pin of
+that piece is shown - the pieces are independent across a carry. Cost on real trials: p50 about 0.8 s, max 3.0 s (a
+long Coal Tower and Thompson House trial): over the 2 s goal on the longest trials.
+
+`ask_next` bench (`bench_autoplace.py ask`, fresh seeds 7000-7019, no list of places, answers with 2 m / 4 m noise and one
+answer in ten anywhere on the map; answers until every piece is right, at most 6, a failure counts as 7): the rule needs
+4.70 / 5.10 answers on average (median 4 / 6), "first, last, middle of the longest piece" 6.10 / 6.35, generators only
+5.90 / 6.20, random moments 5.35 / 5.20. The rule saves 1.4 / 1.25 answers per trial against the fixed order, so it
+ships. 7-8 of the 20 trials are not right within six answers with any order (three-piece trials: each piece needs its
+own two points; and the rule stops asking when the placements agree within 8 m even when they agree on a wrong place).
+
+Cost on one thread, below-normal priority (`bench_autoplace.py cost`, simulator seeds 9000-9009): 3 scales / 2.0 m
+cells / exact shares for all: p50 2872, p90 5618 ms; now (1 scale, 2.5 m, exact top three): see the table (p50 570, p90
+1170 ms on the 50 fresh seeds, two threads).
 
 ## Simulator benchmarks (2026-11-10, round 2; before = round-1 code 4f5c871 with the same simulator and bench)
 Outline columns: runs (of 20) whose dot was ever within 5 m of the truth, median [p25-p75] time when
