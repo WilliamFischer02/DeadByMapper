@@ -16,6 +16,11 @@ what's next, what we need from the user. Details go in DECISIONS.md, ROADMAP.md 
 ---
 
 ## 2026-12-15 (afternoon) - Round 7 (m12) started - the owner's movement and places list
+**Installed exe on the laptop = `735933a`** (built 2026-12-15 17:40 with the app closed, `packaging\build.ps1 -SkipTests` after 1201 passed,
+2 skipped on the same code; smoke test exit 0; the installed exe rendered dashboard and pane in demo; settings.json unchanged).
+Main is local, NOT pushed. Not seen on a real screen or in a live game: status sign, key strip, place markers, live acts, outcome.
+Live acts (`2a4418e`): drops 16 of 16, vaults 23 of 33, no false ones on nine sessions - which also chose two late fixes; other 17: drops 23 of
+27, vaults 38 of 42. No unused recordings are left: the next trials are the fresh check.
 The owner plays again only when this round is in the exe (said 2026-12-15); the installed app stays open so its worker can digest.
 From the owner, to account for: camera CUTS at pickup / hook / unhook (unsure which); moving while carried without keys;
 crawl / run / crouch speeds (already in `motion_model`); stagger after a fall; an escape walks THROUGH the outer wall;
