@@ -13,6 +13,12 @@ import QtQuick.Shapes
 // move the route until "you" sits on it, then turn the rest into place); otherwise about the route's
 // middle. The centroid is clamped to the map box, so the route can never be lost off the map.
 //
+// Single generators / exit gates: drag the marker to where it really was. It becomes a PIN in map metres
+// (white keyline = the player's word), the path to the stop before and after it bends to connect them
+// (`bender` = bridge.bendRoute -> legs, localization/route_bend.py; here they are only applied), and moving or
+// turning the whole route later leaves it where it was put. Click = select; Alt + arrows = 1 m (Shift: 5 m);
+// Delete = put it back on the route; Escape = nothing selected.
+//
 // Input: drag (anywhere off the line) = move; the round handle / Q E (Shift: 5 deg) / [ ] / the wheel
 // (Shift: 1 deg) = turn; + / - (Shift: 10 %) or Ctrl + wheel = size, about the same pivot; arrows = 1 m
 // (Shift: 5 m); Ctrl+Z / Ctrl+Y = undo / redo; Space = play.
@@ -28,6 +34,45 @@ FocusScope {
     property real y0: 0
     property real psi: 0
     property real size: 1         // size of the route on the map (1 = as measured)
+    property var pins: []         // stops moved one by one: {t, what, x, y} in map metres
+    property var bender: null     // (x0, y0, psi, size, pins) -> {legs, pinned}
+    property real selT: -1        // trial time of the selected generator / gate stop, -1 = none
+    readonly property var bent: timed && pins.length && bender ? bender(x0, y0, psi, size, pins) : ({})
+    readonly property var legs: bent.legs || []
+    // pins are there but the timed route is not (loading, or a trial is running): the saved line, as it is
+    readonly property bool frozen: pins.length > 0 && !timed
+    readonly property var selStop: {
+        for (var i = 0; i < stopList.length; ++i)
+            if (stopList[i].movable === true && stopList[i].t === selT) return stopList[i]
+        return null
+    }
+    readonly property bool selPinned: selStop !== null && isPinned(selStop)
+    function isPinned(s) { return s.movable === true && (bent.pinned || []).indexOf(s.t) >= 0 }
+    function stopName(s) { return s.what === "exit_gate" ? "Exit gate" : "Generator " + (s.n || "") }
+    // pins of this stop, and of stops with no step between them (they move as one)
+    function pinsWithout(s) {
+        return pins.filter(p => {
+            for (var i = 0; i < stopList.length; ++i)
+                if (stopList[i].t === p.t && stopList[i].movable && Math.abs(stopList[i].l - s.l) < 1.5) return false
+            return Math.abs(p.t - s.t) > 0.005
+        })
+    }
+    function pinTo(s, x, y) {
+        var out = pinsWithout(s)
+        out.push({ t: s.t, what: s.what,
+                   x: Math.round(Math.min(Math.max(x, 0), base.mapW) * 100) / 100,
+                   y: Math.round(Math.min(Math.max(y, 0), base.mapH) * 100) / 100 })
+        pins = out
+        edited()
+    }
+    // "it was right here": the stop is the player's word without being moved
+    function pinHere(s) { mark(false); pinTo(s, mx(s.x, s.y, s.l), my(s.x, s.y, s.l)) }
+    function unpin(s) { mark(false); pins = pinsWithout(s); edited() }
+    function nudgeStop(dxm, dym) {
+        if (selStop === null) return
+        mark(true)
+        pinTo(selStop, mx(selStop.x, selStop.y, selStop.l) + dxm, my(selStop.x, selStop.y, selStop.l) + dym)
+    }
     readonly property real sizeMin: 0.4
     readonly property real sizeMax: 2.0
     signal edited()
@@ -36,7 +81,7 @@ FocusScope {
 
     readonly property bool timed: !!pb && pb.state === "ready" && (pb.path || []).length > 1
     readonly property var pts: timed ? pb.path : (route && route.route ? route.route : [])
-    readonly property var stopList: timed ? (pb.stops || []) : (route && route.stops ? route.stops : [])
+    readonly property var stopList: timed ? (pb.stops || []) : frozen ? [] : (route && route.stops ? route.stops : [])
     readonly property var markList: timed ? (pb.marks || []) : []
     // what the player did at places (session events): pallets dropped, vault spots, the basement area
     readonly property var placeList: timed ? (pb.places || []) : []
@@ -52,13 +97,28 @@ FocusScope {
     readonly property real cx: route && route.centroid ? route.centroid.x : 0
     readonly property real cy: route && route.centroid ? route.centroid.y : 0
     // the turning pivot: "you" while watching back, else the route's middle
-    readonly property real pvx: youInView ? cursor.x : cx
-    readonly property real pvy: youInView ? cursor.y : cy
+    // (a bent route turns about its middle: "you" may be on a stretch the player has already put right)
+    readonly property real pvx: youInView && !pins.length ? cursor.x : cx
+    readonly property real pvy: youInView && !pins.length ? cursor.y : cy
     readonly property real rad: psi * Math.PI / 180
     readonly property real cosr: Math.cos(rad)
     readonly property real sinr: Math.sin(rad)
-    function mx(x, y) { return size * (cosr * x - sinr * y) + x0 }
-    function my(x, y) { return size * (sinr * x + cosr * y) + y0 }
+    // route point -> map. With moved stops, l (path length) says which leg of the bent route it is on.
+    function legAt(l) {
+        if (l === undefined || !legs.length) return null
+        var k = legs.length - 1
+        while (k > 0 && legs[k].l0 > l) --k
+        return legs[k]
+    }
+    function legU(g, l) { return Math.min(Math.max((l - g.l0) / Math.max(g.l1 - g.l0, 1e-9), 0), 1) }
+    function mx(x, y, l) {
+        var g = legAt(l)
+        return g ? g.a * x - g.b * y + g.tx + legU(g, l) * g.ex : size * (cosr * x - sinr * y) + x0
+    }
+    function my(x, y, l) {
+        var g = legAt(l)
+        return g ? g.b * x + g.a * y + g.ty + legU(g, l) * g.ey : size * (sinr * x + cosr * y) + y0
+    }
     readonly property real cmx: mx(cx, cy)
     readonly property real cmy: my(cx, cy)
     // the route's reach from the pivot (route metres): sizes the turn handle's arm
@@ -76,7 +136,7 @@ FocusScope {
     property double lastMark: 0
     readonly property bool canUndo: undoStack.length > 0
     readonly property bool canRedo: redoStack.length > 0
-    function snapshot() { return { x0: x0, y0: y0, psi: psi, size: size } }
+    function snapshot() { return { x0: x0, y0: y0, psi: psi, size: size, pins: pins } }
     function mark(coalesce) {
         var now = Date.now()
         if (coalesce && now - lastMark < 700) { lastMark = now; return }
@@ -87,7 +147,7 @@ FocusScope {
         undoStack = u
         redoStack = []
     }
-    function restore(s) { x0 = s.x0; y0 = s.y0; psi = s.psi; size = s.size; edited() }
+    function restore(s) { x0 = s.x0; y0 = s.y0; psi = s.psi; size = s.size; pins = s.pins; edited() }
     function undo() {
         if (!undoStack.length) return
         var u = undoStack.slice(), r = redoStack.slice()
@@ -110,6 +170,8 @@ FocusScope {
         y0 = start ? start.y0 : 0
         psi = start ? start.psi : 0
         size = start && start.scale > 0 ? start.scale : 1
+        pins = start && start.pins ? start.pins : []
+        selT = -1
         clampCentroid()
         undoStack = []
         redoStack = []
@@ -163,11 +225,18 @@ FocusScope {
     activeFocusOnTab: true
     clip: true
     Accessible.role: Accessible.Graphic
-    Accessible.name: "Route on the map. Arrow keys move it, Q and E turn it, plus and minus change its size, Control Z undoes."
-    Keys.onLeftPressed: (e) => nudge(e.modifiers & Qt.ShiftModifier ? -5 : -1, 0)
-    Keys.onRightPressed: (e) => nudge(e.modifiers & Qt.ShiftModifier ? 5 : 1, 0)
-    Keys.onUpPressed: (e) => nudge(0, e.modifiers & Qt.ShiftModifier ? -5 : -1)
-    Keys.onDownPressed: (e) => nudge(0, e.modifiers & Qt.ShiftModifier ? 5 : 1)
+    Accessible.name: "Route on the map. Arrow keys move it, Q and E turn it, plus and minus change its size, Control Z undoes. Click a generator to select it, Alt and arrow keys move only that one."
+    function arrow(e, dx, dy) {
+        var k = e.modifiers & Qt.ShiftModifier ? 5 : 1
+        if (e.modifiers & Qt.AltModifier) nudgeStop(dx * k, dy * k)
+        else nudge(dx * k, dy * k)
+    }
+    Keys.onLeftPressed: (e) => arrow(e, -1, 0)
+    Keys.onRightPressed: (e) => arrow(e, 1, 0)
+    Keys.onUpPressed: (e) => arrow(e, 0, -1)
+    Keys.onDownPressed: (e) => arrow(e, 0, 1)
+    // Alt + arrows move the selected generator (a plain arrow still moves the whole route)
+    Keys.onShortcutOverride: (e) => { if (e.modifiers & Qt.AltModifier && selStop !== null) e.accepted = true }
     Keys.onPressed: (e) => {
         var big = (e.modifiers & Qt.ShiftModifier) !== 0
         var ctrl = (e.modifiers & Qt.ControlModifier) !== 0
@@ -179,6 +248,8 @@ FocusScope {
         else if (e.key === Qt.Key_BracketRight) { nudgeTurn(5); e.accepted = true }
         else if (e.key === Qt.Key_Plus || e.key === Qt.Key_Equal) { nudgeSize(big ? 0.1 : 0.01); e.accepted = true }
         else if (e.key === Qt.Key_Minus || e.key === Qt.Key_Underscore) { nudgeSize(big ? -0.1 : -0.01); e.accepted = true }
+        else if (e.key === Qt.Key_Delete && selPinned) { unpin(selStop); e.accepted = true }
+        else if (e.key === Qt.Key_Escape && selStop !== null) { selT = -1; e.accepted = true }
         else if (e.key === Qt.Key_Space) { playToggleRequested(); e.accepted = true }
     }
 
@@ -205,21 +276,28 @@ FocusScope {
         id: ovl
         anchors.fill: base
         visible: base.hasMap
-        function toX(x, y) { return base.px(rp.mx(x, y)) }
+        function toX(x, y, l) { return base.px(rp.mx(x, y, l)) }
         // markers are drawn only inside the view (never over the rest of the page)
         function inView(x, y, m) { return x >= -m && y >= -m && x <= width + m && y <= height + m }
-        function toY(x, y) { return base.py(rp.my(x, y)) }
+        function toY(x, y, l) { return base.py(rp.my(x, y, l)) }
 
         // canvas pixels of every drawn route point (one pass per change of placement or route)
         readonly property var routePath: {
-            var out = []
-            for (var i = 0; i < rp.pts.length; ++i)
-                out.push(Qt.point(toX(rp.pts[i].x, rp.pts[i].y), toY(rp.pts[i].x, rp.pts[i].y)))
+            var out = [], i
+            if (rp.frozen) {
+                var line = rp.route && rp.route.onMap ? rp.route.onMap : []
+                for (i = 0; i < line.length; ++i) out.push(Qt.point(base.px(line[i].x), base.py(line[i].y)))
+                return out
+            }
+            for (i = 0; i < rp.pts.length; ++i) {
+                var p = rp.pts[i]
+                out.push(Qt.point(toX(p.x, p.y, p.l), toY(p.x, p.y, p.l)))
+            }
             return out
         }
         // "you" on the canvas
-        readonly property real cux: rp.hasCursor ? toX(rp.cursor.x, rp.cursor.y) : 0
-        readonly property real cuy: rp.hasCursor ? toY(rp.cursor.x, rp.cursor.y) : 0
+        readonly property real cux: rp.hasCursor ? toX(rp.cursor.x, rp.cursor.y, rp.cursor.l) : 0
+        readonly property real cuy: rp.hasCursor ? toY(rp.cursor.x, rp.cursor.y, rp.cursor.l) : 0
         readonly property int ci: rp.hasCursor ? Math.min(Math.max(rp.cursor.i, 0), routePath.length - 1) : routePath.length - 1
         // walked up to "you" in full ink, the rest dim; without a cursor the whole line is drawn as walked
         readonly property var walkedPath: {
@@ -286,22 +364,34 @@ FocusScope {
             }
             return { i: best, d: Math.sqrt(bd) }
         }
+        // a generator / exit-gate stop under the pointer (the ones that can be moved), else null
+        function hitStop(x, y) {
+            if (!rp.timed) return null
+            var best = null, bd = 10
+            for (var i = 0; i < rp.stopList.length; ++i) {
+                var s = rp.stopList[i]
+                if (s.movable !== true) continue
+                var d = Math.hypot(toX(s.x, s.y, s.l) - x, toY(s.x, s.y, s.l) - y)
+                if (d < bd) { bd = d; best = s }
+            }
+            return best
+        }
         // a stop or a mark under the pointer: its trial time, else -1
         function hitMoment(x, y) {
             if (!rp.timed) return -1
             var best = -1, bd = 9
             for (var i = 0; i < rp.stopList.length; ++i) {
-                var s = rp.stopList[i], d = Math.hypot(toX(s.x, s.y) - x, toY(s.x, s.y) - y)
+                var s = rp.stopList[i], d = Math.hypot(toX(s.x, s.y, s.l) - x, toY(s.x, s.y, s.l) - y)
                 if (d < bd) { bd = d; best = s.t }
             }
             for (var j = 0; j < rp.markList.length; ++j) {
-                var m = rp.markList[j], dm = Math.hypot(toX(m.x, m.y) - x, toY(m.x, m.y) - 12 - y)
+                var m = rp.markList[j], dm = Math.hypot(toX(m.x, m.y, m.l) - x, toY(m.x, m.y, m.l) - 12 - y)
                 if (dm < bd) { bd = dm; best = m.t }
             }
             for (var p = 0; p < rp.placeList.length; ++p) {  // a pallet / vault marker (the basement is an area)
                 var pl = rp.placeList[p]
                 if (pl.kind === "basement") continue
-                var dp = Math.hypot(toX(pl.x, pl.y) - x, toY(pl.x, pl.y) - y)
+                var dp = Math.hypot(toX(pl.x, pl.y, pl.l) - x, toY(pl.x, pl.y, pl.l) - y)
                 if (dp < bd) { bd = dp; best = pl.t }
             }
             return best
@@ -316,13 +406,17 @@ FocusScope {
             property real ly: 0
             property real px0: 0
             property real py0: 0
-            property int mode: 0      // 0 idle, 1 moving, 2 scrubbing, 3 click-to-seek (until it moves)
+            property int mode: 0      // 0 idle, 1 moving, 2 scrubbing, 3 click-to-seek (until it moves), 4 moving one stop
+            property var grab: null   // the stop pressed on, and where it was then (map metres)
+            property real gx: 0
+            property real gy: 0
             property real pendingT: -1
-            property string over: ""  // what the pointer is over: "you" | "moment" | "line" | ""
-            cursorShape: mode === 1 ? Qt.ClosedHandCursor
-                       : over === "you" ? Qt.SizeAllCursor
+            property string over: ""  // what the pointer is over: "stop" | "you" | "moment" | "line" | ""
+            cursorShape: mode === 1 || mode === 4 ? Qt.ClosedHandCursor
+                       : over === "you" || over === "stop" ? Qt.SizeAllCursor
                        : over !== "" ? Qt.PointingHandCursor : Qt.OpenHandCursor
             function hoverAt(x, y) {
+                if (ovl.hitStop(x, y) !== null) return "stop"  // before "you": paused at a generator, "you" stand on it
                 if (rp.hasCursor && Math.hypot(x - ovl.cux, y - ovl.cuy) <= 12) return "you"
                 if (ovl.hitMoment(x, y) >= 0) return "moment"
                 if (rp.timed && ovl.nearest(x, y).d <= 6) return "line"
@@ -332,11 +426,19 @@ FocusScope {
                 rp.forceActiveFocus()
                 lx = m.x; ly = m.y; px0 = m.x; py0 = m.y
                 var what = hoverAt(m.x, m.y)
+                grab = null
+                if (what === "stop") {
+                    grab = ovl.hitStop(m.x, m.y)
+                    rp.selT = grab.t
+                    gx = rp.mx(grab.x, grab.y, grab.l); gy = rp.my(grab.x, grab.y, grab.l)
+                    pendingT = grab.t; mode = 3
+                    return
+                }
                 if (what === "you") { mode = 2; return }
                 if (what === "moment") { pendingT = ovl.hitMoment(m.x, m.y); mode = 3; return }
                 if (what === "line") { pendingT = rp.pts[ovl.nearest(m.x, m.y).i].t; mode = 3; return }
                 pendingT = -1
-                mode = 3  // a plain click on the map does nothing; a drag moves
+                mode = 3  // a plain click on the map only deselects; a drag moves
             }
             onPositionChanged: (m) => {
                 if (!pressed) { over = hoverAt(m.x, m.y); return }
@@ -345,7 +447,10 @@ FocusScope {
                     if (n.i >= 0) rp.seekRequested(rp.pts[n.i].t)
                     return
                 }
-                if (mode === 3 && Math.hypot(m.x - px0, m.y - py0) > 4) { rp.mark(false); mode = 1 }
+                if (mode === 3 && Math.hypot(m.x - px0, m.y - py0) > 4) { rp.mark(false); mode = grab !== null ? 4 : 1 }
+                if (mode === 4) {  // by as much as the pointer moved: the marker does not jump under it
+                    rp.pinTo(grab, gx + (m.x - px0) / base.s, gy + (m.y - py0) / base.s)
+                }
                 if (mode === 1) {
                     rp.moveBy((m.x - lx) / base.s, (m.y - ly) / base.s)
                     lx = m.x; ly = m.y
@@ -353,6 +458,7 @@ FocusScope {
             }
             onReleased: {
                 if (mode === 3 && pendingT >= 0) rp.seekRequested(pendingT)
+                else if (mode === 3) rp.selT = -1
                 mode = 0
             }
             onExited: over = ""
@@ -433,9 +539,9 @@ FocusScope {
 
         // spawn (route origin): a hollow ring in `player`
         Rectangle {
-            visible: rp.pts.length > 0 && ovl.inView(x + 6, y + 6, 0)
+            visible: rp.pts.length > 0 && !rp.frozen && ovl.inView(x + 6, y + 6, 0)
             width: 12; height: 12; radius: 6
-            x: Math.round(ovl.toX(0, 0) - 6); y: Math.round(ovl.toY(0, 0) - 6)
+            x: Math.round(ovl.toX(0, 0, 0) - 6); y: Math.round(ovl.toY(0, 0, 0) - 6)
             color: theme.onLight
             border.color: theme.player
             border.width: 2
@@ -481,7 +587,7 @@ FocusScope {
                                             ? Math.max(10, Math.min(15 * rp.size * base.s, 0.35 * Math.min(ovl.width, ovl.height),
                                                                     x, y, ovl.width - x, ovl.height - y)) : 0
                 visible: ovl.inView(x, y, -6)
-                x: Math.round(ovl.toX(modelData.x, modelData.y)); y: Math.round(ovl.toY(modelData.x, modelData.y))
+                x: Math.round(ovl.toX(modelData.x, modelData.y, modelData.l)); y: Math.round(ovl.toY(modelData.x, modelData.y, modelData.l))
                 kind: modelData.kind
                 discState: modelData.kind === "pallet" ? "dropped" : "seen"
                 approx: modelData.kind === "basement"
@@ -498,7 +604,26 @@ FocusScope {
             model: rp.stopList
             Item {
                 visible: ovl.inView(x, y, 0)
-                x: Math.round(ovl.toX(modelData.x, modelData.y)); y: Math.round(ovl.toY(modelData.x, modelData.y))
+                x: Math.round(ovl.toX(modelData.x, modelData.y, modelData.l)); y: Math.round(ovl.toY(modelData.x, modelData.y, modelData.l))
+                readonly property bool mine: rp.isPinned(modelData)
+                // selected: a ring; moved by the player: the pane's white "yours" keyline
+                Rectangle {
+                    visible: modelData.movable === true && modelData.t === rp.selT
+                    x: -14; y: -14; width: 28; height: 28; radius: 14
+                    color: "transparent"
+                    border.color: theme.focusRing
+                    border.width: 1.5
+                }
+                Rectangle {
+                    objectName: "pinnedStop"
+                    visible: parent.mine
+                    x: -8; y: -8; width: 16; height: 16
+                    rotation: modelData.what === "generator" ? 45 : 0
+                    color: theme.onLight
+                    border.color: theme.player
+                    border.width: 1.5
+                    antialiasing: true
+                }
                 GenMarker {
                     visible: modelData.what === "generator"
                     size: 12
@@ -533,7 +658,7 @@ FocusScope {
             model: rp.markList
             Item {
                 visible: ovl.inView(x, y - 22, 0) && ovl.inView(x, y, 0)
-                x: Math.round(ovl.toX(modelData.x, modelData.y)); y: Math.round(ovl.toY(modelData.x, modelData.y))
+                x: Math.round(ovl.toX(modelData.x, modelData.y, modelData.l)); y: Math.round(ovl.toY(modelData.x, modelData.y, modelData.l))
                 Rectangle { x: 0; y: -8; width: 1; height: 8; color: theme.player }
                 Rectangle {
                     x: -8; y: -22; width: 16; height: 16; radius: 8
@@ -589,7 +714,8 @@ FocusScope {
             objectName: "playbackYou"
             visible: rp.youInView
             x: ovl.cux; y: ovl.cuy
-            heading: rp.hasCursor && rp.cursor.heading >= 0 ? (rp.cursor.heading + rp.psi) % 360 : -1
+            readonly property var leg: rp.hasCursor ? rp.legAt(rp.cursor.l) : null
+            heading: rp.hasCursor && rp.cursor.heading >= 0 ? (rp.cursor.heading + rp.psi + (leg ? leg.turn : 0) + 720) % 360 : -1
             sigmaPx: 0
             poseStatus: "locked"
         }
@@ -630,7 +756,12 @@ FocusScope {
                 hoverEnabled: true
                 cursorShape: Qt.SizeAllCursor
                 preventStealing: true
-                onPressed: { rp.forceActiveFocus(); rp.mark(false) }
+                onPressed: (m) => {
+                    var p = mapToItem(ovl, m.x, m.y)
+                    // a generator under the handle wins: the press goes to the map below
+                    if (ovl.hitStop(p.x, p.y) !== null) { m.accepted = false; return }
+                    rp.forceActiveFocus(); rp.mark(false)
+                }
                 onPositionChanged: (m) => {
                     if (!pressed) return
                     var p = mapToItem(ovl, m.x, m.y)

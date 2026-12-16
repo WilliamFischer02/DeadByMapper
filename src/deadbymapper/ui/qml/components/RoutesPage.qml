@@ -56,7 +56,11 @@ Item {
     readonly property bool changed: sel !== null && (Math.abs(placer.x0 - sel.start.x0) > 0.05
                                                      || Math.abs(placer.y0 - sel.start.y0) > 0.05
                                                      || angleDiff(placer.psi, sel.start.psi) > 0.05
-                                                     || Math.abs(placer.size - sel.start.scale) > 0.002)
+                                                     || Math.abs(placer.size - sel.start.scale) > 0.002
+                                                     || pinSig(placer.pins) !== pinSig(sel.start.pins))
+    function pinSig(pins) {
+        return (pins || []).map(p => [p.t, p.what, p.x, p.y].join()).sort().join(";")
+    }
     // placed / not placed / changed since save - in words, with a shape (PlacementTag)
     readonly property string placeState: !sel ? ""
         : changed ? "changed"
@@ -67,7 +71,7 @@ Item {
     Timer {
         id: checkTimer
         interval: 60
-        onTriggered: page.check = page.sel ? bridge.checkPlacement(page.sel.key, placer.x0, placer.y0, placer.psi, placer.size) : ({})
+        onTriggered: page.check = page.sel ? bridge.checkPlacement(page.sel.key, placer.x0, placer.y0, placer.psi, placer.size, placer.pins) : ({})
     }
 
     readonly property string mapLearned: sel ? ((page.rs.progress || {})[sel.mapId] || "") : ""
@@ -262,6 +266,7 @@ Item {
                     pb: page.pbSel
                     cursor: page.pbMine ? bridge.playCursor : ({})
                     check: page.check
+                    bender: (x0, y0, psi, size, pins) => bridge.bendRoute(page.sel ? page.sel.key : "", x0, y0, psi, size, pins)
                     notPlaced: page.sel !== null && page.sel.state === "waiting" && !page.changed
                     onEdited: checkTimer.restart()
                     onSeekRequested: (t) => bridge.seekPlayback(t)
@@ -282,7 +287,10 @@ Item {
                             ? "You are off the map at this moment — move the route"
                             : (cu.note || "") !== ""
                             ? cu.note + " — the camera is not yours, so the heading is not shown"
-                            : "You at this moment; the line you walked so far is bright")
+                            : placer.selStop !== null ? (placer.selPinned
+                                ? placer.stopName(placer.selStop) + " is where you put it; the path follows"
+                                : "Drag " + placer.stopName(placer.selStop).toLowerCase() + " to where it really was")
+                            : "You at this moment. Drag a generator to where it really was")
                     color: theme.textMute
                     font.family: theme.font
                     font.pixelSize: 11
@@ -391,11 +399,36 @@ Item {
                         onClicked: { placer.mark(false); placer.place(page.sel.start); page.sugIdx = -1; checkTimer.restart() }
                     }
                 }
+                // the selected generator / exit gate: say it is right as it is, or put it back on the route
+                Row {
+                    id: pinRow
+                    objectName: "stopActions"
+                    visible: placer.selStop !== null && page.pbMine
+                    x: leftActs.width + Math.max(6, Math.round((saveBtn.x - leftActs.width - width) / 2))
+                    spacing: 8
+                    Text {
+                        visible: implicitWidth + 130 <= saveBtn.x - leftActs.width - 24
+                        height: 32
+                        verticalAlignment: Text.AlignVCenter
+                        text: placer.selStop !== null ? placer.stopName(placer.selStop) : ""
+                        color: theme.text
+                        font.family: theme.font
+                        font.pixelSize: 12
+                    }
+                    ActionButton {
+                        objectName: "stopPin"
+                        pad: 16
+                        text: placer.selPinned ? "Put back" : "It is right here"
+                        enabledLook: actionsRow.on
+                        Accessible.name: placer.selPinned ? "Put this stop back on the recorded route" : "This stop is already in the right place"
+                        onClicked: placer.selPinned ? placer.unpin(placer.selStop) : placer.pinHere(placer.selStop)
+                    }
+                }
                 // the offline alignment's candidate placements, as starting points (never saved by themselves)
                 Row {
                     id: sugRow
                     objectName: "suggestions"
-                    visible: actionsRow.sugs.length > 0 && width <= saveBtn.x - leftActs.width - 24
+                    visible: !pinRow.visible && actionsRow.sugs.length > 0 && width <= saveBtn.x - leftActs.width - 24
                     x: leftActs.width + Math.round((saveBtn.x - leftActs.width - width) / 2)
                     spacing: 4
                     IconButton {
@@ -433,7 +466,7 @@ Item {
                     primary: true
                     minWidth: 140
                     enabledLook: actionsRow.on && (page.changed || page.sel.state !== "placed")
-                    onClicked: bridge.placeRoute(page.sel.session, page.sel.trial, placer.x0, placer.y0, placer.psi, placer.size)
+                    onClicked: bridge.placeRoute(page.sel.session, page.sel.trial, placer.x0, placer.y0, placer.psi, placer.size, placer.pins)
                 }
             }
         }

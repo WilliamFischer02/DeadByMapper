@@ -33,6 +33,7 @@ from ..core.events import (
     UserTrialControl,
 )
 from ..learning.view import LearnView, map_progress
+from ..localization.route_bend import KNOT_KINDS, pins_from
 from ..world.map_model import MapData
 from .pane_window import PANE_SIZE_STEPS, snap_pane_size
 from .playback import (
@@ -40,6 +41,7 @@ from .playback import (
     PlaybackData,
     PlaybackLoader,
     TrialPlayer,
+    bent_check,
     cursor_at,
     exit_from,
     make_frame_provider,
@@ -813,7 +815,10 @@ def route_view(r: Any, mp: MapData | None, *, now: float | None = None) -> dict[
             "y0": round(start[1], 2),
             "psi": round(start[2] % 360.0, 1),
             "scale": round(_f(r.scale, 1.0), 3) if r.placed is not None else 1.0,
+            "pins": [p.to_json() for p in r.pins] if r.placed is not None else [],  # stops moved one by one
         },
+        # the bent line on the map, drawn until the timed route is loaded (the bend needs its times)
+        "onMap": [{"x": x, "y": y} for x, y in (r.on_map or ())],
         "dpc": _f(r.dpc) if r.dpc else 0.0,
         "origin": origin,
         "confidence": round(min(max(_f(r.suggestion_confidence), 0.0), 1.0), 2),
@@ -925,6 +930,13 @@ def _realm_key(realm: str) -> str:
 def _r(v: float, q: float = 0.05) -> float:
     v = _f(v, -1.0)
     return round(v / q) * q if v != -1.0 else -1.0
+
+
+def _plain(v: Any) -> list[Any]:
+    """A JavaScript array as a Python list (PySide hands some over as a QJSValue)."""
+    if hasattr(v, "toVariant"):
+        v = v.toVariant()
+    return list(v) if isinstance(v, (list, tuple)) else []
 
 
 def _f(v: Any, default: float = 0.0, nd: int | None = None) -> float:
@@ -1734,7 +1746,10 @@ class AppBridge(QObject):
 
     @Slot(str, int, float, float, float)
     @Slot(str, int, float, float, float, float)
-    def placeRoute(self, session: str, trial: int, x0: float, y0: float, psi_deg: float, scale: float = 1.0) -> None:
+    @Slot(str, int, float, float, float, float, "QVariantList")
+    def placeRoute(
+        self, session: str, trial: int, x0: float, y0: float, psi_deg: float, scale: float = 1.0, pins: Any = ()
+    ) -> None:
         vals = (_f(x0, float("nan")), _f(y0, float("nan")), _f(psi_deg, float("nan")))
         size = _f(scale, float("nan"))
         if not session or not all(math.isfinite(v) for v in (*vals, size)) or size <= 0.0:
@@ -1747,11 +1762,13 @@ class AppBridge(QObject):
             dpc = self._pb_data.dpc  # the timed line is the one drawn; the list may be newer (a digest)
 
         knowledge = self._app.knowledge  # the closure runs on a worker thread: no reference to self
+        moved = pins_from(_plain(pins))
+        more: dict[str, Any] = {"pins": moved} if moved else {}
 
         def place() -> None:
             from ..learning import placement
 
-            placement.place_trial(knowledge, session, int(trial), *vals, scale=size, dpc=dpc)
+            placement.place_trial(knowledge, session, int(trial), *vals, scale=size, dpc=dpc, **more)
 
         self._routes_job(place)
 
@@ -1863,8 +1880,23 @@ class AppBridge(QObject):
             self.seekPlayback(t)
 
     @Slot(str, float, float, float, result="QVariantMap")
+    @Slot(str, float, float, float, float, "QVariantList", result="QVariantMap")
+    def bendRoute(self, key: str, x0: float, y0: float, psi: float, scale: float, pins: Any) -> dict[str, Any]:
+        """The placement with single stops moved (``pins``: {t, what, x, y} in map metres): the legs the page
+        draws the route with (``route_bend.Leg``) and the times of the stops that were moved."""
+        data = self._pb_data if self._pb_data is not None and self._pb_data.key == key else None
+        vals = (_f(x0, float("nan")), _f(y0, float("nan")), _f(psi, float("nan")), _f(scale, float("nan")))
+        if data is None or not all(math.isfinite(v) for v in vals):
+            return {"legs": [], "pinned": []}
+        bend = data.bend(vals, _plain(pins))
+        movable = [float(s["t"]) for s in data.stops if s["what"] in KNOT_KINDS]
+        return {"legs": [g.to_json() for g in bend.legs], "pinned": [t for t in movable if bend.pinned_near(t)[0]]}
+
     @Slot(str, float, float, float, float, result="QVariantMap")
-    def checkPlacement(self, key: str, x0: float, y0: float, psi_deg: float, scale: float = 1.0) -> dict[str, Any]:
+    @Slot(str, float, float, float, float, "QVariantList", result="QVariantMap")
+    def checkPlacement(
+        self, key: str, x0: float, y0: float, psi_deg: float, scale: float = 1.0, pins: Any = ()
+    ) -> dict[str, Any]:
         """How a placement sits on the map right now (the page asks while the route is moved): generator
         stops inside, the exit-gate mark's distance to the outer wall, the parts of the drawn route that
         leave the outline (index runs into the drawn path) and one plain-language line."""
@@ -1873,7 +1905,12 @@ class AppBridge(QObject):
         if geo is None:
             return {"line": "", "level": "none", "outside": [], "gate": {}, "gensIn": 0, "gens": 0}
         *arrays, leave_from = geo
-        res = placement_check(*arrays, *vals, leave_from=leave_from)
+        data = self._pb_data if self._pb_data is not None and self._pb_data.key == key else None
+        moved = pins_from(_plain(pins)) if data is not None else ()
+        if data is not None and moved:
+            res = bent_check(data, data.bend(vals, moved), arrays[0], leave_from=leave_from)
+        else:
+            res = placement_check(*arrays, *vals, leave_from=leave_from)
         res["gate"] = res["gate"] or {}  # QML: an empty map, never a null
         return res
 
