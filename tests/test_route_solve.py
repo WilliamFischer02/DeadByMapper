@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 from deadbymapper.localization import route_edit as re_
+from deadbymapper.localization import route_objects as ro
 from deadbymapper.localization import route_solve as rs
 from deadbymapper.localization.route_edit import Anchor, Gap, ObjectGroup, RouteEdit, RouteInput
 
@@ -245,7 +246,7 @@ def test_revisits_of_one_generator_are_tethered_across_a_carry():
     edit = RouteEdit(joins=((5.0, 35.0),), anchors=(Anchor(0.0, "point", 0.0, 0.0), Anchor(19.9, "point", 40.0, 0.0)))
     s = re_.solve(inp, edit)
     a, b = s.at(5.0, t), s.at(35.0, t)
-    assert math.hypot(a[0] - b[0], a[1] - b[1]) <= rs.TETHER_FREE_M + 1.0
+    assert math.hypot(a[0] - b[0], a[1] - b[1]) <= 2.0 * ro.SIDE_SIGMA_M
     assert any(len(g.visits) == 2 for g in s.objects)
 
 
@@ -361,7 +362,14 @@ def test_a_visit_at_a_moment_that_is_no_stop_is_tethered(monkeypatch):
     out = re_.solve(inp, RouteEdit(anchors=anchors_at(inp, tx, ty, [a0 + 5, a1 - 5], sigma=1.0)))
     assert np.isfinite(out.x).all() and out.objects[0].visits == (va, vb)
     pa, pb = np.array(out.at(va, inp.t)), np.array(out.at(vb, inp.t))
-    assert np.hypot(*(pa - pb)) <= rs.TETHER_FREE_M + 3 * rs.TETHER_SIGMA_M
+    assert np.hypot(*(pa - pb)) <= 2.0 * ro.SIDE_SIGMA_M
+    # the same two visits as a group the rule is not sure of: a question for the player, it bends nothing
+    unsure = ObjectGroup("generator", (va, vb), sure=ro.APPLY_SURE - 0.1)
+    monkeypatch.setattr(re_, "group_objects", lambda i, e=None, **k: (unsure,))
+    q = re_.solve(inp, RouteEdit(anchors=anchors_at(inp, tx, ty, [a0 + 5, a1 - 5], sigma=1.0)))
+    monkeypatch.setattr(re_, "group_objects", lambda i, e=None, **k: ())
+    none = re_.solve(inp, RouteEdit(anchors=anchors_at(inp, tx, ty, [a0 + 5, a1 - 5], sigma=1.0)))
+    assert np.array_equal(q.x, none.x) and np.array_equal(q.y, none.y)
 
 
 def test_route_input_from_carries_counter_and_marks(sim_trial):

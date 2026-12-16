@@ -34,12 +34,12 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from itertools import pairwise
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 from numpy.typing import NDArray
 
+from . import route_objects as ro
 from .route_edit import Anchor, Gap, Issue, Link, ObjectGroup, RouteEdit, RouteInput, Solved, gaps_from
 
 if TYPE_CHECKING:
@@ -93,12 +93,12 @@ RIGID_HUBER_M = 5.0  # anchors further than this from the rigid fit count less i
 # ---- measurements
 ANCHOR_HUBER = 3.0  # an anchor missed by more than this many sigmas pulls no harder (one wrong anchor: bounded bend)
 LINK_SIGMA_M = 2.0  # a link longer than the killer can have walked pulls with this sigma (one-sided)
-LINK_TOL_M = 3.0
-LINK_HUBER = 2.0  # robust too: a link the piece's own anchors contradict bends it a bounded amount and is reported  # ... and is reported beyond this many metres over the limit (the ends drift too)
-# Visits of one object: the player stands at it, on any side - 2 x GENERATOR_STANDOFF_M (1 m) plus the generator
-# itself (~1.5 m) apart at most; beyond that the tether pulls (one-sided, robust: a grouping can be wrong).
-TETHER_FREE_M = 3.0
-TETHER_SIGMA_M = 1.5
+LINK_TOL_M = 3.0  # ... and is reported beyond this many metres over the limit (or 2 sigmas of how far its ends drift)
+LINK_HUBER = 2.0  # robust too: a link the piece's own anchors contradict bends it a bounded amount and is reported
+# Visits of one object (route_objects.group): pulled together with the side they were worked from as sigma
+# (route_objects.SIDE_SIGMA_M / GATE_SIDE_SIGMA_M, i.e. sigma_m(0)) widened by 1 / sqrt(sure) - NOT sigma_m(walked):
+# its drift term is what the elastic step's walk already is, it would count twice. Robust: a grouping can be wrong. A
+# group below route_objects.APPLY_SURE is a question for the player and pulls nothing.
 TETHER_HUBER = 2.0
 # ---- numerics
 SOLVE_HZ = 2.0  # the elastic step runs on the route thinned to this rate (anchor moments are kept exactly)
@@ -264,6 +264,7 @@ def solve_route(inp: RouteInput, edit: RouteEdit, outline: F64 | None = None, *,
     pieces = inp.pieces
     anchors = sorted((a_ for a_ in edit.anchors if math.isfinite(a_.t)), key=lambda v: (v.t, v.x, v.y))
     solved_pos: dict[float, tuple[float, float]] = {}  # visit time -> solved map position (earlier pieces)
+    closed = ro.closures(inp, objects)  # two visits of one object inside one piece
     trial = _Trial()
     prev_end: tuple[float, float] | None = None
     prev_var = 0.0  # how uncertain that end is (m^2 per axis): it drifted since the piece's last anchor
@@ -273,9 +274,8 @@ def solve_route(inp: RouteInput, edit: RouteEdit, outline: F64 | None = None, *,
         t_lo, t_hi = float(t[i0]), float(t[i1 - 1])
         mine = [a_ for a_ in anchors if t_lo <= a_.t <= t_hi]
         gap = _gap_before(inp.gaps, t, pieces, k)
-        keep = [a_.t for a_ in mine] + [
-            v for g in objects for v in g.visits if t_lo <= v <= t_hi
-        ]  # any time, stop or not
+        tied = [v for g in objects if g.sure >= ro.APPLY_SURE for v in g.visits if t_lo <= v <= t_hi]
+        keep = [a_.t for a_ in mine] + tied  # tied visits: any moment, stop or not
         pc = _make_piece(t, bx, by, inp.length, edit.scale, i0, i1, keep, inp.stops, yaw)
         follow = None  # no anchors: start where the piece before ended, as far from it as the recorded route says
         ref = prev_dlt
@@ -283,9 +283,9 @@ def solve_route(inp: RouteInput, edit: RouteEdit, outline: F64 | None = None, *,
             j_end = pieces[k - 1][1] - 1
             off = pc.base[0] - (bx[j_end], by[j_end])
             cr, sr = math.cos(ref), math.sin(ref)
-            follow = np.array(prev_end) + (cr * off[0] - sr * off[1], sr * off[0] + cr * off[1])
+            follow = np.array(prev_end) + np.array([cr * off[0] - sr * off[1], sr * off[0] + cr * off[1]])
         theta0, s0, c0, info_s = _rigid_init(pc, t, mine, trial, prev_end, gap, follow, ref)
-        tethers = _tethers(objects, solved_pos, t_lo, t_hi)
+        tethers = _tethers(objects, closed, solved_pos, t_lo, t_hi)
         link_sigma = math.sqrt(LINK_SIGMA_M**2 + prev_var)
         sol = _elastic(pc, t, theta0, s0, c0, mine, tethers, prev_end, gap, k > 0, law, trial, link_sigma)
         if info_s > 0.0:  # the size this piece measured: the trial's length scale for the pieces after it
@@ -342,6 +342,7 @@ def solve_route(inp: RouteInput, edit: RouteEdit, outline: F64 | None = None, *,
         scales.update(
             length=round(edit.scale * math.exp(trial.log_s), 4), length_sigma=round(math.sqrt(trial.var_s), 4)
         )
+    issues += ro.issues(objects)  # what counting decided (a third gate, an eighth generator)
     return Solved(np.nan_to_num(x), np.nan_to_num(y), turn, np.nan_to_num(strain), tuple(links), objects, tuple(issues),
                   miss, scales)  # fmt: skip
 
@@ -477,19 +478,35 @@ def _turn_to_link(p: F64, q: F64, s: float, e: F64, limit: float) -> float:
     return -(phi - math.copysign(phi_max, phi))
 
 
+_Tether = tuple[float, float | None, tuple[float, float] | None, float]
+
+
+def _tether_sigma(g: ObjectGroup) -> float:
+    return ro.sigma_m(0.0, kind=g.kind) / math.sqrt(max(g.sure, 1e-3))
+
+
 def _tethers(
-    objects: Sequence[ObjectGroup], solved: dict[float, tuple[float, float]], t_lo: float, t_hi: float
-) -> list[tuple[float, float | None, tuple[float, float] | None]]:
-    """(visit time here, earlier visit time in this piece or None, fixed position of a visit in an earlier piece)."""
-    out: list[tuple[float, float | None, tuple[float, float] | None]] = []
-    for g in objects:
+    objects: Sequence[ObjectGroup],
+    closed: Sequence[ro.Closure],
+    solved: dict[float, tuple[float, float]],
+    t_lo: float,
+    t_hi: float,
+) -> list[_Tether]:
+    """(visit time here, earlier visit time in this piece or None, fixed position of a visit in an earlier piece,
+    sigma) for every group sure enough to apply: the closures inside the piece, and one tie to where an earlier piece
+    put the object."""
+    out: list[_Tether] = []
+    sure = [g for g in objects if g.sure >= ro.APPLY_SURE]
+    for g in sure:
         here = [v for v in g.visits if t_lo <= v <= t_hi]
-        if not here:
-            continue
         before = [solved[v] for v in g.visits if v < t_lo and v in solved]
-        if before:
-            out.append((here[0], None, before[-1]))
-        out += [(b_, a_, None) for a_, b_ in pairwise(here)]
+        if here and before:
+            out.append((here[0], None, before[-1], _tether_sigma(g)))
+    for c in closed:
+        if t_lo <= c.t_a <= t_hi and t_lo <= c.t_b <= t_hi and c.sure >= ro.APPLY_SURE:
+            g = next((g for g in sure if c.t_a in g.visits or c.t_b in g.visits), None)
+            if g is not None:
+                out.append((c.t_b, c.t_a, None, _tether_sigma(g)))
     return out
 
 
@@ -527,7 +544,7 @@ def _elastic(
     s0: float,
     c0: F64,
     mine: list[Anchor],
-    tethers: list[tuple[float, float | None, tuple[float, float] | None]],
+    tethers: list[_Tether],
     prev_end: tuple[float, float] | None,
     gap: Gap | None,
     lost: bool,
@@ -552,15 +569,11 @@ def _elastic(
 
     for an in mine:
         meas.append(_Meas([(pt(an.t), 1.0)], np.array([an.x, an.y]), max(an.sigma_m, 0.25), ANCHOR_HUBER))
-    for tb, ta, fixed in tethers:
+    for tb, ta, fixed, tsig in tethers:
         if fixed is not None:
-            meas.append(
-                _Meas([(pt(tb), 1.0)], np.array(fixed, np.float64), TETHER_SIGMA_M, TETHER_HUBER, TETHER_FREE_M)
-            )
+            meas.append(_Meas([(pt(tb), 1.0)], np.array(fixed, np.float64), tsig, TETHER_HUBER))
         elif ta is not None:
-            meas.append(
-                _Meas([(pt(tb), 1.0), (pt(ta), -1.0)], np.zeros(2), TETHER_SIGMA_M, TETHER_HUBER, TETHER_FREE_M)
-            )
+            meas.append(_Meas([(pt(tb), 1.0), (pt(ta), -1.0)], np.zeros(2), tsig, TETHER_HUBER))
     if prev_end is not None and gap is not None:
         meas.append(_Meas([(pt(float(t[pc.nodes[0]])), 1.0)], np.array(prev_end, np.float64), link_sigma, LINK_HUBER,
                           max(gap.limit_m, 0.0)))  # fmt: skip
@@ -587,6 +600,7 @@ def _elastic(
     ii, jj = (v.ravel() for v in np.meshgrid(np.arange(n_p), np.arange(n_p), indexing="ij"))
     use_k = pc.yaw is not None and kvar > 0.0
     q_moved = False
+    a_mat, z, zhat = np.eye(2 * n_m), np.zeros(2 * n_m), np.zeros(2 * n_m)
     jumps = 0
     max_jumps = int(float(pc.dt.sum()) / JUMP_EVERY_S) + 1 if JUMP_EVERY_S > 0.0 else 0
     last: F64 | None = None
