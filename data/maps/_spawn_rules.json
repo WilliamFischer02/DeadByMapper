@@ -1,0 +1,80 @@
+{
+  "schema_version": 1,
+  "updated": "2026-12-15",
+  "rules": [
+    {
+      "id": "generators_spawned_1v4",
+      "claim": "7 generators spawn per 1v4 trial, in predetermined locations; there are more locations than generators.",
+      "value": 7,
+      "unit": "generators",
+      "applies": "1v4 public matches",
+      "usable_as": "constraint",
+      "source_url": "https://deadbydaylight.wiki.gg/wiki/Generators",
+      "accessed": "2026-12-14",
+      "status": "read"
+    },
+    {
+      "id": "generators_to_repair_1v4",
+      "claim": "5 generators must be repaired to power the exit gates.",
+      "value": 5,
+      "unit": "generators",
+      "applies": "1v4 public matches",
+      "usable_as": "constraint",
+      "source_url": "https://deadbydaylight.wiki.gg/wiki/Generators",
+      "accessed": "2026-12-14",
+      "status": "read"
+    },
+    {
+      "id": "generators_spawned_custom",
+      "claim": "Custom games: number of survivors + 3 generators spawn, survivors + 1 must be repaired (a solo custom game with bots counts its survivors).",
+      "unit": "generators",
+      "applies": "custom games",
+      "usable_as": "constraint",
+      "source_url": "https://deadbydaylight.wiki.gg/wiki/Generators",
+      "accessed": "2026-12-14",
+      "status": "read"
+    },
+    {
+      "id": "generators_spawned_2v8",
+      "claim": "2v8: 13 generators spawn, 8 must be repaired.",
+      "value": 13,
+      "unit": "generators",
+      "applies": "2v8",
+      "usable_as": "constraint",
+      "source_url": "https://deadbydaylight.wiki.gg/wiki/Generators",
+      "accessed": "2026-12-14",
+      "status": "read"
+    },
+    {
+      "id": "exit_gates_1v4",
+      "claim": "2 exit gates per regular map (3 in 2v8), located randomly in the outer border wall; indoor maps use the equivalent border spots.",
+      "value": 2,
+      "unit": "gates",
+      "applies": "1v4",
+      "usable_as": "constraint",
+      "source_url": "https://deadbydaylight.wiki.gg/wiki/Exit_Gates",
+      "accessed": "2026-12-14",
+      "status": "read"
+    },
+    {
+      "id": "variations_disabled",
+      "claim": "Map variations were disabled in public matches with patch 8.6.0 (2 Apr 2025); they can still be chosen in custom games. One layout family per map in public matches.",
+      "applies": "public matches",
+      "usable_as": "prior",
+      "source_url": "https://deadbydaylight.wiki.gg/wiki/Realms",
+      "accessed": "2026-12-14",
+      "patch": "8.6.0",
+      "status": "read"
+    },
+    {
+      "id": "generator_min_spacing",
+      "claim": "A minimum distance between generators is rumoured (16 m or more) but no citable source states it.",
+      "unit": "m",
+      "applies": "1v4",
+      "usable_as": "none",
+      "source_url": "https://deadbydaylight.wiki.gg/wiki/Generators",
+      "accessed": "2026-12-14",
+      "status": "guess"
+    }
+  ]
+}

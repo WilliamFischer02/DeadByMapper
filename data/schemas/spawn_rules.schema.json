@@ -1,0 +1,154 @@
+{
+  "$defs": {
+    "SpawnRule": {
+      "additionalProperties": false,
+      "description": "A game rule about spawns that a fitter may use as a constraint, with its source.",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "claim": {
+          "title": "Claim",
+          "type": "string"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Value"
+        },
+        "unit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit"
+        },
+        "applies": {
+          "default": "1v4",
+          "description": "Mode / maps it applies to.",
+          "title": "Applies",
+          "type": "string"
+        },
+        "usable_as": {
+          "default": "prior",
+          "enum": [
+            "constraint",
+            "prior",
+            "none"
+          ],
+          "title": "Usable As",
+          "type": "string"
+        },
+        "quote": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Quote"
+        },
+        "source_url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Url"
+        },
+        "accessed": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Accessed"
+        },
+        "patch": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Patch"
+        },
+        "status": {
+          "default": "read",
+          "enum": [
+            "read",
+            "measured",
+            "guess"
+          ],
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "claim"
+      ],
+      "title": "SpawnRule",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "``data/maps/_spawn_rules.json``: game-wide spawn rules (generator counts, spacing, gates).",
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "rules": {
+      "items": {
+        "$ref": "#/$defs/SpawnRule"
+      },
+      "title": "Rules",
+      "type": "array"
+    },
+    "updated": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Updated"
+    }
+  },
+  "title": "SpawnRules",
+  "type": "object",
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}
