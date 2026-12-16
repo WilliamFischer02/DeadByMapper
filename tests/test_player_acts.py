@@ -26,7 +26,7 @@ from deadbymapper.perception.player_acts import (
     load_act_vocab,
     normalise_feed,
 )
-from deadbymapper.perception.screen_text import TextSpotter
+from deadbymapper.perception.screen_text import TextSpotter, find_phrases
 
 S = 1_000_000_000
 
@@ -66,7 +66,7 @@ def test_score_feed_region_is_calibrated_top_right():
 def test_normalise_feed_joins_split_words():
     assert "KILLER STUN" in normalise_feed(["KILLER", "STUN"])
     assert "KILLER STUN" in normalise_feed(["STUN"])
-    assert "PALLET DROP" in normalise_feed(["PALLET", "DROP"])
+    assert "PALLET DROP" not in normalise_feed(["PALLET", "DROP"])  # never joined: the tracker has both words
     assert "BASEMENT TIME" in normalise_feed(["BASEMENT"])
     assert normalise_feed(["GOOD SKILL CHECK"]) == frozenset({"GOOD SKILL CHECK"})
 
@@ -159,18 +159,19 @@ def test_a_medkit_offer_does_not_hide_a_pull_down():
     assert [(a.kind, a.ts_ns, a.source) for a in acts] == [(ActKind.PALLET_DROPPED, _t(5.0), "prompt+feed")]
 
 
-def test_a_lone_drop_word_confirms_a_pull_down_but_is_never_a_drop_by_itself():
-    """OCR returned DROP without PALLET (2026-12-14_201801 532.9). Alone it is no drop: the challenge tracker
-    under the feed reads DROP 1 PALLET(S) WHILE IN CHASE."""
-    assert "PALLET DROP" not in normalise_feed(["DROP"])
+TRACKER = "DROP 1 PALLET(S) WHILE IN CHASE"
+
+
+def test_the_challenge_tracker_is_never_a_pallet_drop():
+    """Review 11: the tracker under the feed holds DROP and PALLET. Neither the phrase finder nor
+    normalise_feed may make PALLET DROP of it, and a DROP read does not even confirm a pull-down."""
+    _, vocab = load_act_vocab()
+    got = normalise_feed(find_phrases([TRACKER], vocab))
+    assert "PALLET DROP" not in got and "DROP" not in vocab
+    assert "PALLET DROP" in normalise_feed(find_phrases(["PALLET DROP", "+250"], vocab))
     feed = _feed([(6.0, 8.0, "DROP")], 20)
-    acts = detect_acts(feed, [PressRead(_t(5.0), ("PULL DOWN",))])
-    assert [a.source for a in acts] == ["prompt+feed"]
-    assert detect_acts(feed, []) == [] and detect_acts(feed, [PressRead(_t(5.5))]) == []
-    # mashing on: a second pull-down group does not take the lone word as a second drop
-    feed = _feed([(10.6, 13.0, "PALLET DROP"), (10.3, 10.5, "DROP")], 30)
-    presses = [PressRead(_t(10.0), ("PULL DOWN",)), PressRead(_t(10.7), ("PULL DOWN",))]
-    assert [a.ts_ns for a in detect_acts(feed, presses)] == [_t(10.0)]
+    assert detect_acts(feed, [PressRead(_t(5.0), ("PULL DOWN",))]) == []  # no VAULT after it either
+    assert detect_acts(feed, []) == []
 
 
 def test_a_press_group_is_at_most_two_seconds_long():
@@ -619,3 +620,72 @@ def test_the_feed_box_leaves_the_key_hints_and_most_of_the_own_name_plate_out():
     ox = max(0, min(f[0] + f[2], n[0] + n[2]) - max(f[0], n[0]))
     oy = max(0, min(f[1] + f[3], n[1] + n[3]) - max(f[1], n[1]))
     assert ox * oy / (f[2] * f[3]) < 0.14
+
+
+def test_nothing_is_read_for_acts_while_the_trial_layout_is_open(registry):
+    """Review 11 (B): at 16:10, while undecided, the union of the feed boxes reaches the challenge tracker
+    under the feed. No feed read, no prompt read, nothing queued until the trial layout is decided - and
+    the tracker drawn there never becomes a pallet."""
+    from deadbymapper.core.events import PlaceObserved
+    from deadbymapper.perception.pipeline import PerceptionPipeline
+    from test_hud_aspect import FakeOcr, H, W, _noise, boxed, hud_scene
+
+    class Ocr(FakeOcr):
+        def read(self, image_bgr):
+            return _ActOcr.read(self.acts, image_bgr) or super().read(image_bgr)
+
+    ocr = Ocr()
+    ocr.acts = _ActOcr(feed_line=TRACKER)
+    pipe = PerceptionPipeline(registry, ocr, flow_enabled=False, heart_enabled=False)
+
+    def tracker(img):
+        y = 40 + round(0.285 * (H - 80))  # under the feed in the trial's 16:9 picture
+        cv2.putText(img, "DROP 1 PALLET", (round(0.76 * W), y), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2)
+        return img
+
+    intro = boxed(_noise(5, 40, 110))
+    intro[:80] = 0
+    intro[H - 80 :] = 0
+    t, out, open_seen, decided_seen = 0, [], 0, 0
+    for _ in range(10):
+        out += pipe.process(intro, t).events
+        t += S // 5
+    for k in range(60):
+        img = tracker(boxed(hud_scene("box", k % 3)))
+        x, y, rw, rh = pipe.regions["interaction_prompt"].to_pixels(W, H)
+        img[y : y + rh, x : x + rw] = MARK_PULL
+        pipe.on_press(t - S // 10)
+        undecided = "score_feed" in pipe.classifier.union_regions
+        out += pipe.process(img, t).events
+        if undecided and "score_feed" in pipe.classifier.union_regions:
+            open_seen += 1
+            assert pipe.acts.feed == [] and pipe.acts.presses == [] and pipe.acts.cost.prompt_ocr == 0
+            assert len(pipe._presses) == 0
+        elif not undecided:
+            decided_seen += 1
+        t += S // 5
+    assert open_seen >= 1 and decided_seen >= 10  # both phases happened
+    assert len(pipe.acts.feed) > 0  # read once decided
+    assert not any(isinstance(e, PlaceObserved) for e in out)
+
+
+def test_a_menu_in_the_trial_closes_the_acts_unless_the_player_was_in_play(registry):
+    """Review 11 (A): a scoreboard misread as the menu, then SPECTATE, would keep the acts open. After an
+    in-trial menu they stay open only if the own status was last healthy / injured and generators were
+    left; otherwise closed for this trial."""
+    from test_perception_live import hud_frame, intro_frame, menu_frame
+
+    for own, gens, stays in (("healthy", 3, True), ("injured", 1, True), ("hooked", 3, False), ("healthy", 0, False)):
+        pipe = _feed_pipe(registry)
+        pipe.process(intro_frame(1), 0)
+        pipe.process(hud_frame(1), _t(0.5))
+        assert pipe._acts_open
+        pipe.portraits.states[0] = own
+        pipe.gens.value = gens
+        pipe.process(menu_frame(), _t(1.0))
+        assert pipe.in_trial  # the Esc menu does not end the trial
+        assert pipe._acts_open is stays, (own, gens)
+        pipe.process(hud_frame(2), _t(1.5))
+        assert pipe._acts_open is stays
+        if not stays:
+            assert pipe.acts.feed == [] and pipe.acts._recent == []

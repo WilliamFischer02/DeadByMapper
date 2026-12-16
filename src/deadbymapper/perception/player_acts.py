@@ -35,7 +35,6 @@ FEED_PALLET_DROP = "PALLET DROP"
 FEED_KILLER_STUN = "KILLER STUN"
 FEED_VAULT = "VAULT"
 FEED_BASEMENT = "BASEMENT TIME"
-FEED_DROP_WORD = "DROP"  # PALLET DROP read without PALLET: confirms a PULL DOWN press, never alone
 # context prompts (offers, read just before the key press)
 PROMPT_PULL_DOWN = "PULL DOWN"
 PROMPT_VAULT = "VAULT"
@@ -92,8 +91,6 @@ def normalise_feed(phrases: Iterable[str]) -> frozenset[str]:
     s = set(phrases)
     if s & {"STUN", "KILLER STUN"} or ("KILLER" in s and "STUN" in s):
         s.add(FEED_KILLER_STUN)
-    if "PALLET" in s and "DROP" in s:
-        s.add(FEED_PALLET_DROP)
     if "BASEMENT" in s:
         s.add(FEED_BASEMENT)
     return frozenset(s)
@@ -140,9 +137,9 @@ def detect_acts(feed: Sequence[FeedSample], presses: Sequence[PressRead]) -> lis
     Rules (each measured on the owner's recordings; see the research note):
     * PALLET_DROPPED: a press with PULL DOWN on screen just before it, confirmed by a PALLET DROP or KILLER
       STUN line within ``DROP_CONFIRM_S`` (confidence 0.95); a PALLET DROP line with no such press (the
-      prompt was missed) is still a drop, timed by the last press before it (0.8). A lone DROP read confirms
-      a pull-down press (OCR loses PALLET now and then: 2026-12-14_201801 532.9) but is never a drop by
-      itself (the challenge tracker "DROP 1 PALLET(S) WHILE IN CHASE" sits under the feed). A pull-down press
+      prompt was missed) is still a drop, timed by the last press before it (0.8). A DROP read without
+      PALLET counts for nothing, not even as a confirmation: the challenge tracker "DROP 1 PALLET(S) WHILE IN
+      CHASE" can sit under the feed (review 11). A pull-down press
       without a feed line counts only when the prompt read after it offers VAULT and no longer PULL DOWN
       (the pallet lies there now; 0.85). A press that came too early leaves PULL DOWN on screen, one that
       came too late (the player was hit) leaves no prompt: neither is reported.
@@ -152,12 +149,6 @@ def detect_acts(feed: Sequence[FeedSample], presses: Sequence[PressRead]) -> lis
       inside or on the basement stairs then.
     """
     drop_feed = feed_onsets(feed, FEED_PALLET_DROP)
-    lone = [
-        FeedSample(x.ts_ns, (FEED_DROP_WORD,))
-        for x in feed
-        if FEED_DROP_WORD in x.phrases and FEED_PALLET_DROP not in normalise_feed(x.phrases)
-    ]
-    drop_word = feed_onsets(lone, FEED_DROP_WORD)
     stun_feed = feed_onsets(feed, FEED_KILLER_STUN)
     vault_feed = feed_onsets(feed, FEED_VAULT)
     # busy = an action label showed (a skill check): not a pallet / vault press - unless PULL DOWN was read (a
@@ -174,14 +165,9 @@ def detect_acts(feed: Sequence[FeedSample], presses: Sequence[PressRead]) -> lis
             hi = g[-1].ts_ns + int(DROP_CONFIRM_S * S)
             f_drop = _first_in(drop_feed, t, hi, {f for k, f in used_feed if k == FEED_PALLET_DROP})
             f_stun = _first_in(stun_feed, t, hi, {f for k, f in used_feed if k == FEED_KILLER_STUN})
-            f_word = None
             recent = any(a.kind == ActKind.PALLET_DROPPED and 0 <= t - a.ts_ns <= DROP_CONFIRM_S * S for a in acts)
-            if f_drop is None and f_stun is None and not recent:  # mashing on is not a second drop
-                f_word = _first_in(drop_word, t, hi, {f for k, f in used_feed if k == FEED_DROP_WORD})
-            hits = [f for f in (f_drop, f_stun, f_word) if f is not None]
+            hits = [f for f in (f_drop, f_stun) if f is not None]
             if hits:
-                if f_word is not None:
-                    used_feed.add((FEED_DROP_WORD, f_word))
                 if f_drop is not None:
                     used_feed.add((FEED_PALLET_DROP, f_drop))
                 if f_stun is not None:
@@ -316,7 +302,9 @@ class ActStream:
 
 
 # --------------------------------------------------------------------------- reading the screen
-FEED_FRAGMENTS = ("STUN", "BASEMENT", FEED_DROP_WORD)  # OCR splits a line now and then; normalise_feed joins
+# OCR splits a line now and then; normalise_feed joins. Never a lone DROP: the challenge tracker under the feed
+# reads "DROP 1 PALLET(S) WHILE IN CHASE" - a drop needs PALLET DROP in the feed's own wording (review 11)
+FEED_FRAGMENTS = ("STUN", "BASEMENT")
 FEED_HZ = 2.0  # a score line stays ~2-4 s; at most this many feed reads a second (after the gates below)
 # ... but OCR reads a line in only some of its frames (motion, a busy scene: 2026-12-14_201801 531.9, PALLET DROP
 # in 1 of 9 reads): after a press with a pallet / vault prompt the feed is read this often for BOOST_S

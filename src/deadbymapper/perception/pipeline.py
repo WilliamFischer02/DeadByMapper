@@ -219,6 +219,20 @@ class PerceptionPipeline:
             out.extend(place_event(a) for a in self.acts.flush(ts_ns))
         self._presses.clear()
 
+    def _acts_after_menu(self, ts_ns: int, out: list[Event]) -> None:
+        """A "menu" in a trial is the Esc menu - or a misread scoreboard, after which SPECTATE shows another
+        player's HUD. The acts stay open only if the player was in play when it came: own status last
+        healthy / injured and generators still to do; otherwise they are closed for this trial (review 11)."""
+        if self.acts is None or not self._acts_open:
+            return
+        own = self.portraits.states[0]
+        if own in (PlayerStatus.HEALTHY.value, PlayerStatus.INJURED.value) and (self.gens.value or 0) > 0:
+            return
+        self._acts_open = False
+        self._presses.clear()
+        out.extend(place_event(a) for a in self.acts.flush(ts_ns))
+        self.acts.reset()
+
     def on_press(self, ts_ns: int) -> None:
         """A press of the vault / pallet key (thread-safe; only queues the time - read on the next frame)."""
         self._presses.append(ts_ns)
@@ -226,7 +240,9 @@ class PerceptionPipeline:
     def _player_acts(self, image_bgr: np.ndarray, ts_ns: int) -> list[Event]:
         """The player's own pallet drops, vaults, basement exits (``in_match`` frames only)."""
         acts = self.acts
-        if acts is None or not self._acts_open:
+        if acts is None or not self._acts_open or "score_feed" in self.classifier.union_regions:
+            # (an undecided trial layout reads through the UNION of the candidates' boxes - at 16:10 that
+            # reaches the challenge tracker under the feed: nothing is read or queued until it is decided)
             self._presses.clear()
             return []
         if self.portraits.states[0] in ACTS_END_STATES:
@@ -311,6 +327,7 @@ class PerceptionPipeline:
             # left (and the tally screen was missed). The trial then ends where the menu began.
             if self.menu_since_ns is None:
                 self.menu_since_ns = ts_ns
+                self._acts_after_menu(ts_ns, out)
             if ts_ns - self.menu_since_ns >= MENU_ENDS_TRIAL_NS:
                 self._end_trial(self.menu_since_ns, out)
         elif label in TRIAL_LABELS:
