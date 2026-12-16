@@ -468,3 +468,43 @@ def test_the_bench_refuses_a_scratch_folder_inside_the_repository(tmp_path):
     # a refused run leaves nothing behind: not in the repository (the first version of this test left
     # an empty folder there on every run) and not where the knowledge was said to be
     assert {q.name for q in root.iterdir()} == before and not (tmp_path / "knowledge").exists()
+
+
+def test_withheld_models_are_not_scored_live_and_nothing_heard_or_said_changes(tmp_path, trained):
+    """m14/integrity: five withheld cue models were scored on every 0.1 s step although none may publish and
+    nothing reads their scores - half of the detector's CPU. Skipped: the same events, the same health line."""
+    published = cuelib.CueModel(**{**trained.__dict__, "publish": True, "withheld": ""})
+    withheld = cuelib.CueModel(
+        **{
+            **trained.__dict__,
+            "cue": TrialCue.SURVIVOR_HOOKED,
+            "publish": False,
+            "withheld": "held-out precision 27% < 80%",
+        }
+    )
+    store = KnowledgeStore(tmp_path / "k")
+    _write_knowledge(store, [published, withheld])
+    clock = ManualClock(0)
+    bus = _Bus()
+    pipe = HeartbeatPipeline(clock, HeartbeatAnalyzer(), lambda e: None)
+    know = install_audio_knowledge(bus, clock, pipe, store)
+    assert [m.cue for m in know.detector.models] == [TrialCue.GENERATOR_COMPLETED]  # the withheld one is not run
+    status, detail = know.health()
+    assert status == "ok" and "listening for generator" in detail and "not trusted yet" in detail and "hook" in detail
+    # the events are those of a detector that scores both (the behaviour before)
+    reference_events: list[TrialCueObserved] = []
+    reference = cuelib.CueDetector([published, withheld], publish=reference_events.append, active=False)
+    bus.emit(MatchStateChanged(ts_ns=clock.now_ns() - int(60e9), state=MatchState.IN_MATCH))
+    reference.active = True
+    reference.trial_started(None)
+    rng = np.random.default_rng(31)
+    x, _ = example(rng, 0.03, at=4.0, dur=8.0, hard=False, amp=LOUD)
+    for i in range(0, x.size, 160):
+        ts = int((i + 160) / SR * 1e9)
+        clock.set_ns(max(ts, clock.now_ns()))
+        pipe._feed16k(x[i : i + 160], ts)
+        reference.feed(x[i : i + 160], ts)
+    cues = [e for e in bus.events if isinstance(e, TrialCueObserved)]
+    assert cues and cues == reference_events
+    assert [e for e in bus.events if isinstance(e, ServiceHealth)][-1].detail == detail  # said once, unchanged
+    know.close()
