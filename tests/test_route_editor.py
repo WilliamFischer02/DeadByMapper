@@ -305,3 +305,80 @@ def test_a_snap_never_answers_the_wall_question_the_player_does_in_one_click():
     s.apply("wall_later", {"t": 20.0})
     assert not next(x for x in s.view()["anchors"] if x["t"] == 20.0)["askWall"]
     assert s.save_args()["anchors"][1].get("snapped") is True and "wall" not in s.save_args()["anchors"][1]
+
+
+def test_help_me_place_it_asks_blind_one_moment_at_a_time():
+    """Two good points per piece take a route from ~43 m to 4-6 m (outlook.md 4.1); the program's route is HIDDEN
+    while a question is open, or the answer only repeats its guess (4.2)."""
+    data = _data()
+    s = _session(saved=RouteEdit(10.0, 10.0, 0.0, 1.0), showable=((0.0, 30.0),))
+    assert s.view()["guide"]["canStart"] and not s.view()["guide"]["blind"]
+    s.apply("guide_start")
+    v = s.view()
+    g = v["guide"]
+    assert g["on"] and g["blind"] and 0.0 <= g["t"] <= 5.0 and "start" in g["why"]
+    assert v["xs"] == [] and v["objects"] == [] and v["proposals"] == [] and v["placement"]["x0"] == 0.0
+    assert g["from"] <= g["t"] <= g["to"] and g["to"] - g["from"] <= 2 * red.GUIDE_SCRUB_S
+
+    def truth(t):
+        x, y = float(np.interp(t, data.t, data.x)), float(np.interp(t, data.t, data.y))
+        return red.similarity(x, y, dx=20.0, dy=15.0, dpsi=30.0, k=1.0, px=0.0, py=0.0)
+
+    t1 = g["t"]
+    s.apply("guide_answer", dict(zip(("x", "y"), truth(t1), strict=True)))
+    a = s.edit.anchors[0]
+    assert a.blind and a.source == "player" and a.t == t1
+    assert s.view()["undoWords"] == f"Undo: say where you were at {red.fmt_t(t1)}"
+    g = s.view()["guide"]
+    assert "end" in g["why"] and "can still turn" in g["pieces"][0]
+    t_end = g["t"]
+    s.apply("guide_skip")  # "Not sure, another one": never asked again ...
+    g = s.view()["guide"]
+    assert abs(g["t"] - t_end) >= red.GUIDE_APART_S and g["canBack"]
+    s.apply("guide_back")  # ... unless the player goes back to it
+    assert s.view()["guide"]["t"] == t_end
+    s.apply("guide_answer", dict(zip(("x", "y"), truth(s.guide_q.t), strict=True)))
+    g = s.view()["guide"]
+    assert g["enough"] and g["pieces"][0].startswith("Piece 1: within about")
+    s.apply("guide_stop")
+    v = s.view()
+    assert not v["guide"]["blind"] and len(v["xs"]) == len(data.path)
+    for t in (t1, s.edit.anchors[-1].t):  # the route went where the answers are
+        assert math.dist(_at(v, t, data), truth(t)) < 1.0
+    # moved later with the route shown: no longer blind (only blind keyframes may score the program)
+    s.apply("move_anchor", {"t": t1, "x": a.x + 3.0, "y": a.y, "snap": False})
+    assert s._anchor(s.state, t1).blind is False
+    assert s.save_args()["anchors"][1].get("blind") is True and "blind" not in s.save_args()["anchors"][0]
+
+
+def test_the_asker_answers_for_the_question_asked_and_nothing_left_means_good_enough():
+    s = _session(saved=RouteEdit(10.0, 10.0, 0.0, 1.0), showable=((0.0, 30.0),), external_asker=True)
+    s.apply("guide_start")
+    assert s.view()["guide"]["wait"] and s.view()["guide"]["blind"] and s.view()["xs"] == []
+    seq = s.guide_seq
+    assert not s.set_question(seq - 1, red.Question(12.0, "old", 30.0))
+    assert s.set_question(seq, red.Question(12.0, "Where the placements part most.", 30.0))
+    g = s.view()["guide"]
+    assert g["t"] == 12.0 and g["lead"] == "within about 30 m" and not g["enough"]
+    s.apply("guide_answer", {"x": 50.0, "y": 40.0})
+    assert s.set_question(s.guide_seq, None)  # ask_next has nothing that would help
+    g = s.view()["guide"]
+    assert g["end"] == "good" and not g["blind"]
+    s.apply("guide_start")
+    s.set_question(s.guide_seq, red.Question(50.0, "outside the picture", 9.0))  # not showable: the page's own order
+    assert 0.0 <= s.view()["guide"]["t"] <= 30.0
+
+
+def test_no_picture_no_questions_and_the_counted_yaw_drops_the_hook():
+    s = _session(saved=RouteEdit(10.0, 10.0, 0.0, 1.0))
+    s.apply("guide_start")
+    assert not s.guide_on and "no picture" in s.view()["message"]
+    t = np.arange(0.0, 10.0, 0.1)
+    cam = (t * 50.0) % 360.0  # 50 deg/s, wrapping
+    d = SimpleNamespace(t=t, cam=cam, statuses=[(0.0, "healthy"), (4.0, "hooked"), (6.0, "healthy")])
+    yaw = red._counted_yaw(d, np.array([0.0, 4.0, 6.0, 9.9]))
+    assert yaw is not None and yaw[1] == pytest.approx(200.0, abs=1.0)
+    assert yaw[2] == pytest.approx(yaw[1], abs=1.0)  # the hooked camera's turns are not the player's
+    assert yaw[3] - yaw[2] == pytest.approx(195.0, abs=1.0)  # signed, unwrapped past 360
+    frames = [(0, 0, 10**9 + int(v * 1e9)) for v in (*np.arange(0, 5, 0.1), *np.arange(8, 12, 0.1))]
+    assert red.showable_from(SimpleNamespace(frames=frames, start_ns=10**9)) == ((0.0, 4.9), (8.0, 11.9))

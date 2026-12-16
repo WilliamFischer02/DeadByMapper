@@ -29,7 +29,7 @@ from typing import Any
 import numpy as np
 
 from ..localization import route_edit as re_
-from ..localization.route_edit import Anchor, ObjectGroup, Proposal, RouteEdit, RouteInput, Solved
+from ..localization.route_edit import Anchor, ObjectGroup, Proposal, Question, RouteEdit, RouteInput, Solved
 
 log = logging.getLogger(__name__)
 
@@ -46,6 +46,12 @@ KEY_SIZE_SPAN_M = 15.0  # keyframes at least this far apart in one piece can tel
 STRAIN_BENT, STRAIN_WRONG = 0.6, 1.0
 GATE_AT_WALL_M = 4.0  # (playback.GATE_AT_WALL_M)
 HANDLE_AT = (0.2, 0.8)  # where along a piece (share of its length) its two hand-placement points sit
+# "Help me place it": pieces shorter than this are not asked about; questions this far apart; good under GUIDE_GOOD_M
+GUIDE_PIECE_S, GUIDE_PIECE_M = 8.0, 30.0
+GUIDE_APART_S, GUIDE_STEP_S = 8.0, 1.0
+GUIDE_GOOD_M = 8.0  # outlook.md 4.1: stop asking when the spread is under 8 m
+GUIDE_FITS_M = 15.0  # a proposal "left" puts the route this close to every answer
+GUIDE_SCRUB_S = 4.0  # the still can be scrubbed this far around the question's moment
 
 KIND_WORD = {"generator": "Generator", "exit_gate": "Exit gate", "corner": "Corner", "point": "Keyframe"}
 WHY_WORD = {"carry": "Carried", "hook": "On the hook"}
@@ -203,7 +209,40 @@ def input_from_playback(data: Any) -> RouteInput:
         (float(s["t"]), float(s["t"]) + float(s.get("secs", 0.0)), str(s["what"]))
         for s in (getattr(data, "stops", ()) or ())
     )
-    return RouteInput(t, x, y, length, gaps, stops)
+    return RouteInput(t, x, y, length, gaps, stops, yaw=_counted_yaw(data, t))
+
+
+def _counted_yaw(data: Any, at: np.ndarray) -> np.ndarray | None:
+    """The SIGNED cumulative counted heading at the times ``at``: the camera heading of every sample, unwrapped, with
+    the turns counted while hooked dropped (the hooked camera is clamped). None when the trial has no camera heading."""
+    st = np.asarray(getattr(data, "t", np.zeros(0)), dtype=np.float64)
+    cam = np.asarray(getattr(data, "cam", np.zeros(0)), dtype=np.float64)
+    if len(cam) < 2 or len(cam) != len(st) or not np.isfinite(cam).all() or not len(at):
+        return None
+    step = np.diff(np.unwrap(np.radians(cam))) * (180.0 / math.pi)
+    hooked = np.zeros(len(step), dtype=bool)
+    changes = sorted(getattr(data, "statuses", ()) or ())
+    for k, (t0, what) in enumerate(changes):
+        if what == "hooked":
+            t1 = changes[k + 1][0] if k + 1 < len(changes) else math.inf
+            hooked |= (st[1:] > t0) & (st[1:] <= t1)
+    step[hooked] = 0.0
+    yaw = np.concatenate([[float(cam[0])], float(cam[0]) + np.cumsum(step)])
+    return np.interp(at, st, yaw)
+
+
+def showable_from(data: Any, *, gap_s: float = 1.0) -> tuple[tuple[float, float], ...]:
+    """The trial-time windows whose picture may be SHOWN (``PlaybackData.frames`` holds only the safe frames)."""
+    frames = getattr(data, "frames", ()) or ()
+    start = int(getattr(data, "start_ns", 0))
+    ts = sorted((int(f[2]) - start) / 1e9 for f in frames)
+    out: list[tuple[float, float]] = []
+    for v in ts:
+        if out and v - out[-1][1] <= gap_s:
+            out[-1] = (out[-1][0], v)
+        else:
+            out.append((v, v))
+    return tuple((round(a, 2), round(b, 2)) for a, b in out if b - a >= 1.0)
 
 
 def input_from_points(points: Sequence[tuple[float, float]]) -> RouteInput:
@@ -274,7 +313,7 @@ def placer_proposals(inp: RouteInput, mp: Any, learned: Any) -> tuple[Proposal, 
     except ImportError:
         return None
     try:
-        got = route_autoplace.propose(inp, mp, learned)
+        got = route_autoplace.propose(inp, mp, learned, edit=None, limit=5)
     except TypeError:
         log.warning("route_autoplace.propose has another signature: the page uses the suggestions")
         return None
@@ -298,6 +337,42 @@ class ProposalJob:
             self._result = (key, tuple(props))
 
     def take(self) -> tuple[str, tuple[Proposal, ...]] | None:
+        with self._lock:
+            got, self._result = self._result, None
+            return got
+
+
+def asker_available() -> bool:
+    """Is lane ``placer``'s ``ask_next`` in this build? Else the page asks in its own order (``fallback_question``)."""
+    try:
+        from ..localization import route_autoplace  # type: ignore[attr-defined]
+    except ImportError:
+        return False
+    return callable(getattr(route_autoplace, "ask_next", None))
+
+
+class QuestionJob:
+    """Lane ``placer``'s ``ask_next`` off the Qt thread; plain object, polled by the bridge (never holds it)."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._result: tuple[str, int, Question | None, bool] | None = None
+
+    def run(self, key: str, seq: int, inp: RouteInput, mp: Any, learned: Any, edit: RouteEdit,
+            proposals: tuple[Proposal, ...], showable: tuple[tuple[float, float], ...]) -> None:  # fmt: skip
+        ok, q = True, None
+        try:
+            from ..localization import route_autoplace  # type: ignore[attr-defined]
+
+            got = route_autoplace.ask_next(inp, mp, learned, edit, proposals, showable=showable)
+            q = got if isinstance(got, Question) else None
+        except Exception:
+            log.exception("choosing the next question failed: the page asks in its own order")
+            ok = False
+        with self._lock:
+            self._result = (key, seq, q, ok)
+
+    def take(self) -> tuple[str, int, Question | None, bool] | None:
         with self._lock:
             got, self._result = self._result, None
             return got
@@ -354,6 +429,16 @@ class EditSession:
     compare: bool = False
     proposal_idx: int = -1
     wall_dismissed: set[float] = field(default_factory=set)  # keyframes whose wall question was put away
+    # "Help me place it" (docs/UI_DESIGN.md "Routes", outlook.md 4.1 / 4.2): one moment at a time, the route HIDDEN
+    showable: tuple[tuple[float, float], ...] = ()  # trial-time windows whose picture may be shown
+    external_asker: bool = False  # lane placer's ask_next chooses the questions (the bridge runs it off the Qt thread)
+    guide_on: bool = False
+    guide_q: Question | None = None
+    guide_seq: int = 0  # the question asked for; an answer from the asker for an older one is dropped
+    guide_wait: bool = False  # the asker is choosing
+    guide_end: str = ""  # why there is nothing more to ask ("" = there is)
+    guide_history: list[tuple[float, bool]] = field(default_factory=list)  # (moment, answered) in the order asked
+    guide_avoid: set[float] = field(default_factory=set)  # moments answered "not sure" / "not a place I know"
     _gesture: tuple[str, State] | None = None
     _last: tuple[str, float] = ("", 0.0)
     _cache: tuple[RouteEdit, Solved, float] | None = None
@@ -547,7 +632,8 @@ class EditSession:
             if what:
                 self.snapped = {"what": what, "x": round(x, 2), "y": round(y, 2)}
         # `snapped` = the PAGE put it on the published outline (never the player's word about the wall: `wall` is)
-        new = replace(old, x=round(x, 2), y=round(y, 2), source="player", snapped=bool(what))
+        # moved with the route SHOWN: no longer a blind answer (only blind keyframes may score the program)
+        new = replace(old, x=round(x, 2), y=round(y, 2), source="player", snapped=bool(what), blind=False)
         words = (
             f"move the {KIND_WORD[old.kind].lower()} at {fmt_t(t)}"
             if old.kind in ("corner", "point")
@@ -991,6 +1077,121 @@ class EditSession:
             )
 
     # ------------------------------------------------------------------------------------------------ solve
+    # ---- "Help me place it": where were you here?
+    def _op_guide_start(self, a: dict[str, Any]) -> None:
+        if not self.timed:
+            return self._refuse("Questions need the trial's timed route; it appears once the trial is learned.")
+        if not self.showable:
+            return self._refuse("This trial has no picture that can be shown, so there is nothing to ask about.")
+        self.guide_on, self.guide_end = True, ""
+        self._next_question()
+
+    def _op_guide_stop(self, a: dict[str, Any]) -> None:
+        self.guide_on, self.guide_q, self.guide_wait, self.guide_end = False, None, False, ""
+        self.guide_seq += 1
+
+    def _op_guide_skip(self, a: dict[str, Any]) -> None:
+        """ "Not sure, another one" / "Not a place I know": the moment is not asked again."""
+        if not self.guide_on or self.guide_q is None:
+            return
+        self.guide_avoid.add(round(self.guide_q.t, 2))
+        self.guide_history.append((round(self.guide_q.t, 2), False))
+        self._next_question()
+
+    def _op_guide_answer(self, a: dict[str, Any]) -> None:
+        """The player's click, confirmed: a keyframe placed BLIND (the route was hidden) at the question's moment."""
+        if not self.guide_on or self.guide_q is None:
+            return
+        t = round(self.guide_q.t, 2)
+        x, y = float(a["x"]), float(a["y"])
+        if not (math.isfinite(x) and math.isfinite(y)):
+            return
+        kind = next(
+            (w for t0, t1, w in self.inp.stops if t0 - 0.5 <= t <= t1 + 0.5 and w in ("generator", "exit_gate")),
+            "point",
+        )
+        old = next((v for v in self.edit.anchors if abs(v.t - t) < SAME_KEY_S), None)
+        new = Anchor(t, kind, round(x, 2), round(y, 2), SIGMA_EXACT, blind=True)
+        times = [old.t] if old is not None else []
+        st = replace(self.state, edit=replace(self.edit, anchors=(*self._without(self.state, times), new)))
+        self._change(f"say where you were at {fmt_t(t)}", replace(st, handles=st.handles - set(times)))
+        self.guide_history.append((t, True))
+        self._next_question()
+
+    def _op_guide_back(self, a: dict[str, Any]) -> None:
+        """Back: the previous question again; its answer (if there was one) is taken back."""
+        if not self.guide_on or not self.guide_history:
+            return
+        t, answered = self.guide_history.pop()
+        self.guide_avoid.discard(t)
+        if answered:
+            old = self._anchor(self.state, t)
+            if old is not None and old.blind:
+                st = replace(self.state, edit=replace(self.edit, anchors=self._without(self.state, [t])))
+                self._change(f"take back the answer at {fmt_t(t)}", st)
+        q = self.guide_q
+        self.guide_seq += 1
+        self.guide_wait, self.guide_end = False, ""
+        self.guide_q = Question(t, "You were asked this one before.", q.spread_m if q is not None else 0.0)
+
+    def _next_question(self) -> None:
+        self.guide_seq += 1
+        self.guide_q, self.guide_end = None, ""
+        if self.external_asker:
+            self.guide_wait = True  # the bridge runs ask_next and calls set_question
+            return
+        self.set_question(self.guide_seq, None, asked=False)
+
+    def set_question(self, seq: int, q: Question | None, *, asked: bool = True) -> bool:
+        """The next question (from ``ask_next``, or None: the page's own order). False when it came for an older one."""
+        if seq != self.guide_seq or not self.guide_on:
+            return False
+        self.guide_wait = False
+        if q is not None and not self._askable(q.t):
+            q, asked = None, False  # a moment whose picture may not be shown: the page's own order instead
+        if q is None and asked:
+            self.guide_end = (
+                "good"  # the asker has nothing that would help: the placement is as good as questions make it
+            )
+            return True
+        if q is None:
+            q = fallback_question(self.inp, self.edit, self.showable, self._asked_times())
+            if q is None:
+                self.guide_end = "asked"  # the fixed order is through
+        self.guide_q = q
+        return True
+
+    def _asked_times(self) -> set[float]:
+        return {t for t, _ in self.guide_history} | self.guide_avoid
+
+    def _askable(self, t: float) -> bool:
+        return _in_windows(t, self.showable) and all(abs(t - v) >= 4.0 for v in self.guide_avoid)
+
+    def guide_status(self, st: State) -> dict[str, Any]:
+        """How sure the placement is from the player's own answers, in words: per piece, and whether it is enough."""
+        words, enough, n_long = [], True, 0
+        player = [v for v in st.edit.anchors if v.source == "player" and v.t not in st.handles]
+        for k, (i0, i1) in enumerate(self.inp.pieces):
+            walked = float(self.inp.length[i1 - 1] - self.inp.length[i0]) if len(self.inp.length) else 0.0
+            if walked < GUIDE_PIECE_M:
+                continue
+            n_long += 1
+            mine = [v for v in player if piece_index(self.inp, v.t) == k]
+            within = _within_m(self.inp, mine)
+            if within is None:
+                enough = False
+                words.append(f"Piece {k + 1}: {'not placed yet' if not mine else 'can still turn about your answer'}")
+            else:
+                enough &= within <= GUIDE_GOOD_M
+                words.append(f"Piece {k + 1}: within about {within:.0f} m")
+        left = None
+        if self.proposals and player:
+            left = sum(1 for p in self.proposals if _fits_answers(self.inp, p.edit, player))
+        spread = self.guide_q.spread_m if self.guide_q is not None and self.guide_q.spread_m > 0 else None
+        if spread is not None and spread <= GUIDE_GOOD_M:
+            enough = True
+        return {"pieces": words, "enough": enough and n_long > 0, "left": left, "spread": spread}
+
     def _solve(self, edit: RouteEdit) -> tuple[Solved, float]:
         if self._cache is not None and self._cache[0] == edit:
             return self._cache[1], self._cache[2]
@@ -1166,8 +1367,41 @@ class EditSession:
             "playerKeys": sum(1 for x in edit.anchors if x.source == "player" and x.t not in st.handles),
             "ms": round(ms, 2),
         }
+        out["scaleWords"] = scale_words(getattr(sol, "scales", {}) or {})
+        out["guide"] = self._guide_view(st)
+        if out["guide"]["blind"]:
+            _blind(out)
         out["msView"] = round((time.perf_counter() - t_start) * 1000.0, 2)
         return out
+
+    def _guide_view(self, st: State) -> dict[str, Any]:
+        q = self.guide_q
+        status = (
+            self.guide_status(st) if self.guide_on else {"pieces": [], "enough": False, "left": None, "spread": None}
+        )
+        lead = ""
+        if status["left"] is not None and len(self.proposals) > 1:
+            lead = f"{status['left']} placement{'s' if status['left'] != 1 else ''} left"
+        if status["spread"] is not None:
+            lead = (lead + ", " if lead else "") + f"within about {status['spread']:.0f} m"
+        win = _window_of(q.t, self.showable) if q is not None else None
+        return {
+            "on": self.guide_on,
+            # while a question is open the program's route and guesses are HIDDEN: the answer must not repeat them
+            "blind": self.guide_on and (q is not None or self.guide_wait),
+            "wait": self.guide_wait,
+            "t": round(q.t, 2) if q is not None else -1.0,
+            "why": q.why if q is not None else "",
+            "from": round(max(q.t - GUIDE_SCRUB_S, win[0]), 2) if q is not None and win else -1.0,
+            "to": round(min(q.t + GUIDE_SCRUB_S, win[1]), 2) if q is not None and win else -1.0,
+            "end": self.guide_end,
+            "answered": sum(1 for _, ans in self.guide_history if ans),
+            "canBack": bool(self.guide_history),
+            "pieces": status["pieces"],
+            "enough": status["enough"],
+            "lead": lead,
+            "canStart": self.timed and bool(self.showable),
+        }
 
     def _objects_view(self, st: State, sol: Solved) -> tuple[list[dict[str, Any]], np.ndarray, np.ndarray]:
         out: list[dict[str, Any]] = []
@@ -1355,6 +1589,125 @@ class EditSession:
             "joins": [list(j) for j in e.joins],
             "splits": list(e.splits),
         }
+
+
+def _in_windows(t: float, windows: Sequence[tuple[float, float]]) -> bool:
+    return any(a <= t <= b for a, b in windows)
+
+
+def _window_of(t: float, windows: Sequence[tuple[float, float]]) -> tuple[float, float] | None:
+    return next(((a, b) for a, b in windows if a <= t <= b), None)
+
+
+def _within_m(inp: RouteInput, mine: Sequence[Anchor]) -> float | None:
+    """How far off a piece can still be from the player's answers in it: None while it can turn (fewer than two answers,
+    or two too close together to fix the turn); else the misfit of a rigid fit to them, at least the answers' size."""
+    if len(mine) < 2:
+        return None
+    p = np.array([_route_at(inp, v.t) for v in mine])
+    q = np.array([(v.x, v.y) for v in mine])
+    if float(np.max(np.hypot(*(p - p.mean(axis=0)).T))) * 2.0 < KEY_SIZE_SPAN_M:
+        return None
+    k, psi, tx, ty = fit_similarity(p, q, np.ones(len(mine)))
+    c, s_ = _rot(psi)
+    fit = np.column_stack([k * (c * p[:, 0] - s_ * p[:, 1]) + tx, k * (s_ * p[:, 0] + c * p[:, 1]) + ty])
+    rms = float(np.sqrt(np.mean(np.sum((fit - q) ** 2, axis=1))))
+    return max(2.0 * rms, 2.0 * SIGMA_EXACT)
+
+
+def _fits_answers(inp: RouteInput, e: RouteEdit, answers: Sequence[Anchor], tol_m: float = GUIDE_FITS_M) -> bool:
+    """Does a placement (rigid, as a proposal is) put the route within ``tol_m`` of every answer?"""
+    for v in answers:
+        rx, ry = _route_at(inp, v.t)
+        mx, my = similarity(rx, ry, dx=e.x0, dy=e.y0, dpsi=e.psi, k=e.scale, px=0.0, py=0.0)
+        if math.hypot(mx - v.x, my - v.y) > tol_m:
+            return False
+    return True
+
+
+def fallback_question(
+    inp: RouteInput, edit: RouteEdit, showable: Sequence[tuple[float, float]], asked: set[float]
+) -> Question | None:
+    """ADAPTER until lane ``placer``'s ``ask_next``: the start, the end, then the middle of the longest piece without an
+    answer, then the far end of a piece that can still turn. Only moments whose picture may be shown, none near one
+    asked before."""
+    pieces = [(k, i0, i1) for k, (i0, i1) in enumerate(inp.pieces) if inp.t[i1 - 1] - inp.t[i0] >= GUIDE_PIECE_S]
+    if not pieces:
+        return None
+    player = [v for v in edit.anchors if v.source == "player"]
+    near = [v.t for v in player] + sorted(asked)
+
+    def ok(t: float) -> bool:
+        return _in_windows(t, showable) and all(abs(t - v) >= GUIDE_APART_S for v in near)
+
+    def around(t: float, lo: float, hi: float) -> float | None:  # the askable moment nearest to t inside [lo, hi]
+        for d in np.arange(0.0, max(hi - lo, 0.0) + GUIDE_STEP_S, GUIDE_STEP_S):
+            for c in (t + d, t - d):
+                if lo <= c <= hi and ok(c):
+                    return round(float(c), 2)
+        return None
+
+    def lo_hi(i0: int, i1: int) -> tuple[float, float]:
+        return float(inp.t[i0]) + 2.0, float(inp.t[i1 - 1]) - 2.0
+
+    k0, a0, b0 = pieces[0]
+    lo, hi = lo_hi(a0, b0)
+    t = around(lo, lo, hi)
+    if t is not None and not any(v for v in player if piece_index(inp, v.t) == k0):
+        return Question(t, "The start of your trial: where did you begin?", 0.0)
+    _k1, a1, b1 = pieces[-1]
+    lo, hi = lo_hi(a1, b1)
+    t = around(hi, lo, hi)
+    if t is not None and not any(abs(v.t - hi) < max(10.0, 0.25 * (hi - lo)) for v in player):
+        return Question(t, "The end of your trial: where were you?", 0.0)
+    empty = [(k, i0, i1) for k, i0, i1 in pieces if not any(piece_index(inp, v.t) == k for v in player)]
+    for k, i0, i1 in sorted(empty, key=lambda p: -(inp.length[p[2] - 1] - inp.length[p[1]])):
+        lo, hi = lo_hi(i0, i1)
+        t = around(
+            float(np.interp((inp.length[i0] + inp.length[i1 - 1]) / 2.0, inp.length[i0:i1], inp.t[i0:i1])), lo, hi
+        )
+        if t is not None:
+            return Question(t, f"The middle of piece {k + 1}, which has no place yet.", 0.0)
+    for k, i0, i1 in pieces:
+        mine = [v for v in player if piece_index(inp, v.t) == k]
+        if _within_m(inp, mine) is not None:
+            continue
+        lo, hi = lo_hi(i0, i1)
+        far = max(((float(inp.t[i]), min(abs(float(inp.length[i]) - float(np.interp(v.t, inp.t, inp.length)))
+                                          for v in mine)) for i in range(i0, i1)), key=lambda c: c[1])[0]  # fmt: skip
+        t = around(far, lo, hi)
+        if t is not None:
+            return Question(t, f"Piece {k + 1} can still turn about your answer: this moment fixes it.", 0.0)
+    return None
+
+
+def scale_words(scales: dict[str, float]) -> str:
+    """The solver's fitted corrections in words (only when they are worth saying)."""
+    out = []
+    turn = scales.get("turn")
+    if turn is not None and math.isfinite(turn) and abs(turn - 1.0) >= 0.02:
+        out.append(
+            f"this trial's turns were counted {abs(1.0 - turn) * 100:.0f} % too {'large' if turn < 1 else 'small'}"
+        )
+    ln = scales.get("length")
+    if ln is not None and math.isfinite(ln) and abs(ln - 1.0) >= 0.03:
+        out.append(f"its distances {abs(1.0 - ln) * 100:.0f} % too {'long' if ln < 1 else 'short'}")
+    return (out[0][0].upper() + ", ".join(out)[1:] + ".") if out else ""
+
+
+def _blind(out: dict[str, Any]) -> None:
+    """A view with nothing of the program's placement in it: the outline, and the player's own answers (no misses)."""
+    out.update(
+        xs=[], ys=[], links=[], objects=[], issues=[], strainRuns=[], proposals=[], check={}, snap={},
+        routePivot={"x": 0.0, "y": 0.0, "why": ""}, placement={"x0": 0.0, "y0": 0.0, "psi": 0.0, "scale": 1.0},
+        scaleWords="",
+    )  # fmt: skip
+    out["pieces"] = [{**p, "px": 0.0, "py": 0.0, "turn": 0.0} for p in out["pieces"]]
+    out["anchors"] = [
+        {**a, "rx": a["x"], "ry": a["y"], "miss": 0.0, "missWord": ""}
+        for a in out["anchors"]
+        if a["source"] == "player" and not a["handle"] and not a["object"]
+    ]
 
 
 def _locked(st: State) -> frozenset[float]:

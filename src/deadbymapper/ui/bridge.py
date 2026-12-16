@@ -50,10 +50,13 @@ from .quality import checkpoints_of, quality_view
 from .route_editor import (
     EditSession,
     ProposalJob,
+    QuestionJob,
+    asker_available,
     edit_from_start,
     input_from_playback,
     input_from_points,
     proposals_from_suggestions,
+    showable_from,
     stores_keyframes,
 )
 from .views.around_you import EMPTY_AROUND, around_at, around_content, review_for_view
@@ -264,6 +267,8 @@ class AppBridge(QObject):
         self._editors: dict[str, EditSession] = {}
         self._edit_seq = 0
         self._proposals = ProposalJob()
+        self._questions = QuestionJob()  # "Help me place it": lane placer's ask_next, off the Qt thread
+        self._asked: dict[str, int] = {}  # per route: the question number the asker is working on
         self._digest_ran = False
         # Watching a trial back: plain objects only (workers never hold this QObject). The decoder runs
         # only while the Routes page is visible, a trial is loaded and no trial is being played.
@@ -1195,6 +1200,7 @@ class AppBridge(QObject):
         was = sess.dirty
         if op not in ("open", "view"):
             sess.apply(op, a)
+        self._ask(sess)
         out = sess.view()
         if sess.dirty != was:
             self._bump_edit()
@@ -1240,6 +1246,7 @@ class AppBridge(QObject):
     def _editor_timed(self, sess: EditSession, data: PlaybackData) -> None:
         """A session's timed route is there: marks, the escape tail, the automatic placements (off the Qt thread)."""
         marks = tuple((float(m["t"]), str(m["kind"])) for m in data.marks)
+        sess.showable, sess.external_asker = showable_from(data), asker_available()
         if sess.timed:
             sess.marks, sess.leave_from = marks, exit_from(data)
         else:
@@ -1252,12 +1259,34 @@ class AppBridge(QObject):
             self._proposals.run, sess.key, sess.inp, mp, learned, name="ui.routes.propose"
         )  # the job, not the bridge
 
+    def _ask(self, sess: EditSession) -> None:
+        """A question is wanted and the asker is not on it yet: ask_next runs on a worker (plain job, no bridge)."""
+        if not sess.guide_wait or self._asked.get(sess.key) == sess.guide_seq:
+            return
+        self._asked[sess.key] = sess.guide_seq
+        mp = self._registry_map(self._pb_data.map_id) if self._pb_data is not None else None
+        layout = self._app.knowledge.section("map_layout") or {}
+        mid = self._pb_data.map_id if self._pb_data is not None else ""
+        learned = (layout.get("by_map") or {}).get(mid, {}) if isinstance(layout, dict) else {}
+        self._run(
+            self._questions.run, sess.key, sess.guide_seq, sess.inp, mp, learned, sess.edit, sess.proposals,
+            sess.showable, name="ui.routes.ask",
+        )  # fmt: skip
+
     def _upgrade_editor(self, sess: EditSession) -> None:
         data = self._pb_data
         if not sess.timed and data is not None and data.key == sess.key:
             self._editor_timed(sess, data)
 
     def _poll_proposals(self) -> None:
+        asked = self._questions.take()
+        if asked is not None:
+            key, seq, q, ok = asked
+            sess = self._editors.get(key)
+            if not ok and sess is not None:
+                sess.external_asker = False  # it failed: the page's own order for the rest of this session
+            if sess is not None and sess.set_question(seq, q, asked=ok):
+                self._bump_edit()
         got = self._proposals.take()
         if got is None:
             return
