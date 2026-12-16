@@ -56,14 +56,15 @@ MASK_BOXES = (
 W_RESID = 0.295
 W_EXPANSION = 0.237
 BIAS = -3.175
-# Switch (OFF until one live check by the lead): take ``translating_prob`` from the BodyMotion model
+# Switch (ON since 2026-12-16): take ``translating_prob`` from the BodyMotion model
 # (perception/body_motion.py: 12 rotation-compensated features + turn interactions, fitted on 14 trials,
 # smoothed with tau 0.4 s and weighted by texture) instead of the two-feature logistic above. Held-out
 # (17 trials, both machines): AUC 0.916 with the picture's own yaw as the turn (0.928 with mouse counts),
 # eye check of 60 spans the old gate stopped: 46 were real movement; route length lost to the gate on the
 # held-out laptop trials -6.0 % -> -0.8 % (docs/research/2026-12-16/odometry.md section 1). One flow per
-# frame either way (the old one is not computed when this is on).
-BODY_MOTION_TRANSLATING = False
+# frame either way (the old one is not computed when this is on). Whole-pipeline replay of 225 s of a laptop
+# trial, off / on: 278 / 51 changes between moving and standing, same finds, same cost (2.5 ms a frame).
+BODY_MOTION_TRANSLATING = True
 TEXTURE_FULL = 6.0  # mean |Laplacian| above which the picture is fully trustworthy
 
 

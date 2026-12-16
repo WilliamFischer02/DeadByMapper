@@ -174,13 +174,13 @@ def test_event_fields() -> None:
     assert d == {"ts_ns": 5, "mode": "standing", "moving": False, "speed_factor": 0.0, "confidence": 0.95}
 
 
-# ---- the switch that lets the BodyMotion model feed MotionObserved.translating_prob (OFF until a live check)
+# ---- the switch that lets the BodyMotion model feed MotionObserved.translating_prob (ON since 2026-12-16)
 
 
-def test_body_motion_gate_switch_is_off() -> None:
+def test_body_motion_gate_switch_is_on() -> None:
     from deadbymapper.perception import motion_flow as mf
 
-    assert mf.BODY_MOTION_TRANSLATING is False
+    assert mf.BODY_MOTION_TRANSLATING is True
 
 
 def _frames(n: int, *, zoom: bool) -> list[np.ndarray]:
