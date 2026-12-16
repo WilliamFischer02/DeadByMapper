@@ -31,6 +31,17 @@ from deadbymapper.core.events import (
 from deadbymapper.world.map_registry import MapRegistry
 from deadbymapper.world.match_model import MatchModel
 
+
+def _append_to(path):
+    """Open for appending; the running app's ``digest.being_written`` probe shuts writers out for an instant."""
+    for _ in range(20):
+        try:
+            return path.open("a", encoding="utf-8")
+        except PermissionError:
+            time.sleep(0.05)
+    return path.open("a", encoding="utf-8")
+
+
 S = 1_000_000_000
 ARENA = "test_realm.test_arena"
 THOMPSON = "coldwind_farm.thompson_house"  # outline only: no generator / gate spots
@@ -235,7 +246,7 @@ def test_load_playback_carries_places_and_an_old_session_shows_none(tmp_path):
     d = _write_session(tmp_path / "rec", video=False)
     old = playback_view(load_playback(store, tmp_path / "rec", SID, 0))
     assert old["places"] == [] and not any(k["kind"].startswith("place_") for k in old["ticks"])
-    with (d / "events.jsonl").open("a", encoding="utf-8") as fh:
+    with _append_to(d / "events.jsonl") as fh:
         for act_s, kind in ((8.0, "pallet_dropped"), (30.0, "vaulted"), (47.0, "basement_exit")):
             rec = {
                 "type": "PlaceObserved",
@@ -421,7 +432,7 @@ def test_the_routes_page_draws_the_places_on_the_watched_route_and_its_timeline(
 
     _write_knowledge(live.knowledge)
     d = _write_session(recordings_dir(), video=False)
-    with (d / "events.jsonl").open("a", encoding="utf-8") as fh:
+    with _append_to(d / "events.jsonl") as fh:
         for act_s, kind in ((8.0, "pallet_dropped"), (30.0, "vaulted"), (47.0, "basement_exit")):
             rec = {
                 "type": "PlaceObserved",
