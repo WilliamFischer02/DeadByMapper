@@ -5,6 +5,7 @@ import QtQuick.Controls.Basic
 //   SHOW  Auto | On | Off      - when the pane appears (Auto: loading screen -> scoreboard)
 //   AS    Overlay | Window     - on top of the game (click-through) or a normal window (other monitor)
 //   TRIAL Dashboard stays | Minimap only - whether this dashboard stays open while a trial runs
+//   CENTRE You | Map           - until a LOCKED dot: your own trail around you (map as an inset), or the map
 //   MAP   Clock | Zones | Off  - callout labels on the map (clock numbers around the edge, 3 x 3 zones)
 //   TILES On | Off             - the 16 m tile lattice + the reference layout (dashed, one arrangement)
 //   OPACITY                    - how see-through the overlay is (a window is solid)
@@ -107,6 +108,22 @@ Card {
                 options: ["2D", "3D"]
                 current: bridge.mapView === "3d" ? 1 : 0
                 onPicked: (i) => bridge.setMapView(i === 1 ? "3d" : "2d")
+            }
+        }
+        // in a trial without a LOCKED dot: your own trail around you (the map as an inset), or the map as before
+        // (docs/UI_DESIGN.md "Around you"; settings.ui.pane_center). LOCKED always shows the map.
+        SettingRow {
+            width: parent.width; label: "CENTRE"; controlNatural: centerSw.naturalWidth
+            SegmentedSwitch {
+                id: centerSw
+                objectName: "paneCenterSwitch"
+                x: parent.controlX; y: parent.controlY; fit: parent.controlFit
+                height: 28
+                accessibleName: "Until you are located: centre the minimap on you, or show the map"
+                segW: 52
+                options: ["You", "Map"]
+                current: bridge.paneCenter === "map" ? 1 : 0
+                onPicked: (i) => bridge.setPaneCenter(i === 1 ? "map" : "you")
             }
         }
         // map detail, drawn from numbers: callout labels and the tile layer (also on the dashboard maps)

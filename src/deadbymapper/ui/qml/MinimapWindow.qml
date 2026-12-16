@@ -50,7 +50,8 @@ Window {
     readonly property var hud: bridge.hud
     readonly property var terror: bridge.terror
     readonly property var quality: bridge.quality || ({})
-    readonly property bool qualityShown: !loading && !over && !idle
+    // (not in "around you": the bars rate the MAP position, which that view does not claim - the inset says it in words)
+    readonly property bool qualityShown: !loading && !over && !idle && !aroundOn
     // the pane's short form of what the position rests on: "2 checkpoints · 1 min ago · map learning"
     function qualityLine() {
         var n = quality.checkpoints || 0
@@ -95,6 +96,19 @@ Window {
     // the key strip (lowest row) takes its own height from the map, nothing else moves relative to the map
     readonly property int stripH: keyStrip.shown ? u(12) : 0
     readonly property int vh: height - u(36) - stripH - vy
+    // "around you" (docs/UI_DESIGN.md): in a trial without a LOCKED dot the view centres on the player in the route
+    // frame and the published map shrinks to an inset in the bottom-right corner (hysteresis in the bridge)
+    readonly property bool aroundOn: bridge.aroundOn === true && !loading && !over && !idle
+    // the inset is small while it has nothing to say but the outline ("no position yet": ~60 %), normal with an area
+    readonly property string insetCaption: disp === "area" ? "rough area" : (disp === "dot" || disp === "") && st !== "no_fix" && st !== "no_map" ? "estimate" : "no position yet"
+    readonly property real insetFrac: insetCaption === "no position yet" ? 0.13 : 0.21
+    readonly property int insetW: 2 * Math.round(Math.max(insetFrac * Math.min(vw, vh * 1.15), (insetCapMetrics.width + u(14)) / 2))
+    TextMetrics { id: insetCapMetrics; font.family: theme.font; font.pixelSize: pane.tu(10); text: pane.insetCaption }
+    readonly property int insetMapH: 2 * Math.round(insetW * 0.4)
+    readonly property int insetCapH: u(16)
+    readonly property int insetM: u(6)
+    readonly property int insetX: vx + vw - insetW - insetM
+    readonly property int insetY: vy + vh - insetMapH - insetCapH - insetM
 
     function statusText() {
         if (loading) return "LOADING"
@@ -102,6 +116,7 @@ Window {
         if (outcome === "dead") return "DIED"
         if (review) return "TRIAL OVER"
         if (idle) return "NOT IN A TRIAL"
+        if (aroundOn) return "AROUND YOU"
         if (disp === "none" && st !== "no_map") return "NO FIX YET"
         if (disp === "area") return "ESTIMATE"
         switch (st) {
@@ -126,6 +141,7 @@ Window {
         if (terror.active && terror.chase) return terror.calibrated === false ? "Chase" : "Chase — killer inside " + Math.round(terror.outer) + " m"
         if (gates) return rememberedGate ? "Exit gates powered — head to the gate you found"
                                          : "Exit gates powered — get to a gate"
+        if (aroundOn && !(terror.active && (terror.tier >= 2 || terror.calibrated === false))) return aroundHint()
         if (!bridge.map.id) return terror.active ? near : "Reading the map name — it shows as the trial starts"
         if (bridge.map.status === "stub")
             return terror.active && terror.tier >= 2 ? near : "No layout data for this map yet — breadcrumb only"
@@ -146,6 +162,17 @@ Window {
         if (st === "lost") return "Uncertain again — re-locating from your route"
         if (hud.next) return "Next gen ringed — " + hud.nextReason
         return ""
+    }
+
+    // "around you": what it is, in a few words, and the nearest unfinished generator's rough distance (never on
+    // the map, never finer than 5 m: ui/around.py)
+    function aroundHint() {
+        var at = bridge.aroundAt || ({})
+        var arr = at.arrows || []
+        var first = arr.length > 0 && arr[0].first === true ? arr[0] : null
+        var since = { carry: " since the carry", hook: " since the hook", unhook: " since the hook" }[(bridge.around || {}).cause || ""] || ""
+        if (first) return "Generator ~" + first.label + " — your own trail" + since
+        return since !== "" ? "Your own trail" + since : "Around you — your own trail"
     }
 
     Item {
@@ -304,13 +331,58 @@ Window {
             calibrated: pane.terror.calibrated !== false
         }
 
-        MapCanvas {
-            id: canvas
-            objectName: "mapCanvas"
+        AroundView {
+            id: aroundView
+            objectName: "aroundView"
             x: pane.vx; y: pane.vy; width: pane.vw; height: pane.vh
             k: pane.k
             small: pane.small
-            callouts: pane.small ? "off" : (bridge.mapCallouts || "clock")
+            opacity: pane.aroundOn ? 1 : 0
+            visible: opacity > 0 && !qaHide
+            Behavior on opacity { NumberAnimation { duration: 250; easing.type: Easing.InOutQuad } }
+            keepOut: insetFrame.visible ? { x: insetFrame.x - pane.vx, y: insetFrame.y - pane.vy, w: insetFrame.width, h: insetFrame.height } : null
+        }
+
+        // the published map as a small inset while "around you" is shown: its frame and what it says in words
+        Rectangle {
+            id: insetFrame
+            objectName: "paneInset"
+            visible: pane.aroundOn && canvas.hasMap
+            x: pane.insetX; y: pane.insetY
+            width: pane.insetW; height: pane.insetMapH + pane.insetCapH
+            radius: 4
+            color: Qt.rgba(pane.base.r, pane.base.g, pane.base.b, Math.max(0.8, pane.glass))
+            border.width: 1
+            border.color: theme.hairlineStrong
+            Text {
+                objectName: "paneInsetCaption"
+                anchors { left: parent.left; right: parent.right; bottom: parent.bottom; leftMargin: pane.u(6); rightMargin: pane.u(4) }
+                height: pane.insetCapH
+                verticalAlignment: Text.AlignVCenter
+                elide: Text.ElideRight
+                text: pane.insetCaption
+                color: theme.textMute
+                font.family: theme.font
+                font.pixelSize: pane.tu(10)
+            }
+        }
+
+        MapCanvas {
+            id: canvas
+            objectName: "mapCanvas"
+            x: pane.aroundOn ? pane.insetX + 1 : pane.vx
+            y: pane.aroundOn ? pane.insetY + 1 : pane.vy
+            width: pane.aroundOn ? pane.insetW - 2 : pane.vw
+            height: pane.aroundOn ? pane.insetMapH : pane.vh
+            Behavior on x { NumberAnimation { duration: 250; easing.type: Easing.InOutQuad } }
+            Behavior on y { NumberAnimation { duration: 250; easing.type: Easing.InOutQuad } }
+            Behavior on width { NumberAnimation { duration: 250; easing.type: Easing.InOutQuad } }
+            Behavior on height { NumberAnimation { duration: 250; easing.type: Easing.InOutQuad } }
+            visible: !pane.aroundOn || hasMap
+            inset: pane.aroundOn
+            k: pane.aroundOn ? 0.75 * pane.k : pane.k
+            small: pane.small || pane.aroundOn
+            callouts: pane.small || pane.aroundOn ? "off" : (bridge.mapCallouts || "clock")
             glass: pane.glass
             opacity: pane.loading ? 0.6 : 1.0
         }
@@ -339,8 +411,9 @@ Window {
             opacity: 0
             width: toastRow.width + 2 * pad
             height: pane.u(32)
-            x: Math.round(canvas.x + (canvas.width - width) / 2)
-            y: canvas.y + (atTop ? highY : lowY)
+            x: Math.round(pane.aroundOn ? pane.vx + (pane.vw - width) / 2 : canvas.x + (canvas.width - width) / 2)
+            // around you: at the top of the view (the inset holds the bottom corner, the dot the middle)
+            y: pane.aroundOn ? pane.vy + pane.u(12) : canvas.y + (atTop ? highY : lowY)
 
             function answer() {
                 var f = pane.hud.markFlash || ""  // the hud itself: `flash` may not be re-evaluated yet
@@ -421,6 +494,7 @@ Window {
             gens: n.generator || 0
             gates: n.exit_gate || 0
             pallets: n.pallet || 0
+            word: n.word || "noted"
             k: pane.k
             visible: gens + gates + pallets > 0 && !pane.loading && !pane.idle && !markChip.visible && !pane.small
             anchors { right: legend.visible ? legend.left : parent.right; verticalCenter: footer.verticalCenter

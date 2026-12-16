@@ -121,7 +121,9 @@ def live(monkeypatch):
     from deadbymapper.config.settings import Settings
 
     monkeypatch.setattr(app_mod.App, "_build_live", lambda self: None)  # no Win32 sensors in CI
-    app = app_mod.App("live", Settings())
+    settings = Settings()
+    settings.ui.pane_center = "map"  # the map view's states without a dot ("around you": tests/test_ui_around_pane.py)
+    app = app_mod.App("live", settings)
     app.start()
     yield app
     app.stop()
