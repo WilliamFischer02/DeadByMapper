@@ -17,7 +17,7 @@ from typing import Any
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
-from ..app import TEST_MAP_ID, App, AppSnapshot
+from ..app import App, AppSnapshot
 from ..config.paths import overlays_dir
 from ..core.events import (
     MatchState,
@@ -64,6 +64,7 @@ from .views.finds import (
 )
 from .views.health import chips_view, link_view
 from .views.learning import FOOTAGE_GB, activity_view, learn_view_dict, map_training
+from .views.library import TEST_GROUP, library_view, pickable_maps
 from .views.map3d_layers import (
     EMPTY_MAP3D,
     _inside,
@@ -128,8 +129,6 @@ __all__ = [
 
 log = logging.getLogger(__name__)
 
-TEST_GROUP = "TEST"
-
 
 SETTINGS_SAVE_DELAY_MS = 600  # slider drags write settings.json once, after the hand stops
 ROUTE_POINTS = 360  # post-match route: enough for a smooth polyline, cheap for the scene graph
@@ -156,10 +155,6 @@ def beat_at(t_ms: float, bpm: float) -> float:
 
 
 AROUND_FADE_S = 0.3  # the "around you" view's fade-out (250 ms in QML) and a little: its content stays that long
-
-
-def _realm_key(realm: str) -> str:
-    return realm.removeprefix("The ").casefold()
 
 
 # "around you" (ui/around.py): nothing to draw (out of a trial, LOCKED, or the player chose the map)
@@ -339,7 +334,7 @@ class AppBridge(QObject):
         self._mark_until = 0.0
         self._drawn: set[int] = set()
         self._underlay_map = "\0"  # map id the underlay was last resolved for (never a real id)
-        self._pickable_maps = self._pickable()  # the registry is static for the app's lifetime
+        self._pickable_maps = pickable_maps(app.registry)  # the registry is static for the app's lifetime
         self._tick = 0
         self._timer = QTimer(self)
         self._timer.timeout.connect(self.refresh)
@@ -593,19 +588,6 @@ class AppBridge(QObject):
             for _t, x, y in path[::step]
         ]
         out.append({"x": round(px, 2), "y": round(py, 2)})
-        return out
-
-    def _pickable(self) -> list[dict[str, str]]:
-        """Maps the player can pick by hand: the Test Arena first (the only map with layout data
-        today), then every live map sorted by realm and name."""
-        reg = self._app.registry
-        out = []
-        if TEST_MAP_ID in reg:
-            t = reg.get(TEST_MAP_ID)
-            out.append({"id": t.id, "name": t.name, "realm": t.realm, "status": t.status, "group": TEST_GROUP})
-        for m in sorted(reg.available(), key=lambda m: (_realm_key(m.realm), m.name.casefold())):
-            if m.id != TEST_MAP_ID:
-                out.append({"id": m.id, "name": m.name, "realm": m.realm, "status": m.status, "group": m.realm})
         return out
 
     def _map(self, snap: AppSnapshot) -> dict[str, Any]:
@@ -1017,21 +999,7 @@ class AppBridge(QObject):
         if getattr(self, "_training_key", None) != key:  # only when what it is built from changed
             self._training_key = key
             self._training = map_training(maps, snap.learn.maps, rough)
-        train: dict[str, Any] = self._training
-        trials = {p.map_id: p.trials for p in snap.learn.maps}
-        played = sorted(
-            (m for m in maps if trials.get(m.id, 0) > 0),
-            key=lambda m: (-train[m.id]["score"], m.name),
-        )
-        return {
-            "counts": snap.map_counts,
-            "maps": [
-                {"id": m.id, "name": m.name, "realm": m.realm, "status": m.status, "train": train[m.id]} for m in maps
-            ],
-            "learned": {p.map_id: p.line() for p in snap.learn.maps},
-            # the Learning page's list: every map played in learn mode, best trained first
-            "training": [{"id": m.id, "name": m.name, "trials": trials[m.id], **train[m.id]} for m in played],
-        }
+        return library_view(snap, maps, self._training)
 
     # ------------------------------------------------------------------ properties
     mode = Property(str, lambda self: self._s["mode"], notify=modeChanged)
