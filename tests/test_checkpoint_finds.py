@@ -96,7 +96,8 @@ def test_round_the_generator_after_a_short_walk_is_the_same_one():
 
 
 def test_far_or_late_or_done_generators_are_other_ones():
-    for gap_s, dist, done in ((9.0, 11.0, False), (40.0, 7.7, False), (9.0, 7.7, True)):
+    """M16 (changed on purpose): "late" is metres WALKED, not seconds - 13 m off after a 40 s walk of 40 m."""
+    for gap_s, dist, done, detour in ((9.0, 11.0, False, 0.0), (40.0, 13.0, False, 14.0), (9.0, 7.7, True, 0.0)):
         model, bus = _model()
         bus.publish(GenCounterObserved(ts_ns=100 * S, remaining=5))
         _at(bus, 520, 0.0)
@@ -104,9 +105,23 @@ def test_far_or_late_or_done_generators_are_other_ones():
         if done:
             bus.publish(GenCounterObserved(ts_ns=536 * S, remaining=4))
         bus.publish(_work(536.2, False))
+        for k in range(int(detour / 7.0)):  # out and back in steps a walk is counted in
+            _at(bus, 537 + k, 0.0, 7.0 * (k + 1))
         _at(bus, 536.2 + gap_s, dist)
         bus.publish(_cp(536.2 + gap_s, visit=1))
         assert len(model.snapshot().discovered) == 2, (gap_s, dist, done)
+
+
+def test_back_at_it_after_standing_long_is_still_the_same_one():
+    """M16: 7.7 m off after 40 s but 8 m walked - the route did not drift in the wait (before M16: two generators)."""
+    model, bus = _model()
+    _at(bus, 520, 0.0)
+    bus.publish(_work(521.0, True))
+    bus.publish(_work(536.2, False))
+    _at(bus, 576.2, 7.7)
+    bus.publish(_cp(576.2, visit=1))
+    (gen,) = model.snapshot().discovered
+    assert gen.visits == 2
 
 
 def test_a_teammates_generator_does_not_complete_one_the_player_only_stood_at():
