@@ -123,6 +123,21 @@ Card {
                 onPicked: (i) => bridge.setMapTiles(i === 0)
             }
         }
+        // zoom in a little while a LOCKED dot is shown (docs/UI_DESIGN.md "Zoom on lock")
+        SettingRow {
+            width: parent.width; label: "ZOOM"; controlNatural: zoomSw.naturalWidth
+            SegmentedSwitch {
+                id: zoomSw
+                objectName: "lockZoomSwitch"
+                x: parent.controlX; y: parent.controlY; fit: parent.controlFit
+                height: 28
+                accessibleName: "Zoom in on the map while the position is locked"
+                segW: 46
+                options: ["On lock", "Off"]
+                current: bridge.lockZoom === false ? 1 : 0
+                onPicked: (i) => bridge.setLockZoom(i === 0)
+            }
+        }
 
         // opacity: label, slider and value on one row
         Item {

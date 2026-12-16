@@ -231,6 +231,30 @@ guidance > next gen.
   and "noted" tally. The scale bar (the only text on the map) stays at 10 px; markers keep their
   shapes; the footer hint line elides.
 
+### Zoom on lock (`MapCanvas`, the Minimap card's ZOOM switch On lock | Off)
+Only when the display governor grants a dot AND the status is LOCKED (`disp` "" or "dot"), on a map with
+an outline and one floor, during a trial: the pane zooms in 1.6x (`zoomK`) so the area around the player
+reads larger.
+- **Hysteresis, never pumping**: in after the lock has held 2 s, out after it has been gone 1.5 s; a short
+  wobble (LOCKED -> CONVERGING -> LOCKED within 1.5 s) changes nothing. Out AT ONCE when the dot itself
+  goes (area, none, breadcrumb, the trial ends, the switch is turned off).
+- **Eased**: 600 ms in / out (InOutCubic). The view is recomputed, never a bitmap zoom: strokes stay 1 px,
+  text is laid out at its size.
+- **Centred, no dead space**: a dead-zone camera centres on the player when the zoom starts and
+  re-centres an axis (350 ms) only when the player has left the middle 40 % of the view on it; the centre
+  is clamped so the view never shows space beyond the map's border (on an axis where the zoomed map is
+  smaller than the view it stays centred). Between re-centrings nothing is re-tessellated.
+- Never for an area, an estimate, a breadcrumb or a two-floor map (`map.multiFloor`), whatever the status,
+  and not once the exit gates are powered: the gates are at the map's edges and the hint sends the player
+  to one (the first render had the remembered gate off the zoomed view).
+- Zoomed, a marker whose box would cross the canvas edge is not drawn (a vector glyph is not clipped by
+  every backend). The software scene graph (offscreen QA) still draws long structure / outline strokes past
+  the canvas edge while zoomed; the GPU backend the app runs on clips them.
+- The setting: `ui.lock_zoom` (default on) is PROPOSED to the lead (config/settings.py is the lead's);
+  until the field exists the switch works for the running session and is not saved
+  (`bridge.lockZoomSaved` says which). QA: scene `locked_zoom` (`qa_scenes`), the demo zooms once its
+  lock has held.
+
 ### Data quality, at all times (`bridge.quality`, `ui/quality.py`)
 Not only when uncertain: during a trial the pane and the Live page always say how good the position
 and its data are.

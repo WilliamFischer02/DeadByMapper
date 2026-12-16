@@ -655,6 +655,7 @@ EMPTY_MAP_VIEW: dict[str, Any] = {
     "name": "",
     "realm": "",
     "status": "",
+    "multiFloor": False,
     "w": 0.0,
     "h": 0.0,
     "bounds": [],
@@ -684,6 +685,8 @@ def map_view(mp: MapData | None) -> dict[str, Any]:
         "name": mp.name,
         "realm": mp.realm,
         "status": mp.status,
+        # two floors in one frame: an area at most (localizer.MULTI_FLOOR_AREA_ONLY), never zoomed on
+        "multiFloor": bool(mp.is_multi_floor),
         "w": w,
         "h": h,
         "bounds": [{"x": x, "y": y} for x, y in outline],
@@ -1076,6 +1079,9 @@ class AppBridge(QObject):
         self._pane_window = norm_pane_window(ui.pane_window)
         self._map_callouts = norm_map_callouts(ui.map_callouts)
         self._map_tiles = bool(ui.map_tiles)
+        # Zoom on lock (docs/UI_DESIGN.md "Zoom on lock"): on by default. `ui.lock_zoom` is a settings
+        # field proposed to the lead; until it exists the switch lives in memory for this run.
+        self._lock_zoom = bool(getattr(ui, "lock_zoom", True))
         self._map_cache: tuple[Any, dict[str, Any]] = (None, map_view(None))
         self._dismissed = False  # window mode closed by the player: hidden until the next trial
         # The in-game key's wish for NOW (True shown / False hidden / None: follow the mode). Never
@@ -1610,6 +1616,8 @@ class AppBridge(QObject):
     paneVisible = Property(bool, lambda self: self._pane_visible, notify=paneChanged)
     mapCallouts = Property(str, lambda self: self._map_callouts, notify=mapDetailChanged)  # clock | zones | off
     mapTiles = Property(bool, lambda self: self._map_tiles, notify=mapDetailChanged)
+    lockZoom = Property(bool, lambda self: self._lock_zoom, notify=mapDetailChanged)
+    lockZoomSaved = Property(bool, lambda self: "lock_zoom" in type(self._app.settings.ui).model_fields, constant=True)
     quitting = Property(bool, lambda self: getattr(self, "_quitting", False), notify=quittingChanged)
     calibration = Property("QVariantMap", lambda self: self._s["calibration"], notify=calibrationChanged)
     discovered = Property("QVariantMap", lambda self: self._s["discovered"], notify=discoveredChanged)
@@ -1792,6 +1800,18 @@ class AppBridge(QObject):
         self._map_tiles = v
         self._app.settings.ui.map_tiles = v
         self.request_save()
+        self.mapDetailChanged.emit()
+
+    @Slot(bool)
+    def setLockZoom(self, on: bool) -> None:
+        """The pane zooms in a little while a LOCKED dot is shown (True) or never (False)."""
+        v = bool(on)
+        if v == self._lock_zoom:
+            return
+        self._lock_zoom = v
+        if "lock_zoom" in type(self._app.settings.ui).model_fields:
+            self._app.settings.ui.lock_zoom = v  # type: ignore[attr-defined]
+            self.request_save()
         self.mapDetailChanged.emit()
 
     @Slot(bool)

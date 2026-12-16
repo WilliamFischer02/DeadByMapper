@@ -57,9 +57,63 @@ Item {
     readonly property real mapW: hasMap ? mapData.w : 96
     readonly property real mapH: hasMap ? mapData.h : 96
     readonly property real pad: 10
-    readonly property real s: Math.max(0.01, Math.min((width - 2 * pad) / mapW, (height - 2 * pad) / mapH))
-    readonly property real ox: Math.round((width - mapW * s) / 2)
-    readonly property real oy: Math.round((height - mapH * s) / 2)
+    // the whole map fitted to the canvas ...
+    readonly property real s0: Math.max(0.01, Math.min((width - 2 * pad) / mapW, (height - 2 * pad) / mapH))
+    // ... and, only while a LOCKED dot is shown, a little closer (docs/UI_DESIGN.md "Zoom on lock"):
+    // `zoom` eases 1 -> zoomK, the view centres on the player (a dead-zone camera that re-centres only
+    // when the player leaves the middle of the view) and never shows space beyond the map's border.
+    readonly property real s: s0 * zoom
+    readonly property real zt: zoomK > 1 ? Math.max(0, Math.min(1, (zoom - 1) / (zoomK - 1))) : 0
+    readonly property real viewCX: (mapW / 2) * (1 - zt) + camX * zt
+    readonly property real viewCY: (mapH / 2) * (1 - zt) + camY * zt
+    readonly property real ox: Math.round(axisOrigin(width, mapW, viewCX))
+    readonly property real oy: Math.round(axisOrigin(height, mapH, viewCY))
+    // where the map's 0 lands on one axis for a view centred on `c` metres: the map fills the view
+    // (clamped at its border) when it is larger than the view, and is centred when it is not
+    function axisOrigin(view, len, c) {
+        var span = len * s
+        if (span <= view - 2 * pad) return (view - span) / 2
+        return Math.min(pad, Math.max(view - pad - span, view / 2 - c * s))
+    }
+
+    // ---- zoom on lock: never for an area, an estimate, a breadcrumb or a two-floor map, and not once the
+    // exit gates are powered (the endgame needs the whole map: the gates are at its edges)
+    property bool lockZoom: live && bridge.lockZoom !== false && !gatesPowered
+    readonly property real zoomK: 1.6
+    readonly property bool zoomWanted: lockZoom && live && !idle && !loading && !review && hasMap && !relative
+                                       && mapData.multiFloor !== true
+                                       && player.status === "locked" && (disp === "" || disp === "dot")
+    // the dot itself is gone (area / none / breadcrumb / end of trial): out at once, no waiting
+    readonly property bool zoomForbidden: !(lockZoom && live && !idle && !loading && !review && hasMap && !relative
+                                            && mapData.multiFloor !== true && (disp === "" || disp === "dot"))
+    property bool zoomed: false
+    property real zoom: zoomed ? zoomK : 1.0
+    Behavior on zoom { NumberAnimation { duration: 600; easing.type: Easing.InOutCubic } }
+    property real camX: mapW / 2
+    property real camY: mapH / 2
+    Behavior on camX { enabled: cv.zoomed; NumberAnimation { duration: 350; easing.type: Easing.OutCubic } }
+    Behavior on camY { enabled: cv.zoomed; NumberAnimation { duration: 350; easing.type: Easing.OutCubic } }
+    // hysteresis: in after the lock has held 2 s, out after it has been gone 1.5 s (at once without a dot)
+    onZoomWantedChanged: { zoomIn.stop(); zoomOut.stop(); if (zoomWanted && !zoomed) zoomIn.start(); else if (!zoomWanted && zoomed) zoomOut.start() }
+    onZoomForbiddenChanged: if (zoomForbidden) { zoomIn.stop(); zoomOut.stop(); zoomed = false }
+    Timer { id: zoomIn; interval: 2000; onTriggered: if (cv.zoomWanted) { cv.aimCamera(true); cv.zoomed = true } }
+    Timer { id: zoomOut; interval: 1500; onTriggered: if (!cv.zoomWanted) cv.zoomed = false }
+    // the camera centre (metres) for the player at (x, y), clamped so the zoomed view stays on the map
+    function camAxis(c, view, len) {
+        var half = (view / 2 - pad) / (s0 * zoomK)
+        return len <= 2 * half ? len / 2 : Math.max(half, Math.min(len - half, c))
+    }
+    // dead zone: re-centre an axis only when the player has left the middle 40 % of the view on it
+    function aimCamera(force) {
+        var tx = camAxis(shownMX, width, mapW), ty = camAxis(shownMY, height, mapH)
+        var dx = (shownMX - camX) * s0 * zoomK, dy = (shownMY - camY) * s0 * zoomK
+        if (force || (Math.abs(dx) > 0.2 * width && Math.abs(tx - camX) > 0.5)) camX = tx
+        if (force || (Math.abs(dy) > 0.2 * height && Math.abs(ty - camY) > 0.5)) camY = ty
+    }
+    Timer { interval: 250; repeat: true; running: cv.zoomed; onTriggered: cv.aimCamera(false) }
+    // zoomed, a marker whose box would cross the canvas edge is not drawn: a vector glyph is not clipped
+    // by every scene-graph backend (the software one draws it over the pane's frame)
+    function inView(x, y, r) { return zt === 0 || (x - r >= 0 && y - r >= 0 && x + r <= width && y + r <= height) }
     readonly property bool relative: player.relative === true || !hasMap
     readonly property bool loading: bridge.mode === "loading"
     readonly property bool review: bridge.mode === "review"
@@ -482,6 +536,7 @@ Item {
         model: cv.disc.frame === "map" && cv.hasMap && !cv.relative && !cv.loading ? cv.placeItems : []
         DiscoveredMarker {
             x: Math.round(cv.px(modelData.x)); y: Math.round(cv.py(modelData.y))
+            visible: cv.inView(x, y, 10 * cv.k)
             kind: modelData.kind
             discState: modelData.state
             approx: modelData.approx === true
@@ -498,6 +553,7 @@ Item {
         model: cv.live && !cv.idle ? bridge.gates : []
         GateMarker {
             x: Math.round(cv.px(modelData.x)); y: Math.round(cv.py(modelData.y))
+            visible: cv.inView(x, y, len)
             gateState: modelData.state
             calm: cv.review
             facing: modelData.facing
@@ -512,7 +568,7 @@ Item {
             y: Math.round(cv.py(modelData.y) - size / 2)
             genState: modelData.state
             rank: cv.gatesPowered || cv.review ? 0 : modelData.rank
-            visible: modelData.state !== "not_spawned"
+            visible: modelData.state !== "not_spawned" && cv.inView(x + size / 2, y + size / 2, size + 4 * cv.k)
         }
     }
 
@@ -523,6 +579,7 @@ Item {
         model: cv.disc.frame === "map" && cv.hasMap && !cv.relative && !cv.loading ? cv.findItems : []
         DiscoveredMarker {
             x: Math.round(cv.px(modelData.x)); y: Math.round(cv.py(modelData.y))
+            visible: cv.inView(x, y, 12 * cv.k)
             kind: modelData.kind
             discState: modelData.state
             approx: modelData.approx === true
