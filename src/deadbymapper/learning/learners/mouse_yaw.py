@@ -25,6 +25,7 @@ from typing import Any
 import numpy as np
 
 from ...core.events import MatchState, MatchStateChanged, MotionObserved, PlayerStatusObserved, Role, ServiceHealth
+from ...gamelink import game_config
 from ...input import turn_prior as tp
 from ...localization import yaw_calibration as yc
 from ...localization.input_trace import InputTrace
@@ -660,10 +661,7 @@ class MouseYawLearner:
             return []
         trace = InputTrace.from_events(session.events)
         gs = session.game_settings
-        try:
-            fov = float(gs.get("FieldOfView", "nan"))
-        except ValueError:
-            fov = float("nan")
+        fov = game_config.field_of_view(gs)  # the one parser (None: unknown or implausible)
         items: list[dict[str, Any]] = []
         t0 = session.events[0].ts_ns if session.events else session.start_ns
         for index, start, end in trial_windows(session, ctx):
@@ -678,7 +676,7 @@ class MouseYawLearner:
                 "kind": "yaw_estimate",
                 "trial": index,
                 "settings": settings_key(gs),
-                "fov_setting": fov if math.isfinite(fov) else None,
+                "fov_setting": fov,
                 "trial_s": [round((start - t0) / 1e9, 1), round((end - t0) / 1e9, 1)],
                 "starved_frac": round(starved_frac, 3),
                 "foreign_s": [[round((a - t0) / 1e9, 1), round((b - t0) / 1e9, 1)] for a, b in foreign],
@@ -694,7 +692,7 @@ class MouseYawLearner:
                 start,
                 end,
                 trace,
-                fov_setting=fov if math.isfinite(fov) else None,
+                fov_setting=fov,
                 checkpoint=ctx.checkpoint,
                 exclude=merge_intervals([*foreign, *starved, *stalls]),
             )

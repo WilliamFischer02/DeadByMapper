@@ -160,3 +160,16 @@ def test_a_known_hud_scale_keeps_its_own_mask(monkeypatch):
     app = app_mod.App.__new__(app_mod.App)
     r = load_regions()["survivor_names"].scaled(1.0)
     assert app._stored_video_mask() == ((r.x, r.y, r.w, r.h),)
+
+
+def test_no_module_parses_the_two_keys_by_itself():
+    """Review 17: ``mouse_yaw`` still read ``float(gs.get("FieldOfView", "nan"))`` - an implausible FOV went on into
+    the focal length of the turn-rate measurement, and a key without a value (None) raised. The one parser
+    says None for both (the measurement then uses what it measured)."""
+    import re
+    from pathlib import Path
+
+    src = Path(game_config.__file__).resolve().parents[1]
+    raw = re.compile(r"""float\(\s*[\w.]+\.get\(\s*["'](FieldOfView|HudScaleFactor)["']""")
+    users = sorted(str(p.relative_to(src)) for p in src.rglob("*.py") if raw.search(p.read_text(encoding="utf-8")))
+    assert users == []
