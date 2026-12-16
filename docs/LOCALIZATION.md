@@ -1232,8 +1232,9 @@ the two laptop trials; the StaticMask of the heading audit (status icons that st
 ## Object grouping (2026-12-16, M16 lane `tether`, `localization/route_objects.py`)
 One generator worked on from several sides, or revisited after the route drifted, is ONE object - on the live pane
 (`world/match_model.py` `_visit` calls `route_objects.decide`), after the trial and on the Routes page
-(`route_edit.group_objects` = `route_objects.group`: the same rule replayed over the whole trial, then the player's joins
-and splits). `tests/test_route_objects.py` pins that the live MatchModel ends a simulated trial with the offline groups.
+(`route_edit.group_objects(inp, edit=None)` = `route_objects.group`: the same rule replayed over the whole trial - the
+stops, the player's F9 / F10 presses `inp.marks` as visits without an end, the HUD readings `inp.counter` - then the
+player's joins and splits; an empty `counter` / `marks` means "not known": nothing is taken for done). `tests/test_route_objects.py` pins that the live MatchModel ends a simulated trial with the offline groups.
 
 **Rule.** A new generator / gate visit is compared with every earlier object of its kind whose LAST visit lies in the same
 route piece (match-model segment). Likelihood ratio of "the same" (Rayleigh, sigma below) against "another one" (a 40 m
@@ -1249,7 +1250,7 @@ about N m between them") and `route_objects.issues` turns it into `third_gate` /
 | constant | value | why |
 |---|---|---|
 | `SIDE_SIGMA_M` / `DRIFT_PER_M` | 2.5 m / 0.042 per m | Rayleigh fit of `ui/around.py`'s MEASURED revisit errors (p90 3 m + 9 %, median 2.5 m + 3.5 % of the walked length; 13 picture-confirmed revisits); the four repair sides of one generator stand ~4-5 m apart |
-| `DRIFT_PER_TURN` | 0 | the path direction per metre is dominated by strafing (median 22 deg per metre walked over 127 revisit pairs of the owner's trials) - no evidence beyond the walked length; the camera yaw is not in `RouteInput` |
+| `DRIFT_PER_TURN` | 0 | the path direction per metre is dominated by strafing (median 22 deg per metre walked over 127 revisit pairs of the owner's trials) - no evidence beyond the walked length. `RouteInput.yaw` (the signed counted camera heading) exists since the M16 contract; no turn term is built on it yet |
 | `GEN_MIN_GAP_M` | 12 m | ASSUMPTION (`turn_scale.DIFF_MIN_GAP_M`). Closest picture-confirmed DIFFERENT pairs: 10.8 m after 56 m walked (Eyrie, 2026-12-14_213709), 12.2 m after 101 m (RPD, 2026-12-14_195606) - consistent with >= 12 m within the drift, not a proof |
 | `GATE_SIDE_SIGMA_M` / `GATE_MIN_GAP_M` | 4 m / 24 m | a gate is ~8 m wide (switch and way out) / GUESS: the two gates stand in different stretches of the wall |
 | `DONE_FACTOR` | 0.05 | GUESS; picture: a REPAIR 7.3 m from a done generator after 52 m was another one (Dead Dawg 2026-11-10_224642) |
@@ -1284,7 +1285,9 @@ sure 0.41) looks like a different generator - correctly only a proposal; Sanctum
 `group()` costs 0.4 ms per trial (median).
 
 **Re-tethering live** (`match_model._retether`, `RETETHER_SPREAD`): back at a generator of the same segment, the drawn
-past moves onto the present by the drift's share of the offset (drift variance / (drift + side variance)), in full up to
+past moves onto the present by the drift's share of the offset since the LAST visit's recorded place (drift variance /
+(drift + side variance)) - a touch draws the find at the visit, so a later revisit corrects only what drifted after it;
+a carry ends the segment and with it any shift of the older one - in full up to
 the last visit and linearly less to nothing at the player: the trail runs back into the generator, which is drawn once.
 The recorded places (`rx`, `ry`) stay; `lx`, `ly` and `seg_trail` move. Never an input to the localizer, the display
 governor or LOCKED (no event is published). Around-you error at the revisit, before -> after (bench, p90):

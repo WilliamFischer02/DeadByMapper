@@ -176,7 +176,7 @@ def simulate(
         gaps.append(Gap(float(t[i0]), float(t[min(i1, n - 1)]), "carry", CARRIED_MPS * carried_s))
     stop_t = [(float(t[a]), float(t[b - 1]), "generator") for a, b, _g in stops]
     gate_t = [(a, b, "exit_gate") for a, b, _g in gates]
-    inp = RouteInput(t, rx, ry, length, tuple(gaps), tuple(stop_t + gate_t))
+    inp = RouteInput(t, rx, ry, length, tuple(gaps), tuple(stop_t + gate_t), counter=tuple(counter))
     return VisitTrial(tx, ty, head, rec_head, inp, gens, [g for _a, _b, g in stops], counter, gates)
 
 

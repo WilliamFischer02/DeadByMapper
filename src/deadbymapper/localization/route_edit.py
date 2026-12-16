@@ -184,7 +184,7 @@ class ObjectGroup:
     """One generator / gate and every visit to it, whatever side it was worked on from."""
 
     kind: str
-    visits: tuple[float, ...]  # t0 of its stops, in order
+    visits: tuple[float, ...]  # in order: t0 of its stops and t of the player's marks (RouteInput.marks) at it
     sure: float = 1.0  # how sure the merge is (1 for a single visit)
     why: str = ""  # one plain sentence for the page
 
@@ -249,20 +249,13 @@ class Question:
 
 
 # --------------------------------------------------------------------- entry points (reference versions until merged)
-def group_objects(
-    inp: RouteInput, edit: RouteEdit | None = None, *, merge_m: float = 6.0,
-    counter: Sequence[tuple[float, int]] = (), extra: Sequence[tuple[float, float, str]] = (),
-) -> tuple[ObjectGroup, ...]:  # fmt: skip
+def group_objects(inp: RouteInput, edit: RouteEdit | None = None) -> tuple[ObjectGroup, ...]:
     """The trial's generators and gates, every visit in one: ``localization/route_objects.group`` (lane ``tether``) -
-    the live pane's rule replayed over the whole trial, then the player's joins and splits. ``counter``: the HUD
-    generator counter readings (trial seconds, remaining) - a generator finished while the player was at it offers no
-    REPAIR any more; ``extra``: more visits (t0, t1, kind), e.g. F10 marks. ``merge_m`` is no longer used (the
-    allowance grows with the metres walked since the last visit). A group with ``sure`` below
-    ``route_objects.APPLY_SURE`` is a proposal."""
+    the live pane's rule replayed over the whole trial (stops, ``inp.marks``, ``inp.counter``), then the player's joins
+    and splits. A group with ``sure`` below ``route_objects.APPLY_SURE`` is a proposal."""
     from .route_objects import group
 
-    del merge_m
-    return group(inp, edit, counter=counter, extra=extra)
+    return group(inp, edit)
 
 
 def _rigid(p: F64, q: F64, w: F64, psi: float, scale: float) -> tuple[float, float, float]:

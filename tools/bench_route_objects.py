@@ -219,7 +219,7 @@ def main() -> None:
             truth.update({a: 100 + gi for a, _b, gi in tr.gates})
             piece = {v.t0: v.piece for v in vs}
             t0 = time.perf_counter()
-            new = ro.group(inp, counter=tr.counter)
+            new = ro.group(inp)
             ms.append((time.perf_counter() - t0) * 1000)
             groups_by = {
                 "reference": reference_rule(vs),

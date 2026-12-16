@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
+from dataclasses import replace
 from itertools import pairwise
 
 import numpy as np
@@ -59,8 +61,10 @@ def loop(start: tuple[float, float], length_m: float, end: tuple[float, float]) 
     return [(sx, sy - side), (sx + side, sy - side), (sx + side, sy), end]
 
 
-def groups_of(inp: RouteInput, **kw) -> list[tuple[float, ...]]:
-    return [g.visits for g in ro.group(inp, **kw) if g.kind == "generator"]
+def groups_of(
+    inp: RouteInput, counter: Sequence[tuple[float, int]] = (), edit: RouteEdit | None = None
+) -> list[tuple[float, ...]]:
+    return [g.visits for g in ro.group(replace(inp, counter=tuple(counter)), edit) if g.kind == "generator"]
 
 
 # ------------------------------------------------------------------------------- the cases the owner described
@@ -120,7 +124,7 @@ def test_two_generators_finished_by_the_player_are_never_counted_into_one():
     joined = [g.visits for g in ro.group(inp) if len(g.visits) > 1]
     assert joined == [(tk[0], tk[1])]  # without the counter: the 14 m pair
     counter = [(0.0, 5), (tk[0] + 0.9, 4), (tk[1] + 0.9, 3)]
-    joined = [g for g in ro.group(inp, counter=counter) if len(g.visits) > 1]
+    joined = [g for g in ro.group(replace(inp, counter=tuple(counter))) if len(g.visits) > 1]
     assert len(joined) == 1 and joined[0].visits != (tk[0], tk[1]) and joined[0].sure < ro.APPLY_SURE
 
 
@@ -239,7 +243,7 @@ def _live(tr) -> list[tuple[float, ...]]:
 @pytest.mark.parametrize("seed,drift", [(1, 0.05), (2, 0.05), (3, 0.10), (4, 0.10), (5, 0.02), (6, 0.05)])
 def test_the_live_pane_ends_the_trial_with_the_offline_grouping(seed, drift):
     tr = simulate(seed, drift, duration_s=420.0, gate_visits=2)
-    offline = ro.group(tr.inp, counter=tr.counter)
+    offline = ro.group(tr.inp)
     applied: list[tuple[float, ...]] = []
     for g in offline:  # a proposal (counting across a carry) is not applied live: its visits stay apart
         applied += [g.visits] if g.sure >= ro.APPLY_SURE else [(v,) for v in g.visits]
@@ -294,3 +298,52 @@ def test_re_tethering_never_reaches_the_localizer():
 
     src = inspect.getsource(match_model.MatchModel._retether)
     assert "publish(" not in src.replace("self._publish(", "") and "bus" not in src
+
+
+def test_a_re_tethered_find_keeps_its_recorded_place_shifts_once_and_a_carry_ends_the_shifting():
+    """(1) the recorded place stays exactly; (2) a second revisit with no drift since the first adds no shift (the
+    offset is measured from the last visit's recorded place, where the touch also drew the find); (3) after a carry the
+    older segment's find is never moved again."""
+    model, bus = _model()
+    lap = [*loop((6.0, 0.0), 160.0, (6.0, 0.0))]
+    t, x, y, _length = route([(0.0, 0.0), *loop((0.0, 0.0), 150.0, (6.0, 0.0)), *lap, *lap, (6.0, 1.0)])
+    v2 = at(t, x, y, 6.0, 0.0, after=10.0)
+    v3 = at(t, x, y, 6.0, 0.0, after=v2 + 10.0)
+    v4 = at(t, x, y, 6.0, 0.0, after=v3 + 10.0)
+    seen: list = []
+    for i, tt in enumerate(t):
+        ns = int(tt * S) + S
+        bus.publish(
+            PoseEstimate(
+                ts_ns=ns, status=PoseStatus.NO_FIX, x=float(x[i]), y=float(y[i]), relative=True, display="none"
+            )
+        )
+        if i == 0 or tt in (v2, v3, v4):
+            if tt == v4:  # carried off and hooked in between, then back at the same spot
+                for k, st in enumerate((PlayerStatus.CARRIED, PlayerStatus.HOOKED, PlayerStatus.INJURED)):
+                    bus.publish(PlayerStatusObserved(ts_ns=ns - (3 - k) * S // 4, status=st))
+            bus.publish(InteractionObserved(ts_ns=ns + S // 10, kind=InteractionKind.GENERATOR, active=True))
+            bus.publish(InteractionObserved(ts_ns=ns + S // 2, kind=InteractionKind.GENERATOR, active=False))
+            seen.append(model.snapshot().discovered)
+    first = seen[1][0]
+    assert len(seen[1]) == 1 and first.visits == 2
+    assert (first.rx, first.ry) == (0.0, 0.0)  # (1) exactly as recorded
+    assert first.lx is not None and first.lx > 0.5  # it was re-tethered towards the player
+    again = seen[2][0]
+    assert again.visits == 3 and (again.rx, again.ry) == (0.0, 0.0)
+    assert (again.lx, again.ly) == pytest.approx((first.lx, first.ly), abs=0.05)  # (2) no drift since: no new shift
+    old = seen[3][0]
+    assert len(seen[3]) == 2 and old.visits == 3  # (3) across the carry: another find live ...
+    assert (old.lx, old.ly, old.rx, old.ry) == (again.lx, again.ly, 0.0, 0.0)  # ... and the old one does not move
+
+
+def test_the_players_marks_are_visits_and_empty_fields_mean_not_known():
+    t, x, y, length = route([(0.0, 0.0), *loop((0.0, 0.0), 90.0, (2.0, 0.0)), (2.0, 30.0)])
+    tb = at(t, x, y, 2.0, 0.0, after=5.0)
+    inp = RouteInput(t, x, y, length, (), ((0.0, 1.0, "exit_gate"),), marks=((tb, "exit_gate"), (tb, "hatch")))
+    (gate,) = ro.group(inp)
+    assert gate.kind == "exit_gate" and gate.visits == (0.0, tb)  # the F10 press at it is one more visit, no new gate
+    # a mark never takes the counter's drop for itself: the stop it follows is not "done" because of it
+    stops = ((0.0, 1.0, "generator"),)
+    marked = RouteInput(t, x, y, length, (), stops, counter=((0.0, 5), (tb + 0.5, 4)), marks=((tb, "generator"),))
+    assert [g.visits for g in ro.group(marked)] == [(0.0, tb)]

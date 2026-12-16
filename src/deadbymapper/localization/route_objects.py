@@ -82,6 +82,7 @@ class Visit:
     walked: float = 0.0  # metres walked since the trial began, at t0
     turned: float = 0.0  # degrees the path has turned since the trial began (absolute), at t0
     piece: int = 0  # route piece / match-model segment
+    mark: bool = False  # the player's F9 / F10 press (no end: it never takes a counter drop for itself)
 
 
 @dataclass(frozen=True, slots=True)
@@ -230,7 +231,7 @@ class Grouper:
             groups.append(_Group(v.kind, [v], split=split))
             self._enforce_cap(v.kind)
             dec = Decision(self._group_of(v), dec.p, dec.d, dec.walked)
-        if v.kind == "generator":
+        if v.kind == "generator" and not v.mark:
             self._open = (self._group_of(v), v.t0, None)
         return dec
 
@@ -352,14 +353,15 @@ def path_turned(x: F64, y: F64, length: F64) -> F64:
     return np.interp(length, at, np.cumsum(turn), left=0.0)
 
 
-def visits_of(inp: RouteInput, extra: Iterable[tuple[float, float, str]] = ()) -> list[Visit]:
-    """The route's generator / gate stops (and ``extra`` ones: F10 marks, ...) as visits, in time order."""
+def visits_of(inp: RouteInput) -> list[Visit]:
+    """The route's generator / gate stops and the player's marks (``inp.marks``) as visits, in time order."""
     if len(inp.t) == 0:
         return []
     turned = path_turned(inp.x, inp.y, inp.length)
     starts = [a for a, _b in inp.pieces]
     out = []
-    for t0, t1, what in sorted((*inp.stops, *extra)):
+    marks = [(float(t), float(t), str(k), True) for t, k in inp.marks]
+    for t0, t1, what, mark in sorted([(*s_, False) for s_ in inp.stops] + marks):
         if what not in KINDS:
             continue
         i = int(np.clip(np.searchsorted(inp.t, t0), 0, len(inp.t) - 1))
@@ -368,7 +370,7 @@ def visits_of(inp: RouteInput, extra: Iterable[tuple[float, float, str]] = ()) -
             Visit(
                 float(t0), float(t1), what,
                 float(np.interp(t0, inp.t, inp.x)), float(np.interp(t0, inp.t, inp.y)),
-                float(np.interp(t0, inp.t, inp.length)), float(np.interp(t0, inp.t, turned)), piece,
+                float(np.interp(t0, inp.t, inp.length)), float(np.interp(t0, inp.t, turned)), piece, mark,
             )
         )  # fmt: skip
     return out
@@ -393,7 +395,8 @@ def replay(
     events: list[tuple[float, int, object]] = []
     for v in visits:
         events.append((v.t0, 1, v))
-        events.append((max(v.t1, v.t0), 0, ("end", v.kind)))
+        if not v.mark:
+            events.append((max(v.t1, v.t0), 0, ("end", v.kind)))
     for t, n in counter:
         events.append((float(t), 2, int(n)))
     events.sort(key=lambda e: (e[0], e[1]))
@@ -411,13 +414,11 @@ def replay(
     return g
 
 
-def group(
-    inp: RouteInput, edit: RouteEdit | None = None, *, counter: Sequence[tuple[float, int]] = (),
-    extra: Iterable[tuple[float, float, str]] = (),
-) -> tuple[ObjectGroup, ...]:  # fmt: skip
-    """The trial's generators and gates: the live rule replayed over the whole trial, then the player's word."""
+def group(inp: RouteInput, edit: RouteEdit | None = None) -> tuple[ObjectGroup, ...]:
+    """The trial's generators and gates: the live rule replayed over the whole trial, then the player's word. Empty
+    ``inp.counter`` / ``inp.marks`` mean "not known": no generator is taken for done, no press is added."""
     splits = edit.splits if edit is not None else ()
-    groups = list(replay(visits_of(inp, extra), counter, cuts_of(inp), splits).groups())
+    groups = list(replay(visits_of(inp), inp.counter, cuts_of(inp), splits).groups())
     for join in edit.joins if edit is not None else ():
         mine = [g for g in groups if any(abs(t - j) < 0.01 for j in join for t in g.visits)]
         kinds = {g.kind for g in mine}
@@ -454,11 +455,9 @@ class Closure:
     sure: float
 
 
-def closures(
-    inp: RouteInput, groups: Sequence[ObjectGroup], extra: Iterable[tuple[float, float, str]] = ()
-) -> list[Closure]:
+def closures(inp: RouteInput, groups: Sequence[ObjectGroup]) -> list[Closure]:
     """Consecutive visits of every merged object inside one piece: the drift the route made between them."""
-    by_t = {round(v.t0, 2): v for v in visits_of(inp, extra)}
+    by_t = {round(v.t0, 2): v for v in visits_of(inp)}
     out = []
     for g in groups:
         vs = [by_t[round(t, 2)] for t in g.visits if round(t, 2) in by_t]

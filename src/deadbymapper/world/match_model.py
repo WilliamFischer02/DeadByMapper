@@ -78,11 +78,7 @@ UNLOCATED_MERGE_S = 10.0
 # Back at a generator / gate: WHICH earlier find a visit is, is decided by ``route_objects.decide`` (M16) - the
 # distance to the find's last visit against the drift since (metres WALKED, not seconds), the minimum gap between
 # two generators, a done generator offering no REPAIR. The same rule groups a stored trial offline (Routes page).
-# Before M16: within REVISIT_S of the last visit up to REVISIT_MERGE_M (7.7 m after a 9 s walk, checked on the picture,
-# 2026-12-14_204348), otherwise DISCOVERY_MERGE_M from the FIRST place - it missed 7 of 12 picture-confirmed revisits
-# of the owner's trials (docs/LOCALIZATION.md "Object grouping"). Kept for the record; not read any more.
-REVISIT_MERGE_M = 10.0
-REVISIT_S = 20.0
+# Before M16: 10 m within 20 s of the last visit, else 6 m from the first place (missed 7 of 12 revisits).
 SAME_VISIT_S = route_objects.SAME_VISIT_S  # a checkpoint and the action label it is followed by are one visit
 # Re-tethering (M16): back at a generator of the SAME segment, the route's drift since the last visit is known. The
 # drawn past (the segment's trail, the finds of the segment) is moved onto the present by the drift's share of the
@@ -722,7 +718,9 @@ class MatchModel:
     def _retether(self, i: int, rx: float, ry: float) -> None:
         """Back at find ``i`` of this segment: move the drawn past onto the present (see RETETHER_SPREAD)."""
         d = self._discovered[i]
-        px, py = (d.lx, d.ly) if d.lx is not None and d.ly is not None else (d.rx, d.ry)  # where it is DRAWN now
+        # the drift since the LAST visit's recorded place (a touch also draws the find there, `_discover`): a later
+        # revisit corrects only what drifted after it, never an earlier offset again
+        px, py, _t = self._visit_at.get(i, (d.rx, d.ry, d.last_ns))
         w_a, w_b = d.last_walked_m, self._walked
         share = route_objects.drift_share(w_b - w_a, d.kind)
         sx, sy = (rx - px) * share, (ry - py) * share
