@@ -1,0 +1,100 @@
+"""The pane's 3-D map (docs/UI_DESIGN.md "3-D map"): which spots and finds it draws as models, and when a pose
+may carry it (ui/map3d/live.py builds the layers; this side only chooses what goes in)."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from ...core.events import PoseStatus
+from .common import _f
+
+
+def _squash3d() -> float:
+    from ..map3d.live import SQUASH
+
+    return round(SQUASH, 6)
+
+
+def _symbol_m() -> float:
+    from ..map3d.live import SYMBOL_M
+
+    return float(SYMBOL_M)
+
+
+EMPTY_MAP3D: dict[str, Any] = {
+    "on": False,
+    "id": "",
+    "base": [],
+    "objects": [],
+    "walls": [],
+    "inset": [],
+    "wallsAt": "",
+    "zReserve": 0.0,
+    "squash": 1.0,
+    "zk": 0.0,
+    "genTop": 0.0,
+    "symbolM": 0.0,
+    "models": [],
+    "floors": [],
+}
+GEN_PERCEIVED = ("spawned", "completed", "regressing")
+GATE_PERCEIVED = ("found", "opened")
+
+
+def map3d_dot(pose: Any) -> bool:
+    """The 2-D pane draws a LOCKED dot for this pose, so the 3-D map may build on it (a roof cut, walls at map
+    position): the display is a dot (or ungoverned) and the pose is LOCKED. An estimate (a dot labelled as one), an
+    area, nothing: no - walls placed through a guess would look like a fact."""
+    if pose is None or pose.relative:
+        return False
+    disp = getattr(pose, "display", "") or ""
+    return disp in ("dot", "") and pose.status == PoseStatus.LOCKED
+
+
+def map3d_spots(gens: list[dict[str, Any]], gates: list[dict[str, Any]]) -> list[Any]:
+    """bridge.gens / bridge.gates -> 3-D spots: perceived this trial (worked on / seen) or learned from the player's
+    trials (``learned_*`` ids, confidence from their spread); an authored candidate stays a 2-D hollow diamond."""
+    from ..map3d.live import Spot, spot_conf
+
+    out = []
+    for g in gens:
+        st = str(g.get("state", ""))
+        if st == "not_spawned":
+            continue
+        src = "perceived" if st in GEN_PERCEIVED else "learned" if str(g.get("id", "")).startswith("learned_") else ""
+        if src:
+            out.append(
+                Spot(str(g["id"]), "generator", _f(g["x"]), _f(g["y"]), src, spot_conf(_f(g.get("sigma"), 4.0)), st)
+            )
+    for e in gates:
+        st = str(e.get("state", ""))
+        src = "perceived" if st in GATE_PERCEIVED else "learned" if str(e.get("id", "")).startswith("learned_") else ""
+        if src:
+            out.append(
+                Spot(str(e["id"]), "exit_gate", _f(e["x"]), _f(e["y"]), src, 1.0, st, facing=_f(e.get("facing"), -1.0))
+            )
+    return out
+
+
+def map3d_finds(items: list[dict[str, Any]]) -> list[Any]:
+    """bridge.discovered items (already only the ones with a pin) -> 3-D finds."""
+    from ..map3d.live import Find
+
+    return [
+        Find(
+            str(it.get("id", i)),
+            str(it.get("kind", "")),
+            round(_f(it.get("x")), 1),
+            round(_f(it.get("y")), 1),
+            bool(it.get("approx")),
+            _f(it.get("facing"), -1.0),
+        )
+        for i, it in enumerate(items)
+        if it.get("x") is not None and it.get("y") is not None
+    ]
+
+
+def _inside(p: tuple[float, float], poly: Any) -> bool:
+    from ..map3d.scene import point_in_polygon
+
+    return point_in_polygon(p, poly)
