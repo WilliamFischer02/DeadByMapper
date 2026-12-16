@@ -270,7 +270,7 @@ def test_the_app_starts_this_pc_from_the_seed_and_follows_a_settings_change(monk
             def write(self, e) -> None:
                 written.append(e)
 
-        app._write_session_context(_Rec())  # type: ignore[arg-type]
+        app.learning.write_session_context(_Rec())  # type: ignore[arg-type]
         got = [e for e in written if isinstance(e, GameSettingsObserved)]
         assert got and got[0].values["HudScaleFactor"] == "90"
     finally:
@@ -369,7 +369,7 @@ def test_this_pcs_pointer_speed_is_recorded_as_evidence_and_scales_nothing(monke
     monkeypatch.setattr(os_pointer, "read_pointer_settings", lambda: {"speed": "8", "enhance_precision": "off"})
     monkeypatch.setattr(App, "_build_live", lambda self: None)
     app = App("live", Settings())
-    assert app._session_meta()["os_pointer"] == {"speed": "8", "enhance_precision": "off"}
+    assert app.learning.session_meta()["os_pointer"] == {"speed": "8", "enhance_precision": "off"}
     assert "os_pointer" not in tp.KEY_FIELDS and "speed" not in tp.KEY_FIELDS  # not part of any settings key
     monkeypatch.setattr(os_pointer, "read_pointer_settings", dict)
-    assert "os_pointer" not in app._session_meta()
+    assert "os_pointer" not in app.learning.session_meta()

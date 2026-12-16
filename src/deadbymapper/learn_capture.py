@@ -9,7 +9,19 @@ Masks for stored video: the in-trial column of other players' names is blacked o
 from __future__ import annotations
 
 import logging
+import threading
 from collections.abc import Callable
+from typing import TYPE_CHECKING
+
+from .core.bus import EventBus
+from .core.events import Event, InputFocusChanged, KeyEvent, MatchState, MatchStateChanged, ScreenObserved, Tick
+from .input.keymap import Action
+from .learning.view import LearnView
+from .recording.media import MediaRecorder
+from .recording.recorder import SessionRecorder
+
+if TYPE_CHECKING:
+    from .app import App
 
 log = logging.getLogger(__name__)
 
@@ -100,3 +112,333 @@ def stored_video_mask_for() -> Callable[[int, int], Rects]:
         return tuple(out)
 
     return rects
+
+
+# ---------------------------------------------------------------------- the learn capture of a live run
+DETECTION_ALIVE_NS = 15_000_000_000  # a screen observation this recent = automatic detection is working
+IDLE_AFTER_NS = 20_000_000_000  # menus are recorded at full rate this long before thinning out
+MOVE_HOLD_NS = 1_000_000_000  # a movement key held this long is walking, not typing in a menu
+MOVE_STALE_NS = 120_000_000_000  # a hold with no report for this long: its release was not seen
+MOVING_RECENT_NS = 30_000_000_000  # walked this recently = a trial is being played, whatever the screen says
+
+
+class LearnCapture:
+    """Learn mode's recording of a live run: one session (events + picture + sound) per trial, opened and
+    closed with the trial and with the learn switch, menus thinned to an idle trail, each closed session
+    handed to the digest. Built and wired by ``App``; it reads the App's sensors, recorder slot, state
+    machine and game context through ``app`` (the code was App's own before m14/app-split).
+
+    Threads (unchanged from App): ``attach`` and ``session_meta`` at construction (main thread);
+    ``start`` / ``stop`` from App.start / App.stop (main thread), ``set_enabled`` (the dashboard's worker),
+    ``end_recording`` (the background recorder's thread) and the ``learn.rotate`` thread - all under
+    ``lock``; ``view`` from the UI's snapshot (Qt thread) and the background recorder; the ``on_*``
+    handlers and ``on_hud_scale_changed`` on the bus dispatcher thread (keep them tiny)."""
+
+    def __init__(self, app: App, *, enabled: bool) -> None:
+        self.app = app
+        # Learn mode (docs/LEARNING.md): live sessions are recorded WITH picture and sound so the
+        # digest can turn them into knowledge. Capture only happens with real sensors (live mode);
+        # the flag itself can be flipped in any mode (``set_enabled``).
+        self.enabled = enabled
+        self.media: MediaRecorder | None = None
+        self.lock = threading.RLock()
+        self.owns_recorder = False
+        self.session_had_trial = False
+        self.state = MatchState.OFFLINE
+        self.state_ns = 0
+        self.screen_seen_ns: int | None = None
+        self.idle_checked_ns = 0
+        self.move_vks = frozenset(
+            vk
+            for a in (Action.MOVE_FORWARD, Action.MOVE_BACK, Action.MOVE_LEFT, Action.MOVE_RIGHT)
+            for vk in app.keymap.bindings.get(a, ())
+        )
+        self.move_held: dict[int, tuple[int, int]] = {}  # vk -> (held since, last report)
+        self.moving_ns: int | None = None
+
+    def attach(self, bus: EventBus) -> None:
+        bus.subscribe(MatchStateChanged, self.on_state)
+        bus.subscribe(ScreenObserved, self.on_screen)
+        bus.subscribe(KeyEvent, self.on_key)
+        bus.subscribe(InputFocusChanged, self.on_focus)
+        bus.subscribe(Tick, self.on_tick)
+
+    def session_meta(self, *, learn: bool = False) -> dict[str, object]:
+        """Context a later digest needs to interpret a recording (no personal data)."""
+        app = self.app
+        meta: dict[str, object] = {"mode": app.mode, "learn": learn}
+        if app.recorder_mode:
+            meta["recorder"] = True  # made by the background recorder (same formats, digested by the app)
+        if app.mode == "live":
+            try:
+                from .gamelink.game_config import read_perception_settings
+
+                meta["game_settings"] = read_perception_settings()
+            except Exception:
+                log.debug("could not read the game's settings for the session meta", exc_info=True)
+            from .input.os_pointer import read_pointer_settings
+
+            pointer = read_pointer_settings()  # evidence only (input/os_pointer.py): used by nothing
+            if pointer:
+                meta["os_pointer"] = pointer
+        if learn:
+            meta["media"] = {
+                "video_fps": app.settings.learn.video_fps,
+                "video_width": app.settings.learn.video_width,
+                "audio": "mono pcm16 at the source rate",
+                "audio_source": "process",  # game-only by construction: other sources are refused
+            }
+        return meta
+
+    # ------------------------------------------------------------------ switch
+    def set_enabled(self, enabled: bool) -> None:
+        """Switch learn mode on or off (dashboard toggle). Persisted; takes effect immediately."""
+        from .config.settings import save_settings
+
+        app = self.app
+        with self.lock:
+            if enabled == self.enabled:
+                return
+            self.enabled = enabled
+            app.settings.learn.enabled = enabled
+            try:
+                if not app.recorder_mode:  # the recorder never writes the player's settings
+                    save_settings(app.settings)
+            except OSError:
+                log.exception("could not persist the learn-mode setting")
+            if enabled:
+                self.start()
+            else:
+                self.stop()
+
+    # ------------------------------------------------------------------ sessions
+    def start(self) -> None:
+        """Open a session (events + picture + sound). Live mode only: there is nothing real to learn
+        from the simulator or from a replay."""
+        app = self.app
+        with self.lock:
+            if app.mode != "live" or self.media is not None or app.capture is None:
+                return
+            gate = app.record_gate
+            if gate is not None and not gate():
+                return
+            opened_here = app.recorder is None
+            if app.recorder is None:
+                app.recorder = SessionRecorder(notes="mode=live", meta=self.session_meta(learn=True))
+                self.write_session_context(app.recorder)
+                app.recorder.attach(app.bus)
+                self.owns_recorder = True
+            else:
+                app.recorder.update_meta(self.session_meta(learn=True))
+            try:
+                self._start_media(app.recorder)
+            except BaseException:
+                # Nothing half-open stays behind (review 14): the session this call opened is detached and
+                # closed, so a failed start neither keeps writing events nor holds events.jsonl open.
+                if opened_here and app.recorder is not None:
+                    try:
+                        app.recorder.close()
+                    except Exception:
+                        log.exception("could not close the session after a failed start")
+                    app.recorder = None
+                    self.owns_recorder = False
+                raise
+
+    def _start_media(self, recorder: SessionRecorder) -> None:
+        """The picture and sound half of ``start`` (the learn lock is held). A recorder that fails to start
+        takes back its audio tap and whatever it had opened before it raises."""
+        app = self.app
+        media = MediaRecorder(
+            app.bus,
+            app.clock,
+            recorder.dir,
+            app.capture.mailbox,  # type: ignore[union-attr]
+            fps=app.settings.learn.video_fps,
+            max_width=app.settings.learn.video_width,
+            # a session the player asked for with --record keeps its whole menu trail
+            idle_keep_segments=5 if self.owns_recorder else None,
+            # Only the game's own sound is ever stored: if Windows falls back to device loopback
+            # (every app's audio), the recorder refuses the blocks (docs/FAIR_PLAY.md).
+            audio_allowed=lambda audio=app.audio: bool(getattr(audio, "game_only", False)),
+            mask=stored_video_mask(),
+            mask_for=stored_video_mask_for(),
+        )
+        pipeline = getattr(app.audio, "pipeline", None)
+        if pipeline is not None:
+            # copy-on-write: the audio analysis thread iterates this list
+            pipeline.raw_taps = [*pipeline.raw_taps, media.audio_tap]
+        try:
+            media.start()
+        except BaseException:
+            if pipeline is not None:
+                pipeline.raw_taps = [t for t in pipeline.raw_taps if t != media.audio_tap]
+            try:
+                media.stop()  # threads or index files it opened before it failed
+            except Exception:
+                log.exception("could not stop a learn recorder that failed to start")
+            raise
+        self.media = media
+        if self.owns_recorder:
+            # Menus: a thin trail of ticks and per-frame observations instead of 60+ lines a second.
+            # A session the player asked for with --record keeps every event (exact replay).
+            recorder.idle = lambda m=media: m.idle
+        self.session_had_trial = False
+        app.digest.active_session = recorder.dir.name
+
+    def write_session_context(self, recorder: SessionRecorder) -> None:
+        """A session that starts while the app is already running (learn mode switched on later, or the
+        next session after a trial) must still be replayable and learnable on its own: what was true
+        when it began - the game process and its window, the match state, the map of a trial in
+        progress - becomes its first events. Without the process / window events an in-app replay of
+        the session never leaves OFFLINE (seen on 2026-11-10_165507). The state and map events are for
+        the learners and `tools/replay_localizer.py`; the in-app replay re-derives both from the
+        picture and skips the recorded ones."""
+        import dataclasses
+
+        app = self.app
+        now = app.clock.now_ns()
+        with app._lock:
+            proc, win = app._proc, app._win
+        gs_evt = app._gs_evt  # the game's settings (sensitivity, FOV, frame cap, smoothing flags)
+        context: list[Event] = [dataclasses.replace(e, ts_ns=now) for e in (proc, win, gs_evt) if e is not None]
+        sm = app.state_machine
+        if sm.state != MatchState.OFFLINE:
+            context.append(MatchStateChanged(ts_ns=now, state=sm.state, role=sm.role, manual=sm.manual))
+            in_trial = sm.state in (MatchState.LOADING, MatchState.IN_MATCH)
+            if in_trial and app._map_evt is not None:
+                context.append(dataclasses.replace(app._map_evt, ts_ns=now))
+        for e in context:
+            recorder.write(e)
+
+    def stop(self) -> None:
+        app = self.app
+        with self.lock:
+            media, self.media = self.media, None
+            if media is None:
+                return
+            pipeline = getattr(app.audio, "pipeline", None)
+            if pipeline is not None:
+                pipeline.raw_taps = [t for t in pipeline.raw_taps if t != media.audio_tap]
+            media.stop()
+            if self.owns_recorder and app.recorder is not None:
+                app.recorder.close()
+                app.recorder = None
+                self.owns_recorder = False
+            app.digest.active_session = None
+            app.digest.request()
+
+    def end_recording(self) -> None:
+        """Close the open learn session now (video segment, WAV, index, events), sensors still running.
+        The background recorder calls it from its own thread before it hands the lock to the app; with
+        ``record_gate`` saying no first, no new session opens after it."""
+        self.stop()
+
+    def _rotate(self) -> None:
+        with self.lock:
+            if self.media is None or not self.owns_recorder:
+                return
+            self.stop()
+            if self.enabled:
+                self.start()
+
+    def on_hud_scale_changed(self) -> None:  # bus thread
+        media = self.media  # (no lock: a recorder made after this reads the changed setting itself)
+        if media is not None:  # the names move with the HUD: mask their new place as well (review 10c)
+            media.add_mask(stored_video_mask(), stored_video_mask_for())
+
+    # ------------------------------------------------------------------ bus handlers (dispatcher thread)
+    def on_screen(self, e: ScreenObserved) -> None:  # bus thread: keep it tiny
+        self.screen_seen_ns = e.ts_ns
+
+    def on_key(self, e: KeyEvent) -> None:  # bus thread: keep it tiny
+        """A movement key held for a second is the player walking: proof of a trial that needs no
+        detector (menus are driven with the mouse, and typing never holds a key that long). It keeps the
+        recorder at full rate even if the screen classifier is wrong about where we are. Only keys the
+        privacy gate already lets through arrive here (input/privacy.py)."""
+        if e.vk not in self.move_vks:
+            return
+        held = self.move_held.get(e.vk)
+        if held is not None and e.ts_ns - held[0] >= MOVE_HOLD_NS:
+            self._walked(e.ts_ns)
+        if e.down:
+            self.move_held[e.vk] = (held[0] if held is not None else e.ts_ns, e.ts_ns)
+        else:
+            self.move_held.pop(e.vk, None)
+
+    def on_focus(self, e: InputFocusChanged) -> None:  # bus thread: keep it tiny
+        if not e.camera_control:
+            self.move_held.clear()  # the game lost focus: the releases will never be seen
+
+    def _walked(self, ts_ns: int) -> None:
+        self.moving_ns = ts_ns
+        media = self.media
+        if media is not None:
+            media.idle = False  # at once, not at the next check
+
+    def on_tick(self, e: Tick) -> None:  # bus thread: keep it tiny
+        """Menus and lobbies are recorded as a thin 1 fps trail without sound (of which the recorder keeps
+        only the last few minutes) - but only while automatic detection is demonstrably alive and the
+        player is not walking, so a broken detector can never cost us a trial's footage."""
+        if e.ts_ns - self.idle_checked_ns < 1_000_000_000:
+            return
+        self.idle_checked_ns = e.ts_ns
+        media = self.media
+        if media is None:
+            return
+        detecting = self.screen_seen_ns is not None and e.ts_ns - self.screen_seen_ns < DETECTION_ALIVE_NS
+        in_trial = self.state in (MatchState.LOADING, MatchState.IN_MATCH, MatchState.POST_MATCH)
+        # Windows repeats only the key pressed last: W held under a sprint key sends nothing until it is
+        # released, so a hold is also judged here, once a second.
+        for vk, (since, last) in list(self.move_held.items()):
+            if e.ts_ns - last > MOVE_STALE_NS:
+                del self.move_held[vk]
+            elif e.ts_ns - since >= MOVE_HOLD_NS:
+                self.moving_ns = e.ts_ns
+        moving = self.moving_ns is not None and e.ts_ns - self.moving_ns < MOVING_RECENT_NS
+        media.idle = detecting and not in_trial and not moving and e.ts_ns - self.state_ns > IDLE_AFTER_NS
+
+    def on_state(self, e: MatchStateChanged) -> None:  # bus thread: keep it tiny
+        """One learn session per trial: when the player is back in the menus after a trial, close the
+        session (the digest worker picks it up right away) and open a fresh one. (App's own handler for
+        this event, subscribed just before this one, clears the trial's map and applies the turn rate.)"""
+        self.state, self.state_ns = e.state, e.ts_ns
+        if e.state in (MatchState.LOADING, MatchState.IN_MATCH) and self.media is not None:
+            self.media.idle = False  # full rate from the first frame of the load-in
+        if e.state == MatchState.IN_MATCH:
+            self.session_had_trial = True
+        elif (
+            e.state in (MatchState.MENU, MatchState.LOBBY, MatchState.OFFLINE)
+            and self.session_had_trial
+            and self.media is not None
+        ):
+            self.session_had_trial = False
+            threading.Thread(target=self._rotate, name="learn.rotate", daemon=True).start()
+
+    # ------------------------------------------------------------------ the dashboard's card
+    def view(self) -> LearnView:
+        app = self.app
+        d = app.digest.view()
+        media = self.media
+        stats = media.stats() if media is not None else None
+        if media is not None:
+            media.poll_disk()  # the pause must end on the card when space is freed, frames or not
+        low = media is not None and media.disk_low
+        return LearnView(
+            enabled=self.enabled,
+            recording=stats is not None and stats.frames > 0 and not low,
+            paused="disk" if low else "",
+            free_gb=round(media.free_gb, 1) if low and media is not None else 0.0,
+            need_gb=media.min_free_gb if low and media is not None else 0.0,
+            session=app.digest.active_session or "",
+            recorded_min=round(stats.frames / max(app.settings.learn.video_fps, 1e-6) / 60.0, 1) if stats else 0.0,
+            media_gb=d.media_gb,
+            sessions_digested=d.sessions_digested,
+            sessions_pending=d.sessions_pending,
+            auto=app.digest.auto,
+            trials_learned=d.trials_learned,
+            digest_state=d.state,
+            digest_detail=d.detail,
+            topics=d.topics,
+            last_gain=d.last_gain,
+            maps=d.maps,
+        )

@@ -167,7 +167,7 @@ def test_menus_thin_out_to_an_idle_trail_only_while_detection_is_alive(monkeypat
         app.bus.publish(MatchStateChanged(ts_ns=t0, state=MatchState.MENU))
         # no screen observations at all (detector missing or broken): keep recording everything
         app.bus.publish(Tick(ts_ns=t0 + 60 * s))
-        assert _wait_for(lambda: app._idle_checked_ns == t0 + 60 * s) and media.idle is False
+        assert _wait_for(lambda: app.learning.idle_checked_ns == t0 + 60 * s) and media.idle is False
         # the classifier is alive and says we have been in the menus for a while: thin out
         app.bus.publish(ScreenObserved(ts_ns=t0 + 61 * s, screen="menu", confidence=0.9))
         app.bus.publish(Tick(ts_ns=t0 + 62 * s))
@@ -179,7 +179,7 @@ def test_menus_thin_out_to_an_idle_trail_only_while_detection_is_alive(monkeypat
         app.bus.publish(MatchStateChanged(ts_ns=t0 + 70 * s, state=MatchState.LOADING))
         assert _wait_for(lambda: media.idle is False)
         app.bus.publish(Tick(ts_ns=t0 + 72 * s))
-        assert _wait_for(lambda: app._idle_checked_ns == t0 + 72 * s) and media.idle is False
+        assert _wait_for(lambda: app.learning.idle_checked_ns == t0 + 72 * s) and media.idle is False
     finally:
         app.stop()
 
@@ -225,7 +225,7 @@ def test_walking_keeps_the_recorder_at_full_rate_whatever_the_screen_says(monkey
         def tick(at_s: int) -> None:
             app.bus.publish(ScreenObserved(ts_ns=t0 + at_s * s - ms, screen="menu", confidence=0.9))
             app.bus.publish(Tick(ts_ns=t0 + at_s * s))
-            assert _wait_for(lambda: app._idle_checked_ns == t0 + at_s * s)
+            assert _wait_for(lambda: app.learning.idle_checked_ns == t0 + at_s * s)
 
         app.bus.publish(MatchStateChanged(ts_ns=t0, state=MatchState.MENU))
         tick(62)
@@ -267,7 +267,7 @@ def test_walking_keeps_the_recorder_at_full_rate_whatever_the_screen_says(monkey
         assert media.idle is False
         tick(201 + 121)
         tick(201 + 121 + 31)
-        assert media.idle is True and not app._move_held
+        assert media.idle is True and not app.learning.move_held
     finally:
         app.stop()
 
@@ -777,7 +777,8 @@ def test_a_hud_scale_changed_during_a_session_masks_the_new_place_too(tmp_path, 
         SimpleNamespace(subscribe=lambda *_a: None), None, tmp_path, SimpleNamespace(),
         mask=learn_capture.stored_video_mask(), mask_for=learn_capture.stored_video_mask_for(),
     )  # fmt: skip
-    app.media = rec
+    app.learning = learn_capture.LearnCapture.__new__(learn_capture.LearnCapture)
+    app.learning.media = rec
     for size in ((1280, 720), (1280, 800)):
         hud["v"] = 1.0
         old = rec._mask(*size)

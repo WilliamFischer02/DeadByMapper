@@ -116,7 +116,7 @@ def test_a_closed_gate_opens_no_session(monkeypatch):
     try:
         assert app.media is None and app.recorder is None  # the hand-over has begun: nothing opens
         allowed[0] = True
-        app._start_learn_capture()
+        app.learning.start()
         assert app.media is not None
         app.end_recording()
         assert app.media is None and app.recorder is None
@@ -639,14 +639,14 @@ def test_a_media_start_failure_rolls_the_session_recorder_back(monkeypatch):
     from deadbymapper.recording.media import MediaRecorder
 
     made = []
-    real = app_mod.SessionRecorder
+    real = learn_capture.SessionRecorder
 
     class Tracked(real):  # type: ignore[misc, valid-type]
         def __init__(self, *a, **k) -> None:
             super().__init__(*a, **k)
             made.append(self)
 
-    monkeypatch.setattr(app_mod, "SessionRecorder", Tracked)
+    monkeypatch.setattr(learn_capture, "SessionRecorder", Tracked)
     monkeypatch.setattr(app_mod.App, "_build_live", _fake_live)
     app = App("live", Settings(), recorder=True)
     gate = [False]
@@ -660,8 +660,8 @@ def test_a_media_start_failure_rolls_the_session_recorder_back(monkeypatch):
 
         monkeypatch.setattr(MediaRecorder, "start", broken)
         with pytest.raises(RuntimeError):
-            app._start_learn_capture()
-        assert app.recorder is None and app.media is None and not app._learn_owns_recorder
+            app.learning.start()
+        assert app.recorder is None and app.media is None and not app.learning.owns_recorder
         assert made and made[-1]._f.closed
         assert all(getattr(h, "__self__", None) is not made[-1] for h in app.bus._handlers[None])  # detached
     finally:
