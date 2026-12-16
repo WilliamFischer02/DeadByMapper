@@ -30,7 +30,6 @@ from ..core.events import (
     UserMarkGenerator,
     UserTrialControl,
 )
-from ..learning.view import map_progress
 from ..localization.route_bend import KNOT_KINDS, pins_from
 from ..world.map_model import MapData
 from . import around as ar
@@ -78,6 +77,7 @@ from .views.pane import (
     pane_keys,
     pane_visible,
 )
+from .views.routes import RoutesJob, route_view, when_label
 
 # What other modules and the tests import from here. The view builders live in ui/views/ (one module per topic);
 # the names below stay importable from ui.bridge so that no importer has to change with the split.
@@ -131,7 +131,6 @@ MODE_BY_STATE = {
 }
 
 
-ROUTES_LIMIT = 60  # every trial so far (24 on 2026-12-15, 1.4 s on a worker); 20 hid the oldest ones
 # F9 / F10 / F8: how long the pane confirms a press ("Generator noted"), long enough for one glance.
 MARK_FLASH_S = 2.0
 BEAT_LOW = 0.45  # the heartbeat meter's low between beats
@@ -148,190 +147,6 @@ def beat_at(t_ms: float, bpm: float) -> float:
 
 
 AROUND_FADE_S = 0.3  # the "around you" view's fade-out (250 ms in QML) and a little: its content stays that long
-
-
-def confidence_word(c: float) -> str:
-    """How much to trust an automatic route placement, in words (never a percentage)."""
-    c = _f(c)
-    return "fairly sure" if c >= 0.7 else "a rough guess" if c >= 0.4 else "a wild guess"
-
-
-def when_label(unix: float | None, now: float | None = None) -> str:
-    if unix is None or not math.isfinite(_f(unix, float("nan"))):
-        return "Earlier"
-    from datetime import datetime, timedelta
-
-    t = datetime.fromtimestamp(float(unix))
-    n = datetime.fromtimestamp(now) if now is not None else datetime.now()
-    hm = f"{t.hour:02d}:{t.minute:02d}"
-    if t.date() == n.date():
-        return f"Today {hm}"
-    if t.date() == (n - timedelta(days=1)).date():
-        return f"Yesterday {hm}"
-    return f"{t.strftime('%b')} {t.day}, {hm}"
-
-
-class RoutesJob:
-    """Background work for the Routes page (file I/O, re-learning) and its hand-over to the Qt thread.
-
-    Deliberately NOT part of the bridge: a worker thread must never hold a reference to a QObject. If
-    it held the last one, the bridge and its QTimers would be destroyed on the worker thread when the
-    job ends - an access violation in the next event-loop pass. Workers hold this plain object; the
-    bridge polls ``take()`` from its refresh timer."""
-
-    def __init__(self, knowledge: Any, registry: Any) -> None:
-        self.knowledge = knowledge
-        self.registry = registry
-        self._lock = threading.Lock()
-        self._result: dict[str, Any] | None = None
-        self._busy = False
-        self._one_at_a_time = threading.Lock()
-        self._acting = 0  # placements being saved (and their map re-learned) right now
-
-    @property
-    def saving(self) -> bool:
-        with self._lock:
-            return self._acting > 0
-
-    def begin(self, *, is_action: bool) -> bool:
-        """Claim the job. False = a plain refresh is already on its way (nothing to start)."""
-        with self._lock:
-            if self._busy and not is_action:
-                return False
-            self._busy = True
-            if is_action:
-                self._acting += 1
-            return True
-
-    def take(self) -> dict[str, Any] | None:
-        with self._lock:
-            result, self._result = self._result, None
-            return result
-
-    def _map(self, map_id: str) -> MapData | None:
-        try:
-            return self.registry.get(map_id) if map_id and map_id in self.registry else None
-        except Exception:
-            return None
-
-    def _reviews(self, r: Any) -> dict[str, Any]:
-        """What the digest found out about the stretches between the generators the player moved."""
-        out: dict[str, Any] = {"reviews": [], "reviewPending": False}
-        if len(getattr(r, "pins", ()) or ()) < 2:
-            return out
-        try:
-            from ..learning.learners.leg_footage import footage_pending
-            from ..learning.learners.leg_review import leg_reviews, leg_reviews_pending
-
-            looking = footage_pending(self.knowledge, r.session, r.trial)
-            out["reviews"] = review_lines(leg_reviews(self.knowledge, r.session, r.trial), footage_pending=looking)
-            out["reviewPending"] = leg_reviews_pending(self.knowledge, r.session, r.trial)
-        except Exception:  # never the route list's problem
-            log.exception("could not read why %s#%s was off", r.session, r.trial)
-        return out
-
-    def run(self, action: Any) -> None:
-        detail = ""
-        if action is not None:
-            try:
-                with self._one_at_a_time:  # two saves at once: the later re-learn must see both placements
-                    action()
-            except (ImportError, AttributeError, NotImplementedError):
-                detail = "Placing routes arrives with the next update."
-            except Exception:
-                log.exception("could not save the route placement")
-                detail = "Could not save that placement - try again."
-        try:
-            from ..learning import placement
-
-            routes = placement.trial_routes(self.knowledge, self.registry, limit=ROUTES_LIMIT)
-            items = [{**route_view(r, self._map(r.map_id)), **self._reviews(r)} for r in routes]
-            result: dict[str, Any] = {
-                "state": "ready",
-                "items": items,
-                "waiting": sum(1 for r in items if r["state"] == "waiting"),
-                "detail": detail,
-                # what the routes have taught per map, read after the action: the answer to "did saving help?"
-                "progress": {p.map_id: p.line() for p in map_progress(self.knowledge.section("map_layout"))},
-            }
-        except (ImportError, AttributeError, NotImplementedError):
-            # the map-learning backend is not in this build: an honest empty page, not an error
-            result = {"state": "unavailable", "items": [], "waiting": 0, "detail": detail}
-        except Exception:
-            log.exception("could not list the trial routes")
-            result = {"state": "error", "items": [], "waiting": 0, "detail": "Could not read the recorded trials."}
-        with self._lock:
-            self._result = result
-            self._busy = False
-            if action is not None:
-                self._acting = max(0, self._acting - 1)
-
-
-def review_lines(legs: list[dict[str, Any]], *, footage_pending: bool = False) -> list[dict[str, Any]]:
-    """The checked stretches for the page: trial seconds of both ends, cause, one sentence - and what the footage of
-    the stretch added to it (``footage``), or that it is still to be looked at (``look``)."""
-    from ..learning.learners.leg_footage import wants_picture
-
-    return [
-        {
-            "t0": _f(g.get("t0")),
-            "t1": _f(g.get("t1")),
-            "cause": str(g.get("cause", "")),
-            "text": str(g.get("text", "")),
-            "footage": str(g.get("picture_text") or ""),
-            "look": footage_pending and wants_picture(g),
-        }
-        for g in legs
-    ]
-
-
-def route_view(r: Any, mp: MapData | None, *, now: float | None = None) -> dict[str, Any]:
-    """One TrialRoute for the Routes page: words for the list, points for the placer, and where the
-    route starts: the player's placement, else the automatic suggestion, else centred on the map."""
-    pts = [(_f(x), _f(y)) for x, y in (r.route or ())]
-    cx = sum(p[0] for p in pts) / len(pts) if pts else 0.0
-    cy = sum(p[1] for p in pts) / len(pts) if pts else 0.0
-    w, h = (_f(mp.width_m), _f(mp.height_m)) if mp is not None else (0.0, 0.0)
-    if r.placed is not None:
-        start, origin = tuple(_f(v) for v in r.placed), "placed"
-    elif r.suggestion is not None:
-        start, origin = tuple(_f(v) for v in r.suggestion), "suggestion"
-    else:
-        start, origin = (w / 2 - cx, h / 2 - cy, 0.0), "centre"
-    state = "placed" if r.placed is not None else "auto" if r.auto_placed else "waiting"
-    dur = max(0, _i(round(_f(r.duration_s))))
-    return {
-        "key": f"{r.session}#{_i(r.trial)}",
-        "session": str(r.session),
-        "trial": _i(r.trial),
-        "mapId": str(r.map_id),
-        "mapName": mp.name if mp is not None else "Unknown map",
-        "when": when_label(r.started_unix, now),
-        "length": f"{_i(round(_f(r.length_m)))} m",
-        "duration": f"{dur // 60}:{dur % 60:02d}",
-        "state": state,
-        "stateLabel": {"placed": "Placed by you", "auto": "Placed automatically", "waiting": "Waiting"}[state],
-        "route": [{"x": round(x, 2), "y": round(y, 2)} for x, y in pts],
-        "centroid": {"x": round(cx, 2), "y": round(cy, 2)},
-        "stops": [
-            {"x": round(_f(s.x), 2), "y": round(_f(s.y), 2), "what": str(s.what), "seconds": round(_f(s.seconds), 1)}
-            for s in (r.stops or ())
-        ],
-        "start": {
-            "x0": round(start[0], 2),
-            "y0": round(start[1], 2),
-            "psi": round(start[2] % 360.0, 1),
-            "scale": round(_f(r.scale, 1.0), 3) if r.placed is not None else 1.0,
-            "pins": [p.to_json() for p in r.pins] if r.placed is not None else [],  # stops moved one by one
-        },
-        # the bent line on the map, drawn until the timed route is loaded (the bend needs its times)
-        "onMap": [{"x": x, "y": y} for x, y in (r.on_map or ())],
-        "lostPins": _i(r.lost_pins),  # moved stops the route has no stop for any more
-        "dpc": _f(r.dpc) if r.dpc else 0.0,
-        "origin": origin,
-        "confidence": round(min(max(_f(r.suggestion_confidence), 0.0), 1.0), 2),
-        "confidenceWord": confidence_word(r.suggestion_confidence) if r.suggestion is not None else "",
-    }
 
 
 def _realm_key(realm: str) -> str:
