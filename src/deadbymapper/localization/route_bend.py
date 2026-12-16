@@ -44,6 +44,8 @@ LEG_SCALE = (0.5, 2.0)  # the stretch of one leg; the rest is spread along it
 # A leg that ends near where it began has no direction to compare: below the first distance (m) it is not
 # turned or stretched at all, from the second on fully - in between it fades, so a drag never makes it jump.
 LEG_DIRECTION_M = (2.0, 6.0)
+
+
 @dataclass(frozen=True, slots=True)
 class Knot:
     t: float
