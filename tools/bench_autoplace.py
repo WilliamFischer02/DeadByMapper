@@ -30,8 +30,9 @@ from __future__ import annotations
 
 import os
 
-for _k in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
-    os.environ.setdefault(_k, "2")
+os.environ.setdefault("OMP_NUM_THREADS", "2")
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "2")
+os.environ.setdefault("MKL_NUM_THREADS", "2")
 
 import argparse
 import importlib.util
@@ -82,7 +83,10 @@ WRONG_MAP = {  # a different outline of similar size
     "red_forest.mothers_dwelling": "forsaken_boneyard.eyrie_of_crows",
     "ormond.ormond_lake_mine": "decimated_borgo.shattered_square",
 }
-ABLATE = ("outline", "gates", "escape", "learned", "published", "links", "gens_apart", "two_gates", "elastic")
+ABLATE = ("outline", "gates", "escape", "learned", "published", "links", "gens_apart", "two_gates")
+# module constants switched for a row: "rigid" = whole pieces (no segments), "scale1" = no size bank
+CONST_ROWS: dict[str, dict[str, Any]] = {"rigid": {"SEG_M": 0.0}, "scale1": {"SCALE_BANK": (1.0,)},
+                                         "seg120": {"SEG_M": 120.0}, "seg50": {"SEG_M": 50.0}}  # fmt: skip
 
 
 # ============================================================================ worlds and trials
@@ -198,7 +202,7 @@ def add_gap(inp: RouteInput, rng: np.random.Generator, dur: float = 8.0) -> Rout
 
 
 def app_list(tr: Trial, kind: str, rng: np.random.Generator) -> list[Candidate]:
-    if kind == "none" or kind == "wrongmap":
+    if kind in {"none", "wrongmap"}:
         return []
     pts = list(tr.places)
     sig = 2.0
@@ -209,10 +213,8 @@ def app_list(tr: Trial, kind: str, rng: np.random.Generator) -> list[Candidate]:
         moved = set(rng.permutation(len(pts))[: int(round(0.3 * len(pts)))].tolist())
         out = []
         for i, (x, y) in enumerate(pts):
-            if i in moved:
-                a, r = rng.uniform(0, 2 * math.pi), rng.uniform(8, 16)
-                x, y = x + r * math.cos(a), y + r * math.sin(a)
-            out.append((x, y))
+            a, r = (rng.uniform(0, 2 * math.pi), rng.uniform(8, 16)) if i in moved else (0.0, 0.0)
+            out.append((x + r * math.cos(a), y + r * math.sin(a)))
         pts = out
     elif kind == "shuffled":
         xs, ys = tr.occ.sample_uniform(len(pts), rng)
@@ -316,6 +318,22 @@ def run_mine(tr: Trial, m: MapData, learned: list, edit: RouteEdit | None, terms
     }
 
 
+class const:  # noqa: N801
+    """Switch module constants of route_autoplace for one row."""
+
+    def __init__(self, values: dict[str, Any]) -> None:
+        self.values, self.old = values, {}
+
+    def __enter__(self) -> None:
+        for k, v in self.values.items():
+            self.old[k] = getattr(ap, k)
+            setattr(ap, k, v)
+
+    def __exit__(self, *exc: object) -> None:
+        for k, v in self.old.items():
+            setattr(ap, k, v)
+
+
 def sim(args: argparse.Namespace) -> int:
     reg = MapRegistry.load()
     af = load_autofit() if args.autofit else None
@@ -338,16 +356,11 @@ def sim(args: argparse.Namespace) -> int:
         rows["mine/wrongmap"] = {"share": wm["share"], "ms": wm["ms"]}
         if args.ablate:
             for term in ABLATE:
-                if term == "elastic":
-                    old = ap.SEG_M
-                    ap.SEG_M = 0.0
-                    try:
-                        rows["ablate/elastic"] = run_mine(tr, tr.base, lists["miss25"], None, ap.DEFAULT_TERMS)
-                    finally:
-                        ap.SEG_M = old
-                else:
-                    terms = replace(ap.DEFAULT_TERMS, **{term: 0.0})
-                    rows[f"ablate/{term}"] = run_mine(tr, tr.base, lists["miss25"], None, terms)
+                terms = replace(ap.DEFAULT_TERMS, **{term: 0.0})
+                rows[f"ablate/{term}"] = run_mine(tr, tr.base, lists["miss25"], None, terms)
+            for name, consts in CONST_ROWS.items():
+                with const(consts):
+                    rows[f"ablate/{name}"] = run_mine(tr, tr.base, lists["miss25"], None, ap.DEFAULT_TERMS)
         if args.anchors:
             for lk in ("none", "miss25"):
                 for k in (1, 2, 3):
@@ -372,7 +385,7 @@ def sim(args: argparse.Namespace) -> int:
                 spots = [Spot(c.x, c.y, c.sigma) for c in lists[lk]]
                 fit = af.AutoFit(tr.occ, spots)
                 cps = [af.Checkpoint(float(s[0]), s[2]) for s in tr.inp.stops]
-                prop = af.propose_start(fit, lambda k: tr.td.route(DPC * k), cps, k_sigma=0.05, exit_t=tr.exit_t)
+                prop = af.propose_start(fit, lambda k, td=tr.td: td.route(DPC * k), cps, k_sigma=0.05, exit_t=tr.exit_t)
                 x, y = rigid_xy(tr, DPC * prop.k, prop.x0, prop.y0, prop.psi)
                 r = piece_right(tr.inp, x, y, tr.tx, tr.ty)
                 rows[f"autofit/{lk}"] = {"first": r[0], "all": all(r), "ratio": float(min(prop.ratio, 1e6))}
@@ -410,12 +423,14 @@ def calibration(recs: list[dict], rows: list[str]) -> list[tuple[float, float, i
 
 
 def report(args: argparse.Namespace) -> int:
-    recs = [json.loads(line) for line in open(args.jsonl, encoding="utf-8") if line.strip()]
+    recs = [json.loads(line) for line in Path(args.jsonl).read_text(encoding="utf-8").splitlines() if line.strip()]
     n = len(recs)
-    print(f"{n} trials, {sum(r['pieces'] for r in recs) / max(n, 1):.1f} pieces on average, "
-          f"{sum(r['pieces'] > 1 for r in recs)} with a carry, {sum(r['escaped'] for r in recs)} escaped\n")  # fmt: skip
+    carries, esc = sum(r["pieces"] > 1 for r in recs), sum(r["escaped"] for r in recs)
+    avg = sum(r["pieces"] for r in recs) / max(n, 1)
+    print(f"{n} trials, {avg:.1f} pieces on average, {carries} with a carry, {esc} escaped\n")
     names = sorted({k for r in recs for k in r["rows"]})
-    print("| row | n | first right % | all right % | top-3 all right % | share >= 0.5: n / right % | mean share | ms p50 / p90 |")
+    print("| row | n | first right % | all right % | top-3 all right % | share >= 0.5: n / right % | mean share | ms "
+          "p50 / p90 |")  # fmt: skip
     print("|---|---|---|---|---|---|---|---|")
     for name in names:
         vs = [r["rows"][name] for r in recs if name in r["rows"]]
@@ -433,7 +448,8 @@ def report(args: argparse.Namespace) -> int:
         mean_sh = f"{np.mean([v['share'] for v in vs]):.2f}" if "share" in vs[0] else "-"
         print(f"| {name} | {len(vs)} | {_pct(first, len(vs))} | {_pct(al, len(vs))} | "
               f"{_pct(top3, len(vs)) if top3 is not None else '-'} | "
-              f"{len(sure)} / {_pct(sum(bool(v.get('all')) for v in sure), len(sure))} | {mean_sh} | {msc} |")  # fmt: skip
+              f"{len(sure)} / {_pct(sum(bool(v.get('all')) for v in sure), len(sure))} | "
+              f"{mean_sh} | {msc} |")  # fmt: skip
     rows = [k for k in names if k.startswith("mine/") and k != "mine/wrongmap"]
     print("\nCalibration (mine, all lists incl. the shuffled control; right = all pieces):")
     print("| share bin | n | mean share | right % |")
@@ -441,13 +457,107 @@ def report(args: argparse.Namespace) -> int:
     for (lo, hi), (msh, frac, cnt, _ok) in zip(
         [(0, 0.2), (0.2, 0.4), (0.4, 0.6), (0.6, 0.8), (0.8, 1.0)], calibration(recs, rows), strict=True
     ):
-        print(f"| {lo:.1f}-{hi:.1f} | {cnt} | {msh:.2f} | {100 * frac:.0f} |" if cnt else f"| {lo:.1f}-{hi:.1f} | 0 | | |")
+        print(
+            f"| {lo:.1f}-{hi:.1f} | {cnt} | {msh:.2f} | {100 * frac:.0f} |" if cnt else f"| {lo:.1f}-{hi:.1f} | 0 | | |"
+        )
     for extra in ("anchors", "ablate"):
         rws = [k for k in names if k.startswith(extra)]
         if rws:
             c = calibration(recs, rws)
             print(f"\nCalibration ({extra} rows): " + "; ".join(
                 f"{cnt} at {msh:.2f} -> {100 * frac:.0f} %" for msh, frac, cnt, _ in c if cnt))  # fmt: skip
+    return 0
+
+
+# ============================================================================ questions
+STRATEGIES = ("rule", "fixed", "random", "gens")
+
+
+def _allowed(tr: Trial, t: float, anchors: list[Anchor]) -> bool:
+    return not any(g.t0 - 0.5 <= t <= g.t1 + 0.5 for g in tr.inp.gaps) and not any(abs(a.t - t) < 3.0 for a in anchors)
+
+
+def next_moment(strategy: str, tr: Trial, lst: list, anchors: list[Anchor], rng: np.random.Generator) -> float | None:
+    inp = tr.inp
+    if strategy == "rule":
+        q = ap.ask_next(inp, tr.base, lst, RouteEdit(anchors=tuple(anchors)) if anchors else None,
+                        exit_t=tr.exit_t, escaped=tr.escaped)  # fmt: skip
+        return None if q is None else q.t
+    ts = np.arange(float(inp.t[0]) + 1.0, float(inp.t[-1]) - 0.5, 2.0)
+    free = [float(t) for t in ts if _allowed(tr, float(t), anchors)]
+    if not free:
+        return None
+    if strategy == "random":
+        return float(rng.choice(free))
+    if strategy == "gens":
+        gens = [s[0] + 1.0 for s in inp.stops if s[2] == "generator" and _allowed(tr, s[0] + 1.0, anchors)]
+        return gens[0] if gens else float(rng.choice(free))
+    # "fixed": first, last, middle of the longest piece without two points, then the next piece
+    order = sorted(inp.pieces, key=lambda p: -(inp.length[p[1] - 1] - inp.length[p[0]]))
+    for i0, i1 in order:
+        t0, t1 = float(inp.t[i0]), float(inp.t[i1 - 1])
+        mine = [a for a in anchors if t0 <= a.t <= t1]
+        if len(mine) >= 3:
+            continue
+        inside = [t for t in free if t0 <= t <= t1]
+        if not inside:
+            continue
+        for t in (inside[0], inside[-1], inside[len(inside) // 2]):
+            if _allowed(tr, t, anchors):
+                return t
+    return float(rng.choice(free))
+
+
+def ask(args: argparse.Namespace) -> int:
+    reg = MapRegistry.load()
+    out = open(args.out, "a", encoding="utf-8")  # noqa: SIM115
+    for seed in range(args.seed0, args.seed0 + args.seeds):
+        tr = make_trial(seed, reg, extra_gap=bool(seed % 3 == 2))
+        lst: list = []
+        rec: dict[str, Any] = {"seed": seed, "map": tr.map_id, "pieces": len(tr.inp.pieces), "runs": {}}
+        for noise in (2.0, 4.0):
+            for strat in STRATEGIES:
+                rng = np.random.default_rng(seed * 7 + int(noise))
+                anchors: list[Anchor] = []
+                n_needed = None
+                for step in range(args.max + 1):
+                    edit = RouteEdit(anchors=tuple(anchors)) if anchors else None
+                    pl = ap.propose_placed(tr.inp, tr.base, lst, edit, 5, exit_t=tr.exit_t, escaped=tr.escaped)
+                    if pl and all(piece_right(tr.inp, pl[0].x, pl[0].y, tr.tx, tr.ty)):
+                        n_needed = step
+                        break
+                    if step == args.max:
+                        break
+                    t = next_moment(strat, tr, lst, anchors, rng)
+                    if t is None:
+                        break
+                    i = int(np.clip(np.searchsorted(tr.inp.t, t), 0, len(tr.inp.t) - 1))
+                    if rng.random() < 0.1:  # one wrong answer in ten: anywhere on the map
+                        wx, wy = tr.occ.sample_uniform(1, rng)
+                        ax, ay = float(wx[0]), float(wy[0])
+                    else:
+                        nx, ny = rng.normal(0, noise / math.sqrt(2), 2)
+                        ax, ay = float(tr.tx[i] + nx), float(tr.ty[i] + ny)
+                    anchors.append(Anchor(float(tr.inp.t[i]), "point", ax, ay, noise))
+                rec["runs"][f"{strat}/{noise:.0f}m"] = n_needed
+        out.write(json.dumps(rec) + "\n")
+        out.flush()
+        print(seed, tr.map_id, rec["pieces"], rec["runs"], flush=True)
+    return 0
+
+
+def ask_report(args: argparse.Namespace) -> int:
+    recs = [json.loads(line) for line in Path(args.jsonl).read_text(encoding="utf-8").splitlines() if line.strip()]
+    names = sorted({k for r in recs for k in r["runs"]})
+    print(f"{len(recs)} trials. Answers until every piece is right (8 m / 20 deg); failures count as {args.max + 1}.")
+    print("| order / answer noise | median | mean | done with <= 1 / 2 / 3 answers % | never (> max) |")
+    print("|---|---|---|---|---|")
+    for nm in names:
+        v = [r["runs"][nm] for r in recs if nm in r["runs"]]
+        c = np.array([args.max + 1 if x is None else x for x in v], float)
+        print(f"| {nm} | {np.median(c):.0f} | {c.mean():.2f} | "
+              + " / ".join(f"{100 * np.mean(c <= k):.0f}" for k in (1, 2, 3))
+              + f" | {sum(x is None for x in v)} |")  # fmt: skip
     return 0
 
 
@@ -511,6 +621,15 @@ def real(args: argparse.Namespace) -> int:
     return pinned(store, reg, args)
 
 
+def _misses(p: Any, pins: list[Anchor], hidden: list[int], inp: RouteInput) -> list[float]:
+    return [
+        math.hypot(
+            float(np.interp(pins[i].t, inp.t, p.x)) - pins[i].x, float(np.interp(pins[i].t, inp.t, p.y)) - pins[i].y
+        )
+        for i in hidden
+    ]
+
+
 def pinned(store: Any, reg: MapRegistry, args: argparse.Namespace) -> int:
     """The owner's pinned trial: hide k of its anchors and see whether the proposal finds them."""
     from itertools import combinations
@@ -518,7 +637,6 @@ def pinned(store: Any, reg: MapRegistry, args: argparse.Namespace) -> int:
     from deadbymapper.localization.layout_learning import map_trials
 
     key = args.pinned
-    sess, _, trial = key.partition("#")
     for map_id in store.section("map_layout").get("by_map", {}):
         if map_id not in reg:
             continue
@@ -542,13 +660,9 @@ def pinned(store: Any, reg: MapRegistry, args: argparse.Namespace) -> int:
                 if not pl:
                     continue
 
-                def misses(p: Any) -> list[float]:
-                    return [math.hypot(float(np.interp(pins[i].t, inp.t, p.x)) - pins[i].x,
-                                       float(np.interp(pins[i].t, inp.t, p.y)) - pins[i].y) for i in hidden]  # fmt: skip
-
-                mb = misses(pl[0])
+                mb = _misses(pl[0], pins, hidden, inp)
                 found = sum(d <= RIGHT_M for d in mb)
-                top3 = max(sum(d <= RIGHT_M for d in misses(p)) for p in pl[:3])
+                top3 = max(sum(d <= RIGHT_M for d in _misses(p, pins, hidden, inp)) for p in pl[:3])
                 print(f"| {[round(pins[i].t) for i in shown]} | {len(hidden)} | {found} | {top3} | "
                       f"{pl[0].proposal.share:.2f} | {[round(d) for d in mb]} |")  # fmt: skip
         return 0
@@ -580,12 +694,21 @@ def main() -> int:
     c = sub.add_parser("cost")
     c.add_argument("--seed0", type=int, default=9000)
     c.add_argument("--seeds", type=int, default=10)
+    a = sub.add_parser("ask")
+    a.add_argument("--seed0", type=int, default=5000)
+    a.add_argument("--seeds", type=int, default=20)
+    a.add_argument("--max", type=int, default=6)
+    a.add_argument("--out", required=True)
+    ar = sub.add_parser("ask-report")
+    ar.add_argument("jsonl")
+    ar.add_argument("--max", type=int, default=6)
     q = sub.add_parser("real")
     q.add_argument("--knowledge", required=True)
     q.add_argument("--pinned", default="2026-12-15_221311#0")
     args = ap_.parse_args()
     _below_normal()
-    return {"sim": sim, "report": report, "cost": cost, "real": real}[args.cmd](args)
+    cmds = {"sim": sim, "report": report, "cost": cost, "real": real, "ask": ask, "ask-report": ask_report}
+    return cmds[args.cmd](args)
 
 
 if __name__ == "__main__":

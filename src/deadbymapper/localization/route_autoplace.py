@@ -45,14 +45,14 @@ from ..world.map_model import MapData, expected_spots
 from . import exit_tail
 from . import outline as outline_mod
 from . import route_edit as re_
-from .route_edit import Anchor, Gap, Proposal, RouteEdit, RouteInput
+from .route_edit import Anchor, Gap, Proposal, Question, RouteEdit, RouteInput
 
 F32 = NDArray[np.float32]
 F64 = NDArray[np.float64]
 
 # ------------------------------------------------------------------------------------------------- the grid
 CELL_M = 2.0  # translation step: below the 8 m "right" radius and the 2 m outline error
-PSI_STEP_DEG = 5.0  # 72 turns: 5 deg is 4.4 m at 50 m from the piece's start
+PSI_STEP_DEG = 6.0  # 60 turns: 6 deg is 4.2 m at 40 m from a segment's start
 SCALE_BANK = (0.94, 1.0, 1.06)  # the trial size (speed, haste, walls): +-6 %
 SCALE_PRIOR_SIGMA = 0.05
 GRID_MARGIN_M = 6.0  # a piece's first sample lies at most this far outside the outline's box
@@ -351,12 +351,13 @@ def _segments(inp: RouteInput, edit: RouteEdit | None, exit_t: float | None) -> 
         Lp = float(inp.length[p1 - 1] - inp.length[p0])
         tp0, tp1 = float(inp.t[p0]), float(inp.t[p1 - 1])
         g_before = gap_of[k]
-        if segs and Lp < MIN_PIECE_M and k < len(pieces) - 1:
-            if not any(tp0 - 1e-6 <= a.t <= tp1 + 1e-6 for a in anchors) and not any(
-                tp0 - 1e-6 <= v <= tp1 + 1e-6 for g in groups for v in g.visits
-            ):  # nothing to place: the next gap starts here (its limit grows by this piece's length)
-                carry_extra += (g_before.limit_m if g_before is not None else 0.0) + Lp
-                continue
+        empty = not any(tp0 - 1e-6 <= a.t <= tp1 + 1e-6 for a in anchors) and not any(
+            tp0 - 1e-6 <= v <= tp1 + 1e-6 for g in groups for v in g.visits
+        )
+        if segs and Lp < MIN_PIECE_M and k < len(pieces) - 1 and empty:
+            # nothing to place: the next gap starts here (its limit grows by this piece's length)
+            carry_extra += (g_before.limit_m if g_before is not None else 0.0) + Lp
+            continue
         n_seg = max(1, int(math.ceil(Lp / SEG_M))) if SEG_M > 0 else 1
         cuts = (
             [p0]
@@ -582,12 +583,25 @@ class _Problem:
         return out
 
     def theta_kernel(self, dt: float) -> F32:
-        """K[t_new, t_old] = p(turn of this segment | turn of the one before), columns sum to 1."""
+        """K[t_new, t_old] = p(turn of this segment | turn of the one before), columns sum to 1 (circulant)."""
+        k = self.theta_row(dt)
+        T = len(k)
+        idx = (np.arange(T)[:, None] - np.arange(T)[None, :]) % T
+        return k[idx]
+
+    def theta_row(self, dt: float) -> F32:
+        """The circulant kernel's first column: k[d] = p(turn + d steps | turn), sums to 1."""
         pj = 1.0 - math.exp(-max(dt, 0.0) * HEAD_JUMP_RATE_S)
-        d = (self.thetas[:, None] - self.thetas[None, :] + 180.0) % 360.0 - 180.0
+        d = (self.thetas + 180.0) % 360.0 - 180.0
         k = (1.0 - pj) * np.exp(-0.5 * (d / HEAD_CORE_DEG) ** 2) / HEAD_CORE_DEG
         k += pj * np.exp(-0.5 * (d / HEAD_JUMP_DEG) ** 2) / HEAD_JUMP_DEG
-        return (k / k.sum(0, keepdims=True)).astype(np.float32)
+        return (k / k.sum()).astype(np.float32)
+
+    @staticmethod
+    def _theta_conv(e: F32, kt: F32, transpose: bool = False) -> F32:
+        """Over the turn axis (axis 0): K @ e (or K.T @ e)."""
+        k = kt.T if transpose else kt
+        return (k @ e.reshape(e.shape[0], -1)).reshape(e.shape)
 
     @staticmethod
     def _move(prob: F32, dy: NDArray[np.int64], dx: NDArray[np.int64], sign: int) -> F32:
@@ -628,8 +642,7 @@ class _Problem:
                 if kt is None:
                     g = self._conv(self._push(pr, dy[s], dx[s]), k)[None]
                 else:
-                    e = self._move(pr, dy[s], dx[s], +1)
-                    g = (kt @ e.reshape(len(kt), -1)).reshape(e.shape)
+                    g = self._theta_conv(self._move(pr, dy[s], dx[s], +1), kt)
                 with np.errstate(divide="ignore"):
                     a[s] = U[q][s] + np.log(np.maximum(g, 0.0)) + mx
             alphas.append(a)
@@ -659,8 +672,7 @@ class _Problem:
                     j = self._conv(h.sum(0), k)
                     back = self._pull(j, dy[s], dx[s])
                 else:
-                    h = (kt.T @ h.reshape(len(kt), -1)).reshape(h.shape)
-                    back = self._move(h, dy[s], dx[s], -1)
+                    back = self._move(self._theta_conv(h, kt, transpose=True), dy[s], dx[s], -1)
                 with np.errstate(divide="ignore"):
                     betas[q][s] = np.log(np.maximum(back, 0.0)) + mx
         return betas
@@ -773,8 +785,8 @@ def propose(
         spots = learned_places(learned, exclude)
         if spots is None or m is None or m.is_multi_floor or not _input_ok(inp):
             return ()
-        return tuple(p.proposal for p in propose_placed(inp, m, spots, edit, limit, exit_t=exit_t,
-                                                         escaped=escaped, terms=terms))  # fmt: skip
+        got = _run(inp, m, spots, edit, limit, exit_t, escaped, terms, None, (learned, exclude))[0]
+        return tuple(p.proposal for p in got)
     except (ValueError, TypeError, ArithmeticError, IndexError, KeyError, AttributeError, cv2.error):
         return ()
 
@@ -792,11 +804,56 @@ def propose_placed(
     checkpoint: Callable[[], None] | None = None,
 ) -> tuple[Placed, ...]:
     """``propose`` with each proposal's per-sample map positions and per-piece poses (the bench, the page)."""
+    return _run(inp, m, learned_spots, edit, limit, exit_t, escaped, terms, checkpoint, (learned_spots, None))[0]
+
+
+_RUNS: OrderedDict[tuple[Any, ...], tuple[tuple[tuple[Placed, ...], Callable[[F64], F64] | None], Any]] = OrderedDict()
+
+
+def _run(
+    inp: RouteInput,
+    m: MapData,
+    learned_spots: Sequence[Any],
+    edit: RouteEdit | None,
+    limit: int,
+    exit_t: float | None,
+    escaped: bool,
+    terms: Terms,
+    checkpoint: Callable[[], None] | None = None,
+    ident: Any = None,
+) -> tuple[tuple[Placed, ...], Callable[[F64], F64] | None]:
+    """The proposals and the posterior spread of the route's place per moment (``ask_next``). The last two runs are
+    kept in memory, keyed by the identity of the input objects (the page asks both for one opened trial)."""
+    src = ident if ident is not None else (learned_spots, None)
+    key = (id(inp), id(m), m.id, id(src[0]), src[1], edit, int(limit), exit_t, escaped, terms, SEG_M, SCALE_BANK,
+           TEMPER)  # fmt: skip
+    hit = _RUNS.get(key)
+    if hit is not None:
+        _RUNS.move_to_end(key)
+        return hit[0]
+    got = _compute(inp, m, learned_spots, edit, limit, exit_t, escaped, terms, checkpoint)
+    _RUNS[key] = (got, (inp, m, src[0]))  # the objects stay alive while cached: their ids cannot be reused
+    while len(_RUNS) > 2:
+        _RUNS.popitem(last=False)
+    return got
+
+
+def _compute(
+    inp: RouteInput,
+    m: MapData,
+    learned_spots: Sequence[Any],
+    edit: RouteEdit | None,
+    limit: int,
+    exit_t: float | None,
+    escaped: bool,
+    terms: Terms,
+    checkpoint: Callable[[], None] | None,
+) -> tuple[tuple[Placed, ...], Callable[[F64], F64] | None]:
     if not m.has_geometry or len(inp.t) < 2 or float(inp.length[-1]) < MIN_PIECE_M:
-        return ()
+        return (), None
     pr = _Problem(inp, m, learned_spots, edit, exit_t, escaped, terms)
     if not pr.segs:
-        return ()
+        return (), None
     U = []
     for seg in pr.segs:
         U.append(pr.unary(seg))
@@ -806,7 +863,7 @@ def propose_placed(
     betas = pr.backward(U)
     tot = _lse(logz + pr.log_prior_s)
     if not math.isfinite(tot):
-        return ()
+        return (), None
     w_s = (pr.log_prior_s - tot).astype(np.float32)[:, None, None, None]
     margs = [a + b + w_s for a, b in zip(alphas, betas, strict=True)]  # log marginal per segment (all scales)
 
@@ -836,7 +893,8 @@ def propose_placed(
         top_mass.append(f1[0][0] if f1 else 1.0)
     judged = [q for q, sg in enumerate(pr.segs) if sg.length >= 10.0] or [0]
     lead = min(judged, key=lambda q: (top_mass[q], q))
-    fams = families(lead, max(int(limit), 1) + 3)
+    fams = families(lead, max(int(limit), 1) + 1)
+    fams = [f for f in fams if f[0] >= 0.01 * fams[0][0]] if fams else fams
 
     placed: list[list[tuple[int, int, int, int]]] = []
     for _mass, pose in fams:
@@ -867,7 +925,132 @@ def propose_placed(
         results.append((share, chain, piece_share))
     results = _cross_terms(pr, results)
     results.sort(key=lambda r: -r[0])
-    return tuple(_placed(pr, share, chain, ps) for share, chain, ps in results[: max(int(limit), 1)])
+    out = tuple(_placed(pr, share, chain, ps) for share, chain, ps in results[: max(int(limit), 1)])
+    return out, _spread_fn(pr, margs)
+
+
+def _spread_fn(pr: _Problem, margs: list[F32]) -> Callable[[F64], F64]:
+    """t (trial seconds) -> posterior spread (m, the RMS distance from the mean place) of the route at t. Inside a
+    gap: inf (nobody can say where they were)."""
+    X, Y = pr.f.xs(), pr.f.ys()
+    mom = []
+    for lp in margs:
+        P = np.exp(lp.astype(np.float64))
+        a0 = P.sum((2, 3))
+        px, py = P.sum(2), P.sum(3)  # (S, T, W), (S, T, H)
+        mom.append((a0, px @ X, px @ (X * X), py @ Y, py @ (Y * Y)))
+    inp = pr.inp
+    rot_c = pr.scales[:, None, None] * pr.cos[None, :, None]
+    rot_s = pr.scales[:, None, None] * pr.sin[None, :, None]
+
+    def spread(ts: F64) -> F64:
+        ts = np.atleast_1d(np.asarray(ts, float))
+        out = np.full(len(ts), np.inf)
+        for q, seg in enumerate(pr.segs):
+            t0, t1 = float(inp.t[seg.i0]), float(inp.t[seg.i1 - 1])
+            sel = (ts >= t0) & (ts <= t1) & ~np.isfinite(out)
+            if not sel.any():
+                continue
+            ox0 = np.interp(ts[sel], inp.t, inp.x) - seg.start[0]
+            oy0 = np.interp(ts[sel], inp.t, inp.y) - seg.start[1]
+            ox = rot_c * ox0 - rot_s * oy0  # (S, T, K)
+            oy = rot_s * ox0 + rot_c * oy0
+            a0, a1x, a2x, a1y, a2y = (v[:, :, None] for v in mom[q])
+            ex = (a1x + ox * a0).sum((0, 1))
+            ey = (a1y + oy * a0).sum((0, 1))
+            vx = (a2x + 2 * ox * a1x + ox * ox * a0).sum((0, 1)) - ex * ex
+            vy = (a2y + 2 * oy * a1y + oy * oy * a0).sum((0, 1)) - ey * ey
+            out[sel] = np.sqrt(np.maximum(vx + vy, 0.0))
+        return out
+
+    return spread
+
+
+ASK_SPREAD_M = 8.0  # no question when the placements lie closer together than this everywhere (the "right" radius)
+ASK_STEP_S = 2.0  # moments considered
+ASK_AWAY_S = 3.0  # not this close to a point the player already set
+ASK_FIXED_M = 5.0  # a piece is fixed by two of the player's points at least this far apart
+
+
+def ask_next(
+    inp: RouteInput,
+    m: MapData,
+    learned: Any = None,
+    edit: RouteEdit | None = None,
+    proposals: Sequence[Proposal] | None = None,
+    *,
+    showable: Callable[[float], bool] | None = None,
+    exit_t: float | None = None,
+    escaped: bool = False,
+    exclude: str | None = None,
+) -> Question | None:
+    """The one moment whose place would help most, or None when the placements agree within ``ASK_SPREAD_M``.
+
+    Order (docs/research/2026-12-16/outlook.md P1: the FIRST question must not be the most-spread moment): a piece the
+    player has not touched is asked at its first generator stop (a moment they recognise), else at its start - the
+    longest such piece first; after that, the moment where the placements lie farthest apart. Never inside a gap,
+    never near a point already set, never where ``showable(t)`` is False. ``proposals`` is accepted for the page's
+    convenience; the spread comes from the run ``propose`` made for the same objects (kept in memory)."""
+    del proposals
+    try:
+        spots = learned_places(learned, exclude)
+        if spots is None or m is None or m.is_multi_floor or not _input_ok(inp):
+            return None
+        return _ask(inp, m, spots, edit, showable, exit_t, escaped, (learned, exclude))
+    except (ValueError, TypeError, ArithmeticError, IndexError, KeyError, AttributeError, cv2.error):
+        return None
+
+
+def _ask(
+    inp: RouteInput,
+    m: MapData,
+    spots: Sequence[Any],
+    edit: RouteEdit | None,
+    showable: Callable[[float], bool] | None,
+    exit_t: float | None,
+    escaped: bool,
+    ident: Any,
+) -> Question | None:
+    placed, spread = _run(inp, m, spots, edit, 5, exit_t, escaped, DEFAULT_TERMS, None, ident)
+    if not placed or spread is None:
+        return None
+    player = [a for a in (edit.anchors if edit is not None else ()) if a.source == "player"]
+
+    def ok(t: float) -> bool:
+        if any(g.t0 - 0.5 <= t <= g.t1 + 0.5 for g in inp.gaps) or any(abs(a.t - t) < ASK_AWAY_S for a in player):
+            return False
+        return showable is None or bool(showable(t))
+
+    ts = np.arange(float(inp.t[0]) + 1.0, float(inp.t[-1]) - 0.5, ASK_STEP_S)
+    sp = spread(ts)
+    if not np.isfinite(sp).any() or float(np.nanmax(np.where(np.isfinite(sp), sp, 0.0))) < ASK_SPREAD_M:
+        return None
+    # 1. an untouched piece: its first generator stop, else its start (longest piece first)
+    untouched = []
+    for i0, i1 in inp.pieces:
+        t0, t1 = float(inp.t[i0]), float(inp.t[i1 - 1])
+        if any(t0 <= a.t <= t1 for a in player):
+            continue
+        inside = (ts >= t0) & (ts <= t1) & np.isfinite(sp)
+        if inside.any() and float(sp[inside].max()) >= ASK_SPREAD_M:
+            untouched.append((float(inp.length[i1 - 1] - inp.length[i0]), t0, t1))
+    for _L, t0, t1 in sorted(untouched, reverse=True):
+        gens = sorted(st[0] for st in inp.stops if st[2] == "generator" and t0 <= st[0] <= t1)
+        for t in [g + 1.0 for g in gens] + [float(v) for v in ts[(ts >= t0) & (ts <= t1)]]:
+            if ok(t):
+                why = ("Where was this generator? One point places this part of the route." if t - 1.0 in gens
+                       else "Where were you here? One point places this part of the route.")  # fmt: skip
+                return Question(round(t, 2), why, round(float(spread(np.array([t]))[0]), 1))
+    # 2. the moment where the placements lie farthest apart
+    order = np.argsort(-np.where(np.isfinite(sp), sp, -1.0))
+    for k in order:
+        if not np.isfinite(sp[k]) or sp[k] < ASK_SPREAD_M:
+            break
+        t = float(ts[k])
+        if ok(t):
+            return Question(round(t, 2), "Where were you here? Here the possible placements lie furthest apart.",
+                            round(float(sp[k]), 1))  # fmt: skip
+    return None
 
 
 def _complete(
@@ -1118,5 +1301,5 @@ def best_guess(proposals: Sequence[Proposal]) -> tuple[Proposal | None, bool]:
     return proposals[0], proposals[0].share >= SURE_SHARE
 
 
-__all__ = ["DEFAULT_TERMS", "Placed", "Terms", "best_guess", "input_from_trial", "learned_places", "places_for",
-           "propose", "propose_placed"]  # fmt: skip
+__all__ = ["DEFAULT_TERMS", "Placed", "Terms", "ask_next", "best_guess", "input_from_trial", "learned_places",
+           "places_for", "propose", "propose_placed"]  # fmt: skip
