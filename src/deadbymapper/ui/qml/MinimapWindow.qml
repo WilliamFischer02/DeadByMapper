@@ -171,7 +171,13 @@ Window {
         var arr = at.arrows || []
         var first = arr.length > 0 && arr[0].first === true ? arr[0] : null
         var since = { carry: " since the carry", hook: " since the hook", unhook: " since the hook" }[(bridge.around || {}).cause || ""] || ""
-        if (first) return "Generator ~" + first.label + " — your own trail" + since
+        // the distance only while the find's own error is under half of it (ui/around.py arrows_view "sure")
+        if (first && first.sure === true) return "Generator ~" + first.label + " — your own trail" + since
+        // the turn rate is still a guess or wide: the trail's shape is rough - one quiet line (the urgent lines
+        // come before this function is asked)
+        var cal = bridge.calibration || ({})
+        if (cal.rough === true)
+            return (cal.source === "learned" ? "Turn rate still being learned" : "Turn rate not learned yet") + " — the trail's shape is rough"
         return since !== "" ? "Your own trail" + since : "Around you — your own trail"
     }
 

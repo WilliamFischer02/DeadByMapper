@@ -150,3 +150,32 @@ def test_a_model_box_spans_its_faces():
     faces = [{"p": [-1.0, 0.5, 1.0, 0.5, 0.0, -2.0]}, {"p": [0.0, 1.0, 2.0, 1.0]}]
     assert ar.model_box(faces) == [-1.0, -2.0, 2.0, 1.0]
     assert ar.model_box([]) == [0.0, 0.0, 0.0, 0.0]
+
+
+def _gen_at(x: float, n: int, seg: int = 0, kind: str = "generator", w: float = 0.0) -> DiscoveredView:
+    return replace(_find(kind, x=x, seg=seg, w=w), first_ns=n)
+
+
+def test_only_what_is_really_on_screen_counts_as_drawn_the_fifth_pointer_and_far_pallets_are_tallied():
+    # review 16: five generators far away get four pointers; the fifth and a pallet out of view are NOT drawn
+    finds = [_gen_at(60.0 + 10 * i, i + 1) for i in range(5)] + [_gen_at(70.0, 9, kind="pallet")]
+    arrows, _nearest = ar.arrows_view(finds, (0.0, 0.0), 0.0, 25.0)
+    assert len(arrows) == ar.MAX_ARROWS
+    shown = ar.on_screen(finds, (0.0, 0.0), 25.0, arrows)
+    assert [d.first_ns for d in shown] == [1, 2, 3, 4]
+    near = [_gen_at(5.0, 20, kind="pallet")]
+    assert ar.on_screen(near, (0.0, 0.0), 25.0, []) == near
+
+
+def test_the_tally_says_before_the_hook_only_when_every_undrawn_find_is_from_an_earlier_segment():
+    items = [_gen_at(0.0, 1, seg=0), _gen_at(5.0, 2, seg=1), _gen_at(90.0, 3, seg=1)]
+    assert ar.tally_word(items, {1, 2}, 1, "hook") == "before the hook"
+    assert ar.tally_word(items, {1}, 1, "hook") == "noted"  # this segment's far generator is undrawn too
+    assert ar.tally_word(items, {0, 1, 2}, 1, "hook") == "noted"  # nothing undrawn
+
+
+def test_the_hint_states_a_distance_only_while_the_error_is_under_half_of_it():
+    sure, _ = ar.arrows_view([_gen_at(40.0, 1, w=0.0)], (0.0, 0.0), 41.0, 25.0)
+    assert sure[0]["sure"] is True  # p90 6.7 m at 40 m
+    unsure, _ = ar.arrows_view([_gen_at(40.0, 1, w=0.0)], (0.0, 0.0), 300.0, 25.0)
+    assert unsure[0]["sure"] is False  # p90 30 m at 40 m

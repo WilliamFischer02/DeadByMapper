@@ -129,6 +129,7 @@ ROUTES_LIMIT = 60  # every trial so far (24 on 2026-12-15, 1.4 s on a worker); 2
 FOOTAGE_GB = (10.0, 20.0, 30.0, 50.0)
 # F9 / F10 / F8: how long the pane confirms a press ("Generator noted"), long enough for one glance.
 MARK_FLASH_S = 2.0
+AROUND_FADE_S = 0.3  # the "around you" view's fade-out (250 ms in QML) and a little: its content stays that long
 DISCOVERED_KINDS = ("generator", "exit_gate", "chest", "totem", "hook", "pallet", "vault", "basement")
 # What the player did at a place (PlaceObserved, match_model._on_place): a pallet they dropped, a vault (a window
 # OR a fallen pallet - never drawn or called a pallet), the basement's stairs. Never snapped onto a map spot.
@@ -1204,7 +1205,8 @@ class AppBridge(QObject):
         self._around_models: dict[str, list] = {}
         self._around_split: tuple[int, float] = (0, -1.0)  # (segment, walked at the end of its last closed piece)
         self._around_drawn: set[int] | None = None  # indices of the finds the "around you" view draws (None: off)
-        self._around_before = False  # finds of earlier segments exist (the tally says "before the hook")
+        self._around_chunks: tuple[object, tuple[list, float]] = (None, ([], -1.0))  # trail pieces, cached by key
+        self._around_off_at: float | None = None  # when the view went off (its content stays through the fade-out)
         self._map3d_keys: dict[str, Any] = {}
         self._observed: Any = None
         self._map_cache: tuple[Any, dict[str, Any]] = (None, map_view(None))
@@ -1423,7 +1425,7 @@ class AppBridge(QObject):
             if self._around_drawn is not None:
                 # "around you": what it draws is drawn; the rest (earlier segments, faded) is counted - never placed
                 self._drawn = self._around_drawn
-                noted["word"] = ar.CAUSE_TALLY.get(m.segment_cause, "noted") if self._around_before else "noted"
+                noted["word"] = ar.tally_word(m.discovered, self._drawn, _i(m.segment), m.segment_cause)
             self._set("noted", {**noted_view(m.discovered, self._drawn), **noted}, self.notedChanged)
         if self._tick % 6 == 0:
             p = m.pose
@@ -1673,29 +1675,39 @@ class AppBridge(QObject):
         segment's finds and trail (changes only), and where the player is (every tick, change-only). ROUTE frame
         only: nothing here is converted to or from the map frame."""
         m = snap.match
+        now = time.monotonic()
         on = self._around_switch.update(
             enabled=self._pane_center == "you",
-            in_trial=mode == "match",
+            # the player's OWN trial, still running: never a spectated camera (review 16), never after the own end
+            in_trial=mode == "match" and bool(getattr(m, "own_trial", True)) and not m.outcome,
             locked=ar.pose_locked(m.pose),
-            now=time.monotonic(),
+            now=now,
         )
         self._set("aroundOn", on, self.aroundOnChanged)
         if not on:
             self._around_radius = None
-            self._around_drawn = None
-            if self._s["aroundAt"]:
+            self._around_drawn = None  # the tally counts as the map view does at once
+            if self._around_off_at is None:
+                self._around_off_at = now
+            # what the view showed stays until its fade-out (250 ms in QML) has ended: no jump while it fades
+            if self._s["aroundAt"] and now - self._around_off_at >= AROUND_FADE_S:
                 self._set("around", dict(EMPTY_AROUND), self.aroundChanged)
                 self._set("aroundAt", {}, self.aroundAtChanged)
+                self._around_chunks = (None, ([], -1.0))
             return
+        self._around_off_at = None
         walked = _f(m.walked_m, 0.0)
         seg = _i(m.segment)
         finds, before, faded = ar.current_finds(m.discovered, seg, walked)
-        ids = {id(d) for d in finds}
-        self._around_drawn = {n for n, d in enumerate(m.discovered) if id(d) in ids}
-        self._around_before = bool(before)
         if self._tick % 3 == 0 or not self._s["aroundAt"]:
-            closed, _head = ar.trail_chunks(m.seg_trail, walked)
-            self._around_split = (seg, closed[-1]["w"] if closed else -1.0)
+            trail = m.seg_trail
+            key = (seg, len(trail), trail[-1][2] if trail else -1.0, math.floor(walked))
+            if self._around_chunks[0] != key:  # the pieces change only when the trail grows: not per tick
+                closed, cur = ar.trail_chunks(trail, walked)
+                split = trail[-len(cur)][2] if cur and len(cur) < len(trail) else -1.0
+                self._around_chunks = (key, (closed, split))
+            closed, split = self._around_chunks[1]
+            self._around_split = (seg, split)
             models = self._around_model_faces() if self._map_view == "3d" else None
             self._set(
                 "around",
@@ -1725,7 +1737,10 @@ class AppBridge(QObject):
         # no pose yet: the route's origin, looking "up" - the route frame's up IS the way the player looks at the start
         x, y, heading = rp if rp is not None else (0.0, 0.0, 0.0)
         # (the heading in the ROUTE frame is the counted turn since the start: no world-heading sigma applies)
-        arrows, nearest = ar.arrows_view(finds, (x, y), walked, self._around_radius or ar.RADIUS_MIN_M)
+        radius = self._around_radius or ar.RADIUS_MIN_M
+        arrows, nearest = ar.arrows_view(finds, (x, y), walked, radius)
+        shown = {id(d) for d in ar.on_screen(finds, (x, y), radius, arrows)}
+        self._around_drawn = {n for n, d in enumerate(m.discovered) if id(d) in shown}
         self._around_radius = ar.next_radius(self._around_radius, nearest)
         head = ar.trail_head(m.seg_trail, self._around_split[1] if self._around_split[0] == seg else -1.0)
         head.append({"x": round(x, 2), "y": round(y, 2)})

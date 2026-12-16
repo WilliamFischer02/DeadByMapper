@@ -221,3 +221,102 @@ def test_around_you_in_3d_stands_models_and_the_player_may_keep_the_map(qt, live
     assert _wait(qt, bridge, lambda: bridge.aroundOn)
     assert warnings == []
     del engine
+
+
+def _bridge_only(qt, live):
+    from deadbymapper.ui.bridge import AppBridge
+
+    return AppBridge(live)
+
+
+def _trial_with_a_carry_then_death(app, bridge, qt):
+    now = lambda: app.clock.now_ns() / S  # noqa: E731
+    _publish(
+        app,
+        MatchStateChanged(ts_ns=app.clock.now_ns(), state=MatchState.LOADING),
+        MatchStateChanged(ts_ns=app.clock.now_ns() + 1, state=MatchState.IN_MATCH, role=Role.SURVIVOR),
+        UserMapOverride(ts_ns=app.clock.now_ns() + 2, map_id=THOMPSON),
+    )
+    t = now()
+    _publish(app, _rel(t, 0.0), CheckpointObserved(ts_ns=int((t + 0.05) * S), kind="generator", source="label"))
+    _publish(app, *_walk(t + 0.1, 0.0, 10.0))
+    _publish(app, PlayerStatusObserved(ts_ns=app.clock.now_ns(), status=PlayerStatus.CARRIED))
+    assert _wait(qt, bridge, lambda: bridge.aroundOn and bridge.noted.get("word") == "before the carry")
+    _publish(app, PlayerStatusObserved(ts_ns=app.clock.now_ns(), status=PlayerStatus.DEAD))
+
+
+@pytest.mark.gui
+def test_after_the_own_end_and_while_spectating_the_view_is_off_and_the_tally_says_noted(qt, live):
+    # review 16 (HIGH + MEDIUM): the own death turns the view off; SPECTATE (POST_MATCH -> IN_MATCH) never turns it
+    # back on, and the spectated player's generator is not drawn as the player's own
+    app = live
+    bridge = _bridge_only(qt, live)
+    _trial_with_a_carry_then_death(app, bridge, qt)
+    assert _wait(qt, bridge, lambda: not bridge.aroundOn and bridge.noted.get("word") != "before the carry")
+    _publish(
+        app,
+        MatchStateChanged(ts_ns=app.clock.now_ns(), state=MatchState.POST_MATCH),
+        MatchStateChanged(ts_ns=app.clock.now_ns() + 1, state=MatchState.IN_MATCH, role=Role.SURVIVOR),
+    )
+    t = app.clock.now_ns() / S
+    _publish(app, _rel(t, 30.0), CheckpointObserved(ts_ns=int((t + 0.05) * S), kind="generator", source="label"))
+    for _ in range(10):
+        qt.processEvents()
+        bridge.refresh()
+    snap = app.snapshot().match
+    assert snap.own_trial is False and len(snap.discovered) == 1
+    assert bridge.aroundOn is False
+
+
+@pytest.mark.gui
+def test_the_trail_pieces_are_cached_and_the_view_keeps_its_content_through_the_fade_out(qt, live, monkeypatch):
+    import deadbymapper.ui.around as ar
+    import deadbymapper.ui.bridge as bmod
+
+    app = live
+    bridge = _bridge_only(qt, live)
+    calls = []
+    real = ar.trail_chunks
+    monkeypatch.setattr(ar, "trail_chunks", lambda *a: calls.append(1) or real(*a))
+    _publish(
+        app,
+        MatchStateChanged(ts_ns=app.clock.now_ns(), state=MatchState.IN_MATCH, role=Role.SURVIVOR),
+        UserMapOverride(ts_ns=app.clock.now_ns() + 1, map_id=THOMPSON),
+    )
+    t = app.clock.now_ns() / S
+    _publish(app, *_walk(t, 0.0, 30.0))
+    assert _wait(qt, bridge, lambda: bridge.aroundOn and bridge.aroundAt.get("walked", 0) >= 29)
+    calls.clear()
+    for _ in range(12):  # standing still: four rebuild ticks, no new piece of trail
+        bridge.refresh()
+    assert len(calls) == 0
+    # the own end: the view goes off at once, its content stays through the fade-out, then empties
+    _publish(app, PlayerStatusObserved(ts_ns=app.clock.now_ns(), status=PlayerStatus.ESCAPED))
+    assert _wait(qt, bridge, lambda: not bridge.aroundOn)
+    assert bridge.aroundAt != {}
+    monkeypatch.setattr(bmod, "AROUND_FADE_S", 0.0)
+    bridge.refresh()
+    assert bridge.aroundAt == {}
+
+
+@pytest.mark.gui
+def test_a_rough_turn_rate_is_one_quiet_line_in_the_hint(qt, live):
+    from PySide6.QtCore import QObject
+
+    app = live
+    bridge = _bridge_only(qt, live)
+    engine, warnings = _load(bridge)
+    _publish(
+        app,
+        MatchStateChanged(ts_ns=app.clock.now_ns(), state=MatchState.IN_MATCH, role=Role.SURVIVOR),
+        UserMapOverride(ts_ns=app.clock.now_ns() + 1, map_id=THOMPSON),
+    )
+    pane = [w for w in qt.topLevelWindows() if w.title() == PANE][-1]
+    assert _wait(qt, bridge, lambda: bridge.aroundOn and bridge.calibration.get("source"))
+    hint = pane.findChild(QObject, "paneHint")
+    if bridge.calibration.get("rough"):
+        assert _wait(qt, bridge, lambda: "Turn rate" in hint.property("text"))
+    else:
+        assert "Turn rate" not in hint.property("text")
+    assert warnings == []
+    del engine

@@ -156,6 +156,33 @@ def _where(d: Any) -> tuple[float, float]:
     return float(d.rx), float(d.ry)
 
 
+def find_key(d: Any) -> str:
+    """A find's identity across snapshots (its kind, the moment and the place it was first found)."""
+    return f"{getattr(d, 'kind', '')}:{getattr(d, 'first_ns', 0)}:{getattr(d, 'rx', 0.0)}:{getattr(d, 'ry', 0.0)}"
+
+
+def on_screen(finds: Sequence[Any], at: tuple[float, float], radius: float, arrows: Sequence[Mapping]) -> list[Any]:
+    """The finds the view really shows: inside the view radius (the arrow rule's 0.92) or with an edge pointer.
+    Anything else - a 5th pointer, a pallet out of view, a faded find - is counted in the tally, never lost."""
+    keys = {a.get("key") for a in arrows}
+    return [
+        d
+        for d in finds
+        if find_key(d) in keys or math.hypot(_where(d)[0] - at[0], _where(d)[1] - at[1]) <= radius * 0.92
+    ]
+
+
+def tally_word(items: Sequence[Any], drawn: set[int], segment: int, cause: str) -> str:
+    """The tally's word: "before the hook" only when EVERY counted, undrawn find is from an earlier segment;
+    "noted" when any of this segment's is among them (out of view, faded, beyond the pointers)."""
+    undrawn = [
+        d for n, d in enumerate(items or ()) if getattr(d, "kind", "") in ("generator", "exit_gate") and n not in drawn
+    ]
+    if undrawn and all(int(getattr(d, "segment", 0)) != segment for d in undrawn):
+        return CAUSE_TALLY.get(cause, "noted")
+    return "noted"
+
+
 def current_finds(items: Iterable[Any], segment: int, walked: float) -> tuple[list[Any], list[Any], int]:
     """(this segment's drawable finds, earlier segments' finds, finds of this segment faded out by distance)."""
     now, before, faded = [], [], 0
@@ -312,8 +339,12 @@ def arrows_view(
         if dist <= radius * 0.92:
             continue
         bearing = math.degrees(math.atan2(x - at[0], -(y - at[1]))) % 360.0
+        err = err90(walked - float(getattr(d, "last_walked_m", 0.0)))
         out.append(
             {
+                "key": find_key(d),
+                # the hint states the distance only while the find's own error is under half of it
+                "sure": err <= dist / 2.0,
                 "kind": d.kind,
                 "x": round(x, 1),
                 "y": round(y, 1),

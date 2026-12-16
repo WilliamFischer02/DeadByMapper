@@ -656,6 +656,15 @@ at the LAST visit (`DiscoveredView.lx/ly`), sharp again. A carry, a hook or an u
 starts a new segment (`MatchSnapshot.segment`; 9 revisits across one were 18-85 m off): finds and trail of earlier
 segments are never drawn and never merged with new ones; the footer tally counts them ("◆◆◆ before the hook").
 An unhook ends the hook and is worded as the hook ("since the hook", "before the hook").
+The tally says "before the hook" only when EVERY undrawn find is from an earlier segment, and "drawn" means really on
+screen: inside the view radius or with a pointer (a 5th pointer, a pallet out of view, a faded find are counted). The
+hint gives the first pointer's distance only while its err90 is under half of it; with a turn rate that is still a
+guess or wide (`calibration.rough`) the quiet line is "Turn rate not learned yet" / "still being learned" (never next
+to an urgent one). **Only the player's own running trial** (review 16): the view is on for `match` and
+`MatchSnapshot.own_trial` and no outcome. IN_MATCH after the own death / escape without a loading screen between is
+SPECTATE (another player's camera): `own_trial` false, nothing found, walked or segmented, the own trial's outcome,
+finds and route kept; a loading screen makes the next trial the player's own. Without own-end evidence a re-entered
+trial stays the player's own. When the view goes off, its content stays through the 250 ms fade-out.
 
 QA: `around_start` (the first second), `around_2d` / `around_3d` (a 150 m walk: three generators, a pallet, a gate,
 pointers, fading), `around_area_3d` (the inset under a rough area), `around_hook_2d` (after a hook).
