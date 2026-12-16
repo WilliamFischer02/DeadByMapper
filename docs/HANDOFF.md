@@ -57,13 +57,20 @@ it has not recorded a real match yet.
 - Nothing animates while nothing changes (idle dashboard 109 -> 0 fps offscreen); the owner's CPU with the game closed is to be read on their screen.
 - Reviews 17 and 18: PASS WITH FIXES, all fixed (SPECTATE after an unread death wiped the own trial; a purge of foreign sound was deferred).
 - Heavy learner sections are rebuilt once per queue; `audio_cues.aggregate` 431 -> 102 s under the profiler, section byte-identical.
-**READY TO INSTALL: `e46ec57`**: 1559 passed / 2 skipped, smoke test exit 0, hand-over to the recorder 3 of 3 in a throw-away folder, exe sha256
-`b5820485...`, 276.9 MB, copy in scratchpad `lead/rel_e46ec57`. Never seen on the owner's screen or in a real match.
+- Code structure: learn capture out of `app.py` (1084 -> 736 lines, `learn_capture.py`), the bridge's pure view builders out of `ui/bridge.py`
+  (2740 -> 1407, `ui/views/`), both pinned before the move (`test_learn_capture_pin`, `test_bridge_surface`), refresh not slower. Review 19: PASS
+  WITH FIXES, fixed (tests for "no trail through an area" and "only the game's own sound"). A map cleared while a session's first events are
+  written stopped that session: fixed. Golden file: regenerate (`DBM_WRITE_BRIDGE_GOLDEN=1`) only on a known-good bridge, e.g. after map data changes.
+- Turn rate per session: the desktop was +9..10 % on 2026-11-11 and within 3 % before; the laptop within about 4 %; cause unknown (asked the owner).
+**READY TO INSTALL: `eab0cad`**: 1565 passed / 2 skipped on `e4b279d` (after it only two tests, one comment and notes; those tests pass), smoke test
+exit 0, hand-over to the recorder 3 of 3 in a throw-away folder, exe sha256 `3e26161b...`, 276.9 MB, copy in scratchpad `lead/rel_eab0cad`.
+Fallback: `e46ec57` (1559 / 2, sha256 `b5820485...`, `lead/rel_e46ec57`). Neither was ever seen on the owner's screen or in a real match.
 **Negative results of the night (do not repeat):** live loop closures (`m14/landmarks`) stay OFF: the first 8 trials were the longest ones; on 17 others 0
 confirmed in the offline harness, 1 link in 45 breaks, about 10 points of a core, 8.2 -> 7.6 m on one trial. Speeds and turn rate fitted to the closures: no held-out gain
 on the laptop (6.6 -> 7.2 m), so the motion model stays; today's turn rate and walk speed agree with the closures.
-**Running:** where the counted heading is lost in chases (`m14/odometry`); loop closures as an offline tool (`m14/landmarks`).
-**Next:** install when the owner closes the app, `recorder.ps1 update`, merge into main; then capture at 15 fps after a live check, split of `bridge.py`.
+**Running:** nothing.
+**Next:** install when the owner closes the app, `recorder.ps1 update`, merge into main; then capture at 15 fps after a live check; turn rate
+re-estimated within a trial (needs the place matcher and a false-LOCKED row).
 **Needs from the user:** close the app once; look at the 3-D map and the side screen; later perhaps F8 at outer corners (instructions follow).
 
 ---
