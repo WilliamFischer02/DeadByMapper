@@ -31,7 +31,11 @@ from numpy.typing import NDArray
 F64 = NDArray[np.float64]
 
 ANCHOR_KINDS = ("generator", "exit_gate", "corner", "point")  # "corner": stood in a corner; "point": any moment
-BREAK_STATUSES = ("carried", "hooked")  # the camera or the feet are not the player's: the heading is lost across them
+BREAK_STATUSES = ("carried", "hooked")  # the feet are not the player's: the PLACE is lost across them
+# The heading is mostly kept: the game's camera follows ALL mouse counts, also those made while hooked (19 cases with
+# >= 20 deg counted on the hook: 11 right within 10 deg with all counts, 0 without them;
+# docs/research/2026-12-16/carry.md). Heavy-tailed: use it with a robust loss, the player's keyframes overrule it.
+KEPT_HEADING_SIGMA_DEG = 14.0
 CARRIED_MPS = 3.68  # data/game/movement.json carried_by_killer_mps
 MAX_GENERATORS = 7  # generators in a 1v4 trial
 MAX_GATES = 2  # exit gates in a trial
@@ -46,7 +50,11 @@ class Gap:
     t0: float
     t1: float
     why: str  # "carry" | "hook"
-    limit_m: float  # farthest the killer can have taken the player
+    limit_m: float  # farthest the killer can have taken the player (hard: the fastest documented carry)
+    soft_limit_m: float | None = None  # 95 % of the measured carries end within this; None = not known
+    heading_sigma: float | None = None  # how well the counted heading survives (deg, heavy-tailed); None = free
+    move: tuple[float, float] | None = None  # where the killer took the player, read from the picture (route frame, m)
+    move_sigma: float = 0.0  # its sigma per axis (m); only with ``move``
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,8 +90,11 @@ class RouteInput:
         return out
 
 
-def gaps_from(statuses: Sequence[tuple[float, str]], end_t: float, *, carried_mps: float = CARRIED_MPS) -> list[Gap]:
-    """Own-status changes -> gaps: each run of carried / hooked is one gap."""
+def gaps_from(statuses: Sequence[tuple[float, str]], end_t: float) -> list[Gap]:
+    """Own-status changes -> gaps: each run of carried / hooked is one gap. Its limits count only the seconds in which
+    the killer can walk (``carry_motion.walkable_s``: not the lift after a down, not the hook animation)."""
+    from .carry_motion import limit_m, soft_limit_m
+
     out: list[Gap] = []
     st = sorted((float(t), str(s)) for t, s in statuses)
     k = 0
@@ -91,13 +102,18 @@ def gaps_from(statuses: Sequence[tuple[float, str]], end_t: float, *, carried_mp
         if st[k][1] not in BREAK_STATUSES:
             k += 1
             continue
-        t0, carried, why = st[k][0], 0.0, "hook"
+        t0, t1, hard, soft, why = st[k][0], st[k][0], 0.0, 0.0, "hook"
         while k < len(st) and st[k][1] in BREAK_STATUSES:
             t1 = st[k + 1][0] if k + 1 < len(st) else end_t
             if st[k][1] == "carried":
-                carried, why = carried + max(0.0, t1 - st[k][0]), "carry"
+                on_hook = k + 1 < len(st) and st[k + 1][1] == "hooked"
+                after_down = k == 0 or st[k - 1][1] == "downed"
+                secs = max(0.0, t1 - st[k][0])
+                hard += limit_m(secs, ended_on_hook=on_hook, after_down=after_down)
+                soft += soft_limit_m(secs, ended_on_hook=on_hook, after_down=after_down)
+                why = "carry"
             k += 1
-        out.append(Gap(t0, max(t0, t1), why, carried_mps * carried))
+        out.append(Gap(t0, max(t0, t1), why, hard, soft, KEPT_HEADING_SIGMA_DEG))
     return out
 
 
