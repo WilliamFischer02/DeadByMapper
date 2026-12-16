@@ -60,7 +60,7 @@ Window {
                 out.push({ header: true, label: maps[i].realm, name: "", status: "" })
                 last = maps[i].realm
             }
-            out.push({ header: false, label: "", id: maps[i].id, name: maps[i].name, status: maps[i].status })
+            out.push({ header: false, label: "", id: maps[i].id, name: maps[i].name, status: maps[i].status, train: maps[i].train || ({}) })
         }
         return out
     }

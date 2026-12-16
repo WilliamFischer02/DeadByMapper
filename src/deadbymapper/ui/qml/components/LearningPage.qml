@@ -1,7 +1,7 @@
 import QtQuick
 
 // Learning page: the Learning card at full height (switch, recording, digest, every learned topic)
-// and, beside it, what learn mode does and does not do - in the player's words.
+// and, beside it, how well each played map is trained and what learn mode does and does not do.
 // Small windows (docs/UI_DESIGN.md "Small windows"): side by side from bpTwoCol up, stacked below it;
 // the page scrolls when the window is shorter than the cards need.
 Item {
@@ -11,12 +11,13 @@ Item {
     readonly property real boxW: ps.box.width
     readonly property bool two: boxW >= theme.bpTwoCol
     readonly property int learnMin: 420
-    readonly property real sideH: Math.max(ps.height, how.naturalHeight, learnMin)
+    readonly property real rightNeed: how.naturalHeight + gap + training.naturalHeight
+    readonly property real sideH: Math.max(ps.height, rightNeed, learnMin)
 
     PageScroll {
         id: ps
         anchors.fill: parent
-        contentMinHeight: page.two ? page.sideH : page.learnMin + page.gap + how.naturalHeight
+        contentMinHeight: page.two ? page.sideH : page.learnMin + page.gap + page.rightNeed
 
     LearnCard {
         id: card
@@ -28,9 +29,9 @@ Item {
     Card {
         id: how
         x: page.two ? card.width + page.gap : 0
-        y: page.two ? 0 : card.height + page.gap
+        y: training.y + training.height + page.gap
         width: page.two ? 2 * Math.floor((page.boxW - x) / 2) : page.boxW
-        height: page.two ? page.sideH : naturalHeight
+        height: page.two ? Math.max(naturalHeight, page.sideH - y) : naturalHeight
         eyebrow: "How it learns"
         title: "Nothing to do in game"
         Column {
@@ -90,6 +91,15 @@ Item {
                 }
             }
         }
+    }
+
+    // how well each played map is trained (learning/readiness.py), best first
+    MapTrainingCard {
+        id: training
+        x: how.x
+        y: page.two ? 0 : card.height + page.gap
+        width: how.width
+        height: naturalHeight
     }
     }
 }

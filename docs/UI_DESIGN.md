@@ -392,6 +392,14 @@ The live pool grouped by realm, with status badges, on the left; the selected ma
 (click a row; the current map first) with the same detail the pane draws (MAP / TILES), the reference
 legend inside the map. A map without a layout says so ("the pane shows your route as a breadcrumb").
 
+**Map training** (`TrainingBar`, learning/readiness.py, docs/LEARNING.md "Map training"): every list row
+carries a 40 px bar - fill = the score 0..1, two hairline notches where "Finds areas" (0.35) and "Locks on"
+(0.70) begin; the map's own panel adds the stage word, "Limited by: ..." and "Likely left: ... (basis)".
+The Learning page lists every map played in learn mode, best trained first (`MapTrainingCard`). Meaning is
+never colour-only: the word, the fill length and the notches carry it; the colour repeats it (amber
+Learning, blue Finds areas, green Locks on, muted No data / Outline only). An untouched map is an empty
+track. No percentages: the score is a guess-laden model, the stage and the limit are what to read.
+
 ### Small windows (a layout system, not per-page patches)
 The owner keeps the dashboard on a small side screen. Every page is usable from **640 x 400 logical px**
 up and readable at 480 x 800; the window's minimum is 480 x 400 (`dashMinW` / `dashMinH`). The rules

@@ -138,6 +138,46 @@ Every learner follows one contract (`learning/learner.py`): `extract(session) ->
 Learners are auto-discovered from `learning/learners/*.py` (module-level `LEARNERS`), ordered by
 `requires`. `learners/sessions.py` is the minimal reference.
 
+## Map training (learning/readiness.py): how well a map is trained, honestly
+The Maps page (list and the map's own panel), the Learning page and the pane's quality line show one
+training level per map. It is a pure function of what the knowledge base really holds (`map_layout`
+section: trials, placements by hand and automatic, generator spots and how many trials agree on each,
+their spread), the map data (outline, floors, checked in game) and the turn rate's certainty.
+
+    a(n)   = 0 (n < 2), 0.6 (n = 2), 1.0 (n >= 3)      weight of a generator spot n trials agree on
+    C      = sum a(n) over the map's learned spots      confirmed spots
+    S      = spots seen at all
+    R      = routes placed by hand + sum(conf) of automatic fits the learner accepted (conf >= 0.75)
+    Q      = clamp(1 - (median spread of the confirmed spots - 1.5 m) / 6 m, 0.5, 1)   (1 without any)
+    P      = 1 - exp(-trials / 6)
+    terms  = 0.10 P + 0.25 (1 - exp(-R / 3)) + 0.50 min(1, C / 7) Q + 0.05 min(1, S / 10) [+ 0.10 walked]
+    base   = terms / 0.90       (/ 1.00 once the walked share of the outline is measured; not yet)
+    score  = 0.70 base, then
+             < 0.35 unless C >= 3 and the turn rate is not rough                 (gate to "Finds areas")
+             < 0.70 unless MEASURED: >= 3 trials checked, >= 2 correct locks, 0 wrong, one floor
+             = 0.70 + 0.30 min(1, correct / 5) once that gate is open           ("Locks on")
+    stage  = No data (no outline) | Outline only (never played) | Learning | Finds areas | Locks on
+
+- An untouched map is 0, a map without an outline is 0 - no friendly minimum.
+- Nothing reaches **Locks on** without measured correct locks on real trials: that number comes from the
+  autofit lane later (`FitMeasure`: trials scored, correct locks, false locks, median error). There are
+  none today, so no map can reach it; a two-floor map stops below it whatever is measured.
+- Agreeing data never lowers the score: every term grows with more trials, routes, accepted fits, spots
+  and confirmations (a test walks those steps). Only data that DISAGREES pulls it down: spots that spread
+  (Q) and a turn rate that becomes rough again.
+- **What limits it** is the first unmet item of: outline, played, floors, a placed route (or "the
+  automatic fits compete"), three confirmed spots, spots that agree, a settled turn rate, a checked lock,
+  more confirmed spots, an outline checked in game.
+- **What is likely left** (Learning -> Finds areas) simulates more placed trials at the player's OWN pace
+  - confirmed spot weight gained per placed route after each map's first, pooled over the maps with two or
+  more placed routes - when at least 3 such routes exist, else at a guessed 1.5 per trial; the sentence
+  always names its basis. Beyond Finds areas nobody can say how many trials a lock takes until locks are
+  checked, and it says "unknown". On the owner's knowledge (2026-12-15): measured pace 0.12 per placed
+  trial (5 routes on 4 maps), the best maps at 0.19 (Thompson House, Disturbed Ward), "about 20-25 more
+  placed trials" - the spots of different trials rarely agree yet.
+- All targets (7 confirmed spots, R / 3, trials / 6, the 0.35 / 0.70 stage lines) are GUESSES, named
+  constants in `readiness.py`, to be replaced by what the autofit lane measures.
+
 ## Timeline items (shared vocabulary between learners)
 `trial_timeline` turns a recorded trial into items other learners consume
 (`learning/labels.py` is authoritative): `state`, `trial`, `gen_counter`, `interaction`, `status`,

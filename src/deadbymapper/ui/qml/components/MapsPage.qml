@@ -16,7 +16,7 @@ Item {
     readonly property real boxW: ps.box.width
     readonly property bool two: boxW >= theme.bpTwoCol
     readonly property int listH: 220
-    readonly property int previewMin: 300
+    readonly property int previewMin: 380
 
     function showSelected() {
         for (var i = 0; i < libRows.length; ++i)
@@ -26,6 +26,12 @@ Item {
             }
     }
     onMapShownChanged: showSelected()
+    function trainOf(mapId) {
+        var maps = bridge.library.maps || []
+        for (var i = 0; i < maps.length; ++i)
+            if (maps[i].id === mapId) return maps[i].train || ({})
+        return ({})
+    }
 
     PageScroll {
         id: ps
@@ -101,7 +107,7 @@ Item {
                             Text {
                                 visible: !modelData.header
                                 x: 12
-                                width: parent.width - libBadge.width - 28
+                                width: parent.width - libBadge.width - 28 - (rowTrain.visible ? rowTrain.width + 10 : 0)
                                 height: parent.height
                                 verticalAlignment: Text.AlignVCenter
                                 elide: Text.ElideRight
@@ -112,6 +118,18 @@ Item {
                                 font.weight: parent.picked ? Font.DemiBold : Font.Normal
                             }
                             StatusBadge { id: libBadge; visible: !modelData.header; x: parent.width - width - 8; y: 6; status: modelData.status }
+                            // how well trained (the word is on the map's own panel; here the bar and its notches)
+                            TrainingBar {
+                                id: rowTrain
+                                objectName: "rowTraining"
+                                visible: !modelData.header && parent.width >= 220
+                                showWord: false
+                                barW: 40
+                                width: barW
+                                height: parent.height
+                                x: libBadge.x - width - 10
+                                train: modelData.train || ({})
+                            }
                             HoverHandler { id: rowHover; enabled: !modelData.header }
                             TapHandler { enabled: !modelData.header; onTapped: mp.pick(modelData.id) }
                         }
@@ -134,23 +152,76 @@ Item {
                         id: libCanvas
                         anchors.fill: parent
                         anchors.margins: 2
-                        anchors.bottomMargin: 32  // the learned line
+                        anchors.bottomMargin: trainPanel.height + 12  // training + the learned line
                         live: false
                         glass: 1.0
                         mapData: mp.mapPreview && mp.mapPreview.map ? mp.mapPreview.map : ({})
                         under: mp.mapPreview && mp.mapPreview.underlay ? mp.mapPreview.underlay : ({})
                     }
-                    // what play has taught about this map (bridge.library.learned)
-                    Text {
-                        objectName: "mapLearned"
+                    // how well trained this map is, and what play has taught about it (bridge.library)
+                    Column {
+                        id: trainPanel
+                        objectName: "mapTraining"
+                        readonly property var train: mp.trainOf(mp.mapShown)
                         anchors { left: parent.left; right: parent.right; bottom: parent.bottom; leftMargin: 14; rightMargin: 14; bottomMargin: 10 }
-                        height: 16
-                        verticalAlignment: Text.AlignVCenter
-                        elide: Text.ElideRight
-                        text: (bridge.library.learned || {})[mp.mapShown] || "Not played with learn mode yet"
-                        color: theme.textDim
-                        font.family: theme.font
-                        font.pixelSize: 11
+                        spacing: 3
+                        Item {
+                            width: parent.width
+                            height: 16
+                            Text {
+                                id: trainCap
+                                height: 16
+                                verticalAlignment: Text.AlignVCenter
+                                text: "TRAINING"
+                                color: theme.textMute
+                                font.family: theme.font
+                                font.pixelSize: 11
+                                font.weight: Font.DemiBold
+                                font.letterSpacing: 1.3
+                            }
+                            TrainingBar {
+                                objectName: "mapTrainingBar"
+                                x: trainCap.implicitWidth + 12
+                                width: parent.width - x
+                                height: 16
+                                barW: Math.max(48, Math.min(160, Math.round((parent.width - x) * 0.45)))
+                                train: trainPanel.train
+                            }
+                        }
+                        Text {
+                            width: parent.width
+                            visible: text !== ""
+                            wrapMode: Text.WordWrap
+                            maximumLineCount: 2
+                            elide: Text.ElideRight
+                            text: trainPanel.train.limit ? "Limited by: " + trainPanel.train.limit : ""
+                            color: theme.text
+                            font.family: theme.font
+                            font.pixelSize: 11
+                        }
+                        Text {
+                            width: parent.width
+                            visible: text !== ""
+                            wrapMode: Text.WordWrap
+                            maximumLineCount: 2
+                            elide: Text.ElideRight
+                            text: trainPanel.train.left ? "Likely left: " + trainPanel.train.left
+                                  + (trainPanel.train.basis ? " (" + trainPanel.train.basis + ")" : "") : ""
+                            color: theme.textDim
+                            font.family: theme.font
+                            font.pixelSize: 11
+                        }
+                        Text {
+                            objectName: "mapLearned"
+                            width: parent.width
+                            height: 16
+                            verticalAlignment: Text.AlignVCenter
+                            elide: Text.ElideRight
+                            text: (bridge.library.learned || {})[mp.mapShown] || "Not played with learn mode yet"
+                            color: theme.textDim
+                            font.family: theme.font
+                            font.pixelSize: 11
+                        }
                     }
                     Text {
                         visible: !libCanvas.hasMap

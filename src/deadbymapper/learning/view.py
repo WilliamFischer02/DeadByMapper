@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
+
+from .readiness import Pace, ReadinessInput, input_from_entry, pace_of
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,6 +30,8 @@ class MapProgress:
     confirmed: int = 0  # of them, found in two trials or more: only these steer the live map
     waiting_for: str = ""  # "" | "map outline" | "floors": why nothing can be learned there yet
     stale: bool = False  # the last rebuild failed: this is what was known before
+    # what the training bar is computed from (learning/readiness.py): the same entry, in its terms
+    basis: ReadinessInput | None = field(default=None, compare=False)
 
     def line(self) -> str:
         """One plain sentence for the player."""
@@ -63,9 +67,15 @@ def map_progress(section: dict[str, Any], *, min_trials: int = 2) -> tuple[MapPr
                 confirmed=sum(1 for c in gens if int(c.get("trials") or 0) >= min_trials),
                 waiting_for=str(k.get("waiting_for") or ""),
                 stale=bool(k.get("stale")),
+                basis=input_from_entry(str(map_id), k, has_outline=True),
             )
         )
     return tuple(out)
+
+
+def training_pace(maps: tuple[MapProgress, ...]) -> Pace:
+    """The player's own pace (confirmed spots per placed trial), from every map's entry."""
+    return pace_of(m.basis for m in maps if m.basis is not None)
 
 
 @dataclass(frozen=True, slots=True)

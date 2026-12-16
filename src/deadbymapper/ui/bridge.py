@@ -9,6 +9,7 @@ Performance rules
 
 from __future__ import annotations
 
+import dataclasses
 import itertools
 import logging
 import math
@@ -32,7 +33,8 @@ from ..core.events import (
     UserMarkGenerator,
     UserTrialControl,
 )
-from ..learning.view import LearnView, map_progress
+from ..learning.readiness import Readiness, ReadinessInput, readiness
+from ..learning.view import LearnView, MapProgress, map_progress, training_pace
 from ..localization.route_bend import KNOT_KINDS, pins_from
 from ..world.map_model import MapData
 from .pane_window import PANE_SIZE_STEPS, snap_pane_size
@@ -265,6 +267,39 @@ def calibration_view_dict(cv: Any) -> dict[str, Any]:
         "sensitivity": str(getattr(cv, "game_sensitivity", "") or ""),
         "fov": str(getattr(cv, "game_fov", "") or ""),
     }
+
+
+def readiness_dict(r: Readiness) -> dict[str, Any]:
+    return {
+        "score": round(r.score, 3),
+        "stage": r.stage,
+        "level": r.level,
+        "limit": r.limit,
+        "left": r.left,
+        "basis": r.basis,
+    }
+
+
+def map_training(maps: list[MapData], progress: tuple[MapProgress, ...], turn_rough: bool) -> dict[str, Any]:
+    """Per map id, how well trained it is (learning/readiness.py): from what the knowledge base holds about
+    it, its map data (outline, floors, checked in game) and how settled the turn rate is."""
+    by_id = {p.map_id: p for p in progress}
+    pace = training_pace(progress)
+    out: dict[str, Any] = {}
+    for m in maps:
+        has_outline = m.status != "stub"
+        verified = m.status == "verified" or (bool(m.floors) and all(f.verified for f in m.floors))
+        p = by_id.get(m.id)
+        base = p.basis if p is not None and p.basis is not None else ReadinessInput(map_id=m.id)
+        inp = dataclasses.replace(
+            base,
+            has_outline=has_outline and (base.has_outline or p is None),
+            multi_floor=m.is_multi_floor or base.multi_floor,
+            verified=verified,
+            turn_rough=turn_rough,
+        )
+        out[m.id] = readiness_dict(readiness(inp, pace))
+    return out
 
 
 def route_to_map(rx: float, ry: float, pose: Any) -> tuple[float, float] | None:
@@ -1488,10 +1523,25 @@ class AppBridge(QObject):
     def _library(self, snap: AppSnapshot) -> dict[str, Any]:
         reg = self._app.registry
         maps = sorted(reg.available(), key=lambda m: (m.realm, m.name))
+        rough = bool(calibration_view_dict(snap.calibration).get("rough", True))
+        key = (tuple((p, p.basis) for p in snap.learn.maps), rough, len(maps))
+        if getattr(self, "_training_key", None) != key:  # only when what it is built from changed
+            self._training_key = key
+            self._training = map_training(maps, snap.learn.maps, rough)
+        train: dict[str, Any] = self._training
+        trials = {p.map_id: p.trials for p in snap.learn.maps}
+        played = sorted(
+            (m for m in maps if trials.get(m.id, 0) > 0),
+            key=lambda m: (-train[m.id]["score"], m.name),
+        )
         return {
             "counts": snap.map_counts,
-            "maps": [{"id": m.id, "name": m.name, "realm": m.realm, "status": m.status} for m in maps],
+            "maps": [
+                {"id": m.id, "name": m.name, "realm": m.realm, "status": m.status, "train": train[m.id]} for m in maps
+            ],
             "learned": {p.map_id: p.line() for p in snap.learn.maps},
+            # the Learning page's list: every map played in learn mode, best trained first
+            "training": [{"id": m.id, "name": m.name, "trials": trials[m.id], **train[m.id]} for m in played],
         }
 
     # ------------------------------------------------------------------ properties
