@@ -115,17 +115,51 @@ def being_written(session_dir: Path) -> bool:
     return False
 
 
-def _is_current(prev: dict[str, Any] | None, ln: Learner) -> bool:
+def _is_current(prev: dict[str, Any] | None, ln: Learner, stamp: str | None = None) -> bool:
     """Evidence written by this learner version - or by a NEWER one: an older build that shares the
     knowledge folder (a dev checkout next to the installed app) must never re-extract downwards, or the
-    two builds overwrite each other's evidence for ever."""
+    two builds overwrite each other's evidence for ever. A learner with an input stamp is current only
+    for the input it was extracted from (``input_stamp``)."""
     if prev is None:
         return False
     version = prev.get("version")
-    return isinstance(version, int) and version >= ln.version
+    if not (isinstance(version, int) and version >= ln.version):
+        return False
+    return stamp is None or str(prev.get("stamp", "")) == stamp
 
 
-def needs_digest(session_dir: Path, store: KnowledgeStore, learners: list[Learner]) -> bool:
+def input_stamp(ln: Learner, store: KnowledgeStore, session_id: str) -> str | None:
+    """Optional learner hook ``input_stamp(store, session_id) -> str``: a fingerprint of what the learner reads
+    besides the session and its upstream evidence - the player's moved generators on the Routes page
+    (``leg_review``). When it changes, just that learner is due again, for just that session; no other learner
+    and no version bump is involved. "" = this session gives the learner nothing to do: a session it never
+    extracted is not pending for it (a new learner of this kind costs the owner no digest of old sessions)."""
+    fn = getattr(ln, "input_stamp", None)
+    if fn is None:
+        return None
+    try:
+        return str(fn(store, session_id))
+    except Exception:
+        log.exception("input stamp of %s failed on %s", ln.name, session_id)
+        return None
+
+
+def _nothing_to_do(
+    ln: Learner, stamp: str | None, prev: dict[str, Any] | None, store: KnowledgeStore, sid: str
+) -> bool:
+    return stamp == "" and prev is None and not store.has_evidence(ln.name, sid)
+
+
+def _record(ln: Learner, items: int, stamp: str | None) -> dict[str, Any]:
+    rec: dict[str, Any] = {"version": ln.version, "items": items}
+    if stamp is not None:
+        rec["stamp"] = stamp
+    return rec
+
+
+def needs_digest(session_dir: Path, store: KnowledgeStore, learners: list[Learner], *, stamps: bool = True) -> bool:
+    """``stamps=False``: leave learners with an input stamp out (the service asks after a digest whether a
+    learner can NEVER run on the session; a changed stamp means the player changed something meanwhile)."""
     entry = store.ledger()["sessions"].get(session_dir.name)
     if entry is None:
         return True
@@ -134,10 +168,13 @@ def needs_digest(session_dir: Path, store: KnowledgeStore, learners: list[Learne
     if "audio_game_only" not in entry and any(getattr(ln, "game_audio_only", False) for ln in learners):
         return True  # digested before sound was vetted: one more (cheap) pass purges what must go
     for ln in learners:
+        stamp = input_stamp(ln, store, session_dir.name)
+        if stamp is not None and (not stamps or _nothing_to_do(ln, stamp, done.get(ln.name), store, session_dir.name)):
+            continue
         # On record as done but with no evidence on disk is NOT done: a build before review 6 could leave
         # that behind when its worker was ended inside a re-extraction. The digest redoes such a learner
         # (``stored is None``); this makes the session pending so that it gets the chance.
-        if not _is_current(done.get(ln.name), ln) or not store.has_evidence(ln.name, session_dir.name):
+        if not _is_current(done.get(ln.name), ln, stamp) or not store.has_evidence(ln.name, session_dir.name):
             if ln.needs_media and not media:
                 continue  # cannot improve on what we have
             return True
@@ -206,6 +243,11 @@ def digest_session(
             if should_stop is not None and should_stop():
                 report.skipped[ln.name] = "interrupted"
                 continue
+            # (read BEFORE the extraction: an input changed while it runs leaves the session pending)
+            stamp = input_stamp(ln, store, session.id)
+            if _nothing_to_do(ln, stamp, entry["learners"].get(ln.name), store, session.id):
+                session_evidence[ln.name] = []
+                continue
             if getattr(ln, "game_audio_only", False) and not game_audio:
                 had = store.evidence_doc(ln.name, session.id)
                 had_v = had.get("version") if had is not None else None
@@ -225,15 +267,15 @@ def digest_session(
                 if purge:
                     store.clear_evidence(ln.name, session.id)  # snippets included
                     store.write_evidence(ln.name, session.id, ln.version, [])
-                if not _is_current(entry["learners"].get(ln.name), ln):
+                if not _is_current(entry["learners"].get(ln.name), ln, stamp):
                     # ALWAYS on record, also when the (empty) evidence was already there: otherwise the
                     # session stays pending for ever (review 6: a worker process every five seconds).
-                    entry["learners"][ln.name] = {"version": ln.version, "items": 0}
+                    entry["learners"][ln.name] = _record(ln, 0, stamp)
                     store.write_ledger(ledger)
                 session_evidence[ln.name] = []
                 report.skipped[ln.name] = "sound is not provably the game's own"
                 continue
-            current = _is_current(entry["learners"].get(ln.name), ln)
+            current = _is_current(entry["learners"].get(ln.name), ln, stamp)
             stored = store.evidence_doc(ln.name, session.id)
             # Better evidence upstream (a re-extracted timeline) makes what was derived from it stale:
             # the learners built on it re-extract too, even at an unchanged version.
@@ -279,7 +321,7 @@ def digest_session(
                 continue
             store.write_evidence(ln.name, session.id, ln.version, items)
             session_evidence[ln.name] = items
-            entry["learners"][ln.name] = {"version": ln.version, "items": len(items)}
+            entry["learners"][ln.name] = _record(ln, len(items), stamp)
             # Everything built on the evidence that was just replaced is no longer done - in the SAME
             # ledger write. This run redoes it next (``stale``), but a digest that is stopped or ended
             # here used to leave the dependents "current" on the old upstream for good (review 6b).
