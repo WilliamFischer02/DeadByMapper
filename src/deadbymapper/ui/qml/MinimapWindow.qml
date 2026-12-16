@@ -82,7 +82,9 @@ Window {
     readonly property int vx: u(8)
     readonly property int vy: u(64)
     readonly property int vw: width - 2 * vx
-    readonly property int vh: height - u(36) - vy
+    // the key strip (lowest row) takes its own height from the map, nothing else moves relative to the map
+    readonly property int stripH: keyStrip.shown ? u(12) : 0
+    readonly property int vh: height - u(36) - stripH - vy
 
     function statusText() {
         if (loading) return "LOADING"
@@ -406,7 +408,8 @@ Window {
             anchors { left: parent.left
                       right: placeLegend.visible ? placeLegend.left : tally.visible ? tally.left : legend.visible ? legend.left : parent.right
                       bottom: parent.bottom; leftMargin: pane.u(16)
-                      rightMargin: placeLegend.visible || tally.visible || legend.visible ? pane.u(12) : pane.u(16); bottomMargin: pane.u(10) }
+                      rightMargin: placeLegend.visible || tally.visible || legend.visible ? pane.u(12) : pane.u(16)
+                      bottomMargin: pane.u(10) + pane.stripH }
             height: pane.u(16)
             visible: !markChip.visible  // one line: a key's confirmation takes it for a moment
             verticalAlignment: Text.AlignVCenter
@@ -474,6 +477,75 @@ Window {
                 font.family: theme.font
                 font.pixelSize: pane.tu(11)
                 elide: Text.ElideRight
+            }
+        }
+
+        // The app's own keys, the lowest row: |glyph F6|glyph F7|... - the glyph is the one on the map and in the
+        // pill. Keys from the live keymap (bridge.paneKeys), in key order. Quiet: no fill, `textMute`, smaller than
+        // the hint; a pressed key's cell lights (to the hint's ink, never brighter) for the pill's 2 s. Too narrow:
+        // the spacing goes first, then the strip.
+        Item {
+            id: keyStrip
+            objectName: "paneKeyStrip"
+            readonly property var keys: bridge.paneKeys || []
+            readonly property int textPx: Math.max(10, Math.round(pane.tu(11) * 0.85))
+            readonly property int g: pane.u(8)
+            readonly property real avail: pane.width - 2 * pane.u(16)
+            function widthAt(pad, gap) {
+                var w = keys.length + 1  // 1 px separators, one before each cell and one at the end
+                for (var i = 0; i < keys.length; ++i)
+                    w += 2 * pad + g + gap + Math.ceil(keyFm.advanceWidth(keys[i].key))
+                return w
+            }
+            readonly property bool roomy: widthAt(pane.u(8), pane.u(4)) <= avail
+            readonly property int pad: roomy ? pane.u(8) : pane.u(4)
+            readonly property int gap: roomy ? pane.u(4) : pane.u(2)
+            readonly property bool shown: keys.length > 0 && widthAt(pad, gap) <= avail
+            visible: shown
+            x: pane.u(16)
+            y: pane.height - pane.u(4) - height
+            width: keyRow.width
+            height: pane.u(12)
+
+            FontMetrics {
+                id: keyFm
+                font.family: theme.font
+                font.pixelSize: keyStrip.textPx
+            }
+            Row {
+                id: keyRow
+                height: parent.height
+                Repeater {
+                    model: keyStrip.keys
+                    Item {
+                        id: cell
+                        objectName: "keyCell"
+                        readonly property string key: modelData.key
+                        readonly property bool lit: modelData.kind === (pane.hud.markFlash || "")
+                        width: 1 + 2 * keyStrip.pad + keyStrip.g + keyStrip.gap + keyText.width
+                        height: keyRow.height
+                        Rectangle { x: 0; y: Math.round((parent.height - height) / 2); width: 1; height: pane.u(10); color: theme.hairline }
+                        MarkGlyph {
+                            x: 1 + keyStrip.pad
+                            anchors.verticalCenter: parent.verticalCenter
+                            kind: modelData.kind
+                            g: keyStrip.g
+                            opacity: cell.lit ? 1.0 : 0.55
+                        }
+                        Text {
+                            id: keyText
+                            x: 1 + keyStrip.pad + keyStrip.g + keyStrip.gap
+                            width: Math.ceil(keyFm.advanceWidth(text))
+                            height: parent.height
+                            verticalAlignment: Text.AlignVCenter
+                            text: modelData.key
+                            color: cell.lit ? theme.textDim : theme.textMute
+                            font.family: theme.font
+                            font.pixelSize: keyStrip.textPx
+                        }
+                    }
+                }
+                Rectangle { y: Math.round((parent.height - height) / 2); width: 1; height: pane.u(10); color: theme.hairline }
             }
         }
     }

@@ -140,6 +140,22 @@ SNAP_GATE_M = 8.0
 MAPPED_STATUSES = (PoseStatus.LOCKED, PoseStatus.CONVERGING, PoseStatus.LOST, PoseStatus.SEARCHING)
 
 
+# The pane's key strip (lowest row): one cell per app key that has a glyph (MarkGlyph). There is no pallet
+# key - pallets are noticed by themselves.
+PANE_KEY_KINDS = ("floor_change", "minimap", "note", "generator", "exit_gate")
+
+
+def pane_keys(hotkeys: dict[int, str]) -> list[dict[str, str]]:
+    """The live keymap's own keys as strip cells, in key order: a rebound key moves, a removed one goes."""
+    from ..input.keymap import VK_NAME
+
+    return [
+        {"key": VK_NAME.get(vk, f"0x{vk:02X}"), "kind": kind}
+        for vk, kind in sorted(hotkeys.items())
+        if kind in PANE_KEY_KINDS
+    ]
+
+
 def clamp_opacity(v: float) -> float:
     if not math.isfinite(v):
         return PANE_OPACITY_MAX
@@ -1500,6 +1516,8 @@ class AppBridge(QObject):
     # how long a key's confirmation stays (the pane's toast fades out over its last 400 ms)
     markFlashMs = Property(int, lambda self: int(MARK_FLASH_S * 1000), constant=True)
     paneHotkey = Property(str, lambda self: self._hotkey_name("minimap"), constant=True)  # show / hide the minimap
+    # the pane's key strip: [{key, kind}] in key order, from the live keymap (read once, like the names above)
+    paneKeys = Property("QVariantList", lambda self: pane_keys(self._app.keymap.hotkeys), constant=True)
 
     def _hotkey_name(self, kind: str) -> str:
         from ..input.keymap import VK_NAME
