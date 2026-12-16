@@ -41,6 +41,45 @@ $UserDir = if ($env:DBM_USER_DIR) { $env:DBM_USER_DIR } else { Join-Path $env:LO
 $StopFile = Join-Path $UserDir "recorder.stop"
 $StatusFile = Join-Path $UserDir "recorder.status.json"
 
+function Assert-RecorderDir {
+    # robocopy /MIR EMPTIES the target of everything the build does not have: only ever a folder of our own.
+    $full = [IO.Path]::GetFullPath($RecorderDir).TrimEnd('\')
+    $leaf = Split-Path $full -Leaf
+    $root = [IO.Path]::GetPathRoot($full).TrimEnd('\')
+    $user = [IO.Path]::GetFullPath($UserDir).TrimEnd('\')
+    $app = [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA "Programs\DeadByMapper")).TrimEnd('\')
+    if ($leaf -ine "DeadByMapperRecorder") { throw "refusing RecorderDir '$full': its last part must be DeadByMapperRecorder" }
+    if ($full -ieq $root) { throw "refusing RecorderDir '$full': a drive root" }
+    if ($full -ieq $user) { throw "refusing RecorderDir '$full': that is the user folder" }
+    if ($full -ieq $app) { throw "refusing RecorderDir '$full': that is the app's install folder" }
+}
+
+function Assert-CompleteBuild {
+    # A build that PyInstaller is still writing (or that failed half-way) must not be installed.
+    $srcExe = Join-Path $Source "DeadByMapper.exe"
+    if (-not (Test-Path $srcExe)) { throw "No build at $Source - run packaging\build.ps1 first" }
+    if (-not (Test-Path (Join-Path $Source "_internal"))) { throw "incomplete build at $Source (no _internal folder) - rebuild first" }
+    $probe = Join-Path $env:TEMP "DeadByMapper-recorder-probe"
+    New-Item -ItemType Directory -Force -Path $probe | Out-Null
+    $out = Join-Path $probe "version.txt"
+    $old = $env:DBM_USER_DIR
+    $env:DBM_USER_DIR = $probe  # --version writes nothing, but the launcher's fault log must not go to the player's folder
+    try {
+        $p = Start-Process -FilePath $srcExe -ArgumentList "--version" -PassThru -NoNewWindow `
+            -RedirectStandardOutput $out -RedirectStandardError (Join-Path $probe "version.err.txt")
+        $null = $p.Handle
+        if (-not $p.WaitForExit(60000)) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue; throw "timeout" }
+        $text = (Get-Content $out -Raw -ErrorAction SilentlyContinue) + ""
+        if ($p.ExitCode -ne 0 -or $text -notmatch "DeadByMapper") { throw "exit $($p.ExitCode): $text" }
+        Write-Host "    build answers: $($text.Trim())"
+    } catch {
+        throw "incomplete or broken build at ${Source}: DeadByMapper.exe --version did not answer ($_) - rebuild first"
+    } finally {
+        $env:DBM_USER_DIR = $old
+        Remove-Item -Recurse -Force $probe -ErrorAction SilentlyContinue
+    }
+}
+
 function Get-RecorderProcess {
     # Only copies running FROM the recorder folder (never the app, never a smoke test from dist\).
     $full = [IO.Path]::GetFullPath($Exe)
@@ -71,13 +110,13 @@ function Stop-Recorder {
 }
 
 function Install-Recorder {
-    if (-not (Test-Path (Join-Path $Source "DeadByMapper.exe"))) { throw "No build at $Source - run packaging\build.ps1 first" }
+    Assert-CompleteBuild
     if (@(Get-RecorderProcess)) { throw "the recorder is running - use 'update' (it stops and restarts it)" }
     Write-Host "==> copying $Source -> $RecorderDir" -ForegroundColor Cyan
     New-Item -ItemType Directory -Force -Path $RecorderDir | Out-Null
     # /XF: the renamed exe is ours, robocopy must not delete it as "extra" before the new one is in place
     robocopy $Source $RecorderDir /MIR /XF $ExeName /R:2 /W:2 /NFL /NDL /NJH /NJS /NP | Out-Null
-    if ($LASTEXITCODE -ge 8) { throw "robocopy failed ($LASTEXITCODE)" }
+    if ($LASTEXITCODE -ge 8) { throw "robocopy failed ($LASTEXITCODE): the copy in $RecorderDir is incomplete and the recorder was NOT started - fix the cause and run install again" }
     Move-Item -Force (Join-Path $RecorderDir "DeadByMapper.exe") $Exe
     $global:LASTEXITCODE = 0
     Write-Host "    installed: $Exe"
@@ -143,6 +182,7 @@ function Show-Status {
     Write-Host "  log:        $UserDir\logs\recorder.log"
 }
 
+Assert-RecorderDir
 switch ($Action) {
     "install" {
         Install-Recorder

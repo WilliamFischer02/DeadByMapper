@@ -165,6 +165,18 @@ uv run python tools/learn.py tidy [--apply]      # sessions in which nothing was
 uv run python tools/session_media.py <session> --frames 30 --out <dir>   # look inside a session
 ```
 
+## The background recorder (records while the app is closed)
+`DeadByMapper.exe --recorder` (installed and run from its own folder by `scripts\recorder.ps1`) records
+sessions in exactly this format **even when the Learn mode switch is OFF**: it is a separate program you
+start on purpose. It records only while Dead by Daylight runs and the app is closed, with the same masks
+and gates (names blacked out, game sound only, gated input incl. F9 / F10 / F8 / F6). When you start the
+app it closes its session and hands over in about a second (a trial in progress is split in two
+sessions; the app records the rest only if ITS Learn mode is on); when you close the app it takes over
+again. It never digests: the app learns from its sessions at its next start and applies the footage
+budget to them. It never deletes anything; above the budget + 10 GB it pauses until the app has tidied
+up. Stop: `scripts\recorder.ps1 stop` (a clean exit). Status: `recorder.ps1 status`, `recorder.status.json`,
+`logs\recorder.log`, and one line in the app's log at every app start.
+
 ## Fair play and privacy (docs/FAIR_PLAY.md is binding)
 - Learn mode observes exactly what normal mode observes - the player's own screen, the game's own
   audio (process loopback), the player's own gated inputs. It adds storage, not new sensing.

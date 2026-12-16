@@ -37,7 +37,7 @@ import logging
 import os
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import numpy as np
 
@@ -337,7 +337,11 @@ class CalibrationStore:
     for the groups whose evidence decided it and replaced by ``layouts`` at the next save.
 
     ``readonly`` stores never write (offline learners, probes): the per-PC folder belongs to the live app.
+    ``process_readonly`` makes every store of this PROCESS read-only: the background recorder sets it (it
+    reads what the app decided and never writes the app's files - also not after it has handed over).
     """
+
+    process_readonly: ClassVar[bool] = False
 
     def __init__(self, path: Path, *, readonly: bool = False) -> None:
         self.path = path
@@ -396,7 +400,7 @@ class CalibrationStore:
     def save_layout(self, record: dict[str, Any], group: str = "trial") -> bool:
         """Write one group's layout record, keeping everything else in the file (replaced as a whole).
         An old single ``layout`` record is carried over into the groups it covers, then dropped."""
-        if self.readonly:
+        if self.readonly or CalibrationStore.process_readonly:
             return False
         try:
             doc = self._read()
