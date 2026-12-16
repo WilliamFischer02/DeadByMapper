@@ -37,6 +37,7 @@ from .measurements import EXIT_GATE_STANDOFF_M, GENERATOR_STANDOFF_M
 from .occupancy import Occupancy
 from .path_matcher import LandmarkSet
 from .route_bend import Bend, Pin, pins_from
+from .route_edit import Anchor, anchors_from
 from .track import Route, TrackSamples, integrate, thin_route
 
 if TYPE_CHECKING:
@@ -125,7 +126,10 @@ class TrialData:
     statuses: list[tuple[float, str]] = field(default_factory=list)
     manual: tuple[float, float, float, float | None] | None = None  # player's (x0, y0, psi, dpc used)
     manual_scale: float = 1.0  # the size the player gave the route (map = scale * R(psi) @ route + (x0, y0))
-    pins: tuple[Pin, ...] = ()  # single stops the player moved to where they really were (route_bend)
+    pins: tuple[Pin, ...] = ()  # single stops the player moved to where they really were (route_bend; old labels)
+    anchors: tuple[Anchor, ...] = ()  # the player's keyframes (route_edit; label key "anchors")
+    joins: tuple[tuple[float, ...], ...] = ()  # stop times the player said are one object
+    splits: tuple[float, ...] = ()  # ... and the ones they said are not
     batch: dict[str, Any] | None = None  # evidence item of the batch alignment
     start_logp: F64 | None = None  # (H, P) smoothed start-pose log posterior (map grid geometry)
     cues: list[tuple[float, str]] = field(default_factory=list)  # (t_s, exit_tail.EXIT_TICK_KINDS) if known
@@ -157,6 +161,12 @@ class TrialData:
         """The route on the map under a placement, with the stops the player moved."""
         stops = [(float(s.get("t0_s", 0.0)), str(s.get("what", ""))) for s in self.stops]
         return Bend(route.t_s, route.x, route.y, route.length, stops, placement, self.pins)
+
+    def edit_anchors(self, route: Route, placement: tuple[float, float, float, float]) -> tuple[Anchor, ...]:
+        """Every keyframe of this trial: the label's ``anchors`` and the old ``pins`` that still match a stop (a pin
+        whose stop is gone says nothing, as before). One per moment, the new key wins."""
+        legacy = [p.to_json() for p in self.bend(route, placement).used] if self.pins else []
+        return anchors_from([*legacy, *(a.to_json() for a in self.anchors)])
 
     def learn_stops(self, route: Route) -> list[tuple[int, str, float, float]]:
         """(sample index, kind, confidence, t0_s) of stops that can become spots."""
@@ -671,31 +681,70 @@ def _rigid_points(td: TrialData, al: Alignment, *, weight: float = 1.0) -> list[
     return out
 
 
+ANCHOR_SAME_STOP_S = 1.0  # a keyframe this close to a stop's start is the player's word for that stop
+ANCHOR_EXACT_M = 2.0  # Anchor.sigma_m of an "exact" keyframe; what it says beyond that is doubt ("about here")
+
+
 def _placed_points(td: TrialData, al: Alignment) -> list[tuple[str, float, float, float, str]]:
-    """Stops of a trial the player placed. A stop they moved is their word for that very stop: full weight, no
-    drift. The others drift from the nearest one they moved (either way along the path), not from the start - and
-    the farther that one had to be moved, the less the route around it is worth: a stop nobody touched beside one
-    that was 40 m off is most likely off as well."""
-    if not td.pins:
-        return _rigid_points(td, al)
+    """Stops of a trial the player placed: rigid without keyframes (unchanged), else from the solved route
+    (``_solved_points``). Keyframes with source "auto" are never learned from."""
     r = td.route(al.dpc or td.dpc)
-    bend = td.bend(r, (al.x0, al.y0, al.psi, al.scale))
-    fixed = [(k.l, k.moved_m) for k in bend.knots if k.pinned]
-    if not fixed:  # analysed again since: no moved stop is where a stop is now (review 12)
+    player = tuple(a for a in td.edit_anchors(r, (al.x0, al.y0, al.psi, al.scale)) if a.source != "auto")
+    if not player:
         return _rigid_points(td, al)
+    return _solved_points(td, al, r, player)
+
+
+def _doubt2(a: Anchor) -> float:
+    """Variance (m^2) a keyframe admits beyond an exact one."""
+    return max(a.sigma_m**2 - ANCHOR_EXACT_M**2, 0.0)
+
+
+def _solved_points(
+    td: TrialData, al: Alignment, r: Route, anchors: tuple[Anchor, ...]
+) -> list[tuple[str, float, float, float, str]]:
+    """Stops of a trial with keyframes, where the route solver (``route_solve``) puts them. A stop with a keyframe on
+    it is the player's word for that very stop: at the keyframe, full weight when it is exact; an "about here" one
+    counts for what it says (6 m: below ``CONFIRM_MIN_WEIGHT``, it cannot confirm a spot). The others
+    drift from the nearest
+    keyframe of their piece (along the path, STOP_DRIFT_FRAC), the farther that one had to be moved from the
+    placement the less the route around it is worth (a stop beside one that was 40 m off is most likely off as well),
+    a keyframe beyond a carry or hook counts CARRY_TRUST less per break, and where the route had to bend beyond what
+    dead reckoning does (strain > 1) the stop counts 1 / strain^2."""
+    from .route_edit import RouteEdit
+    from .route_solve import route_input_from, solve_route
+
+    inp = route_input_from(td, al.dpc or td.dpc, r)
+    sol = solve_route(inp, RouteEdit(al.x0, al.y0, al.psi, al.scale, anchors, td.joins, td.splits))
+    c, sn = al.scale * math.cos(math.radians(al.psi)), al.scale * math.sin(math.radians(al.psi))
+    pieces = inp.pieces
+    t = inp.t
+
+    def piece_of(tv: float) -> int:
+        return next((k for k, (i0, i1) in enumerate(pieces) if t[i0] - 1e-6 <= tv <= t[i1 - 1] + 1e-6), -1)
+
+    keys = []
+    for a in anchors:
+        i = int(np.clip(np.searchsorted(t, a.t), 0, len(t) - 1))
+        bx, by = c * r.x[i] - sn * r.y[i] + al.x0, sn * r.x[i] + c * r.y[i] + al.y0
+        keys.append((a, float(np.interp(a.t, t, r.length)), piece_of(a.t), math.hypot(a.x - bx, a.y - by)))
     out = []
-    for i, kind, conf, t in td.learn_stops(r):
-        x, y = bend.at(t)
-        moved, _d = bend.pinned_near(t)
-        if moved:
-            out.append((kind, x, y, 1.0, td.key))
+    for i, kind, conf, ts in td.learn_stops(r):
+        own = [k for k in keys if abs(k[0].t - ts) <= ANCHOR_SAME_STOP_S]
+        if own:
+            a = min((k[0] for k in own), key=lambda v: (abs(v.t - ts), v.sigma_m))
+            out.append((kind, a.x, a.y, 1.0 / (1.0 + _doubt2(a) / 9.0), td.key))
             continue
+        p = piece_of(ts)
+        if p < 0:
+            continue  # inside a carry / hook: drawn as a link, nothing walked
         here = float(r.length[i])
-        near, off = min(fixed, key=lambda v: abs(v[0] - here))
-        lo, hi = sorted((near, here))
-        n_carry = sum(1 for c in r.carries if lo < float(r.length[min(c.i1, len(r.length) - 1)]) <= hi)
-        drift = math.hypot(STOP_DRIFT_FRAC * (hi - lo), off)
-        out.append((kind, x, y, conf * (CARRY_TRUST**n_carry) / (1.0 + (drift / 3.0) ** 2), td.key))
+        a, at, ap, off = min(keys, key=lambda k: (abs(k[2] - p), abs(k[1] - here)))
+        x, y = sol.at(ts, t)
+        drift = math.sqrt((STOP_DRIFT_FRAC * (at - here)) ** 2 + off**2 + _doubt2(a))
+        strain = max(float(sol.strain[i]), 1.0)
+        w = conf * (CARRY_TRUST ** abs(ap - p)) / (1.0 + (drift / 3.0) ** 2) / strain**2
+        out.append((kind, x, y, w, td.key))
     return out
 
 
@@ -1060,6 +1109,50 @@ def pin_labels(store: KnowledgeStore, session: str) -> dict[int, tuple[Pin, ...]
     return out
 
 
+def edit_labels(
+    store: KnowledgeStore, session: str
+) -> dict[int, tuple[tuple[Anchor, ...], tuple[tuple[float, ...], ...], tuple[float, ...]]]:
+    """trial -> the player's keyframes, joins and splits (the review screen's alignment label; read defensively)."""
+    from ..learning.placement import REVIEW_OWNER
+    from ..learning.store import read_json
+
+    items = read_json(store.root / "labels" / f"{session}.{REVIEW_OWNER}.json", None)
+    out: dict[int, tuple[tuple[Anchor, ...], tuple[tuple[float, ...], ...], tuple[float, ...]]] = {}
+    for it in items if isinstance(items, list) else []:
+        if not isinstance(it, dict) or it.get("kind") != "alignment":
+            continue
+        try:
+            trial = int(it["trial"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        out[trial] = (anchors_from(it.get("anchors")), joins_from(it.get("joins")), splits_from(it.get("splits")))
+    return out
+
+
+def joins_from(raw: Any) -> tuple[tuple[float, ...], ...]:
+    out = []
+    for j in raw if isinstance(raw, (list, tuple)) else []:
+        try:
+            ts = tuple(sorted({round(float(v), 2) for v in j if math.isfinite(float(v))}))
+        except (TypeError, ValueError):
+            continue
+        if len(ts) >= 2:
+            out.append(ts)
+    return tuple(out)
+
+
+def splits_from(raw: Any) -> tuple[float, ...]:
+    out = set()
+    for v in raw if isinstance(raw, (list, tuple)) else []:
+        try:
+            f = float(v)
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(f):
+            out.add(round(f, 2))
+    return tuple(sorted(out))
+
+
 def load_start_posterior(store: KnowledgeStore, learner: str, session: str, trial: int) -> F64 | None:
     path = store.root / "evidence" / learner / session / f"start_{trial}.npz"
     if not path.exists():
@@ -1098,6 +1191,7 @@ def map_trials(store: KnowledgeStore, map_id: str, *, learner: str = "map_layout
         if placed is not None:
             td.manual, td.manual_scale = placed[:4], placed[4]
             td.pins = pin_labels(store, sess).get(int(t.get("trial", 0)), ())
+            td.anchors, td.joins, td.splits = edit_labels(store, sess).get(int(t.get("trial", 0)), ((), (), ()))
         td.batch = batches.get(td.key)
         if td.batch is not None and td.batch_is_stale(td.batch):
             td.batch = None  # made with a turn rate since disproved: neither its shape nor its place counts
@@ -1189,6 +1283,7 @@ def routes_for_placement(store: KnowledgeStore, registry: MapRegistry, *, limit:
         r = td.route(dpc)
         xy = thin_route(np.stack([r.x, r.y], axis=1))
         bend = td.bend(r, (*td.manual[:3], td.manual_scale)) if td.manual is not None and td.pins else None
+        anchors = td.edit_anchors(r, (*td.manual[:3], td.manual_scale)) if td.manual is not None else ()
         stops = []
         for s in td.stops:
             what = str(s.get("what", ""))
@@ -1230,15 +1325,24 @@ def routes_for_placement(store: KnowledgeStore, registry: MapRegistry, *, limit:
                 dpc=dpc,
                 pins=bend.used if bend is not None else (),
                 lost_pins=len(td.pins) - len(bend.used) if bend is not None else 0,
-                on_map=_bent_view(r, bend) if bend is not None and bend.used else None,
+                on_map=_solved_view(td, r, dpc, anchors) if anchors else None,
+                anchors=anchors,
+                joins=td.joins if td.manual is not None else (),
+                splits=td.splits if td.manual is not None else (),
             )
         )
     return out
 
 
-def _bent_view(r: Route, bend: Bend) -> tuple[tuple[float, float], ...]:
-    """The bent line in map metres, thinned for display."""
-    xy = thin_route(bend.points(np.stack([r.x, r.y], axis=1), r.length))
+def _solved_view(td: TrialData, r: Route, dpc: float, anchors: tuple[Anchor, ...]) -> tuple[tuple[float, float], ...]:
+    """The solved line in map metres (``route_solve``, every keyframe incl. proposals), thinned for display."""
+    from .route_edit import RouteEdit
+    from .route_solve import route_input_from, solve_route
+
+    assert td.manual is not None
+    inp = route_input_from(td, dpc, r)
+    sol = solve_route(inp, RouteEdit(*td.manual[:3], td.manual_scale, anchors, td.joins, td.splits))
+    xy = thin_route(np.stack([sol.x, sol.y], axis=1))
     return tuple((round(float(x), 2), round(float(y), 2)) for x, y in xy)
 
 
@@ -1251,8 +1355,14 @@ def apply_placement(
     scale: float = 1.0,
     dpc: float | None = None,
     pins: Sequence[Pin] = (),
+    anchors: Sequence[Anchor] = (),
+    joins: Sequence[Sequence[float]] = (),
+    splits: Sequence[float] = (),
 ) -> None:
     """Write (or remove, ``None``) the player's placement of one trial and re-learn that map now.
+
+    ``anchors`` / ``joins`` / ``splits``: the route editor's keyframes and object decisions (``route_edit``), saved
+    next to the old fields (``pins`` stays for old callers: an older app reads it and ignores the new keys).
 
     ``scale``: the size the player gave the route. ``dpc``: the turn rate the route was DRAWN with on the
     page (``TrialRoute.dpc``) - the placement is only true for that shape."""
@@ -1296,6 +1406,9 @@ def apply_placement(
                 "scale": round(placed_scale(scale), 4),
                 "placed_unix": round(time.time(), 1),
                 **({"pins": [p.to_json() for p in pins]} if pins else {}),
+                **({"anchors": [a.to_json() for a in anchors_from(list(anchors))]} if anchors else {}),
+                **({"joins": [list(j) for j in joins_from(joins)]} if joins_from(joins) else {}),
+                **({"splits": list(splits_from(splits))} if splits_from(splits) else {}),
             }
         )
     write_manual_labels(store, session, items, owner=REVIEW_OWNER)

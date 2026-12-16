@@ -153,6 +153,10 @@ def review_lines(legs: list[dict[str, Any]], *, footage_pending: bool = False) -
     ]
 
 
+def _json(a: Any) -> Any:
+    return a.to_json() if hasattr(a, "to_json") else a
+
+
 def route_view(r: Any, mp: MapData | None, *, now: float | None = None) -> dict[str, Any]:
     """One TrialRoute for the Routes page: words for the list, points for the placer, and where the
     route starts: the player's placement, else the automatic suggestion, else centred on the map."""
@@ -191,6 +195,10 @@ def route_view(r: Any, mp: MapData | None, *, now: float | None = None) -> dict[
             "psi": round(start[2] % 360.0, 1),
             "scale": round(_f(r.scale, 1.0), 3) if r.placed is not None else 1.0,
             "pins": [p.to_json() for p in r.pins] if r.placed is not None else [],  # stops moved one by one
+            # what the player said on the editor (M16): keyframes, generators that are one, visits that are not
+            "anchors": [_json(a) for a in (getattr(r, "anchors", ()) or ())] if r.placed is not None else [],
+            "joins": [list(j) for j in (getattr(r, "joins", ()) or ())] if r.placed is not None else [],
+            "splits": list(getattr(r, "splits", ()) or ()) if r.placed is not None else [],
         },
         # the bent line on the map, drawn until the timed route is loaded (the bend needs its times)
         "onMap": [{"x": x, "y": y} for x, y in (r.on_map or ())],

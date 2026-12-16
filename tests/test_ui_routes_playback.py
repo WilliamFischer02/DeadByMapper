@@ -726,31 +726,40 @@ def test_the_route_can_be_sized_with_visible_buttons_and_the_size_is_saved(qt, l
         dash = _window(qt, "DeadByMapper")
         dash.setProperty("page", "routes")
         assert _wait(qt, bridge, lambda: len(bridge.routes.get("items", [])) == 1)
-        placer, button = dash.findChild(QObject, "routePlacer"), dash.findChild(QObject, "sizeDownBig")
-        readout = dash.findChild(QObject, "sizeReadout")
-        assert _wait(qt, bridge, lambda: placer.property("hasMap"))
-        assert button.property("visible") and readout.property("text") == "Size 100%"
-        before = (placer.property("cmx"), placer.property("cmy"))
+        placer = dash.findChild(QObject, "routePlacer")
+        assert _wait(qt, bridge, lambda: placer.property("hasMap") and placer.property("x0") == 30.0)
+        # the size is the whole route's: pick it, then 1 % steps (typed numbers too)
+        QMetaObject.invokeMethod(dash.findChild(QObject, "selectRoute"), "clicked")
+        button, field = dash.findChild(QObject, "sizeDown"), dash.findChild(QObject, "sizeField")
+        assert _wait(qt, bridge, lambda: button.property("visible") and field.property("visible"))
+        assert field.property("value") == pytest.approx(100.0)
+        pivot = (
+            placer.property("pivot").toVariant()
+            if hasattr(placer.property("pivot"), "toVariant")
+            else placer.property("pivot")
+        )
         QMetaObject.invokeMethod(button, "clicked")
         QMetaObject.invokeMethod(button, "clicked")
-        _pump(qt, bridge, 3)
-        assert placer.property("size") == pytest.approx(0.8) and readout.property("text") == "Size 80%"
+        assert _wait(qt, bridge, lambda: placer.property("size") == pytest.approx(0.98))
+        assert field.property("value") == pytest.approx(98.0)
+        ev = bridge.routeEdit(f"{SID}#0", "view", {})
+        assert ev["undoWords"] == "Undo: size the whole route"  # two clicks, one step
         # about the route's middle (no video here): the middle stays where it was
-        assert (placer.property("cmx"), placer.property("cmy")) == pytest.approx(before, abs=0.01)
+        assert (ev["routePivot"]["x"], ev["routePivot"]["y"]) == pytest.approx((pivot["x"], pivot["y"]), abs=0.05)
         x0, y0, psi = (placer.property(k) for k in ("x0", "y0", "psi"))
         QMetaObject.invokeMethod(dash.findChild(QObject, "placeRoute"), "clicked")
         assert _wait(qt, bridge, lambda: bool(saved) and bridge.routes["items"][0]["state"] == "placed")
         assert saved[0] == (
             SID,
             0,
-            pytest.approx(x0),
-            pytest.approx(y0),
+            pytest.approx(x0, abs=1e-3),
+            pytest.approx(y0, abs=1e-3),
             pytest.approx(psi),
-            pytest.approx(0.8),
+            pytest.approx(0.98),
             0.1324,
         )
         _pump(qt, bridge, 5)
-        assert placer.property("size") == pytest.approx(0.8)  # shown as saved
+        assert placer.property("size") == pytest.approx(0.98)  # shown as saved
         assert warnings == []
     finally:
         bridge.flush()

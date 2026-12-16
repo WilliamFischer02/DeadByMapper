@@ -387,26 +387,52 @@ an indicator of the player's position along the route based on the timecode of t
     rendering does not clip vector shapes).
   - Linked both ways: click the route / a stop / a mark on the map to watch from that moment, drag
     "you" along the route to scrub.
-- **Placing**: drag off the line to move; turn with the round handle, Q / E (Shift 5 degrees), [ ],
-  the wheel (Shift 1 degree) or -90 / -5 / +5 / +90; arrows 1 m (Shift 5 m). While "you" is on the map
-  turning is ABOUT "you" (pause on a frame that shows a landmark, move the route until "you" sits
-  on it, then turn the rest into place), otherwise about the route's middle, which stays inside the
-  map box. Size: a row of -10 / -2 / +2 / +10 % under the turn row with the value beside it (keys + / -,
-  Ctrl + wheel; 40 - 200 %, same pivot as a turn). Undo / redo (Ctrl+Z / Ctrl+Y, one step per gesture), Reset, and the offline alignment's
-  candidates as starting points ("Suggestion 2 of 4 · a rough guess"), never saved by themselves.
-- **One generator at a time** (owner's wish 2026-12-15): drag a generator or exit-gate marker to where it really was. The
-  path to the stop before and to the stop after it turns and stretches to connect them; everything else stays. A moved
-  stop wears the white "yours" keyline, belongs to the MAP (moving or turning the whole route leaves it there), and
-  is saved with the placement. Click selects it (ring, and the video jumps there): "It is right here" confirms it without
-  moving, "Put back" returns it to the recorded route; Alt + arrows 1 m (Shift 5 m), Delete, Escape, undo as usual. It wins
-  over "you" and over the turn handle lying on it. Geometry in `localization/route_bend.py`; QML only applies the legs.
+- **The editor (M16)**: the map is an editor on `localization/route_edit.solve`. ALL geometry is Python's
+  (`ui/route_editor.py` `EditSession`, one per trial, owned by the bridge); QML sends gestures through ONE slot,
+  `bridge.routeEdit(key, op, args)`, and draws what comes back (`xs/ys` per drawn vertex, pieces, keyframes, objects,
+  links, issues, strain). Drags are coalesced to one call per frame (16 ms); measured through the bridge on a real
+  1500-point trial: p95 3.9 ms (route), 5.3 ms (piece), 5.0 ms (keyframe, with snapping).
+  - **Keyframes**: "I was here (K)" under the video adds one at the playhead (kind from the moment: generator, gate,
+    else point; corner when it lands on an outline corner). Drag it to where you were: it snaps to an outline corner /
+    the wall (Alt: no snap); after a snap "Is this the outer wall? Outer wall / Inside the level / Not now" stands at
+    the point - never blocking, never answered by default. One keyframe moves its piece; two in a piece turn and size
+    it. Kinds, Exact / About here (target ring vs. a circle of where it may be), Lock (L; a locked thing never moves,
+    a drag on it says why), Delete. A Keyframes tab and a lane on the timeline list them (click = jump).
+  - **Independent control**: select the whole route, a piece (tabs on the map, < 3 pieces > in the inspector), a
+    keyframe or an object. Move / turn / size about a visible pivot (drag the crosshair to move it); typed numbers
+    (`NumField`: Enter commits, Esc reverts, Up / Down 1 m / 1 deg / 1 %, Shift finer); Ctrl+drag moves the selection,
+    the grips turn it. A piece after a carry turns alone; size is the whole route's (it is the walking speed). Carries
+    are dashed links with time + metres, amber when the killer could not have carried that far.
+  - **No accidents**: dragging the empty map PANS (wheel zooms, + / - / fit buttons, F / Home fit), never moves the
+    route; the drag shows a ghost of where it was; undo / redo per gesture with words ("Undo: size the whole route");
+    "Reset this" per selection; hold "Compare with saved" (or C) to see the saved placement; unsaved work survives a
+    list reload and switching trials ("Not saved" in the list); issues sit at their place on the map (triangle) and the
+    summary line says the first one with its advice and "(N more, marked on the map)"; strain is a wider band AND a
+    dashed outside part, not colour only. Nothing is editable while a trial runs ("Placing waits until the trial is over").
+  - **Generators and gates**: one marker per object (`route_objects.group`) with "visited N times" (an F9 / F10 press
+    counts as a visit), click jumps to the visit. Drop one generator on another to join them (one undo step); split a
+    visit off. A grouping below `route_objects.APPLY_SURE` is a QUESTION: its visits drawn apart, joined by a dashed
+    line, a "?" in the middle, and selected "Same generator?  Yes / No" - two buttons that look alike (the proposed
+    merge can be wrong), both undoable; the same row in the inspector. Counting's sentences (an eighth generator, a
+    third gate) come from `route_objects.issues`. A gate off the wall: "Put it on the wall".
+  - **Opening**: on the saved placement, else the best automatic guess; the guesses as small cards above the map
+    ("1 · a rough guess"), and "Fit to my keyframes" (keep the keyframes, find the best fit). Saving
+    ("Save — teaches the map") is the only thing that teaches; saved with anchors, joins and splits.
+  - **Help me place it** (a button, never forced): the page shows a few seconds around one moment and asks "Where were
+    you here?"; click the spot, Confirm (Enter) - or "Not sure, another one", "Not a place I know", Back, Stop. While a
+    question is open the program's route and guesses are HIDDEN (built blind in Python, nothing to leak); keyframes made
+    so are `blind`. The panel says what is left ("Piece 2: within about 6 m") and when it is good enough. Questions
+    from `route_autoplace.ask_next` off the Qt thread, else start / end / middle of the longest unanswered piece.
+  - **First use**: a 3-step hint over the map until "Got it" (`ui.routes_hint_done`), again from "?".
+  - **Small windows**: video and map stay side by side down to a 900x600 window (one guess card there, the page
+    scrolls for the buttons); the loupe magnifies under the pointer while dragging a keyframe.
 - **Why it was off**: with two or more moved generators saved, the digest worker compares the stretches between them with the
   recording (`learning/learners/leg_review.py`) and then with its footage (`leg_footage.py`). The summary line (three lines high then) first says that it is looking, then how
   many stretches were right / explained / unclear; a selected generator shows its stretch's own sentence.
 - **One summary line** (`bridge.checkPlacement`, plain words): "3 of 5 generator stops are inside
   the map; the exit gate mark is 9 m from the outer wall." / "... part of the route leaves the
   outline." - in `warn` when something is off.
-- Save: "Place route here" / "Save placement" -> `place_trial`, "Remove placement" ->
+- Save: "Save placement" / "Save — teaches the map" -> `place_trial` (anchors, joins, splits), "Remove placement" ->
   `unplace_trial` (both off the Qt thread). State in the card header: Placed by you / Placed
   automatically / Not placed yet / Changed — not saved.
 - Honest gaps: no video kept ("The video of this trial was deleted to stay within the footage

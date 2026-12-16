@@ -291,6 +291,18 @@
    },
    {
     "access": "Public",
+    "kind": "Signal",
+    "returns": "void",
+    "sig": "editSeqChanged()"
+   },
+   {
+    "access": "Public",
+    "kind": "Signal",
+    "returns": "void",
+    "sig": "routesHintChanged()"
+   },
+   {
+    "access": "Public",
     "kind": "Slot",
     "returns": "void",
     "sig": "refresh()"
@@ -480,6 +492,24 @@
     "kind": "Slot",
     "returns": "void",
     "sig": "unplaceRoute(QString,int)"
+   },
+   {
+    "access": "Public",
+    "kind": "Slot",
+    "returns": "QVariantMap",
+    "sig": "routeEdit(QString,QString,QVariantMap)"
+   },
+   {
+    "access": "Public",
+    "kind": "Slot",
+    "returns": "void",
+    "sig": "saveRoute(QString)"
+   },
+   {
+    "access": "Public",
+    "kind": "Slot",
+    "returns": "void",
+    "sig": "setRoutesHintDone(bool)"
    },
    {
     "access": "Public",
@@ -679,6 +709,18 @@
     "constant": true,
     "notify": "",
     "type": "double",
+    "writable": false
+   },
+   "editDirty": {
+    "constant": false,
+    "notify": "editSeqChanged()",
+    "type": "QVariantList",
+    "writable": false
+   },
+   "editSeq": {
+    "constant": false,
+    "notify": "editSeqChanged()",
+    "type": "int",
     "writable": false
    },
    "floorHotkey": {
@@ -981,6 +1023,12 @@
     "type": "QVariantMap",
     "writable": false
    },
+   "routesHintDone": {
+    "constant": false,
+    "notify": "routesHintChanged()",
+    "type": "bool",
+    "writable": false
+   },
    "showDashboardInMatch": {
     "constant": false,
     "notify": "hudChanged()",
@@ -1026,6 +1074,8 @@
    "discovered": "a33001dee7a38fe1",
    "dpcMax": "d84bdb34d4eeef40",
    "dpcMin": "9fca51987c96ba92",
+   "editDirty": "4f53cda18c2baa0c",
+   "editSeq": "5feceb66ffc86f38",
    "floorHotkey": "171f17c69e8dd84e",
    "footageOptions": "1de4e88c0c55c234",
    "frameProvider": "fcbcf165908dd18a",
@@ -1076,6 +1126,7 @@
    "quitting": "fcbcf165908dd18a",
    "regions": "99aebaa803851c14",
    "routes": "a07373d5692a9864",
+   "routesHintDone": "fcbcf165908dd18a",
    "showDashboardInMatch": "b5bea41b6c623f7c",
    "terror": "7410be1a1dec3ea0",
    "trail": "4f53cda18c2baa0c",
@@ -1099,6 +1150,8 @@
    "discovered": "0b5dd386cddd6ab4",
    "dpcMax": "d84bdb34d4eeef40",
    "dpcMin": "9fca51987c96ba92",
+   "editDirty": "4f53cda18c2baa0c",
+   "editSeq": "5feceb66ffc86f38",
    "floorHotkey": "171f17c69e8dd84e",
    "footageOptions": "1de4e88c0c55c234",
    "frameProvider": "fcbcf165908dd18a",
@@ -1149,6 +1202,7 @@
    "quitting": "fcbcf165908dd18a",
    "regions": "4f53cda18c2baa0c",
    "routes": "a07373d5692a9864",
+   "routesHintDone": "fcbcf165908dd18a",
    "showDashboardInMatch": "b5bea41b6c623f7c",
    "terror": "7410be1a1dec3ea0",
    "trail": "4f53cda18c2baa0c",
@@ -1172,6 +1226,8 @@
    "discovered": "b9e1a964e8e37bda",
    "dpcMax": "d84bdb34d4eeef40",
    "dpcMin": "9fca51987c96ba92",
+   "editDirty": "4f53cda18c2baa0c",
+   "editSeq": "5feceb66ffc86f38",
    "floorHotkey": "171f17c69e8dd84e",
    "footageOptions": "1de4e88c0c55c234",
    "frameProvider": "fcbcf165908dd18a",
@@ -1222,6 +1278,7 @@
    "quitting": "fcbcf165908dd18a",
    "regions": "4f53cda18c2baa0c",
    "routes": "a07373d5692a9864",
+   "routesHintDone": "fcbcf165908dd18a",
    "showDashboardInMatch": "b5bea41b6c623f7c",
    "terror": "2512cd5577c10e74",
    "trail": "e1a49f8bf7e02b35",
@@ -1245,6 +1302,8 @@
    "discovered": "bf3e09fc0fd8bbae",
    "dpcMax": "d84bdb34d4eeef40",
    "dpcMin": "9fca51987c96ba92",
+   "editDirty": "4f53cda18c2baa0c",
+   "editSeq": "5feceb66ffc86f38",
    "floorHotkey": "171f17c69e8dd84e",
    "footageOptions": "1de4e88c0c55c234",
    "frameProvider": "fcbcf165908dd18a",
@@ -1295,6 +1354,7 @@
    "quitting": "fcbcf165908dd18a",
    "regions": "4f53cda18c2baa0c",
    "routes": "a07373d5692a9864",
+   "routesHintDone": "fcbcf165908dd18a",
    "showDashboardInMatch": "b5bea41b6c623f7c",
    "terror": "510a2cddf95bed2f",
    "trail": "3faa8b732eeda962",
@@ -1318,6 +1378,8 @@
    "discovered": "a33001dee7a38fe1",
    "dpcMax": "d84bdb34d4eeef40",
    "dpcMin": "9fca51987c96ba92",
+   "editDirty": "4f53cda18c2baa0c",
+   "editSeq": "5feceb66ffc86f38",
    "floorHotkey": "171f17c69e8dd84e",
    "footageOptions": "1de4e88c0c55c234",
    "frameProvider": "fcbcf165908dd18a",
@@ -1368,6 +1430,7 @@
    "quitting": "fcbcf165908dd18a",
    "regions": "4f53cda18c2baa0c",
    "routes": "a07373d5692a9864",
+   "routesHintDone": "fcbcf165908dd18a",
    "showDashboardInMatch": "b5bea41b6c623f7c",
    "terror": "7410be1a1dec3ea0",
    "trail": "4f53cda18c2baa0c",
@@ -1391,6 +1454,8 @@
    "discovered": "ac6c8eeac47b06ea",
    "dpcMax": "d84bdb34d4eeef40",
    "dpcMin": "9fca51987c96ba92",
+   "editDirty": "4f53cda18c2baa0c",
+   "editSeq": "5feceb66ffc86f38",
    "floorHotkey": "171f17c69e8dd84e",
    "footageOptions": "1de4e88c0c55c234",
    "frameProvider": "fcbcf165908dd18a",
@@ -1441,6 +1506,7 @@
    "quitting": "fcbcf165908dd18a",
    "regions": "4f53cda18c2baa0c",
    "routes": "a07373d5692a9864",
+   "routesHintDone": "fcbcf165908dd18a",
    "showDashboardInMatch": "b5bea41b6c623f7c",
    "terror": "7410be1a1dec3ea0",
    "trail": "9a74fe3b8a62dfe0",
