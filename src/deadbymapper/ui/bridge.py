@@ -1185,6 +1185,8 @@ class AppBridge(QObject):
     aroundChanged = Signal()
     aroundAtChanged = Signal()
     aroundOnChanged = Signal()
+    aroundLinkedChanged = Signal()
+    aroundReviewChanged = Signal()
 
     def __init__(self, app: App, *, refresh_hz: float = 30.0) -> None:
         super().__init__()
@@ -1207,6 +1209,8 @@ class AppBridge(QObject):
         self._around_drawn: set[int] | None = None  # indices of the finds the "around you" view draws (None: off)
         self._around_chunks: tuple[object, tuple[list, float]] = (None, ([], -1.0))  # trail pieces, cached by key
         self._around_off_at: float | None = None  # when the view went off (its content stays through the fade-out)
+        self._around_linked_key: object = None  # the match model's linked_trails the view was built from
+        self._around_review_key: object = None  # ... and what the review route was built from
         self._map3d_keys: dict[str, Any] = {}
         self._observed: Any = None
         self._map_cache: tuple[Any, dict[str, Any]] = (None, map_view(None))
@@ -1256,6 +1260,8 @@ class AppBridge(QObject):
             "around": dict(EMPTY_AROUND),
             "aroundAt": {},
             "aroundOn": False,
+            "aroundLinked": [],
+            "aroundReview": {},
             "terror": {},
             "hud": {},
             "library": {},
@@ -1684,6 +1690,7 @@ class AppBridge(QObject):
             now=now,
         )
         self._set("aroundOn", on, self.aroundOnChanged)
+        self._refresh_review(snap, mode)
         if not on:
             self._around_radius = None
             self._around_drawn = None  # the tally counts as the map view does at once
@@ -1694,8 +1701,13 @@ class AppBridge(QObject):
                 self._set("around", dict(EMPTY_AROUND), self.aroundChanged)
                 self._set("aroundAt", {}, self.aroundAtChanged)
                 self._around_chunks = (None, ([], -1.0))
+                self._set("aroundLinked", [], self.aroundLinkedChanged)
+                self._around_linked_key = None
             return
         self._around_off_at = None
+        if m.linked_trails is not self._around_linked_key:  # a relink (or a new segment): rarely
+            self._around_linked_key = m.linked_trails
+            self._set("aroundLinked", ar.linked_view(m.linked_trails), self.aroundLinkedChanged)
         walked = _f(m.walked_m, 0.0)
         seg = _i(m.segment)
         finds, before, faded = ar.current_finds(m.discovered, seg, walked)
@@ -1758,6 +1770,28 @@ class AppBridge(QObject):
             },
             self.aroundAtChanged,
         )
+
+    def _refresh_review(self, snap: AppSnapshot, mode: str) -> None:
+        """The whole trial's own route once it is over (escaped / died / the trial ended): ui/around.review_view.
+        Built only when what it reads changed; empty in a trial and without a route."""
+        m = snap.match
+        if mode != "review" and not m.outcome:
+            if self._s["aroundReview"]:
+                self._set("aroundReview", {}, self.aroundReviewChanged)
+            self._around_review_key = None
+            return
+        key = (m.past_trails, m.seg_trail, m.discovered, m.linked_trails, self._map_view)
+        if self._around_review_key is not None and all(
+            a is b for a, b in zip(key, self._around_review_key, strict=True)
+        ):
+            return
+        self._around_review_key = key
+        models = self._around_model_faces() if self._map_view == "3d" else None
+        view = ar.review_view(m, models)
+        if view:
+            view = {**view, "squash": _squash3d() if models is not None else 1.0, "symbolM": _symbol_m(),
+                    "view3d": models is not None}  # fmt: skip
+        self._set("aroundReview", view, self.aroundReviewChanged)
 
     def _around_model_faces(self) -> dict[str, list]:
         """3-D models per (kind, state) for the "around you" view - built once (theme tokens are constant)."""
@@ -2039,6 +2073,10 @@ class AppBridge(QObject):
     around = Property("QVariantMap", lambda self: self._s["around"], notify=aroundChanged)
     aroundAt = Property("QVariantMap", lambda self: self._s["aroundAt"], notify=aroundAtChanged)
     aroundOn = Property(bool, lambda self: self._s["aroundOn"], notify=aroundOnChanged)
+    # earlier segments' trails a relink brought back (route frame of the current segment), and the whole trial's own
+    # route after it ended (ui/around.py linked_view / review_view)
+    aroundLinked = Property("QVariantList", lambda self: self._s["aroundLinked"], notify=aroundLinkedChanged)
+    aroundReview = Property("QVariantMap", lambda self: self._s["aroundReview"], notify=aroundReviewChanged)
     # the 3-D map's layers for the pane (ui/map3d/live.py), rebuilt on change only; and where the player is in
     # the ROUTE frame (the "around you" inset moves its content, it never rebuilds it per frame)
     map3d = Property("QVariantMap", lambda self: self._s["map3d"], notify=map3dChanged)

@@ -737,7 +737,7 @@ Item {
     // ------------------------------------------------------------ trail (last ~40 s)
     Shape {
         anchors.fill: parent
-        visible: cv.live && !cv.relative && !cv.loading && bridge.trail.length > 1 && cv.showDot
+        visible: cv.live && !cv.relative && !cv.loading && !cv.inset && bridge.trail.length > 1 && cv.showDot
         opacity: cv.governed ? cv.fade : 1
         preferredRendererType: Shape.CurveRenderer
         ShapePath {

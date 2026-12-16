@@ -26,27 +26,43 @@ Item {
     property bool small: false
     property bool qaHide: false     // QA only (qa_scenes --around-bleed): the pane without this view, to compare
     property var keepOut: null      // {x, y, w, h}: the inset's box in this item's pixels - pointers stay out of it
+    property var seenLinked: ({})   // segments whose returning trail has been shown (faded in once)
+    property var seenFinds: ({})    // ids of returning finds already shown
+    // `review`: the trial is over - the whole trial's own route (bridge.aroundReview: every segment, broken where it
+    // broke, the finds on it, start and end) fitted to the canvas; no dot, no pins, nothing faded
+    property bool review: false
     readonly property var a: bridge.around || ({})
     readonly property var at: bridge.aroundAt || ({})
+    readonly property var rv: bridge.aroundReview || ({})
     readonly property var terror: bridge.terror || ({})
-    readonly property bool view3d: a.view3d === true
-    readonly property real squash: view3d ? Number(a.squash || 1) : 1
+    readonly property var src: review ? rv : a
+    readonly property bool view3d: src.view3d === true
+    readonly property real squash: view3d ? Number(src.squash || 1) : 1
     readonly property real radius: Number(at.radius || 25)
     readonly property real pad: Math.round(10 * k)
-    // px per metre: `radius` metres fit from the dot to the nearer edge both ways (the tilted ground is squashed)
-    readonly property real s: Math.max(0.5, Math.min(width / 2 - pad, (height / 2 - pad) / squash) / radius)
+    readonly property var box: rv.box || [0, 0, 0, 0]
+    // px per metre: `radius` metres fit from the dot to the nearer edge both ways (the tilted ground is squashed);
+    // the review fits the whole route (at least 20 m across)
+    // the review keeps the route above the inset (when there is one): it fits into the height over the inset's top
+    readonly property real fitH: review && keepOut ? Math.max(height / 2, keepOut.y - pad) : height
+    readonly property real s: review
+        ? Math.max(0.5, Math.min((width - 4 * pad) / Math.max(20, box[2] - box[0]),
+                                 (fitH - 4 * pad) / (Math.max(20, box[3] - box[1]) * squash)))
+        : Math.max(0.5, Math.min(width / 2 - pad, (height / 2 - pad) / squash) / radius)
     readonly property real sy: s * squash
     readonly property real cx: Math.round(width / 2)
-    readonly property real cy: Math.round(height / 2)
-    readonly property real meX: Number(at.x || 0)
-    readonly property real meY: Number(at.y || 0)
+    readonly property real cy: Math.round(fitH / 2)
+    readonly property real meX: review ? (box[0] + box[2]) / 2 : Number(at.x || 0)
+    readonly property real meY: review ? (box[1] + box[3]) / 2 : Number(at.y || 0)
     readonly property real walked: Math.floor(Number(at.walked || 0))  // 1 m steps: fades re-bind rarely
-    readonly property bool models3d: view3d && Number(a.symbolM || 0) * s >= 10
+    readonly property bool models3d: view3d && Number(src.symbolM || 0) * s >= 10
 
-    // ---- honesty (ui/around.py: err90, fade) - the same numbers, sent by the bridge
+    // ---- honesty (ui/around.py: err90, fade) - the same numbers, sent by the bridge. `sp`: what a relink chain
+    // adds (a find or trail of an earlier segment brought back into this one)
     function err90(ws) { return Number(a.errBase || 3) + Number(a.errPer || 0.09) * Math.max(0, ws) }
-    function fadeOf(w) {
-        var e = err90(walked - w)
+    function fadeOf(w, sp) {
+        if (review) return 1
+        var e = err90(walked - w) + Math.max(0, Number(sp || 0))
         if (e > Number(a.errDrop || 40)) return 0
         var sharp = Number(a.fadeSharp || 6), fl = Number(a.fadeFloor || 0.3)
         if (e <= sharp) return 1
@@ -169,10 +185,49 @@ Item {
             readonly property var rcHead: av.viewRect(av.meX, av.meY, 0, wide / 2 + 1, wide / 2 * av.squash + 1)
             Repeater {
                 objectName: "aroundTrail"
-                model: av.a.trail || []
+                model: av.review ? [] : (av.a.trail || [])
                 Shape {
-                    opacity: av.fadeOf(Number(modelData.w || 0))
+                    opacity: av.fadeOf(Number(modelData.w || 0), 0)
                     visible: opacity > 0
+                    preferredRendererType: Shape.CurveRenderer
+                    ShapePath {
+                        strokeColor: trailLayer.ink
+                        strokeWidth: trailLayer.wide
+                        fillColor: "transparent"
+                        capStyle: ShapePath.RoundCap
+                        joinStyle: ShapePath.RoundJoin
+                        PathMultiline { paths: av.clipRuns(modelData.pts, trailLayer.rcClosed) }
+                    }
+                }
+            }
+            // earlier segments a relink brought back: one piece each, faded in over 0.5 s the first time it shows
+            // (a piece already on screen when the list changes does not flash: `seenLinked`)
+            Repeater {
+                objectName: "aroundLinked"
+                model: av.review ? [] : (bridge.aroundLinked || [])
+                Shape {
+                    id: linkedPiece
+                    property real born: av.seenLinked[modelData.seg] ? 1 : 0
+                    Behavior on born { NumberAnimation { duration: 500; easing.type: Easing.OutQuad } }
+                    Component.onCompleted: { born = 1; av.seenLinked[modelData.seg] = true }
+                    opacity: born * av.fadeOf(Number(modelData.w || 0), Number(modelData.sp || 0))
+                    visible: opacity > 0
+                    preferredRendererType: Shape.CurveRenderer
+                    ShapePath {
+                        strokeColor: trailLayer.ink
+                        strokeWidth: trailLayer.wide
+                        fillColor: "transparent"
+                        capStyle: ShapePath.RoundCap
+                        joinStyle: ShapePath.RoundJoin
+                        PathMultiline { paths: av.clipRuns(modelData.pts, trailLayer.rcClosed) }
+                    }
+                }
+            }
+            // the review: every segment of the trial as walked, broken where it broke
+            Repeater {
+                objectName: "aroundReviewSegs"
+                model: av.review ? (av.rv.segs || []) : []
+                Shape {
                     preferredRendererType: Shape.CurveRenderer
                     ShapePath {
                         strokeColor: trailLayer.ink
@@ -186,7 +241,7 @@ Item {
             }
             Shape {
                 objectName: "aroundTrailHead"
-                visible: (av.at.head || []).length > 1
+                visible: !av.review && (av.at.head || []).length > 1
                 preferredRendererType: Shape.CurveRenderer
                 ShapePath {
                     strokeColor: trailLayer.ink
@@ -203,7 +258,7 @@ Item {
         // at 3/4 size: no find outweighs the player), faded by the length walked since the last visit
         Repeater {
             objectName: "aroundFinds"
-            model: av.a.finds || []
+            model: av.src.finds || []
             Item {
                 id: find
                 readonly property real since: av.walked - Number(modelData.w || 0)
@@ -211,7 +266,11 @@ Item {
                 x: Math.round(modelData.x * av.s)
                 y: Math.round(modelData.y * av.sy)
                 readonly property real areaPx: Math.max(10 * av.k, Math.min(Number(modelData.r || 0) * av.s, 0.35 * Math.min(av.width, av.height)))
-                opacity: av.fadeOf(Number(modelData.w || 0))
+                // a find a relink brought back fades in once, over 0.5 s (`seenFinds`); the rest are there at once
+                property real born: Number(modelData.sp || 0) > 0 && !av.seenFinds[modelData.id] ? 0 : 1
+                Behavior on born { NumberAnimation { duration: 500; easing.type: Easing.OutQuad } }
+                Component.onCompleted: { born = 1; av.seenFinds[modelData.id] = true }
+                opacity: born * av.fadeOf(Number(modelData.w || 0), Number(modelData.sp || 0))
                 // only while its whole mark is inside the canvas (outside: a pin at the edge, for generators / gates)
                 visible: opacity > 0 && av.markInside(modelData.kind, modelData.x, modelData.y, modelData.box, areaPx)
                 Faces3D {
@@ -234,7 +293,7 @@ Item {
 
     // ------------------------------------------------------------ killer distance band (around you; calibrated only)
     TerrorRing {
-        visible: av.terror.active === true && av.terror.calibrated === true
+        visible: !av.review && av.terror.active === true && av.terror.calibrated === true
         x: av.cx; y: av.cy
         squash: av.squash
         innerPx: Number(av.terror.inner || 0) * av.s
@@ -316,7 +375,7 @@ Item {
     }
     Repeater {
         objectName: "aroundArrows"
-        model: av.arrowPins
+        model: av.review ? [] : av.arrowPins
         Item {
             id: arrow
             readonly property int r: av.arrowR
@@ -366,8 +425,35 @@ Item {
     }
 
     // ------------------------------------------------------------ you: always, sharp, in the middle
+    // ------------------------------------------------------------ the review's start and end (in the world: they move
+    // with nothing, the review does not pan)
+    Rectangle {
+        objectName: "aroundStart"
+        readonly property var p: av.rv.start || ({ x: 0, y: 0 })
+        readonly property real px: av.cx + (Number(p.x) - av.meX) * av.s
+        readonly property real py: av.cy + (Number(p.y) - av.meY) * av.sy
+        visible: av.review && av.rv.start !== undefined && px > width && py > height && px < av.width - width && py < av.height - height
+        width: Math.round(12 * av.k); height: width; radius: width / 2
+        x: Math.round(px - width / 2); y: Math.round(py - height / 2)
+        color: "transparent"
+        border.color: theme.player
+        border.width: Math.max(1.5, 2 * av.k)
+    }
+    PlayerMarker {
+        objectName: "aroundEnd"
+        readonly property var p: av.rv.end || ({ x: 0, y: 0 })
+        x: Math.round(av.cx + (Number(p.x) - av.meX) * av.s)
+        y: Math.round(av.cy + (Number(p.y) - av.meY) * av.sy)
+        visible: av.review && av.rv.end !== undefined && x > 12 && y > 12 && x < av.width - 12 && y < av.height - 12
+        heading: -1
+        poseStatus: "locked"
+        dot: 12; darkRing: 2
+        scale: av.k
+    }
+
     PlayerMarker {
         objectName: "aroundPlayer"
+        visible: !av.review
         x: av.cx; y: av.cy
         heading: Number(av.at.heading === undefined ? -1 : av.at.heading)
         squash: av.squash
@@ -380,7 +466,7 @@ Item {
     // ------------------------------------------------------------ scale bar (the only text on the map)
     Item {
         objectName: "aroundScale"
-        readonly property real len: av.s * 20 <= 90 * av.k ? 20 : av.s * 10 <= 90 * av.k ? 10 : 5
+        readonly property real len: [100, 50, 20, 10, 5].find(function (m) { return av.s * m <= 90 * av.k }) || 5
         x: Math.round(6 * av.k)
         y: av.height - Math.round(24 * av.k)
         Rectangle {

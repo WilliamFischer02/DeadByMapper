@@ -99,6 +99,11 @@ Window {
     // "around you" (docs/UI_DESIGN.md): in a trial without a LOCKED dot the view centres on the player in the route
     // frame and the published map shrinks to an inset in the bottom-right corner (hysteresis in the bridge)
     readonly property bool aroundOn: bridge.aroundOn === true && !loading && !over && !idle
+    // the trial is over and was not LOCKED: the whole trial's own route in the route frame (never on the map); the
+    // map comes along as the inset only when it holds an area
+    readonly property bool reviewRoute: over && !lockedShown && ((bridge.aroundReview || {}).segs || []).length > 0
+    readonly property bool aroundShown: aroundOn || reviewRoute
+    readonly property bool insetShown: aroundOn || (reviewRoute && disp === "area")
     // the inset is small while it has nothing to say but the outline ("no position yet": ~60 %), normal with an area
     readonly property string insetCaption: disp === "area" ? "rough area" : (disp === "dot" || disp === "") && st !== "no_fix" && st !== "no_map" ? "estimate" : "no position yet"
     readonly property real insetFrac: insetCaption === "no position yet" ? 0.13 : 0.21
@@ -131,9 +136,11 @@ Window {
     function hint() {
         if (loading) return bridge.map.name ? "Loading into " + bridge.map.name + " — the pane is ready"
                                             : "Loading into a trial — the map appears once it is identified"
-        if (outcome === "escaped") return "You escaped — this was your route"
-        if (outcome === "dead") return "You died — this was your route"
-        if (review) return "Trial over — this was your route"
+        // "this was your route" only where a route is drawn (the own route, or the map's under a lock)
+        var route = reviewRoute || lockedShown
+        if (outcome === "escaped") return route ? "You escaped — this was your route" : ""
+        if (outcome === "dead") return route ? "You died — this was your route" : ""
+        if (review) return route ? "Trial over — this was your route" : ""
         if (idle) return "Shown by hand — the trial appears here by itself"
         // A distance is only ever stated for a calibrated heartbeat model; otherwise "near" is the truth.
         var near = terror.calibrated === false ? "Heartbeat — the killer is near"
@@ -343,7 +350,8 @@ Window {
             x: pane.vx; y: pane.vy; width: pane.vw; height: pane.vh
             k: pane.k
             small: pane.small
-            opacity: pane.aroundOn ? 1 : 0
+            review: pane.reviewRoute
+            opacity: pane.aroundShown ? 1 : 0
             visible: opacity > 0 && !qaHide
             Behavior on opacity { NumberAnimation { duration: 250; easing.type: Easing.InOutQuad } }
             keepOut: insetFrame.visible ? { x: insetFrame.x - pane.vx, y: insetFrame.y - pane.vy, w: insetFrame.width, h: insetFrame.height } : null
@@ -353,7 +361,7 @@ Window {
         Rectangle {
             id: insetFrame
             objectName: "paneInset"
-            visible: pane.aroundOn && canvas.hasMap
+            visible: pane.insetShown && canvas.hasMap
             x: pane.insetX; y: pane.insetY
             width: pane.insetW; height: pane.insetMapH + pane.insetCapH
             radius: 4
@@ -376,19 +384,19 @@ Window {
         MapCanvas {
             id: canvas
             objectName: "mapCanvas"
-            x: pane.aroundOn ? pane.insetX + 1 : pane.vx
-            y: pane.aroundOn ? pane.insetY + 1 : pane.vy
-            width: pane.aroundOn ? pane.insetW - 2 : pane.vw
-            height: pane.aroundOn ? pane.insetMapH : pane.vh
+            x: pane.insetShown ? pane.insetX + 1 : pane.vx
+            y: pane.insetShown ? pane.insetY + 1 : pane.vy
+            width: pane.insetShown ? pane.insetW - 2 : pane.vw
+            height: pane.insetShown ? pane.insetMapH : pane.vh
             Behavior on x { NumberAnimation { duration: 250; easing.type: Easing.InOutQuad } }
             Behavior on y { NumberAnimation { duration: 250; easing.type: Easing.InOutQuad } }
             Behavior on width { NumberAnimation { duration: 250; easing.type: Easing.InOutQuad } }
             Behavior on height { NumberAnimation { duration: 250; easing.type: Easing.InOutQuad } }
-            visible: !pane.aroundOn || hasMap
-            inset: pane.aroundOn
-            k: pane.aroundOn ? 0.75 * pane.k : pane.k
-            small: pane.small || pane.aroundOn
-            callouts: pane.small || pane.aroundOn ? "off" : (bridge.mapCallouts || "clock")
+            visible: pane.insetShown ? hasMap : !pane.aroundShown
+            inset: pane.insetShown
+            k: pane.insetShown ? 0.75 * pane.k : pane.k
+            small: pane.small || pane.insetShown
+            callouts: pane.small || pane.insetShown ? "off" : (bridge.mapCallouts || "clock")
             glass: pane.glass
             opacity: pane.loading ? 0.6 : 1.0
         }
@@ -486,7 +494,8 @@ Window {
         RefLegend {
             id: legend
             objectName: "paneRefLegend"
-            visible: canvas.refShown && !pane.loading && !markChip.visible && !pane.small  // a key's answer gets the whole line
+            // (not under "around you": the reference is the inset's, and the line is the guidance's)
+            visible: canvas.refShown && !pane.loading && !markChip.visible && !pane.small && !pane.aroundShown
             k: pane.k
             anchors { right: parent.right; rightMargin: pane.u(16); verticalCenter: footer.verticalCenter }
         }
@@ -502,7 +511,14 @@ Window {
             pallets: n.pallet || 0
             word: n.word || "noted"
             k: pane.k
+            compact: pane.aroundShown  // "7 ◆ before the hook": a count per kind, short enough to share the line
+            // one line, one message: the hint is the guidance; the tally joins it only when it fits beside it
+            // whole, and never next to an urgent line (heartbeat, chase, gates)
+            readonly property bool urgent: pane.terror.active === true || pane.gates
+            readonly property bool fits: hintMetrics.width + width + pane.u(16) + pane.u(12) + pane.u(16) <= pane.width
+            // (none under the review route: it draws every find of the trial)
             visible: gens + gates + pallets > 0 && !pane.loading && !pane.idle && !markChip.visible && !pane.small
+                     && !pane.reviewRoute && (!pane.aroundShown || (fits && !urgent))
             anchors { right: legend.visible ? legend.left : parent.right; verticalCenter: footer.verticalCenter
                       rightMargin: legend.visible ? pane.u(12) : pane.u(16) }
         }
@@ -522,6 +538,7 @@ Window {
                       rightMargin: rightOf ? pane.u(12) : pane.u(16) }
         }
 
+        TextMetrics { id: hintMetrics; font: footer.font; text: footer.text }
         Text {
             id: footer
             objectName: "paneHint"

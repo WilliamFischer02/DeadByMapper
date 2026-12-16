@@ -666,8 +666,28 @@ SPECTATE (another player's camera): `own_trial` false, nothing found, walked or 
 finds and route kept; a loading screen makes the next trial the player's own. Without own-end evidence a re-entered
 trial stays the player's own. When the view goes off, its content stays through the 250 ms fade-out.
 
+**After the trial (escaped / died / over, not LOCKED).** The pane shows the whole trial's OWN route in the route frame
+(`bridge.aroundReview`, `around.review_view`): every segment as walked, broken where it broke (a segment a relink
+ties to the last one in its frame, the others as dead-reckoned), the finds on it (merged ones once), a hollow ring at
+the start and the player's dot at the end, fitted above the inset; 2-D and 3-D. Never on the map; the map inset only
+when it holds an area. No pointers, no tally (every find is drawn). Without a route the hint drops "this was your
+route" ("You escaped" is the status word).
+**Footer: one line, one message.** Under "around you" the tally is compact ("7 ◆ 2 ▬ before the hook": a count per
+kind) and joins the hint only when both fit whole and the hint is not urgent (heartbeat, chase, gates); the
+"reference, may differ" legend belongs to the inset and is not shown here.
+**Relinks (model and view, no event wiring yet).** `MatchModel.relink(seg_a, seg_b, turn_deg, shift_m, spread_m)`:
+the player is recognised back at a place of an earlier segment (also across a hook or carry). The earlier segment's
+trail and finds come back into the current frame (`DiscoveredView.ax / ay`, `MatchSnapshot.linked_trails`), their
+error raised by the spread (`fade(walked, spread)`; chains a-b-c add their spreads), finds of one kind within the
+spread merge into the current / firmer one (`merged_into`, the current one never moves), a second relink of the pair
+that agrees keeps the first, one that contradicts (> 15 deg or > the two spreads) removes the link and the pair stays
+apart for the trial (never averaged). A returning find gets a pointer without a distance. In the view the returning
+trail and finds fade in once over 0.5 s; nothing already shown moves.
+
 QA: `around_start` (the first second), `around_2d` / `around_3d` (a 150 m walk: three generators, a pallet, a gate,
-pointers, fading), `around_area_3d` (the inset under a rough area), `around_hook_2d` (after a hook).
+pointers, fading), `around_area_3d` (the inset under a rough area), `around_hook_2d` (after a hook), `around_footer`
+(a heartbeat after a hook at 360 px: the urgent line alone), `around_relink_2d` / `_3d` (the first segment back after
+the hook), `around_review_2d` / `_3d` (escaped: the whole route; 3-D with the area inset).
 **Never rest on the clip.** The software scene graph let the trail and models spill over the header at 150 / 200 %
 (the laptop's screen is scaled), so the view cuts its own geometry: trail and grid are cut (Liang-Barsky,
 `around.clip_polyline` / `AroundView.clipRuns`) against the canvas as seen from the dot's place re-taken every

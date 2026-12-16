@@ -61,9 +61,10 @@ def err90(walked_since: float) -> float:
     return ERR_BASE_M + ERR_PER_M * max(0.0, walked_since)
 
 
-def fade(walked_since: float) -> float:
-    """Opacity of a find / a piece of trail walked ``walked_since`` metres ago (0 = not drawn)."""
-    e = err90(walked_since)
+def fade(walked_since: float, spread_m: float = 0.0) -> float:
+    """Opacity of a find / a piece of trail walked ``walked_since`` metres ago (0 = not drawn); ``spread_m``: what a
+    relink chain adds to its uncertainty (a find of an earlier segment brought back by a relink)."""
+    e = err90(walked_since) + max(0.0, spread_m)
     if e > ERR_DROP_M:
         return 0.0
     if e <= FADE_SHARP_M:
@@ -149,7 +150,23 @@ def next_radius(prev: float | None, nearest_m: float | None) -> float:
     return prev
 
 
+def linked(d: Any) -> bool:
+    """A find of an earlier segment that a relink placed in the current frame (DiscoveredView.ax / ay)."""
+    return getattr(d, "ax", None) is not None and getattr(d, "ay", None) is not None
+
+
+def since_w(d: Any) -> float:
+    """The walked length the find's error grows from: its last visit, or the relink that brought it back."""
+    return float(getattr(d, "link_walked_m", 0.0)) if linked(d) else float(getattr(d, "last_walked_m", 0.0))
+
+
+def spread_of(d: Any) -> float:
+    return float(getattr(d, "link_spread_m", 0.0)) if linked(d) else 0.0
+
+
 def _where(d: Any) -> tuple[float, float]:
+    if linked(d):
+        return float(d.ax), float(d.ay)
     lx, ly = getattr(d, "lx", None), getattr(d, "ly", None)
     if lx is not None and ly is not None:
         return float(lx), float(ly)
@@ -184,14 +201,18 @@ def tally_word(items: Sequence[Any], drawn: set[int], segment: int, cause: str) 
 
 
 def current_finds(items: Iterable[Any], segment: int, walked: float) -> tuple[list[Any], list[Any], int]:
-    """(this segment's drawable finds, earlier segments' finds, finds of this segment faded out by distance)."""
+    """(drawable finds: this segment's and earlier ones a relink brought back; earlier segments' finds that no link
+    places - counted, never drawn; finds faded out by distance). A find merged into another by a relink is neither:
+    the one it merged into stands for it."""
     now, before, faded = [], [], 0
     for d in items or ():
         if getattr(d, "kind", "") not in AROUND_KINDS or not getattr(d, "located", True):
             continue
-        if int(getattr(d, "segment", 0)) != segment:
+        if int(getattr(d, "merged_into", -1)) >= 0:
+            continue
+        if int(getattr(d, "segment", 0)) != segment and not linked(d):
             before.append(d)
-        elif fade(walked - float(getattr(d, "last_walked_m", 0.0))) <= 0.0:
+        elif fade(walked - since_w(d), spread_of(d)) <= 0.0:
             faded += 1
         else:
             now.append(d)
@@ -218,7 +239,9 @@ def finds_view(finds: Sequence[Any], walked: float, models: Mapping[str, list] |
             "x": round(x, 1),
             "y": round(y, 1),
             "state": str(d.state),
-            "w": round(float(getattr(d, "last_walked_m", 0.0)), 1),
+            "w": round(since_w(d), 1),
+            "sp": round(spread_of(d), 1),  # > 0: brought back by a relink (the view fades it in, once)
+            "id": f"{d.kind}:{d.first_ns}",
         }
         if models is not None:
             faces = models.get(model_key(d.kind, str(d.state)), [])
@@ -306,6 +329,90 @@ def trail_chunks(trail: Sequence[tuple[float, float, float]], walked: float) -> 
     return closed, cur
 
 
+LINKED_POINTS = 600  # a returning segment's trail is drawn with at most this many points
+REVIEW_POINTS = 500  # ... and each segment of the review
+
+
+def _thin(pts: Sequence[tuple[float, float, float]], most: int) -> list[tuple[float, float, float]]:
+    if len(pts) <= most:
+        return list(pts)
+    step = math.ceil(len(pts) / most)
+    out = list(pts[::step])
+    if out[-1] != pts[-1]:
+        out.append(pts[-1])
+    return out
+
+
+def linked_view(linked_trails: Sequence[Any]) -> list[dict[str, Any]]:
+    """Earlier segments' trails a relink chain brought into the current frame: one piece per segment (one opacity:
+    its error is the chain's spread plus the walking since the link)."""
+    out = []
+    for seg, spread, link_w, pts in linked_trails or ():
+        if len(pts) < 2:
+            continue
+        out.append(
+            {
+                "seg": int(seg),
+                "sp": round(float(spread), 1),
+                "w": round(float(link_w), 1),
+                "pts": [{"x": round(x, 2), "y": round(y, 2)} for x, y, _w in _thin(pts, LINKED_POINTS)],
+            }
+        )
+    return out
+
+
+def review_view(match: Any, models: Mapping[str, list] | None = None) -> dict[str, Any]:
+    """The whole trial's own route after it ended (escaped / died / trial over), in the route frame, never on the
+    map: every segment as walked (a segment a relink chain ties to the last one is drawn in its frame; the others
+    as they were dead-reckoned), broken where it broke; the finds on it (merged ones once); start and end. Empty
+    when there is no route."""
+    segs: list[dict[str, Any]] = []
+    placed = {int(seg): pts for seg, _sp, _w, pts in getattr(match, "linked_trails", ()) or ()}
+    for seg, pts in getattr(match, "past_trails", ()) or ():
+        use = placed.get(int(seg), pts)
+        if len(use) >= 2:
+            segs.append({"seg": int(seg), "linked": int(seg) in placed, "pts": _thin(use, REVIEW_POINTS)})
+    cur = getattr(match, "seg_trail", ()) or ()
+    if len(cur) >= 2:
+        segs.append({"seg": int(getattr(match, "segment", 0)), "linked": False, "pts": _thin(cur, REVIEW_POINTS)})
+    if not segs:
+        return {}
+    segs.sort(key=lambda s: s["seg"])
+    finds = []
+    for d in getattr(match, "discovered", ()) or ():
+        if getattr(d, "kind", "") not in AROUND_KINDS or not getattr(d, "located", True):
+            continue
+        if int(getattr(d, "merged_into", -1)) >= 0:
+            continue
+        x, y = _where(d)
+        item = {"kind": d.kind, "x": round(x, 1), "y": round(y, 1), "state": str(d.state), "w": 0.0, "sp": 0.0,
+                "id": f"{d.kind}:{d.first_ns}"}  # fmt: skip
+        if models is not None:
+            faces = models.get(model_key(d.kind, str(d.state)), [])
+            item["faces"] = faces
+            item["box"] = model_box(faces)
+        finds.append(item)
+    finds.sort(key=lambda it: (it["kind"] != "basement", it["y"]))
+    xs = [p[0] for s in segs for p in s["pts"]] + [f["x"] for f in finds]
+    ys = [p[1] for s in segs for p in s["pts"]] + [f["y"] for f in finds]
+    first, last = segs[0]["pts"][0], segs[-1]["pts"][-1]
+    return {
+        "segs": [
+            {
+                "seg": s["seg"],
+                "linked": s["linked"],
+                "pts": [{"x": round(p[0], 2), "y": round(p[1], 2)} for p in s["pts"]],
+            }
+            for s in segs
+        ],
+        "finds": finds,
+        "start": {"x": round(first[0], 2), "y": round(first[1], 2)},
+        "end": {"x": round(last[0], 2), "y": round(last[1], 2)},
+        "box": [round(min(xs), 1), round(min(ys), 1), round(max(xs), 1), round(max(ys), 1)],
+        "breaks": len(segs) - 1,
+    }
+
+
 def trail_head(trail: Sequence[tuple[float, float, float]], split_w: float) -> list[dict]:
     """The open last piece of the trail: the points from the last closed piece's end (walked ``split_w``) on,
     read from the end (a few dozen points, every tick)."""
@@ -332,26 +439,27 @@ def arrows_view(
         dist = math.hypot(x - at[0], y - at[1])
         rows.append((d.kind != "generator", dist, d, x, y))
     rows.sort(key=lambda r: (r[0], r[1]))
-    gens = [r[1] for r in rows if not r[0]]
+    # no distance across segments: a find a relink brought back gets a pin, never a number or the first place
+    gens = [r[1] for r in rows if not r[0] and not linked(r[2])]
     nearest = gens[0] if gens else None
     out = []
     for gate, dist, d, x, y in rows:
         if dist <= radius * 0.92:
             continue
         bearing = math.degrees(math.atan2(x - at[0], -(y - at[1]))) % 360.0
-        err = err90(walked - float(getattr(d, "last_walked_m", 0.0)))
+        err = err90(walked - since_w(d)) + spread_of(d)
         out.append(
             {
                 "key": find_key(d),
                 # the hint states the distance only while the find's own error is under half of it
-                "sure": err <= dist / 2.0,
+                "sure": not linked(d) and err <= dist / 2.0,
                 "kind": d.kind,
                 "x": round(x, 1),
                 "y": round(y, 1),
                 "bearing": round(bearing / 5.0) * 5.0 % 360.0,
-                "label": f"{coarse_m(dist)} m",
-                "first": not gate and dist == nearest,
-                "a": fade(walked - float(getattr(d, "last_walked_m", 0.0))),
+                "label": "" if linked(d) else f"{coarse_m(dist)} m",
+                "first": not gate and not linked(d) and dist == nearest,
+                "a": fade(walked - since_w(d), spread_of(d)),
             }
         )
         if len(out) >= MAX_ARROWS:
