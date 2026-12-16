@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from deadbymapper import learn_capture
 from deadbymapper.gamelink import game_config
 from deadbymapper.gamelink.game_config import HUD_SCALES_POSSIBLE, field_of_view, hud_scale
 
@@ -134,32 +135,28 @@ def _covers(mask, rect, tol=1e-9):
 @pytest.mark.parametrize("raw", ["0", "-50", "100000", "junk", None])
 def test_an_unknown_hud_scale_masks_names_at_every_scale(monkeypatch, raw):
     """Unknown = the widest mask, never narrower than today's (which used ONE clamped scale)."""
-    from deadbymapper import app as app_mod
     from deadbymapper.capture.regions import load_regions, privacy_mask_rects
 
     settings = {} if raw is None else {"HudScaleFactor": raw}
     monkeypatch.setattr(game_config, "read_perception_settings", lambda: settings)
-    app = app_mod.App.__new__(app_mod.App)
-    assert app_mod.App._mask_hud_scale() is None
-    mask = app._stored_video_mask()
-    wide = app._stored_video_mask_for()(1280, 800)
+    assert learn_capture.mask_hud_scale() is None
+    mask = learn_capture.stored_video_mask()
+    wide = learn_capture.stored_video_mask_for()(1280, 800)
     regions = load_regions()
     for s in HUD_SCALES_POSSIBLE:
-        for name in app_mod.STORED_VIDEO_MASK:
+        for name in learn_capture.STORED_VIDEO_MASK:
             r = regions[name].scaled(s)
             assert _covers(mask, (r.x, r.y, r.w, r.h)), (raw, s)
-        for rect in privacy_mask_rects(app_mod.STORED_VIDEO_MASK, 1280, 800, s):
+        for rect in privacy_mask_rects(learn_capture.STORED_VIDEO_MASK, 1280, 800, s):
             assert _covers(wide, rect), (raw, s)
 
 
 def test_a_known_hud_scale_keeps_its_own_mask(monkeypatch):
-    from deadbymapper import app as app_mod
     from deadbymapper.capture.regions import load_regions
 
     monkeypatch.setattr(game_config, "read_perception_settings", lambda: {"HudScaleFactor": "100"})
-    app = app_mod.App.__new__(app_mod.App)
     r = load_regions()["survivor_names"].scaled(1.0)
-    assert app._stored_video_mask() == ((r.x, r.y, r.w, r.h),)
+    assert learn_capture.stored_video_mask() == ((r.x, r.y, r.w, r.h),)
 
 
 def test_no_module_parses_the_two_keys_by_itself():
