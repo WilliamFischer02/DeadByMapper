@@ -338,7 +338,7 @@ Window {
             k: pane.k
             small: pane.small
             opacity: pane.aroundOn ? 1 : 0
-            visible: opacity > 0
+            visible: opacity > 0 && !qaHide
             Behavior on opacity { NumberAnimation { duration: 250; easing.type: Easing.InOutQuad } }
             keepOut: insetFrame.visible ? { x: insetFrame.x - pane.vx, y: insetFrame.y - pane.vy, w: insetFrame.width, h: insetFrame.height } : null
         }

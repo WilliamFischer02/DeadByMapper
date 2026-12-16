@@ -856,6 +856,73 @@ class Director:
         self.walk([(40.0 + i, 40.0 + i * 0.5) for i in range(8)])
 
 
+def _fresh_grab(qapp: Any, win: Any) -> Any:
+    """The window as the scene is NOW: the software scene graph repaints only what changed and its grab returns
+    that backing store, so a shape once drawn past its clip stayed in the PNG scenes later. A 1 px resize round
+    trip gives a new, cleared backing store and a full repaint."""
+    w0, h0 = win.width(), win.height()
+    win.resize(w0 + 1, h0)
+    qapp.processEvents()
+    win.resize(w0, h0)
+    for _ in range(3):
+        qapp.processEvents()
+    return win.grabWindow()
+
+
+def around_bleed(qapp: Any) -> int | None:
+    """Pixels the "around you" view changes OUTSIDE its own canvas on the pane (header, footer, borders, corners):
+    the pane grabbed with and without the view, compared outside the canvas rectangle (+1 device px). None when
+    the view is not on the pane. The view cuts its own geometry; this proves it at the scale it runs at."""
+    from PySide6.QtCore import QObject, QPointF
+    from PySide6.QtQuick import QQuickItem, QQuickWindow
+
+    win = next((w for w in qapp.topLevelWindows() if w.title() == PANE_TITLE and isinstance(w, QQuickWindow)), None)
+    av = win.findChild(QObject, "aroundView") if win is not None else None
+    if not isinstance(av, QQuickItem) or not av.isVisible():
+        return None
+    # with, without, without, with: what changes between two grabs of the SAME state is an animation (the busy
+    # pip's pulse) and is left out
+    with_view = _fresh_grab(qapp, win)
+    av.setProperty("qaHide", True)
+    without = _fresh_grab(qapp, win)
+    without2 = _fresh_grab(qapp, win)
+    av.setProperty("qaHide", False)
+    with2 = _fresh_grab(qapp, win)
+    qapp.processEvents()
+    dpr = win.devicePixelRatio()
+    tl = av.mapToScene(QPointF(0, 0))
+    x0, y0 = int(tl.x() * dpr) - 1, int(tl.y() * dpr) - 1
+    x1, y1 = int((tl.x() + av.width()) * dpr) + 1, int((tl.y() + av.height()) * dpr) + 1
+    import numpy as np
+
+    def arr(img: Any) -> Any:
+        img = img.convertToFormat(img.Format.Format_ARGB32)
+        raw = np.frombuffer(img.constBits(), dtype=np.uint8, count=img.sizeInBytes())
+        rows = raw.reshape(img.height(), img.bytesPerLine())[:, : 4 * img.width()]
+        return rows.reshape(img.height(), img.width(), 4).copy()  # a copy: the converted image dies with this call
+
+    a, b, a2, b2 = arr(with_view), arr(without), arr(with2), arr(without2)
+    h = min(m.shape[0] for m in (a, b, a2, b2))
+    w = min(m.shape[1] for m in (a, b, a2, b2))
+
+    def ne(p: Any, q: Any) -> Any:
+        return np.any(p[:h, :w] != q[:h, :w], axis=2)
+
+    moving = ne(a, a2) | ne(b, b2)
+    if moving.any():  # widen by a few px: an animation's edge may be still in one pair and not in the other
+        ys, xs = np.nonzero(moving)
+        for yy, xx in zip(ys.tolist(), xs.tolist(), strict=True):
+            moving[max(0, yy - 4) : yy + 5, max(0, xx - 4) : xx + 5] = True
+    diff = ne(a, b) & ~moving
+    diff[max(0, y0) : max(0, y1 + 1), max(0, x0) : max(0, x1 + 1)] = False
+    if diff.any() and os.environ.get("DBM_QA_BLEED_DEBUG"):
+        ys, xs = np.nonzero(diff)
+        print(
+            "bleed px (x, y) e.g.", list(zip(xs[:12].tolist(), ys[:12].tolist(), strict=True)), "rect", (x0, y0, x1, y1)
+        )
+    return int(diff.sum())
+
+
 def _grab(qapp: Any, out: Path, scene: str, windows: tuple[str, ...]) -> list[Path]:
     from PySide6.QtQuick import QQuickWindow
 
@@ -864,17 +931,7 @@ def _grab(qapp: Any, out: Path, scene: str, windows: tuple[str, ...]) -> list[Pa
     for win in qapp.topLevelWindows():
         name = names.get(win.title())
         if name in windows and isinstance(win, QQuickWindow) and win.isVisible():
-            # the software scene graph repaints only what changed, and its grab returns that backing store: a shape
-            # once drawn past its clip at 200 % (a software-only fault; the RHI backends clip) stayed in the PNG
-            # scenes later. A 1 px resize round trip gives a new, cleared backing store and repaints the whole
-            # window from the scene as it is now.
-            w0, h0 = win.width(), win.height()
-            win.resize(w0 + 1, h0)
-            qapp.processEvents()
-            win.resize(w0, h0)
-            for _ in range(3):
-                qapp.processEvents()
-            img = win.grabWindow()
+            img = _fresh_grab(qapp, win)
             path = out / f"{scene}_{name}.png"
             img.save(str(path))
             saved.append(path)
@@ -907,6 +964,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--opacity", type=float, default=None, help="override settings.ui.pane_opacity")
     ap.add_argument("--pane-size", type=int, default=None, help="override settings.ui.pane_size (270 ... 630)")
     ap.add_argument("--dash-size", default=None, help="the dashboard's size, WxH (e.g. 960x680)")
+    ap.add_argument(
+        "--around-bleed", action="store_true", help="fail (exit 3) when the around-you view draws outside its canvas"
+    )
     ap.add_argument(
         "--fast",
         action="store_true",
@@ -1349,6 +1409,7 @@ def main(argv: list[str] | None = None) -> int:
         for win in qapp.topLevelWindows():
             if win.title() == DASH_TITLE:
                 win.resize(dw, dh)
+    bleed = False
     try:
         for name in SCENES:  # fixed order: the scenes are one trial's timeline
             if args.fast and name not in args.scenes:
@@ -1358,6 +1419,10 @@ def main(argv: list[str] | None = None) -> int:
             pump(delays.get(name, 1.2))
             if name not in args.scenes:
                 continue
+            if args.around_bleed and name.startswith("around"):
+                n = around_bleed(qapp)
+                print(f"bleed {name}: {n}")
+                bleed = bleed or bool(n)
             for path in _grab(qapp, args.out, name, wins):
                 print(path)
                 if path.name.endswith("_pane.png"):
@@ -1373,7 +1438,7 @@ def main(argv: list[str] | None = None) -> int:
     if warnings:
         print("QML warnings:\n" + "\n".join(warnings), file=sys.stderr)
         return 2
-    return 0
+    return 3 if bleed else 0
 
 
 if __name__ == "__main__":

@@ -19,6 +19,7 @@ Honesty (pure functions here, tested in tests/test_ui_around.py):
 
 from __future__ import annotations
 
+import itertools
 import math
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
@@ -193,10 +194,65 @@ def finds_view(finds: Sequence[Any], walked: float, models: Mapping[str, list] |
             "w": round(float(getattr(d, "last_walked_m", 0.0)), 1),
         }
         if models is not None:
-            item["faces"] = models.get(model_key(d.kind, str(d.state)), [])
+            faces = models.get(model_key(d.kind, str(d.state)), [])
+            item["faces"] = faces
+            item["box"] = model_box(faces)
         out.append(item)
     out.sort(key=lambda it: (it["kind"] != "basement", it["y"]))
     return out
+
+
+def model_box(faces: Sequence[Mapping[str, Any]]) -> list[float]:
+    """A model's extent in its own ground metres (u0, v0, u1, v1; v on the tilted ground, as Faces3D maps it): the
+    view draws a find only while this box (scaled as drawn) lies inside the canvas."""
+    us = [v for f in faces for v in list(f.get("p", []))[0::2]]
+    vs = [v for f in faces for v in list(f.get("p", []))[1::2]]
+    if not us:
+        return [0.0, 0.0, 0.0, 0.0]
+    return [round(min(us), 2), round(min(vs), 2), round(max(us), 2), round(max(vs), 2)]
+
+
+def clip_polyline(
+    pts: Sequence[tuple[float, float]], x0: float, y0: float, x1: float, y1: float
+) -> list[list[tuple[float, float]]]:
+    """The parts of a polyline inside the rectangle [x0, x1] x [y0, y1] (Liang-Barsky per segment, runs joined).
+    The view cuts its own geometry to the canvas instead of trusting the scene graph's clip (the software
+    renderer drew shapes over the header at 150 / 200 %). QML mirror: AroundView.clipRuns."""
+    runs: list[list[tuple[float, float]]] = []
+    cur: list[tuple[float, float]] = []
+    for (ax, ay), (bx, by) in itertools.pairwise(pts):
+        dx, dy = bx - ax, by - ay
+        t0, t1, ok = 0.0, 1.0, True
+        for p, q in ((-dx, ax - x0), (dx, x1 - ax), (-dy, ay - y0), (dy, y1 - ay)):
+            if p == 0:
+                if q < 0:
+                    ok = False
+                    break
+                continue
+            r = q / p
+            if p < 0:
+                t0 = max(t0, r)
+            else:
+                t1 = min(t1, r)
+            if t0 > t1:
+                ok = False
+                break
+        if not ok:
+            if cur:
+                runs.append(cur)
+                cur = []
+            continue
+        a = (ax + t0 * dx, ay + t0 * dy)
+        b = (ax + t1 * dx, ay + t1 * dy)
+        if not cur:
+            cur = [a]
+        cur.append(b)
+        if t1 < 1.0:
+            runs.append(cur)
+            cur = []
+    if cur:
+        runs.append(cur)
+    return [r for r in runs if len(r) > 1]
 
 
 def model_key(kind: str, state: str) -> str:

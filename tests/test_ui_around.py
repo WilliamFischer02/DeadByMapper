@@ -133,3 +133,20 @@ def test_trail_pieces_close_every_20_m_and_the_head_continues_them():
     assert ar.trail_head(trail, closed[-1]["w"]) == head
     closed, _ = ar.trail_chunks(trail, walked=60.0 + ar.TRAIL_KEEP_M - 1)
     assert [c["w"] for c in closed] == [60.0]  # the old pieces are no longer drawn
+
+
+def test_clip_polyline_keeps_only_what_lies_inside_the_canvas():
+    # a line through the box, one that leaves and comes back (two runs), one fully outside, one fully inside
+    assert ar.clip_polyline([(-5.0, 5.0), (15.0, 5.0)], 0, 0, 10, 10) == [[(0.0, 5.0), (10.0, 5.0)]]
+    runs = ar.clip_polyline([(2.0, 2.0), (2.0, -4.0), (8.0, -4.0), (8.0, 2.0)], 0, 0, 10, 10)
+    assert runs == [[(2.0, 2.0), (2.0, 0.0)], [(8.0, 0.0), (8.0, 2.0)]]
+    assert ar.clip_polyline([(-5.0, -5.0), (-1.0, -9.0)], 0, 0, 10, 10) == []
+    assert ar.clip_polyline([(1.0, 1.0), (2.0, 3.0), (4.0, 4.0)], 0, 0, 10, 10) == [
+        [(1.0, 1.0), (2.0, 3.0), (4.0, 4.0)]
+    ]
+
+
+def test_a_model_box_spans_its_faces():
+    faces = [{"p": [-1.0, 0.5, 1.0, 0.5, 0.0, -2.0]}, {"p": [0.0, 1.0, 2.0, 1.0]}]
+    assert ar.model_box(faces) == [-1.0, -2.0, 2.0, 1.0]
+    assert ar.model_box([]) == [0.0, 0.0, 0.0, 0.0]

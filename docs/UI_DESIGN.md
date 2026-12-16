@@ -635,7 +635,10 @@ LOCKED, the pane centres on the player (`AroundView.qml`, `ui/around.py`, `bridg
   10 m below 100 m, then 50 m; never finer than 5 m).
 - The published map (with its soft area, or its outline and nothing when there is no position) is a small inset in
   the bottom-right corner, captioned "rough area" / "estimate" / "no position yet" under it; pointers slide out of
-  its box. No inset without map geometry.
+  its box. No inset without map geometry. While it says "no position yet" it is ~60 % as wide (never narrower than
+  its caption). The quality bars are not shown here: they rate the map position, which this view does not claim.
+- The player is the strongest mark: a 16 px dot in a 2.5 px dark ring, a 44 px cone at `playerConeStrong` (x k);
+  3-D find models at 3/4 size. Finds carry no soft base or dashed rim: one calm fade by length walked.
 - LOCKED (a dot the governor allows, `around.pose_locked`) held 3 s: the map view takes over (the inset grows back
   into the view, 250 ms, the around view fades); no lock for 5 s: back. A lock that comes and goes never flaps.
   `ui.pane_center` "map": the map as before (soft area all trial).
@@ -643,19 +646,27 @@ LOCKED, the pane centres on the player (`AroundView.qml`, `ui/around.py`, `bridg
 **Honesty (measured).** Everything here is dead-reckoned. On 13 picture-confirmed revisits in 10 recorded trials
 (interaction stops whose frames match, ORB >= 60 inliers; the dead-reckoned route at each PC's learned turn rate) a
 find was 0.8-4.5 m off after 9-51 m walked (median 2.5 m), 2.9-9.2 m after 74-110 m, 10 m after 328 m and 42-57 m
-after 565-695 m. `err90 = 3 m + 9 % of the length walked since the last visit` bounds all but one of them. A find
+after 565-695 m (11 of the 13 are generator to generator: 5 within 50 m walked, median 2.5 m, max 3.5 m; 4 at
+51-110 m, median 3.7 m, max 9.2 m; 10.1 m at 328 m; 42 m at 695 m). `err90 = 3 m + 9 % of the length walked since the
+last visit` bounds all but one of them. A find
 (and a trail piece) is sharp while err90 <= 6 m (~33 m walked), then fades to 30 % at err90 = 30 m (300 m) and is
-not drawn beyond 40 m (~410 m: wider than the view; counted instead). From err90 > 6 m it stands on a soft base of
-radius err90 (the region style: uncertainty is spatial). A visit refreshes it: it is drawn where the player stood
+not drawn beyond 40 m (~410 m: wider than the view; counted instead). No soft base (the owner's review: calm, one
+fade). A visit refreshes it: it is drawn where the player stood
 at the LAST visit (`DiscoveredView.lx/ly`), sharp again. A carry, a hook or an unhook (the killer moved the player)
 starts a new segment (`MatchSnapshot.segment`; 9 revisits across one were 18-85 m off): finds and trail of earlier
 segments are never drawn and never merged with new ones; the footer tally counts them ("◆◆◆ before the hook").
 An unhook ends the hook and is worded as the hook ("since the hook", "before the hook").
 
 QA: `around_start` (the first second), `around_2d` / `around_3d` (a 150 m walk: three generators, a pallet, a gate,
-pointers, fading), `around_area_3d` (the inset under a rough area), `around_hook_2d` (after a hook). Offscreen the
-software scene graph does not clip Shapes: at 1:1 the view (and the inset) is one layer with an opaque backing in
-the pane's colour; at 150 / 200 % shapes may spill over the frame in the PNGs only (as MapCanvas there).
+pointers, fading), `around_area_3d` (the inset under a rough area), `around_hook_2d` (after a hook).
+**Never rest on the clip.** The software scene graph let the trail and models spill over the header at 150 / 200 %
+(the laptop's screen is scaled), so the view cuts its own geometry: trail and grid are cut (Liang-Barsky,
+`around.clip_polyline` / `AroundView.clipRuns`) against the canvas as seen from the dot's place re-taken every
+0.6 m, shrunk by 0.6 m - inside whatever the dot does until the next cut, rebuilt per 0.6 m walked, never per frame;
+a find is drawn only while its whole mark (3-D: its model's box) is inside, else a generator / gate gets a pin.
+Pins: one per find off screen, same-kind pins within two pin widths join (a count), other kinds slide apart.
+`qa_scenes --around-bleed` grabs the pane with and without the view and counts pixels that differ outside the
+canvas (animations left out); `tests/test_ui_around_bleed.py` runs it at scale 2 and wants 0.
 
 ## Visual QA workflow for agents
 ```
