@@ -1304,7 +1304,7 @@ worse live, and on the owner's trials the new rule never needs one inside a segm
 
 The route editor's keyframes ("I was HERE at t") place a recorded route. A route parts at every carry / hook
 (`RouteInput.pieces`); pieces are solved in TIME ORDER and an earlier one never sees a later one (a gap passes on the
-position of the next link and the trial's scales, never a turn). Per piece: (1) a rigid weighted Procrustes fit (one
+position of the next link only - since round 2 neither a turn nor the trial's scales, see "round 2" below). Per piece: (1) a rigid weighted Procrustes fit (one
 keyframe moves the piece, two fix turn and size); (2) an elastic step in which the route gives way the way dead
 reckoning errs - heading and log-length as random walks, a per-trial turn scale k (heading error = k x counted turn,
 `RouteInput.yaw`) - least squares in DUAL form (the system is as large as the measurements: 2 per keyframe, tether,
@@ -1321,14 +1321,14 @@ the keyframe that fits least, `gap_too_long`), never absorbed. Pure numpy.
 | TURN_SCALE_SIGMA | 0.074 | learned turn rate +- 7.4 % (mouse_yaw v5); passed on with the posterior computed with the piece's FULL turn / size sigmas (the rigid fit used the same keyframes: counting them twice made k over-sure) |
 | LENGTH_WALK_PER_M | 2e-4 | ASSUMPTION: ~10 % over 50 m (haste, obstacles, vault lunges) |
 | SPEED_SCALE_SIGMA / LENGTH_SCALE_SIGMA / PIECE_SCALE_SPREAD | 0.05 / 0.15 / 0.05 | strain limit from the simulator's speed error; the size prior is wide because real routes were 16-24 % long (outlook 4.3), so two keyframes can fix a size while one wrong one cannot double it; pieces of a trial differ (ASSUMPTION) |
-| FIRST_TURN_SIGMA_DEG / LOST_TURN_SIGMA_DEG | 15 / 90 | the hand placement (ASSUMPTION); a carry turns the camera 139-165 deg (heading audit) |
+| FIRST_TURN_SIGMA_DEG, FIRST_ROBUST / LOST_TURN_SIGMA_DEG, LOST_ROBUST | 20, Cauchy / 1000 (flat), off | round 2, below |
 | ROOM_TURN_SIGMA_DEG / ROOM_SCALE_SIGMA | 3 / 0.03 | room beyond the rigid fit (a walk must not absorb a 40 deg misplacement two keyframes fix) |
 | RIGID_PRIOR_SIGMAS | 0.5 | the reference turn (placement; after a gap the end correction of the piece before) counts like keyframes spread over half their sigma: close keyframes cannot spin a piece |
 | ANCHOR_HUBER / LINK_HUBER / TETHER_HUBER | 3 / 2 / 2 sigmas | one wrong keyframe bends the route a bounded amount and stays visible as a miss |
 | LINK_SIGMA_M, LINK_TOL_M | 2 m (+ how far the previous end can drift), 3 m or 2 sigma of that drift | the end of a piece is an extrapolation from its last keyframe: walk, its turn / size from its keyframes, k (`_end_var`) |
 | tether sigma | `route_objects.sigma_m(0, kind) / sqrt(sure)`; none below APPLY_SURE | the side an object is worked from; NOT sigma_m(walked): its drift term is the elastic walk |
 | JUMP_EVERY_S / JUMP_SIGMA_DEG | 0 (off) / 20 | rare heading jumps as a change-point test (rank-1 Bayes factor per step against the odds of a jump per 40 s): no measurable effect at k <= 5 keyframes, kept OFF |
-| SOLVE_HZ, GN_ITERS, GN_TOL_M | 2 Hz, 8, 5 cm | keyframe moments kept exactly; 5 cm is below one drawn pixel |
+| SOLVE_HZ, GN_ITERS, GN_TOL_M | 2 Hz, 20, 1 cm on every NODE | round 2: keyframes lie between nodes (the node grid no longer depends on them); stopping when only the measured points stood still left two close keyframes' pivot turning |
 
 Bench (`tools/bench_route_solve.py`, test arena, every realism switch, one down/carry/hook per trial, turn rate off by
 N(0, 7.4 %), placement +- 2 m / 5 deg, keyframes 2 m rms off; tuned on seeds 1000-1049, scored once on 2000-2049).
@@ -1367,6 +1367,94 @@ short chord is a 38 % size error (beyond anything measured, and real routes erre
 inside the stretch (one jump near 409 s can explain it; leg_footage saw -27 deg there, "too little to compare"). This
 session cannot tell the two apart: one more keyframe between 364 and 421 s would. The solver fits both pins (0.1 m)
 and shows strain 2.8 on the piece.
+
+### Route solver, round 2 (2026-12-16): the route must not jump when points are put where they belong
+
+The owner's complaint, reproduced on Coal Tower 2026-12-15_221311 (copy of the session's evidence, the owner's five
+pins): keyframes put ON the solved route moved it by 28.1 m, a 10 m move of the generator at 111 s moved piece 2 (held
+by one keyframe) by 91.5 m, and every piece showed strain 2.8. Causes, each measured separately: (1) priors centred at
+data-dependent fits (the rigid fit of the piece's own keyframes, the translation prior at the rigid start: a 22 m
+different start moved the result 28 m through a 1e-6 weight on a long lever); (2) posterior variances, size and turn
+scale handed from piece to piece (a "trial scale" one edit re-fits: 19.4 m); (3) the carry link pulling a piece the
+player had placed with two keyframes (32.6 m, sim seed 9); (4) keyframes inserted as NODES changed the discretisation
+(1.2-1.7 m per keyframe); (5) Gauss-Newton stopping on the measured points while the rest of a piece still turned. A
+joint MAP smoother over all pieces was built and rejected: its kept-heading chain spread the last piece's 217 deg turn
+back to piece 0 and a 10 m edit moved other pieces 6-10 m.
+
+The solver is now a forward filter with FIXED-CENTRE priors: every prior (turn, size, turn scale, place) is centred at
+the placement, never at a fit or at what the pieces before found; a piece hands on only where it ended (for the link
+of a piece with fewer than LINK_PULLS_BELOW keyframes) and the solved places of objects (tethers). Then the cost each
+piece minimises is a fixed function: a keyframe on its minimum leaves it there. Start-independence checked: the rigid
+start turned by 0.15 rad or sized 5 % changes the result by < 1 mm (one minimum, no branch to stay on; the proposed
+"stay with the last solution" parameter is not needed and was not added).
+
+| Constant | Value | Why |
+|---|---|---|
+| FIRST_TURN_SIGMA_DEG, FIRST_ROBUST | 20 deg, Cauchy | two keyframes 1 m apart (one generator's two visits) must not spin piece 0: a 1 m move swung it 31 m at a Gaussian 60 deg, 7.8 m now; two far keyframes that say 90 deg meet almost no pull (Gaussian 20 deg: 86.6 deg) |
+| LOST_TURN_SIGMA_DEG, LOST_ROBUST, LOST_FOLLOWS | 1000 (flat), off, off | after a carry the heading is lost; 90 deg left two keyframes of such a piece 6-7 m off. Centred at 0, not at the end turn before (it hands nothing on). A Cauchy 15-90 deg helped 1-keyframe rows a little and cost 2-keyframe rows up to 9 points of "worse" (tuning seeds, before and after damping): off |
+| KEPT_HEADING_ON | off | the carry lane's Gap.heading_sigma (14 deg) as a robust prior: tuning seeds, free world, stops 1: -2.1 m of median; fresh seeds: -0.6 m (passes the 1 m ship rule there), but an edit in one piece turned the next by 6.5-6.8 m through it (locality). Built, benched, OFF |
+| GN_MAX_TURN_STEP | 0.5 rad | damping, below |
+| proposals (`Anchor.source == "auto"`, `route_solve._held`) | rule | with two or more of the player's own keyframes in a piece they count nothing; with one they only say where they lie FROM it (a difference measurement: turn and size about that keyframe, all together weighted like one keyframe); without one they are all the piece has. Measured on the merged code: 30 wrong proposals (sigma 4) held a 300 m piece 150 m off against 2-3 exact keyframes, strain 0.6, no Issue. An anchor_conflict names the player's worst-fitting keyframe before any proposal; any of the player's keyframes left beyond 3 sigma (and 1.5 m) means an Issue (tests) |
+| LINK_PULLS_BELOW | 2 | the carry link pulls a piece with 0 or 1 keyframes; with two it is only checked (Link.ok, gap_too_long). 1 or 0: no row improved |
+| MOVE_HUBER | 1.5 sigma | Gap.move (carry vector from the picture), when somebody fills it: robust, it was wrong once in six |
+| CONTINUITY_LEVER (test) | 1.0 | a 1 m move of a keyframe moves no point by more than 1 + R / separation metres (R: distance from the piece's other keyframe); worst over 200 trials 0.87 of it (before: 0.91) |
+
+Stability, worst cases (`tests/test_route_stability.py`; 200 simulated trials with two carries and two keyframes per
+piece, and a synthetic copy of the Coal Tower case; before = the solver of m16/integration):
+
+| property | before | now |
+|---|---|---|
+| idempotence, 1-5 keyframes on the drawn route, sim (worst of 400) | 9.57 m | 0.00 m |
+| idempotence, synthetic Coal Tower | 71.3 m | 0.00 m |
+| idempotence, REAL Coal Tower (40 draws, 0-10 keyframes) | 28.1 m | 0.0 m |
+| 10 m move in one piece -> another piece with two keyframes, sim | 14.1 m | 0.00 m |
+| 10 m generator move in piece 1 -> piece 2 (one keyframe), REAL Coal Tower | 91.5 m | 0.0 m |
+| 1 m move of one keyframe, sim: worst / p95 of the per-trial worst | 10.7 / 5.9 m | 8.2 / 5.8 m |
+| 1 m move of one visit of the 1 m-apart generator, synthetic / real Coal Tower | 198 / 32.6 m | 7.8 / 9.4 m (the lever of two close keyframes: evidence, smooth) |
+| strain per piece, real Coal Tower | 2.8 on every piece | 0.1 / 0.0 / 0.5 |
+
+The owner's 217 deg: on the real case the last piece is turned to 233 deg against 21-27 deg for the others and meets
+both pins within 0.3 m, with and without the kept-heading prior: nothing passes a turn on, the keyframes decide.
+
+Accuracy (the runs and cases of `tools/bench_route_solve.py`; tuned on 1000-1049, scored on 3000-3049 - TWICE, honestly:
+once before and once after the damping fix below, which a 2-seed smoke run of the tuning set found; whole-route median
+m; before = the m16/integration solver; worse = pieces worse than rigid by > 5 m), fresh seeds, world "old":
+
+| k | rigid | before | now | worse > 5 m before / now |
+|---|---|---|---|---|
+| any 1 | 21.3 | 14.8 | 15.3 | 6 % / 7 % |
+| any 2 | 7.2 | 7.7 | 5.4 | 6 % / 1 % |
+| any 3 | 6.5 | 3.8 | 3.6 | 1 % / 0 % |
+| any 5 | 5.6 | 2.6 | 2.4 | 2 % / 1 % |
+| stops 1 | 25.3 | 22.5 | 21.2 | 4 % / 2 % |
+| stops 2 | 16.2 | 13.4 | 11.9 | 6 % / 12 % |
+| stops 3 | 11.0 | 9.0 | 8.2 | 8 % / 5 % |
+| stops 5 | 6.7 | 4.2 | 3.4 | 1 % / 0 % |
+
+Other worlds (before -> now): kept any 1 14.1 -> 14.8, any 2 8.4 -> 5.7, stops 1 16.3 -> 15.2; free any 1 14.9 -> 13.5,
+stops 1 18.6 -> 21.7, any 2 8.0 -> 6.3; scale any 1 21.5 -> 24.5, stops 1 26.3 -> 27.3, any 2 11.6 -> 8.7; from 2 keyframes
+or 3 stops on, every world is better. "Worse than rigid by > 5 m at most 2 %": met at any 2-5 in world "old" (1 %, 0 %,
+1 %) and at 3+ keyframes everywhere; NOT met at one keyframe or 1-2 stops (2-17 % across worlds, stops 2 old 12 %, scale
+any 1 17 %). What those pieces share: a piece after a carry with ONE keyframe has no turn evidence but the link
+inequality - inside the killer's limit its turn is a flat valley. Rigid keeps the placement's turn (the simulator's
+carries mostly leave it right), the round-1 solver handed the previous piece's end turn on - exactly what made one edit
+swing the next piece (91.5 m on the real case). Stability won (M16 rule: the route must not jump); with one keyframe
+the page says "one more keyframe here would settle it".
+
+GN_MAX_TURN_STEP = 0.5 rad (damping): in that flat valley a full Gauss-Newton step with a pulling link spun a piece by
+40 rad and threw it 800 m off (tuning seeds 1000 / 1001, world "scale", one keyframe: medians of 422-641 m in the
+smoke run, hidden in the medians of 50 seeds). Damped, the 1-keyframe rows of the fresh set moved any 1 17.0 -> 15.3,
+stops 1 21.8 -> 21.2, worse 12 % -> 7 % and 17 % -> 2 %. A piece without keyframes is centred where it follows on
+(the end before plus the recorded offset); one WITH keyframes keeps the placement as its (1e-6) place centre - centred
+at the end before, the flat valley let that weight swing a 1-keyframe piece 12 m with an edit before it.
+A Gaussian 180 deg instead of flat would make the valley unique, but moved that piece 2.2 m and failed the misplaced-
+truth tests: flat stays.
+
+Latency, the longest recorded trial (2026-11-10_165507, 1158 s, three pieces) as the page draws it (1500 points),
+30 keyframes, one drag step, laptop shared with other lanes: cold p50 10-11 ms, p95 12-16 ms; ``warm=<last Solved>``:
+drag in piece 0 p95 4.9-6.9 ms, in piece 1 p95 7.5-7.9 ms (it re-solves piece 2 too: that one has fewer than two
+keyframes, its link pulls); a keyframe inside a gap 0.2 ms. At full rate (23 158 samples) warm p95 9.6 / 13.5 ms. Warm reuses the pieces before the change, any later piece whose own inputs are unchanged and
+the object grouping: bit-identical to a cold solve (test).
 
 ## Simulator benchmarks (2026-11-10, round 2; before = round-1 code 4f5c871 with the same simulator and bench)
 Outline columns: runs (of 20) whose dot was ever within 5 m of the truth, median [p25-p75] time when

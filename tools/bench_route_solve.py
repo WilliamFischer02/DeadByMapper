@@ -183,16 +183,27 @@ def _round1(inp):
     return replace(inp, gaps=tuple(replace(g, heading_sigma=None, soft_limit_m=None) for g in inp.gaps))
 
 
+def _kept(inp, ed):
+    """The solver with the kept-heading prior switched on (``route_solve.KEPT_HEADING_ON``, off by default)."""
+    was = rs.KEPT_HEADING_ON
+    rs.KEPT_HEADING_ON = True
+    try:
+        return re_.solve(inp, ed)
+    finally:
+        rs.KEPT_HEADING_ON = was
+
+
 def worlds_table(m, seeds: list[int]) -> None:
-    """rigid / round 1 / with the kept-heading prior, in the three carry worlds."""
-    print("| world | anchors | rigid median | round 1 median | prior median | worse than rigid >5 m: round 1 / prior |")
-    print("|---|---|---|---|---|---|")
+    """rigid / the gaps as round 1 saw them / the default / with the kept-heading prior, in the three carry worlds."""
+    print("| world | anchors | rigid median | old gaps median | default median | kept median | "
+          "worse than rigid >5 m: old gaps / default / kept |")  # fmt: skip
+    print("|---|---|---|---|---|---|---|")
     for world in WORLDS[1:]:
         runs = [r for s in seeds if (r := make_run(m, s, world=world)) is not None]
         for mode in ("any", "stops"):
             for k in KS:
-                med: dict[str, list[float]] = {"rigid": [], "r1": [], "prior": []}
-                w5 = {"r1": 0, "prior": 0}
+                med: dict[str, list[float]] = {"rigid": [], "r1": [], "prior": [], "kept": []}
+                w5 = {"r1": 0, "prior": 0, "kept": 0}
                 pieces = 0
                 for r in runs:
                     rng = np.random.default_rng(r["seed"] * 7 + k + (100 if mode == "stops" else 0))
@@ -202,7 +213,8 @@ def worlds_table(m, seeds: list[int]) -> None:
                     an = [noisy(r, i, rng) for i in idx]
                     ed = replace(r["edit"], anchors=tuple(an))
                     rg = re_.solve_rigid(r["inp"], ed)
-                    out = {"r1": re_.solve(_round1(r["inp"]), ed), "prior": re_.solve(r["inp"], ed)}
+                    out = {"r1": re_.solve(_round1(r["inp"]), ed), "prior": re_.solve(r["inp"], ed),
+                           "kept": _kept(r["inp"], ed)}  # fmt: skip
                     med["rigid"].append(float(np.median(errors(r, rg.x, rg.y))))
                     rgm = piece_medians(r, rg.x, rg.y)
                     pieces += len(rgm)
@@ -213,8 +225,8 @@ def worlds_table(m, seeds: list[int]) -> None:
                 if not med["rigid"]:
                     continue
                 print(f"| {world} | {mode} k={k} | {np.median(med['rigid']):.1f} | {np.median(med['r1']):.1f} | "
-                      f"{np.median(med['prior']):.1f} | {pct(w5['r1'], pieces)} / {pct(w5['prior'], pieces)} |",
-                      flush=True)  # fmt: skip
+                      f"{np.median(med['prior']):.1f} | {np.median(med['kept']):.1f} | {pct(w5['r1'], pieces)} / "
+                      f"{pct(w5['prior'], pieces)} / {pct(w5['kept'], pieces)} |", flush=True)  # fmt: skip
 
 
 def _placed(r: dict):
