@@ -27,6 +27,14 @@ footage why it was wrong. The owner waits for "restart the app".
   dropped the map's learned spots. Also found here: a saved route could open up to 28 m beside its place (`de5c6c9`).
 - Bench with moved generators (`tools/bench_learning.py --pins --wrong-pins 1`, 25 fresh trials): no false LOCKED - but no LOCKED at all
   with learned spots, so it says little. Confirmation rule old / new: the same rows.
+- Review 12b (the footage check): the name mask failed OPEN when its regions could not be read - now nothing is looked at; a trial
+  played meanwhile ate the budget; a stretch seen completely was called "only part" (found by the new tests with drawn video).
+  All fixed (`f759208`); left as they are: keyframes stay in memory through a pause (50-200 MB at the budget's limit), the per-stretch
+  solve has no checkpoint, "Looking at the footage..." can stay while other sessions are pending after a failure.
+- End to end on two real trials (copy of the knowledge, made-up corrections of 35 degrees): 40 s and 106 s of work, all windows seen. It
+  named a parting of 18 and 22 degrees in the first stretch of each - real losses or false, nobody can say yet.
+- **The owner's map loses its one confirmed spot** (Thompson House, 54.3 / 47.5): its second trial knew the stop to worse than the cluster
+  radius (weight 0.09). Confirmed again as soon as that generator is moved or confirmed by hand in one more trial.
 - Not verified: any generator the owner moved themselves; the page on a real screen.
 
 ## 2026-12-15 (afternoon) - Round 7 (m12) started - the owner's movement and places list
