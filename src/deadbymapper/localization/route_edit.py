@@ -104,6 +104,10 @@ class Anchor:
     heading: float | None = None  # camera heading on the map at that moment, if the player gave one
     source: str = "player"  # "player" | "auto" (a proposal nobody confirmed: never learned from)
     locked: bool = False  # the page does not move it by accident; the solver treats it like any other
+    wall: str = (
+        ""  # the PLAYER's word only: "outer" (the map's outer wall) | "inner" (inside the level) | "" (not said)
+    )
+    snapped: bool = False  # the page put it onto the published outline: says nothing about where the real wall is
 
     def to_json(self) -> dict[str, Any]:
         d: dict[str, Any] = {
@@ -114,6 +118,10 @@ class Anchor:
             d["heading"] = round(self.heading % 360.0, 1)
         if self.locked:
             d["locked"] = True
+        if self.wall:
+            d["wall"] = self.wall
+        if self.snapped:
+            d["snapped"] = True
         return d
 
 
@@ -136,6 +144,8 @@ def anchors_from(items: Any) -> tuple[Anchor, ...]:
                 None if h is None else float(h),
                 str(it.get("source", "player")),
                 it.get("locked") is True,
+                it["wall"] if it.get("wall") in ("outer", "inner") else "",
+                it.get("snapped") is True,
             )
         except (KeyError, TypeError, ValueError):
             continue
