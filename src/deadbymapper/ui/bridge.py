@@ -60,7 +60,6 @@ from .route_editor import (
     read_drafts,
     save_args_of_draft,
     showable_from,
-    stores_keyframes,
     write_drafts,
 )
 from .views.around_you import EMPTY_AROUND, around_at, around_content, review_for_view
@@ -1149,7 +1148,7 @@ class AppBridge(QObject):
             return
         session, trial = key.rsplit("#", 1)
         a = save_args_of_draft(draft)
-        extra = {k: a[k] for k in ("anchors", "joins", "splits")} if stores_keyframes() else {}
+        extra = {k: a[k] for k in ("anchors", "joins", "splits")}
         self._place(session, int(trial), (a["x0"], a["y0"], a["psi"]), a["scale"], a["pins"], extra)
 
     def quitNow(self) -> None:
@@ -1316,7 +1315,6 @@ class AppBridge(QObject):
                     (float(s.get("x", 0)), float(s.get("y", 0)), str(s.get("what", "")))
                     for s in item.get("stops", []) if isinstance(s, dict)
                 ),
-                keeps_keyframes=stores_keyframes(),
             )  # fmt: skip
             if saved is None:  # not placed: where it starts (the suggestion or the middle), as the opening state
                 sess.set_opening(edit_from_start(start))
@@ -1394,13 +1392,13 @@ class AppBridge(QObject):
     @Slot(str)
     def saveRoute(self, key: str) -> None:
         """Save the route ``key`` as the editor has it: the placement, the generators and gates the player put (every
-        build reads them), and - for a build that keeps them - every keyframe, the joins and the splits."""
+        build reads them), every keyframe, the joins and the splits."""
         sess = self._editors.get(key)
         if sess is None or "#" not in key or not self._play_allowed:
             return
         session, trial = key.rsplit("#", 1)
         a = sess.save_args()
-        extra = {k: a[k] for k in ("anchors", "joins", "splits")} if sess.keeps_keyframes else {}
+        extra = {k: a[k] for k in ("anchors", "joins", "splits")}
         self._place(session, int(trial), (a["x0"], a["y0"], a["psi"]), a["scale"], a["pins"], extra)
         sess.mark_saved()
         self._drop_draft(key)

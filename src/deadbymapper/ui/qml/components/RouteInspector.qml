@@ -16,7 +16,8 @@ Item {
     signal edit(string op, var args)
     readonly property var p: placer
     readonly property var pieces: ev.pieces || []
-    readonly property string what: !p || !ev.ok ? "" : p.selIssue !== null ? "issue" : p.selAnchor !== null ? "anchor"
+    readonly property string what: !p || !ev.ok ? "" : p.selIssue !== null ? "issue" : p.selStretch !== null ? "stretch"
+                                  : p.selAnchor !== null ? "anchor"
                                   : p.selObject !== null ? "object" : p.target === "route" ? "route" : p.selPiece >= 0 ? "piece" : ""
     implicitHeight: 28 + 6 + body.height
 
@@ -37,8 +38,10 @@ Item {
             text: {
                 if (!ins.p || !ins.ev.ok) return ""
                 if (ins.what === "issue") return ins.p.selIssue.text
+                if (ins.what === "stretch") return ins.p.selStretch.words
                 if (ins.what === "anchor") return ins.p.selAnchor.label + (ins.p.selAnchor.locked ? " · locked" : "")
                     + (ins.p.selAnchor.miss >= 1 ? " · " + ins.p.selAnchor.missWord : "")
+                    + (!ins.p.selAnchor.exact && !ins.p.selAnchor.object ? " · about here: teaches the map a rough place only" : "")
                 if (ins.what === "object") return ins.p.selObject.label
                 if (ins.what === "route") return "Whole route · " + (ins.p.pivot.why || "")
                 if (ins.what === "piece") {
@@ -48,10 +51,10 @@ Item {
                 return ins.pieces.length > 1 ? "Click a keyframe, a generator or a piece number on the map."
                                              : "Click a keyframe or a generator on the map, or pick the whole route."
             }
-            color: ins.what === "issue" ? theme.warn : ins.what === "" ? theme.textDim : theme.text
+            color: ins.what === "issue" || ins.what === "stretch" ? theme.warn : ins.what === "" ? theme.textDim : theme.text
             font.family: theme.font
             font.pixelSize: 12
-            font.weight: ins.what === "" || ins.what === "issue" ? Font.Normal : Font.DemiBold
+            font.weight: ins.what === "" || ins.what === "issue" || ins.what === "stretch" ? Font.Normal : Font.DemiBold
         }
         Row {
             id: chips
@@ -231,7 +234,7 @@ Item {
         // an issue: what to do, and the one button that does it
         Text {
             visible: ins.what === "issue"
-            width: Math.min(implicitWidth, body.width - (issueAct.visible ? issueAct.width + 6 : 0))
+            width: Math.min(implicitWidth, Math.max(80, body.width - 6 - 90 * issueActs.count))
             height: 28
             verticalAlignment: Text.AlignVCenter
             elide: Text.ElideRight
@@ -240,18 +243,33 @@ Item {
             font.family: theme.font
             font.pixelSize: 12
         }
+        Repeater {
+            id: issueActs
+            objectName: "issueActions"
+            model: ins.what === "issue" ? (ins.p.selIssue.actions || []) : []
+            ActionButton {
+                objectName: "issueAction" + index
+                height: 28
+                pad: 12
+                text: modelData.label
+                enabledLook: ins.enabledLook
+                onClicked: {
+                    var a = modelData
+                    if (a.seek !== undefined) bridge.seekPlayback(a.seek)
+                    if (a.select) ins.p.sel = a.select
+                    else ins.edit(a.op, a.args || ({}))
+                }
+            }
+        }
+        // a stretched stretch: the thing that would settle it
         ActionButton {
-            id: issueAct
-            visible: ins.what === "issue" && !!ins.p.selIssue.action && (ins.p.selIssue.action.label || "") !== ""
+            visible: ins.what === "stretch"
             height: 28
             pad: 12
-            text: visible ? ins.p.selIssue.action.label : ""
+            text: "Watch it"
             enabledLook: ins.enabledLook
-            onClicked: {
-                var a = ins.p.selIssue.action
-                if (a.select) ins.p.sel = a.select
-                else ins.edit(a.op, a.args || ({}))
-            }
+            Accessible.name: "Watch this stretch, then press I was here where you know the place"
+            onClicked: bridge.seekPlayback(ins.p.selStretch.t0)
         }
 
         Text {

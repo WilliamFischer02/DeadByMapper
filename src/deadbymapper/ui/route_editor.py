@@ -17,7 +17,6 @@ Safety (docs/UI_DESIGN.md "Routes: the editor"):
 
 from __future__ import annotations
 
-import inspect
 import json
 import logging
 import math
@@ -42,13 +41,18 @@ SIGMA_EXACT = 2.0  # "exact" (the contract's default)
 SIGMA_ABOUT = 6.0  # "about here"
 SIGMA_OBJECT = 1.5  # a generator / gate visit: whichever side it was worked on from, it is this close to its middle
 SIGMA_HANDLE = 4.0  # the two points that hold a piece the player moved or turned by hand
+HOLD_NEAR_S = 3.0  # a hold point this close in time to an existing keyframe is not needed
+SIGMA_HOLD = SIGMA_OBJECT  # ... held as firmly as a generator the player put (never firmer than their word)
 SAME_KEY_S = 0.5  # "I was here" this close to a keyframe selects it instead of adding one
 COALESCE_S = 0.8  # repeated keys with the same words within this are one undo step
 SIZE_RANGE = (0.4, 2.0)
 UNDO_MAX = 200
 CORNER_DEG = 25.0  # an outline vertex whose walls turn by more than this is a corner
 KEY_SIZE_SPAN_M = 15.0  # keyframes at least this far apart in one piece can tell the route's size
-STRAIN_BENT, STRAIN_WRONG = 0.6, 1.0
+# Solved.strain per sample: 1 = as far as dead reckoning can plausibly be wrong. Drawn only where CLEARLY above that
+# (1.5: bent beyond what walking explains; 3: cannot be right), only stretches of a few samples (not one noisy point)
+STRAIN_BENT, STRAIN_WRONG = 1.5, 3.0
+STRAIN_MIN_SAMPLES = 3
 GATE_AT_WALL_M = 4.0  # (playback.GATE_AT_WALL_M)
 HANDLE_AT = (0.2, 0.8)  # where along a piece (share of its length) its two hand-placement points sit
 # "Help me place it": pieces shorter than this are not asked about; questions this far apart; good under GUIDE_GOOD_M
@@ -208,9 +212,11 @@ def fit_similarity(p: np.ndarray, q: np.ndarray, w: np.ndarray) -> tuple[float, 
 
 # ================================================================================================= input
 def input_from_playback(data: Any) -> RouteInput:
-    """The DRAWN polyline of a loaded trial as the solver's input: its vertices with their times and walked length,
-    the gaps (carries / hooks) from the own statuses, the stops, the counted yaw, the HUD counter, the F9 / F10 marks.
-    THE one place the page builds a RouteInput (lead: swap for route_solve.route_input_from at the merge)."""
+    """The DRAWN polyline of a loaded trial as the solver's input: its vertices with their times and walked length;
+    gaps, stops, counted yaw, counter, marks, exit time and escape through ``route_solve.route_input_arrays`` - the
+    same code the placer uses (``route_input_from``)."""
+    from ..localization.route_solve import route_input_arrays
+
     path = list(getattr(data, "path", ()) or ())
     t = np.array([p[2] for p in path], dtype=np.float64)
     x = np.array([p[0] for p in path], dtype=np.float64)
@@ -223,46 +229,33 @@ def input_from_playback(data: Any) -> RouteInput:
     else:
         length = np.concatenate([[0.0], np.cumsum(np.hypot(np.diff(x), np.diff(y)))]) if len(x) else np.zeros(0)
     duration = float(getattr(data, "duration", t[-1] if len(t) else 0.0))
-    gaps = tuple(re_.gaps_from(list(getattr(data, "statuses", ()) or ()), duration))
-    stops = tuple(
+    stops = [
         (float(s["t"]), float(s["t"]) + float(s.get("secs", 0.0)), str(s["what"]))
         for s in (getattr(data, "stops", ()) or ())
-    )
-    counter = tuple((float(c[0]), int(c[1])) for c in (getattr(data, "counter", ()) or ()))
-    marks = tuple(
-        (float(m["t"]), str(m["kind"]))
-        for m in (getattr(data, "marks", ()) or ())
-        if m.get("kind") in ("generator", "exit_gate")
-    )  # the player's own F9 / F10: a generator / gate visit like a stop (ObjectGroup.visits may hold their times)
-    from ..localization.exit_tail import exit_from_ticks
-
-    # from when the route MAY run on past the outer wall (the gates have power), and whether the trial was escaped
-    statuses = list(getattr(data, "statuses", ()) or ())
-    exit_t = exit_from_ticks(list(getattr(data, "ticks", []) or []), statuses, list(counter))
-    escaped = any(str(s) == "escaped" for _t, s in statuses)
-    return RouteInput(
-        t, x, y, length, gaps, stops, yaw=_counted_yaw(data, t), counter=counter, marks=marks,
-        exit_t=None if exit_t is None else float(exit_t), escaped=escaped,
+    ]
+    marks = [(float(m["t"]), str(m["kind"])) for m in (getattr(data, "marks", ()) or ())]
+    st = np.asarray(getattr(data, "t", np.zeros(0)), dtype=np.float64)
+    cam = np.asarray(getattr(data, "cam", np.zeros(0)), dtype=np.float64)
+    has_cam = len(cam) >= 2 and len(cam) == len(st)
+    return route_input_arrays(
+        t, x, y, length, statuses=list(getattr(data, "statuses", ()) or ()), stops=stops,
+        heading_t=st if has_cam else None, heading_deg=cam if has_cam else None,
+        counter=list(getattr(data, "counter", ()) or ()), marks=marks, end_t=duration,
+        # the trial's moments (gates powered, a gate opened): from when the route may run past the outer wall
+        cues=[(float(k["t"]), str(k["kind"])) for k in (getattr(data, "ticks", ()) or ()) if "t" in k and "kind" in k],
     )  # fmt: skip
 
 
 def _counted_yaw(data: Any, at: np.ndarray) -> np.ndarray | None:
-    """The SIGNED cumulative counted heading at the times ``at``: the camera heading of every sample, unwrapped, with
-    the turns counted while hooked dropped (the hooked camera is clamped). None when the trial has no camera heading."""
+    """The SIGNED cumulative counted heading at the times ``at`` (``route_solve.counted_heading``, the one rule); None
+    when the trial has no camera heading."""
+    from ..localization.route_solve import counted_heading
+
     st = np.asarray(getattr(data, "t", np.zeros(0)), dtype=np.float64)
     cam = np.asarray(getattr(data, "cam", np.zeros(0)), dtype=np.float64)
     if len(cam) < 2 or len(cam) != len(st) or not np.isfinite(cam).all() or not len(at):
         return None
-    step = np.diff(np.unwrap(np.radians(cam))) * (180.0 / math.pi)
-    hooked = np.zeros(len(step), dtype=bool)
-    changes = sorted(getattr(data, "statuses", ()) or ())
-    for k, (t0, what) in enumerate(changes):
-        if what == "hooked":
-            t1 = changes[k + 1][0] if k + 1 < len(changes) else math.inf
-            hooked |= (st[1:] > t0) & (st[1:] <= t1)
-    step[hooked] = 0.0
-    yaw = np.concatenate([[float(cam[0])], float(cam[0]) + np.cumsum(step)])
-    return np.interp(at, st, yaw)
+    return counted_heading(st, cam, sorted(getattr(data, "statuses", ()) or ()), at)
 
 
 def showable_from(data: Any, *, gap_s: float = 1.0) -> tuple[tuple[float, float], ...]:
@@ -438,17 +431,6 @@ def share_word(share: float) -> str:
     return "fairly sure" if share >= 0.6 else "a rough guess" if share >= 0.25 else "a wild guess"
 
 
-def stores_keyframes() -> bool:
-    """Does this build's ``place_trial`` keep keyframes (``anchors``)? Otherwise only generators and gates (``pins``).
-    TEMPORARY ADAPTER (lead: remove once lane ``solver`` is merged: ``place_trial(anchors=, joins=, splits=)``)."""
-    try:
-        from ..learning import placement
-
-        return "anchors" in inspect.signature(placement.place_trial).parameters
-    except (ImportError, TypeError, ValueError):
-        return False
-
-
 # ================================================================================================= session
 @dataclass(frozen=True)
 class State:
@@ -472,7 +454,6 @@ class EditSession:
     marks: tuple[tuple[float, str], ...] = ()  # the player's hotkey marks (t, kind): F10 gates count as gates
     leave_from: int = -1  # first drawn vertex from which an escape may leave the map (playback.exit_from)
     untimed_stops: tuple[tuple[float, float, str], ...] = ()  # route-frame stops of an untimed route (drawn only)
-    keeps_keyframes: bool = False
     proposals: tuple[Proposal, ...] = ()
     state: State = field(init=False)
     opened: State = field(init=False)
@@ -798,6 +779,42 @@ class EditSession:
             st, edit=replace(st.edit, anchors=(*st.edit.anchors, *add)), handles=st.handles | {h.t for h in add}
         )
 
+    def _hold_neighbourhood(self, st: State, visits: Sequence[float]) -> State:
+        """One generator / gate moved: only its NEIGHBOURHOOD bends. The stops before and after it in its piece and
+        the piece's ends are held where they are drawn (handles, which changes nothing drawn), unless a keyframe
+        already holds that stretch. Only in a piece the player has put somewhere (a saved placement, a keyframe, a move
+        by hand): on a guess the one point they know carries its piece along, as it should."""
+        if not self.timed:
+            return st
+        touched = self._touched(st)
+        sol = self._solve(st.edit)[0]
+        have = [x.t for x in st.edit.anchors]
+        mine = {round(v, 2) for v in visits}
+        stops = sorted({round(t0, 2) for t0, _t1, w in self.inp.stops if w in ("generator", "exit_gate")} - mine)
+        add: list[Anchor] = []
+        for k in sorted({piece_index(self.inp, v) for v in visits}):
+            if touched is not None and k not in touched:
+                continue
+            i0, i1 = self.inp.pieces[k]
+            t0, t1 = float(self.inp.t[i0]), float(self.inp.t[i1 - 1])
+            first, last = (
+                min(v for v in visits if piece_index(self.inp, v) == k),
+                max(v for v in visits if piece_index(self.inp, v) == k),
+            )
+            before = [t for t in stops if t0 <= t < first]
+            after = [t for t in stops if last < t <= t1]
+            holds = [t0, t1, *before[-1:], *after[:1]]
+            for tt in holds:
+                if any(abs(tt - h) < HOLD_NEAR_S for h in [*have, *visits, *(x.t for x in add)]):
+                    continue
+                x, y = sol.at(tt, self.inp.t)
+                add.append(Anchor(round(tt, 2), "point", round(x, 2), round(y, 2), SIGMA_HOLD))
+        if not add:
+            return st
+        return replace(
+            st, edit=replace(st.edit, anchors=(*st.edit.anchors, *add)), handles=st.handles | {h.t for h in add}
+        )
+
     def _op_transform(self, a: dict[str, Any]) -> None:
         target = str(a.get("target") or "route")
         dx, dy = float(a.get("dx", 0.0)), float(a.get("dy", 0.0))
@@ -994,6 +1011,7 @@ class EditSession:
             x, y, what = snap_point(self.outline, self.corners, x, y, snap_m, corner=False)
             if what:
                 self.snapped = {"what": what, "x": round(x, 2), "y": round(y, 2)}
+        st = self._hold_neighbourhood(st, g.visits)
         was = {round(v, 2): self._anchor(st, v) for v in g.visits}
         put = [
             Anchor(
@@ -1009,7 +1027,11 @@ class EditSession:
         ]
         self._change(
             words or f"move {self._name(g)}",
-            replace(st, edit=replace(st.edit, anchors=(*self._without(st, g.visits), *put))),
+            replace(
+                st,
+                edit=replace(st.edit, anchors=(*self._without(st, g.visits), *put)),
+                handles=frozenset(h for h in st.handles if all(abs(h - v) >= 0.005 for v in g.visits)),
+            ),
             coalesce=coalesce,
         )
 
@@ -1374,6 +1396,7 @@ class EditSession:
         objects, gens_xy, gates_xy = self._objects_view(st, sol)
         anchors = []
         object_kinds = ("generator", "exit_gate")
+        stop_ts = {round(t0, 2) for t0, _t1, w in inp.stops if w in object_kinds}
         for x in edit.anchors:
             rx, ry = sol.at(x.t, inp.t)
             miss = float(sol.residual_m.get(x.t, math.hypot(rx - x.x, ry - x.y)))
@@ -1389,6 +1412,8 @@ class EditSession:
                     "exact": x.sigma_m <= SIGMA_EXACT + 1e-6,
                     "locked": x.t in _locked(st),
                     "handle": x.t in st.handles,
+                    # a hold the page put on a generator / gate stop: the object's marker is the thing to click
+                    "hidden": x.t in st.handles and round(x.t, 2) in stop_ts,
                     "source": x.source,
                     "miss": round(miss, 1),
                     "missWord": miss_word(miss),
@@ -1407,6 +1432,7 @@ class EditSession:
         strain = np.asarray(sol.strain, dtype=np.float64) if len(sol.strain) == len(xs) else np.zeros(len(xs))
         level = np.where(strain >= STRAIN_WRONG, 2, np.where(strain >= STRAIN_BENT, 1, 0))
         runs = _level_runs(level)
+        stretches = _stretches(strain, inp.t)
         check = self._check(sol, gens_xy, gates_xy)
         touched = self._touched(st)
         issues = [i for i in self._issues(st, sol, objects, check) if touched is None or i["piece"] in touched]
@@ -1433,6 +1459,7 @@ class EditSession:
             "guessLine": guess_line,
             "touched": sorted(touched) if touched is not None else [-1],
             "strainRuns": runs,
+            "stretches": stretches,
             "placement": {
                 "x0": round(edit.x0, 3),
                 "y0": round(edit.y0, 3),
@@ -1465,7 +1492,6 @@ class EditSession:
                 }
                 for i, p in enumerate(self.proposals)
             ],
-            "keepsKeyframes": self.keeps_keyframes,
             "playerKeys": sum(1 for x in edit.anchors if x.source == "player" and x.t not in st.handles),
             "ms": round(ms, 2),
         }
@@ -1546,7 +1572,8 @@ class EditSession:
             for v in g.visits:
                 vx, vy = sol.at(v, self.inp.t)
                 spokes.append({"t": v, "x": round(vx, 2), "y": round(vy, 2)})
-            anchored = any(self._anchor(st, v) is not None for v in g.visits)
+            # the player's word on it (a hold the page put there to keep the stretch still is not)
+            anchored = any(self._anchor(st, v) is not None and round(v, 2) not in st.handles for v in g.visits)
             locked = any(v in _locked(st) for v in g.visits)
             word = KIND_WORD.get(g.kind, g.kind)
             label = f"{word} {n}" + (f" · visited {len(g.visits)} times" if len(g.visits) > 1 else "")
@@ -1611,7 +1638,10 @@ class EditSession:
     ) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []
 
-        def add(t: float, kind: str, text: str, x: float, y: float, action: dict[str, Any] | None = None) -> None:
+        def add(
+            t: float, kind: str, text: str, x: float, y: float, action: dict[str, Any] | None = None,
+            actions: list[dict[str, Any]] | None = None,
+        ) -> None:  # fmt: skip
             out.append(
                 {
                     "t": round(t, 2),
@@ -1622,20 +1652,37 @@ class EditSession:
                     "y": round(y, 2),
                     "piece": piece_index(self.inp, t) if self.timed else 0,
                     "action": action or {},
+                    "actions": actions if actions is not None else ([action] if action else []),
                 }
             )
 
         for i in sol.issues:
             x, y = sol.at(i.t, self.inp.t)
             action: dict[str, Any] = {}
+            actions: list[dict[str, Any]] | None = None
+            if i.kind == "anchor_conflict" and any(abs(i.t - h) < 0.005 for h in st.handles):
+                continue  # a point the page added to hold a stretch: the player's own point next to it says it
             if i.kind == "anchor_conflict":
+                # a keyframe that does not fit the others: look at it (select + the video there), loosen it, or drop it
                 a = self._anchor(st, i.t)
-                if a is not None and a.sigma_m <= SIGMA_EXACT + 1e-6 and a.t not in _locked(st):
-                    action = {"op": "set_anchor", "args": {"t": a.t, "exact": False}, "label": "Make it “about here”"}
+                actions = []
+                if a is not None:
+                    actions.append({"select": f"anchor:{a.t}", "seek": a.t, "label": "Look at it"})
+                    if a.t not in _locked(st):
+                        if a.sigma_m <= SIGMA_EXACT + 1e-6:
+                            actions.append(
+                                {"op": "set_anchor", "args": {"t": a.t, "exact": False}, "label": "About here"}
+                            )
+                        actions.append({"op": "delete_anchor", "args": {"t": a.t}, "label": "Delete"})
+                action = actions[0] if actions else {}
             elif i.kind == "gap_too_long":
                 k = piece_index(self.inp, i.t)
                 action = {"select": f"piece:{k}", "label": f"Select piece {k + 1}"}
-            add(i.t, i.kind, i.text, x, y, action)
+            elif i.kind in ("third_gate", "too_many_gens"):  # counting's (Solved.issues has route_objects.issues)
+                g = next((o for o in objects if i.t in o["visits"]), None)
+                if g is not None:
+                    x, y, action = g["x"], g["y"], {"select": f"object:{g['id']}", "label": "Look at it"}
+            add(i.t, i.kind, i.text, x, y, action, actions)
         have = {i["kind"] for i in out}
         gates = [o for o in objects if o["kind"] == "exit_gate" and not o.get("static")]
         gens = [o for o in objects if o["kind"] == "generator" and not o.get("static")]
@@ -1696,7 +1743,7 @@ class EditSession:
     # ------------------------------------------------------------------------------------------------ save
     def save_args(self) -> dict[str, Any]:
         """What ``place_trial`` gets: the placement, generators / gates the player put (``pins``, every build reads
-        them) and - for a build that keeps them - every keyframe, the joins and the splits."""
+        them), every keyframe, the joins and the splits."""
         from ..localization.route_bend import Pin
 
         e = self.edit
@@ -1843,6 +1890,26 @@ def _locked(st: State) -> frozenset[float]:
 
 def miss_word(m: float) -> str:
     return "on it" if m < 1.0 else f"{m:.0f} m off"
+
+
+def _stretches(strain: np.ndarray, t: np.ndarray) -> list[dict[str, Any]]:
+    """The stretches the route had to bend clearly beyond what walking explains, with their words (selected on the map,
+    the page says them): "Stretched 2.8 × more than walking explains: one more keyframe here would settle it." """
+    out: list[dict[str, Any]] = []
+    on = np.concatenate([[False], strain >= STRAIN_BENT, [False]])
+    edges = np.flatnonzero(np.diff(on.astype(np.int8)))
+    for i0, i1 in zip(edges[::2], edges[1::2], strict=True):
+        if i1 - i0 < STRAIN_MIN_SAMPLES:
+            continue
+        top = float(strain[i0:i1].max())
+        words = (
+            f"Stretched {top:.1f} × more than walking explains: one more keyframe here would settle it."
+            if top < STRAIN_WRONG * 3
+            else "This stretch cannot be walked like this: a keyframe here, or check the ones next to it."
+        )
+        out.append({"i0": int(i0), "i1": int(i1 - 1), "t0": round(float(t[i0]), 2), "t1": round(float(t[i1 - 1]), 2),
+                    "max": round(top, 1), "words": words})  # fmt: skip
+    return out
 
 
 def _level_runs(level: np.ndarray) -> list[dict[str, int]]:

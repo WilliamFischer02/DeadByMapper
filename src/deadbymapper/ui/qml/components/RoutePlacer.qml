@@ -88,6 +88,13 @@ FocusScope {
         return null
     }
     readonly property var selIssue: sel.indexOf("issue:") === 0 ? (issueList[Number(sel.split(":")[1])] || null) : null
+    // a stretch the route had to bend clearly beyond walking (ev.stretches): selected by a click on it, said in words
+    readonly property var stretchList: ready ? (ev.stretches || []) : []
+    readonly property var selStretch: sel.indexOf("stretch:") === 0 ? (stretchList[Number(sel.split(":")[1])] || null) : null
+    function stretchAt(i) {
+        for (var k = 0; k < stretchList.length; ++k) if (i >= stretchList[k].i0 && i <= stretchList[k].i1) return k
+        return -1
+    }
     // a selection that went away (undo, a merge) is nothing selected
     onAnchorListChanged: if (target.indexOf("anchor:") === 0 && selAnchor === null) sel = ""
     onObjectListChanged: if (target.indexOf("object:") === 0 && selObject === null) sel = ""
@@ -338,7 +345,7 @@ FocusScope {
             var i, best = null, bd = 13
             for (i = 0; i < rp.anchorList.length; ++i) {
                 var a = rp.anchorList[i]
-                if (a.object) continue
+                if (a.object || a.hidden) continue
                 var d = Math.hypot(base.px(a.x) - x, base.py(a.y) - y)
                 if (d < bd) { bd = d; best = { what: "anchor", t: a.t, x: a.x, y: a.y } }
             }
@@ -423,8 +430,8 @@ FocusScope {
             }
             return out
         }
-        // where the objects were when the drag began: what the player aims at (one keyframe moves its whole piece,
-        // so the others may move away while one is dragged)
+        // where the objects were when the drag began: what the player aims at (the route bends around the dragged one,
+        // so its neighbours may shift a little while it moves)
         property var frozenObjects: []
         function sameKindObjectAt(x, y, kind, notId) {
             for (var i = 0; i < frozenObjects.length; ++i) {
@@ -515,7 +522,12 @@ FocusScope {
                     else if (grab.what === "issue") { rp.sel = "issue:" + grab.i; rp.seekRequested(grab.t) }
                     else if (grab.what === "piece") rp.sel = "piece:" + grab.k
                     else if (grab.what === "question") rp.sel = "object:" + grab.t
-                    else if (grab.what === "moment" || grab.what === "line") rp.seekRequested(grab.t)
+                    else if (grab.what === "line") {
+                        var sk = rp.stretchAt(ovl.nearest(m.x, m.y).i)
+                        if (sk >= 0) rp.sel = "stretch:" + sk
+                        rp.seekRequested(grab.t)
+                    }
+                    else if (grab.what === "moment") rp.seekRequested(grab.t)
                     else rp.sel = ""
                 } else if (mode === 5 && join !== null) {
                     rp.send("cancel")   // the drag is undone and the drop is ONE step: "join generator 2 and 5"
@@ -929,7 +941,7 @@ FocusScope {
             model: rp.anchorList
             Item {
                 id: kf
-                visible: !modelData.object && ovl.inView(x, y, 0)
+                visible: !modelData.object && !modelData.hidden && ovl.inView(x, y, 0)
                 x: Math.round(base.px(modelData.x)); y: Math.round(base.py(modelData.y))
                 readonly property bool picked: rp.selAnchor !== null && rp.selAnchor.t === modelData.t
                 readonly property real rad: Math.min(Math.max(modelData.sigma * base.s, 8), 60)

@@ -150,9 +150,12 @@ def test_one_generator_from_two_sides_is_one_marker_dragged_as_one_and_can_be_sp
     s = _session(data, saved=RouteEdit(10.0, 10.0, 0.0, 1.0))
     objs = s.view()["objects"]
     assert [o["count"] for o in objs] == [2, 1] and objs[0]["label"] == "Generator 1 · visited 2 times"
-    s.apply("object_move", {"t": 9.5, "x": 50.0, "y": 40.0, "snap": False})
+    gx, gy = objs[0]["x"], objs[0]["y"]
+    s.apply("object_move", {"t": 9.5, "x": gx + 3.0, "y": gy + 2.0, "snap": False})
     v = s.view()
-    assert all(_at(v, t, data) == pytest.approx((50.0, 40.0), abs=2.5) for t in (9.0, 9.5))  # re-tethered
+    p9, p95 = _at(v, 9.0, data), _at(v, 9.5, data)
+    assert math.dist(p9, p95) < 2.5  # re-tethered: both sides of it go together
+    assert math.dist(p95, (gx + 3.0, gy + 2.0)) < math.dist((gx, gy), (gx + 3.0, gy + 2.0))  # towards the hand
     assert v["undoWords"] == "Undo: move generator 1"
     s.apply("merge", {"a": 20.0, "b": 9.0})
     v = s.view()
@@ -161,7 +164,9 @@ def test_one_generator_from_two_sides_is_one_marker_dragged_as_one_and_can_be_sp
         and v["objects"][0]["count"] == 3
         and v["undoWords"] == "Undo: join generator 2 and generator 1"
     )
-    assert (v["objects"][0]["x"], v["objects"][0]["y"]) == pytest.approx((50.0, 40.0))  # the one dropped onto stays
+    assert (v["objects"][0]["x"], v["objects"][0]["y"]) == pytest.approx(
+        (gx + 3.0, gy + 2.0)
+    )  # the one dropped onto stays
     s.apply("split", {"t": 20.0})
     assert len(s.view()["objects"]) == 2
 
@@ -410,8 +415,10 @@ def test_no_picture_no_questions_and_the_counted_yaw_drops_the_hook():
     cam = (t * 50.0) % 360.0  # 50 deg/s, wrapping
     d = SimpleNamespace(t=t, cam=cam, statuses=[(0.0, "healthy"), (4.0, "hooked"), (6.0, "healthy")])
     yaw = red._counted_yaw(d, np.array([0.0, 4.0, 6.0, 9.9]))
-    assert yaw is not None and yaw[1] == pytest.approx(200.0, abs=1.0)
-    assert yaw[2] == pytest.approx(yaw[1], abs=1.0)  # the hooked camera's turns are not the player's
+    # the live rule (camera_owner.camera_counts, review 11): a step is charged to the status at its END, so the step
+    # that ends at 4.0 s is the hook's and the one that ends at 6.0 s the player's again
+    assert yaw is not None and yaw[1] == pytest.approx(195.0, abs=1.0)
+    assert yaw[2] == pytest.approx(yaw[1] + 5.0, abs=1.0)  # the hooked camera's turns are not the player's
     assert yaw[3] - yaw[2] == pytest.approx(195.0, abs=1.0)  # signed, unwrapped past 360
     frames = [(0, 0, 10**9 + int(v * 1e9)) for v in (*np.arange(0, 5, 0.1), *np.arange(8, 12, 0.1))]
     assert red.showable_from(SimpleNamespace(frames=frames, start_ns=10**9)) == ((0.0, 4.9), (8.0, 11.9))
@@ -493,3 +500,24 @@ def test_the_real_placer_takes_the_contract():
 
     assert "exclude" in inspect.signature(ap.propose).parameters
     assert {"showable", "exclude"} <= set(inspect.signature(ap.ask_next).parameters)
+
+
+def test_dragging_one_generator_bends_its_neighbourhood_only():
+    """The solver (lane solver) bends through keyframes; one moved generator must not carry its whole piece along: the
+    stops next to it and the piece's ends are held where they were drawn."""
+    data = _data(stops=((20.0, 3.0, "generator"), (40.0, 3.0, "generator")))
+    s = _session(data, saved=RouteEdit(10.0, 10.0, 0.0, 1.0))
+    v0 = s.view()
+    g = v0["objects"][0]
+    s.apply("begin", {"words": "move generator 1"})
+    s.apply("object_move", {"t": g["id"], "x": g["x"] + 6.0, "y": g["y"] + 4.0})
+    s.apply("end", {})
+    v1 = s.view()
+    moved = np.hypot(np.subtract(v1["xs"], v0["xs"]), np.subtract(v1["ys"], v0["ys"]))
+    drag = math.hypot(6.0, 4.0)
+    i_gen = int(np.searchsorted([p[2] for p in data.path], g["id"]))
+    assert moved[i_gen] > 0.5 * drag  # the generator's own stretch follows the hand
+    assert moved[0] < 0.3 * drag and moved[-1] < 0.3 * drag  # the rest stays where it was
+    assert s.view()["undoWords"].startswith("Undo: move generator")
+    s.apply("undo")
+    assert s.view()["xs"] == v0["xs"]  # the holds go with the gesture
