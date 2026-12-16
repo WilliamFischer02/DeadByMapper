@@ -233,6 +233,11 @@ def worker_main(argv: list[str]) -> int:
     what = ap.add_mutually_exclusive_group(required=True)
     what.add_argument("--session", type=Path, help="digest this recorded session")
     what.add_argument("--aggregates", action="store_true", help="rebuild the sections an earlier digest left owing")
+    ap.add_argument(
+        "--defer-heavy",
+        action="store_true",
+        help="more sessions are queued: heavy sections stay owed and are rebuilt once the queue is empty",
+    )
     ap.add_argument("--knowledge", type=Path, default=None, help="knowledge folder (default: the user's)")
     ap.add_argument("--control", type=Path, default=None, help="folder with the pause / stop flags and the result")
     ap.add_argument("--token", default="", help="copied into the result: whose result it is")
@@ -264,7 +269,9 @@ def worker_main(argv: list[str]) -> int:
         if args.session:
             if not (args.session / "events.jsonl").exists():
                 raise FileNotFoundError(f"not a recorded session: {args.session}")
-            report = dg.digest_session(args.session, store, should_stop=gate.stop, wait=gate.wait)
+            report = dg.digest_session(
+                args.session, store, should_stop=gate.stop, wait=gate.wait, defer_heavy=args.defer_heavy
+            )
         else:
             report = dg.finish_aggregates(store, should_stop=gate.stop, wait=gate.wait)
     except Exception as exc:  # reported, never a dialog over the game

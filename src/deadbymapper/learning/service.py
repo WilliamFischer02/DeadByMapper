@@ -195,7 +195,8 @@ class LearnService(Service):
         self.set_health("ok", label)
         before = {ln.name: 0.0 for ln in self.learners}  # a topic that did not exist yet starts from zero
         before.update({t.key: t.level for t in self.view().topics})
-        report = self._digest(session_dir, label)
+        # more sessions behind this one: heavy sections wait and are rebuilt once, by the last digest
+        report = self._digest(session_dir, label, defer_heavy=len(pending) > 1)
         if report is None:
             return False  # the app is closing
         if report.errors:
@@ -264,25 +265,29 @@ class LearnService(Service):
         known = {ln.name for ln in self.learners}
         return [n for n in dg.aggregates_owed(self.store) if n in known]
 
-    def _digest(self, session_dir: Path | None, label: str) -> dg.DigestReport | None:
+    def _digest(self, session_dir: Path | None, label: str, *, defer_heavy: bool = False) -> dg.DigestReport | None:
         """Digest one session (or rebuild what is owed). None: stopped because the app is closing."""
         if self.isolate:
-            return self._digest_in_worker(session_dir, label)
+            return self._digest_in_worker(session_dir, label, defer_heavy=defer_heavy)
 
         def stop() -> bool:
             return self._stop.is_set() or self.busy()
 
         if session_dir is None:
             return dg.finish_aggregates(self.store, self.learners, should_stop=stop)
-        return dg.digest_session(session_dir, self.store, self.learners, should_stop=stop)
+        return dg.digest_session(session_dir, self.store, self.learners, should_stop=stop, defer_heavy=defer_heavy)
 
-    def _digest_in_worker(self, session_dir: Path | None, label: str) -> dg.DigestReport | None:
+    def _digest_in_worker(
+        self, session_dir: Path | None, label: str, *, defer_heavy: bool = False
+    ) -> dg.DigestReport | None:
         name = session_dir.name if session_dir is not None else ""
         control = self._control or wk.control_dir()
         wk.set_flag(control, wk.PAUSE_FLAG, False)
         wk.set_flag(control, wk.STOP_FLAG, False)
         (control / wk.RESULT_FILE).unlink(missing_ok=True)
         args = ["--session", str(session_dir)] if session_dir is not None else ["--aggregates"]
+        if session_dir is not None and defer_heavy:
+            args.append("--defer-heavy")
         token = uuid.uuid4().hex[:12]  # the result must be THIS worker's (an older one may still be leaving)
         args += ["--knowledge", str(self.store.root), "--control", str(control), "--token", token]
         failed = dg.DigestReport(session=name)

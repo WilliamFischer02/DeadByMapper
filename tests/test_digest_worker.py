@@ -705,3 +705,191 @@ def test_result_file_round_trips_a_report(tmp_path):
     (tmp_path / wk.RESULT_FILE).write_text(json.dumps(asdict(report)), encoding="utf-8")
     back = wk.read_result(tmp_path)
     assert back is not None and back["extracted"] == {"x": 1} and back["gains"] == ["one"]
+
+
+# --------------------------------------------------------------------------- heavy sections wait for the end of a queue
+class Cheap(CountingLearner):
+    name = "cheap"
+
+
+class Heavy(CountingLearner):
+    """Its aggregate is measured as heavy (HEAVY_AGGREGATE_S is lowered in the tests)."""
+
+    name = "heavy"
+    die_in_aggregate = False
+
+    def aggregate(self, evidence: list[dict[str, Any]], ctx: LearnerContext) -> dict[str, Any]:
+        if self.die_in_aggregate:
+            raise Killed
+        time.sleep(0.12)
+        return super().aggregate(evidence, ctx)
+
+
+class OnHeavy(CountingLearner):
+    """Built on the heavy one: rebuilt on an old section otherwise - it waits with it."""
+
+    name = "on_heavy"
+    needs_media = False
+    requires = ("heavy",)
+
+    def extract(self, session: SessionData, ctx: LearnerContext) -> list[dict[str, Any]]:
+        return [{"bright": len(ctx.evidence_of("heavy"))}]
+
+
+def _counting(learners: list[Any]) -> list[str]:
+    calls: list[str] = []
+    for ln in learners:
+        ln.aggregate = lambda ev, ctx, _ln=ln, _f=ln.aggregate: calls.append(_ln.name) or _f(ev, ctx)  # type: ignore[method-assign]
+    return calls
+
+
+def _all_rebuilt(store: KnowledgeStore, learners: list[Any], sessions: list[str]) -> None:
+    """Nothing owed, and every section built from every session's evidence."""
+    assert dg.aggregates_owed(store) == [] and "aggregate_pending" not in store.ledger()
+    for ln in learners:
+        assert store.section(ln.name)["sessions"] == sessions, ln.name
+
+
+@pytest.fixture
+def heavy_is_measured(monkeypatch):
+    monkeypatch.setattr(dg, "HEAVY_AGGREGATE_S", 0.05)
+
+
+def test_heavy_sections_are_rebuilt_once_when_the_queue_of_sessions_is_empty(tmp_path, heavy_is_measured):
+    """m14 perf: with five matches waiting audio_cues' 374 s aggregate ran five times."""
+    store = KnowledgeStore(tmp_path / "know")
+    root = tmp_path / "rec"
+    for name in ("a", "b", "c"):
+        make_session(root, name)
+    learners = [Cheap(), Heavy(), OnHeavy()]
+    calls = _counting(learners)
+    svc = LearnService(EventBus(synchronous=True), ManualClock(), store=store, learners=learners, root=root)
+    assert svc.step() is True  # a: never measured = cheap, all rebuilt (and now measured)
+    assert calls == ["cheap", "heavy", "on_heavy"] and store.section("heavy")["_meta"]["aggregate_s"] > 0.05
+    assert store.section("cheap")["_meta"]["aggregate_s"] < 0.05
+    calls.clear()
+    assert svc.step() is True  # b: c is still queued - the heavy section (and what is built on it) waits
+    assert calls == ["cheap"] and dg.aggregates_owed(store) == ["heavy", "on_heavy"]
+    assert store.section("cheap")["sessions"] == ["a", "b"] and store.section("heavy")["sessions"] == ["a"]
+    assert svc.step() is True  # c: the last one pays once
+    assert calls == ["cheap", "cheap", "heavy", "on_heavy"]
+    _all_rebuilt(store, learners, ["a", "b", "c"])
+
+
+def test_a_lone_session_rebuilds_everything_at_once(tmp_path, heavy_is_measured):
+    store = KnowledgeStore(tmp_path / "know")
+    a, b = make_session(tmp_path / "rec", "a"), make_session(tmp_path / "rec", "b")
+    learners = [Cheap(), Heavy()]
+    assert dg.digest_session(a, store, learners).ok
+    assert dg.digest_session(b, store, learners).ok  # defer_heavy not asked: nothing waits
+    _all_rebuilt(store, learners, ["a", "b"])
+
+
+def _deferred_debt(tmp_path, learners) -> tuple[KnowledgeStore, list[Path]]:
+    """Session a measured (all rebuilt), b digested while more were queued: heavy owed."""
+    store = KnowledgeStore(tmp_path / "know")
+    a, b, c = (make_session(tmp_path / "rec", n) for n in ("a", "b", "c"))
+    assert dg.digest_session(a, store, learners).ok
+    report = dg.digest_session(b, store, learners, defer_heavy=True)
+    assert (
+        report.ok
+        and report.skipped["aggregate"].startswith("deferred")
+        and "interrupted" not in report.skipped.values()
+    )
+    assert dg.aggregates_owed(store) == ["heavy"]
+    return store, [a, b, c]
+
+
+def test_the_app_closing_between_sessions_keeps_the_deferred_debt(tmp_path, heavy_is_measured):
+    learners = [Cheap(), Heavy()]
+    store, (_a, b, c) = _deferred_debt(tmp_path, learners)
+    # the app closes here (between b and c); a new start of the app digests c, the last one queued: it pays
+    svc = LearnService(
+        EventBus(synchronous=True), ManualClock(), store=KnowledgeStore(tmp_path / "know"), learners=learners,
+        root=tmp_path / "rec",
+    )  # fmt: skip
+    assert svc.step() is True and svc.view().state == "idle"
+    _all_rebuilt(store, learners, ["a", "b", "c"])
+    _evidence_is_whole(store, b, learners)
+    _evidence_is_whole(store, c, learners)
+
+
+def test_a_stop_while_heavy_sections_wait_keeps_owing_both(tmp_path, heavy_is_measured):
+    learners = [Cheap(), Heavy()]
+    store, (_a, _b, c) = _deferred_debt(tmp_path, learners)
+    asked = [0]
+
+    def the_app_closes_before_the_aggregate() -> bool:
+        asked[0] += 1
+        return asked[0] > 2  # (before cheap, before heavy, then at the aggregate)
+
+    report = dg.digest_session(c, store, learners, should_stop=the_app_closes_before_the_aggregate, defer_heavy=True)
+    assert report.skipped["aggregate"] == "interrupted"
+    assert dg.aggregates_owed(store) == ["cheap", "heavy"]  # the stop's own debt AND the deferred one
+    assert dg.finish_aggregates(store, learners).ok
+    _all_rebuilt(store, learners, ["a", "b", "c"])
+    _evidence_is_whole(store, c, learners)
+
+
+@pytest.mark.parametrize("where", ["cheap aggregate", "before the note", "heavy aggregate at the end"])
+def test_a_digest_ended_in_the_deferral_branch_is_finished_by_the_next_one(
+    tmp_path, heavy_is_measured, monkeypatch, where
+):
+    """The ledger never claims more than the disk holds: ended anywhere in the new branch, a clean digest
+    afterwards leaves every section rebuilt from every session."""
+    cheap, heavy = Cheap(), Heavy()
+    learners = [cheap, heavy]
+    store, (_a, _b, c) = _deferred_debt(tmp_path, learners)
+    if where == "cheap aggregate":
+        monkeypatch.setattr(cheap, "aggregate", lambda ev, ctx: (_ for _ in ()).throw(Killed()))
+        defer = True
+    elif where == "before the note":
+        monkeypatch.setattr(dg, "_note_aggregates", lambda store, names: (_ for _ in ()).throw(Killed()))
+        defer = True
+    else:
+        heavy.die_in_aggregate = True
+        defer = False
+    with pytest.raises(Killed):
+        dg.digest_session(c, store, learners, defer_heavy=defer)
+    assert "heavy" in dg.aggregates_owed(store)  # still owed: never on record as rebuilt
+    monkeypatch.undo()
+    monkeypatch.setattr(dg, "HEAVY_AGGREGATE_S", 0.05)
+    heavy.die_in_aggregate = False
+    cheap.aggregate = Cheap.aggregate.__get__(cheap)  # type: ignore[method-assign]
+    assert dg.digest_session(c, store, learners).ok
+    _all_rebuilt(store, learners, ["a", "b", "c"])
+    _evidence_is_whole(store, c, learners)
+
+
+def test_time_held_by_a_trial_does_not_make_a_section_heavy(tmp_path, heavy_is_measured):
+    """mouse_yaw must not be deferred because a trial held its aggregate for ten minutes."""
+    from deadbymapper.learning.learner import breathe as breathe_
+
+    class Breathing(CountingLearner):
+        name = "breathing"
+
+        def aggregate(self, evidence: list[dict[str, Any]], ctx: LearnerContext) -> dict[str, Any]:
+            breathe_()
+            return super().aggregate(evidence, ctx)
+
+    store = KnowledgeStore(tmp_path / "know")
+    a = make_session(tmp_path / "rec", "a")
+    assert dg.digest_session(a, store, [Breathing()], wait=lambda: time.sleep(0.2)).ok
+    assert store.section("breathing")["_meta"]["aggregate_s"] < 0.05
+
+
+def test_the_service_asks_the_worker_to_defer_only_while_more_sessions_are_queued(tmp_path):
+    make_session(tmp_path / "rec", "a", media=False)
+    make_session(tmp_path / "rec", "b", media=False)
+    svc, _store = _isolated_service(tmp_path, lambda: False)
+    seen: list[list[str]] = []
+
+    def spawn(args: list[str]) -> Any:
+        seen.append(args)
+        return _FakeWorker(tmp_path / "run", {"session": "x", "errors": {"x": "fake"}}, args)
+
+    svc._spawn = spawn  # type: ignore[method-assign,assignment]
+    svc.step()  # a, with b behind it
+    svc.step()  # b, the last
+    assert "--defer-heavy" in seen[0] and "--defer-heavy" not in seen[1]
+    assert seen[0][seen[0].index("--session") + 1].endswith("a")
