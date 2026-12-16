@@ -216,9 +216,9 @@ class Proposal:
 
 # --------------------------------------------------------------------- entry points (reference versions until merged)
 def group_objects(inp: RouteInput, edit: RouteEdit | None = None, *, merge_m: float = 6.0) -> tuple[ObjectGroup, ...]:
-    """REFERENCE (lane ``tether`` replaces it): visits within ``merge_m`` in one piece, then the player's joins/splits."""
+    """REFERENCE (lane ``tether`` replaces it): visits within ``merge_m`` in one piece, then joins and splits."""
     piece = {i: k for k, (a, b) in enumerate(inp.pieces) for i in (a, b - 1)}
-    starts = sorted(i for i in piece)
+    starts = sorted(piece)
     groups: list[tuple[str, int, float, float, list[float]]] = []
     joins, splits = (edit.joins, edit.splits) if edit is not None else ((), ())
 
