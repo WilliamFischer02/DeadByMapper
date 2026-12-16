@@ -539,3 +539,46 @@ def test_strain_is_shown_only_clearly_above_one_and_a_whole_piece_says_where_a_k
     (sx,) = red._stretches(whole, inp, [float(t[20]), float(t[60])])
     assert sx["t0"] == pytest.approx(float(t[60]), abs=0.2) and sx["t1"] == pytest.approx(float(t[-1]), abs=0.2)
     assert sx["words"].startswith("Piece 1 had to bend 2.8 × more than walking explains: one more keyframe between")
+
+
+def test_the_same_strain_on_every_piece_is_the_size_said_once_not_a_place():
+    data = _data(carry=(12.0, 15.0))
+    inp = red.input_from_playback(data)
+    alike = np.full(len(inp.t), 2.8)
+    line = red.size_strain(alike, inp, {"length": 1.53})  # Coal Tower: drawn 1.53 x what the walking explains
+    assert line.startswith("This trial's route is drawn 53 % too large for its walking")
+    assert red.size_strain(alike, inp, {"length": 0.8}).startswith("This trial's route is drawn 20 % too small")
+    assert red.size_strain(alike, inp, {}).startswith("Every piece bends about the same")
+    one = alike.copy()
+    i0, i1 = inp.pieces[0]
+    one[i0:i1] = 0.5  # only the second piece: that one is said, not the size
+    assert red.size_strain(one, inp, {"length": 1.53}) == ""
+    assert [sx["piece"] for sx in red._stretches(one, inp, [])] == [1]
+
+
+def test_the_solver_scales_are_said_in_its_own_units():
+    """route_solve's turn is k (heading error = k x counted turn, 0 = right) and its length is a size in walking
+    units (walking = 1): k = 0.003 says nothing (it once said "100 % too large")."""
+    assert red.scale_words({"turn": 0.003, "length": 1.01}) == ""
+    assert red.scale_words({"turn": 0.05}) == "This trial's turns were counted 5 % too small."
+    assert red.scale_words({"turn": -0.05, "length": 1.25}) == (
+        "This trial's turns were counted 5 % too large, its distances 25 % too short."
+    )
+
+
+def test_a_saved_route_opens_as_saved_even_when_its_keyframes_would_size_it():
+    """Coal Tower (2026-12-16): the saved placement had scale 1.0 and keyframes that tell 1.53; opening it resized it
+    and it said "Changed - not saved" before anybody touched it. The size follows keyframes only after a change."""
+    data = _data()
+    probe = _session(saved=RouteEdit(10.0, 10.0, 0.0, 1.0))
+    (ax, ay), (bx, by) = _at(probe.view(), 2.0, data), _at(probe.view(), 20.0, data)
+    keys = (
+        Anchor(2.0, "point", ax, ay, 1.0, source="player"),
+        Anchor(20.0, "point", ax + 1.5 * (bx - ax), ay + 1.5 * (by - ay), 1.0, source="player"),
+    )
+    saved = RouteEdit(10.0, 10.0, 0.0, 1.0, anchors=keys)
+    s = _session(saved=saved)
+    v = s.view()
+    assert not v["dirty"] and v["placement"]["scale"] == 1.0 and v["autoSize"] is False
+    s.apply("reset", {"target": "route"})
+    assert not s.view()["dirty"]

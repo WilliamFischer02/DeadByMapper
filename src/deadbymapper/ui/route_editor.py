@@ -54,6 +54,7 @@ KEY_SIZE_SPAN_M = 15.0  # keyframes at least this far apart in one piece can tel
 # (1.5: bent beyond what walking explains; 3: cannot be right), only stretches of a few samples (not one noisy point)
 STRAIN_BENT, STRAIN_WRONG = 1.5, 3.0
 STRAIN_MIN_SAMPLES = 3
+SIZE_STRAIN_SAME = 1.25  # every piece's median strain within this factor of the others: the size, said once
 GATE_AT_WALL_M = 4.0  # (playback.GATE_AT_WALL_M)
 HANDLE_AT = (0.2, 0.8)  # where along a piece (share of its length) its two hand-placement points sit
 # "Help me place it": pieces shorter than this are not asked about; questions this far apart; good under GUIDE_GOOD_M
@@ -550,22 +551,30 @@ class EditSession:
         self.origin = "placed"
 
     # ------------------------------------------------------------------------------------------------ changes
-    def _normal(self, st: State) -> State:
+    def _normal(self, st: State, prev: State | None = None) -> State:
         """What every state must be: anchors in time order, locks / handles only of anchors that exist, the size from
-        the keyframes when it follows them (and turned on by itself the first time two corners can tell it)."""
+        the keyframes when it follows them - turned on by itself only by a CHANGE (``prev``) that lets two corners tell
+        it for the first time. Opening a saved route, a proposal or a draft never resizes it: a saved route opened
+        "Changed - not saved" at 1.53 x its size (Coal Tower, 2026-12-16)."""
         e = st.edit
         anchors = tuple(sorted(e.anchors, key=lambda a: a.t))
         times = {a.t for a in anchors}
         auto = st.auto_size
         ks = keyframe_scale(self.inp, anchors) if self.timed else None
-        if ks is not None and not auto and not st.size_by_hand:
+        if (
+            ks is not None
+            and not auto
+            and not st.size_by_hand
+            and prev is not None
+            and keyframe_scale(self.inp, prev.edit.anchors) is None
+        ):
             auto = True
         scale = ks if (auto and ks is not None) else e.scale
         e = replace(e, anchors=anchors, scale=float(min(max(scale, SIZE_RANGE[0]), SIZE_RANGE[1])), psi=e.psi % 360.0)
         return replace(st, edit=e, handles=st.handles & times, auto_size=auto)
 
     def _change(self, words: str, new: State, *, coalesce: bool = False) -> None:
-        new = self._normal(new)
+        new = self._normal(new, self.state)
         if new == self.state:
             return
         if self._gesture is None:
@@ -784,7 +793,13 @@ class EditSession:
         """One generator / gate moved: only its NEIGHBOURHOOD bends. The stops before and after it in its piece and
         the piece's ends are held where they are drawn (handles, which changes nothing drawn), unless a keyframe
         already holds that stretch. Only in a piece the player has put somewhere (a saved placement, a keyframe, a move
-        by hand): on a guess the one point they know carries its piece along, as it should."""
+        by hand): on a guess the one point they know carries its piece along, as it should.
+
+        TEMPORARY (M16, lead's call): a stand-in for locality the solver does not guarantee yet (lane solver:
+        idempotence, continuity during a drag, locality between pieces, a stable per-trial scale). Holds only the
+        dragged piece. When route_solve keeps an untouched stretch still by itself, delete this method, its one call in
+        ``_move_object`` and HOLD_NEAR_S / SIGMA_HOLD; the guard stays:
+        tests/test_ui_route_editor.py::test_a_drop_never_moves_a_piece_that_was_not_touched_and_has_two_keyframes."""
         if not self.timed:
             return st
         touched = self._touched(st)
@@ -1432,6 +1447,9 @@ class EditSession:
             )
         strain = np.asarray(sol.strain, dtype=np.float64) if len(sol.strain) == len(xs) else np.zeros(len(xs))
         stretches = _stretches(strain, inp, [x.t for x in edit.anchors if x.t not in st.handles])
+        size_line = size_strain(strain, inp, sol.scales)
+        if size_line:  # the size, not a place: no piece is blamed (and nothing drawn for it)
+            stretches = [sx for sx in stretches if not sx["whole"]]
         level = np.zeros(len(strain), dtype=np.int64)
         for sx in stretches:  # drawn only where a stretch is (a whole piece's strain: where a keyframe would help)
             seg = strain[sx["i0"] : sx["i1"] + 1]
@@ -1464,6 +1482,7 @@ class EditSession:
             "touched": sorted(touched) if touched is not None else [-1],
             "strainRuns": runs,
             "stretches": stretches,
+            "sizeLine": size_line,
             "placement": {
                 "x0": round(edit.x0, 3),
                 "y0": round(edit.y0, 3),
@@ -1860,16 +1879,15 @@ def fallback_question(
 
 
 def scale_words(scales: dict[str, float]) -> str:
-    """The solver's fitted corrections in words (only when they are worth saying)."""
+    """The solver's fitted corrections in words (only when they are worth saying). ``turn`` is route_solve's k (heading
+    error = k x counted turn: 0 = the turns were right), ``length`` the fitted size with walking = 1."""
     out = []
-    turn = scales.get("turn")
-    if turn is not None and math.isfinite(turn) and abs(turn - 1.0) >= 0.02:
-        out.append(
-            f"this trial's turns were counted {abs(1.0 - turn) * 100:.0f} % too {'large' if turn < 1 else 'small'}"
-        )
-    ln = scales.get("length")
-    if ln is not None and math.isfinite(ln) and abs(ln - 1.0) >= 0.03:
-        out.append(f"its distances {abs(1.0 - ln) * 100:.0f} % too {'long' if ln < 1 else 'short'}")
+    k = scales.get("turn")
+    if k is not None and math.isfinite(k) and abs(k) >= 0.02:
+        out.append(f"this trial's turns were counted {abs(k) * 100:.0f} % too {'small' if k > 0 else 'large'}")
+    r = size_ratio(scales)
+    if r is not None and abs(r - 1.0) >= 0.03:
+        out.append(f"its distances {abs(r - 1.0) * 100:.0f} % too {'short' if r > 1 else 'long'}")
     return (out[0][0].upper() + ", ".join(out)[1:] + ".") if out else ""
 
 
@@ -1878,7 +1896,7 @@ def _blind(out: dict[str, Any]) -> None:
     out.update(
         xs=[], ys=[], links=[], objects=[], issues=[], strainRuns=[], proposals=[], check={}, snap={},
         routePivot={"x": 0.0, "y": 0.0, "why": ""}, placement={"x0": 0.0, "y0": 0.0, "psi": 0.0, "scale": 1.0},
-        scaleWords="", guessLine="",
+        scaleWords="", guessLine="", stretches=[], sizeLine="",
     )  # fmt: skip
     out["pieces"] = [{**p, "px": 0.0, "py": 0.0, "turn": 0.0} for p in out["pieces"]]
     out["anchors"] = [
@@ -1924,8 +1942,37 @@ def _stretches(strain: np.ndarray, inp: RouteInput, keys: Sequence[float]) -> li
             else:
                 words = f"Stretched {top:.1f} × more than walking explains: one more keyframe here would settle it."
             out.append({"i0": i0, "i1": i1, "t0": round(float(t[i0]), 2), "t1": round(float(t[i1]), 2),
-                        "max": round(top, 1), "piece": k, "words": words})  # fmt: skip
+                        "max": round(top, 1), "piece": k, "words": words,
+                        "whole": words.startswith("Piece ")})  # fmt: skip
     return out
+
+
+def size_ratio(scales: dict[str, float]) -> float | None:
+    """The drawn size against what the counted walking explains: route_solve's ``scales["length"]`` is the fitted size
+    with walking = 1 (its strain measures ``log`` of it against SPEED_SCALE_SIGMA). None when nothing measured it."""
+    ln = scales.get("length")
+    return float(ln) if ln is not None and math.isfinite(ln) and ln > 0 else None
+
+
+def size_strain(strain: np.ndarray, inp: RouteInput, scales: dict[str, float]) -> str:
+    """Every piece strained about the same: that is the trial's SIZE, not a bad stretch. Said once ("This trial's route
+    is drawn 53 % too large for its walking ...") and no piece is blamed. Empty when the pieces differ or nothing is
+    strained."""
+    if len(strain) != len(inp.t) or not inp.pieces:
+        return ""
+    med = [float(np.median(strain[i0:i1])) for i0, i1 in inp.pieces if i1 - i0 >= STRAIN_MIN_SAMPLES]
+    if not med or min(med) < STRAIN_BENT or max(med) > SIZE_STRAIN_SAME * min(med):
+        return ""
+    r = size_ratio(scales)
+    if r is None or abs(r - 1.0) < 0.03:
+        return "Every piece bends about the same: that is this trial's size, not one wrong place."
+    return (
+        f"This trial's route is drawn {abs(r - 1.0) * 100:.0f} % too {'large' if r > 1 else 'small'} for its walking: "
+        "every piece bends the same, so it is the size (or the walking was counted short), not one wrong place."
+        if r > 1
+        else f"This trial's route is drawn {abs(r - 1.0) * 100:.0f} % too small for its walking: every piece bends "
+        "the same, so it is the size, not one wrong place."
+    )
 
 
 def _level_runs(level: np.ndarray) -> list[dict[str, int]]:

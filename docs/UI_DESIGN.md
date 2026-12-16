@@ -397,7 +397,13 @@ an indicator of the player's position along the route based on the timecode of t
     the wall (Alt: no snap); after a snap "Is this the outer wall? Outer wall / Inside the level / Not now" stands at
     the point - never blocking, never answered by default. The route BENDS through keyframes (`localization/route_solve`):
     on a guess one keyframe carries its piece along, two in a piece turn and size it; on a piece the player has put
-    somewhere, moving one generator bends only its neighbourhood (the stops next to it and the piece's ends are held).
+    somewhere, moving one generator bends only its neighbourhood in its piece (the stops next to it and the piece's ends
+    are held, as hidden "holds" - a TEMPORARY stand-in in one deletable function, `_hold_neighbourhood`, until the
+    solver is local by itself). Known limit (Coal Tower 2026-12-15_221311): a later piece held by one keyframe takes
+    its turn from the end of the piece before and can still swing (10 m there; holds alone, which change nothing drawn,
+    move it as much: the solver is not yet idempotent). A GUI test pins the page's side: an untouched piece with two
+    keyframes moves <= 1 m when a generator of another piece is dropped. Opening a saved route never resizes it (the
+    size follows keyframes only after a change).
     Kinds, Exact / About here (target ring vs. a circle of where it may be; "about here" teaches the map a rough place
     only), Lock (L; a locked thing never moves, a drag on it says why), Delete. A Keyframes tab and a lane on the timeline list them (click = jump).
   - **Independent control**: select the whole route, a piece (tabs on the map, < 3 pieces > in the inspector), a
@@ -415,8 +421,13 @@ an indicator of the player's position along the route based on the timecode of t
     summary line says the first one (worst first) with its advice and "(N more, marked on the map)". A GUESS nobody has
     touched shows no warnings, only "A guess. Put two keyframes on each piece, or use Help me place it."; after that,
     only issues of the pieces the player touched. A keyframe that does not fit the others: "Look at it", "About here",
-    "Delete". Strain (`Solved.strain`, per sample) is drawn only where clearly above 1 (a wider band, not colour only);
-    a click on it says "Stretched 2.8 × more than walking explains: one more keyframe here would settle it." Closing
+    "Delete". Strain (`Solved.strain`, per sample) is drawn only where clearly above 1 (>= 1.5; a wider band, not
+    colour only); a click on it says "Stretched 2.8 × more than walking explains: one more keyframe here would settle
+    it." Strain over (nearly) a whole piece is its size or turn, not a place: drawn and said where the piece's
+    keyframes are farthest apart ("Piece 3 had to bend 2.9 × ...: one more keyframe between 6:04 and 7:01 ..."). When
+    EVERY piece is strained about the same (medians within 1.25 x), that is the trial's size, not a place: no piece is
+    blamed, and the summary says it once ("This trial's route is drawn 53 % too large for its walking: every piece bends
+    the same, so it is the size (or the walking was counted short), not one wrong place."). Closing
     the dashboard with unsaved routes asks once in the page's style ("Save 1 changed route?  Save / Discard / Keep
     open"); the quit.request file and the recorder's hand-over never wait: the edits become drafts
     (`route_drafts.json` in the user folder) that come back, unsaved and said, when their trial is opened. Nothing is editable while a trial runs ("Placing waits until the trial is over").

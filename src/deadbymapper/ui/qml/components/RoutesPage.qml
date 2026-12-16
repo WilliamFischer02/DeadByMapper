@@ -188,7 +188,10 @@ Item {
         var iss = ev.issues || []
         if (iss.length) return "\u26a0 " + iss[0].text + (iss[0].advice ? " " + iss[0].advice : "")
             + (iss.length > 1 ? "  (" + (iss.length - 1) + " more, marked on the map)" : "")
-        if (ev.check && (ev.check.line || "") !== "") return ev.check.line + ((ev.scaleWords || "") !== "" ? " " + ev.scaleWords : "")
+        var chk = ev.check && (ev.check.line || "") !== "" ? ev.check.line + ((ev.scaleWords || "") !== "" ? " " + ev.scaleWords : "") : ""
+        if (chk !== "" && ev.check.level === "warn") return chk
+        if ((ev.sizeLine || "") !== "") return ev.sizeLine  // every piece strained alike: the trial's size, said once
+        if (chk !== "") return chk
         return originLine()
     }
     readonly property bool summaryWarn: !busy && ((ev.message || "") !== "" || (ev.issues || []).length > 0

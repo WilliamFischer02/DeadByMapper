@@ -24,10 +24,29 @@ from test_ui_routes_playback import (
 KEY = f"{SID}#0"
 
 
+def _write_turn_late(store) -> None:
+    """Two generators (10 s, 34 s) and a second turn AFTER the carry: 45 degrees left at 50-51 s (the trial's turn scale
+    then bends the second piece too)."""
+    from deadbymapper.localization.track import TrackSamples
+    from test_ui_move_generators import _two_generators
+
+    item = _two_generators()
+    sm = TrackSamples.from_json(item["samples"])
+    t = np.asarray(sm.t_ms)
+    yaw = np.asarray(sm.yaw).copy()
+    yaw = np.where(t < 50_000, yaw, np.where(t < 51_000, 900 - (t - 50_000) * 450 // 1000, 450)).astype(np.int64)
+    item["samples"] = TrackSamples(t, yaw, np.asarray(sm.keys)).to_json()
+    store.write_evidence("trial_tracks", SID, 3, [item])
+    store.write_evidence("trial_timeline", SID, 3, [{"kind": "state", "t_ns": 1, "state": "in_match", "conf": 0.9}])
+
+
 class Page:
     """The dashboard on the Routes page, with the helpers every gesture test needs."""
 
-    def __init__(self, qt, live, *, video: bool = False, two_gens: bool = False, placed=(30.0, 90.0, 0.0, 0.4)):  # noqa: F811
+    def __init__(
+        self, qt, live, *, video: bool = False, two_gens: bool = False, turn_late: bool = False,  # noqa: F811
+        placed=(30.0, 90.0, 0.0, 0.4),
+    ):  # fmt: skip
         from PySide6.QtCore import QObject, QUrl
         from PySide6.QtQml import QQmlApplicationEngine
 
@@ -36,7 +55,9 @@ class Page:
         from deadbymapper.ui.bridge import AppBridge
         from deadbymapper.ui.theme import theme
 
-        if two_gens:
+        if turn_late:
+            _write_turn_late(live.knowledge)
+        elif two_gens:
             _write_two_generators(live.knowledge)
         else:
             _write_knowledge(live.knowledge)
@@ -409,4 +430,26 @@ def test_the_video_fits_its_box_without_a_binding_loop(page):
         page.dash.resize(w, h)
         page.pump(6)
         assert frame.property("width") > 0
+    assert page.warnings == []
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize("page", [{"turn_late": True}], indirect=True)
+def test_a_drop_never_moves_a_piece_that_was_not_touched_and_has_two_keyframes(page):
+    """Pieces: 0-40 s and 45-60 s (carried 40-45 s, a turn after it). Two keyframes hold the second piece; a generator
+    of the first is dragged 16 m: no point after the carry moves by more than 1 m (0.43 m). Asked as an xfail until the
+    solver is local; it passes here since the page stopped resizing a saved route on open (1.06 m before: the size
+    followed the moved generator and moved every piece). On Coal Tower 2026-12-15_221311 the solver still moves an
+    untouched stretch by 10 m with holds alone (idempotence, lane solver)."""
+    for t in (54.0, 59.0):  # both late in the piece: its start (45-54 s) is held by nothing but the solve
+        assert page.bridge.routeEdit(KEY, "add_key", {"t": t})["ok"] is True
+    path = page.bridge.playback["path"]
+    after = [k for k, p in enumerate(path) if p["t"] >= 45.5]
+    before = page.ev()
+    gen = next(o for o in before["objects"] if o["kind"] == "generator" and min(o["visits"]) < 30.0)
+    page.drag(page.pixel(gen["x"], gen["y"]), page.pixel(gen["x"] + 15.0, gen["y"] + 5.0), steps=8, mods=_alt())
+    ev = page.ev()
+    assert ev["undoWords"].startswith("Undo: move")
+    moved = max(math.dist((before["xs"][k], before["ys"][k]), (ev["xs"][k], ev["ys"][k])) for k in after)
+    assert moved <= 1.0, f"the untouched piece moved {moved:.2f} m"
     assert page.warnings == []
