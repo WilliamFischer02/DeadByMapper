@@ -379,3 +379,20 @@ def test_route_input_from_carries_counter_and_marks(sim_trial):
     td.counter = [(10.0, 5), (90.0, 4)]
     inp = rs.route_input_from(td, 0.05, marks=[(33.0, "generator"), (40.0, "corner")])
     assert inp.counter == ((10.0, 5), (90.0, 4)) and inp.marks == ((33.0, "generator"),)
+
+
+def test_route_input_arrays_fills_exit_time_escape_and_drops_hooked_turns():
+    t = np.arange(0.0, 100.0, 0.5)
+    x, y = np.sin(t / 10.0), np.zeros_like(t)
+    ln = np.cumsum(np.r_[0.0, np.hypot(np.diff(x), np.diff(y))])
+    cam = (t * 10.0) % 360.0  # wrapped, 10 deg/s
+    statuses = [(0.0, "healthy"), (20.0, "carried"), (30.0, "hooked"), (40.0, "injured"), (95.0, "escaped")]
+    stops = [(10.0, 15.0, "generator"), (80.0, 85.0, "exit_gate"), (50.0, 52.0, "heal")]
+    inp = rs.route_input_arrays(t, x, y, ln, statuses=statuses, stops=stops, heading_t=t, heading_deg=cam,
+                                counter=[(5.0, 5), (70.0, 0)], marks=[(81.0, "exit_gate"), (60.0, "corner")])  # fmt: skip
+    assert inp.escaped and inp.exit_t is not None and inp.exit_t <= 81.0
+    assert [s[2] for s in inp.stops] == ["generator", "exit_gate"] and inp.marks == ((81.0, "exit_gate"),)
+    assert inp.gaps and inp.gaps[0].t0 == 20.0
+    # unwrapped, and the 10 s while hooked add nothing: 100 s x 10 deg/s - 10 s x 10 deg/s at the end
+    assert inp.yaw is not None and inp.yaw[-1] - inp.yaw[0] == pytest.approx(995.0 - 100.0, abs=10.0)
+    assert np.all(np.diff(inp.yaw[(t > 30.5) & (t < 40.0)]) == 0.0)

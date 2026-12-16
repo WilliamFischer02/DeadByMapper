@@ -202,35 +202,85 @@ def route_input_from(
     marks: Sequence[tuple[float, str]] = (),
 ) -> RouteInput:
     """THE one place that makes a ``RouteInput`` from a stored trial (``layout_learning.TrialData``): the route at
-    ``dpc`` (default: the turn rate its alignment used), the gaps from the own statuses, the generator / gate stops,
-    the HUD generator counter, the player's F9 / F10 ``marks`` (they live in the session events: the caller has them),
-    and the signed counted heading with the counts made while hooked dropped (``camera_owner.camera_counts``).
+    ``dpc`` (default: the turn rate its alignment used), with the player's F9 / F10 ``marks`` (they live in the session
+    events: the caller has them); everything else through ``route_input_arrays`` (shared with the page's playback).
 
     The x / y come from ``track.integrate``, which drops the hooked counts only when
     ``camera_owner.DROP_CLAMPED_OFFLINE`` is on (off today): the two can differ only inside a hook, and a hook is always
     inside a gap, where the solver draws the link and never reads the heading (tests/test_route_solve.py pins that
     yaw and x / y agree on every walked sample)."""
-    from .camera_owner import camera_counts
-    from .track import hooked_series
-
     d = float(td.aligned_dpc if dpc is None else dpc)
     r = route if route is not None else td.route(d)
     t = np.asarray(r.t_s, np.float64)
-    end = float(t[-1]) if len(t) else 0.0
-    gaps = tuple(gaps_from(td.statuses, end))
-    stops = tuple(
-        (float(s.get("t0_s", 0.0)), float(s.get("t1_s", s.get("t0_s", 0.0))), str(s.get("what", "")))
-        for s in td.stops
-        if str(s.get("what", "")) in ("generator", "exit_gate")
-    )
-    yaw = None
     raw = np.asarray(td.samples.yaw, np.float64)
-    if len(raw) == len(t):
-        yaw = camera_counts(raw, hooked_series(t, td.statuses)) * d
-    counter = tuple((float(c[0]), int(c[1])) for c in getattr(td, "counter", ()) or ())
+    stops = [
+        (float(s.get("t0_s", 0.0)), float(s.get("t1_s", s.get("t0_s", 0.0))), str(s.get("what", ""))) for s in td.stops
+    ]
+    return route_input_arrays(
+        t, np.asarray(r.x, np.float64), np.asarray(r.y, np.float64), np.asarray(r.length, np.float64),
+        statuses=td.statuses, stops=stops, heading_t=t if len(raw) == len(t) else None,
+        heading_deg=raw * d if len(raw) == len(t) else None, counter=getattr(td, "counter", ()) or (), marks=marks,
+        cues=getattr(td, "cues", ()) or (),
+    )  # fmt: skip
+
+
+def counted_heading(heading_t: F64, heading_deg: F64, statuses: Sequence[tuple[float, str]], at: F64) -> F64:
+    """The SIGNED cumulative counted heading (deg) at the times ``at``: the camera heading unwrapped, with the turns
+    counted while the camera was clamped (hooked) dropped - ``camera_owner.camera_counts`` with ``track.hooked_series``,
+    the live rule. THE one place that does it (the placer and the page)."""
+    from .camera_owner import camera_counts
+    from .track import hooked_series
+
+    ht = np.asarray(heading_t, np.float64)
+    h = np.unwrap(np.asarray(heading_deg, np.float64), period=360.0)
+    held = camera_counts(h, hooked_series(ht, list(statuses)))
+    return np.interp(np.asarray(at, np.float64), ht, held)
+
+
+def route_input_arrays(
+    t: F64,
+    x: F64,
+    y: F64,
+    length: F64,
+    *,
+    statuses: Sequence[tuple[float, str]],
+    stops: Sequence[tuple[float, float, str]],
+    heading_t: F64 | None = None,
+    heading_deg: F64 | None = None,
+    counter: Sequence[tuple[float, int]] = (),
+    marks: Sequence[tuple[float, str]] = (),
+    cues: Sequence[tuple[float, str]] = (),
+    end_t: float | None = None,
+) -> RouteInput:
+    """A ``RouteInput`` from plain arrays (route frame, metres; the samples may be a thinned drawn line): the gaps from
+    the own statuses (``gaps_from``), the generator / gate stops (t0, t1, what), the counted heading (``heading_*``:
+    camera heading in degrees at its own times, cumulative or wrapped), the HUD counter, the F9 / F10 marks, from when
+    the route may run past the outer wall (``exit_tail.exit_open_t`` over exit-gate stops, exit marks and ``cues``) and
+    whether the own status said "escaped"."""
+    from . import exit_tail
+
+    t = np.asarray(t, np.float64)
+    end = float(end_t) if end_t is not None else (float(t[-1]) if len(t) else 0.0)
+    st = sorted((float(a), str(b)) for a, b in statuses)
+    gaps = tuple(gaps_from(st, end))
+    kept = tuple((float(a), float(b), str(w)) for a, b, w in stops if str(w) in ("generator", "exit_gate"))
+    yaw = None
+    if heading_t is not None and heading_deg is not None and len(heading_t) >= 2 and len(t):
+        hd = np.asarray(heading_deg, np.float64)
+        if len(hd) == len(heading_t) and np.isfinite(hd).all():
+            yaw = counted_heading(np.asarray(heading_t, np.float64), hd, st, t)
+    cnt = tuple((float(c[0]), int(c[1])) for c in counter)
     mk = tuple((float(m[0]), str(m[1])) for m in marks if str(m[1]) in ("generator", "exit_gate"))
-    return RouteInput(t, np.asarray(r.x, np.float64), np.asarray(r.y, np.float64), np.asarray(r.length, np.float64),
-                      gaps, stops, yaw, counter, mk)  # fmt: skip
+    exit_t = None
+    if exit_tail.EXIT_TAIL_ON:
+        moments = [(a, "stop_exit_gate") for a, _b, w in kept if w == "exit_gate"]
+        moments += [(m, "mark_exit_gate") for m, w in mk if w == "exit_gate"]
+        moments += [(float(c), str(k)) for c, k in cues if str(k) in exit_tail.EXIT_TICK_KINDS]
+        died = any(s == "dead" for _a, s in st)
+        exit_t = exit_tail.exit_open_t(moments, cnt, died=died, complete=True)
+    escaped = any(s == "escaped" for _a, s in st)
+    return RouteInput(t, np.asarray(x, np.float64), np.asarray(y, np.float64), np.asarray(length, np.float64), gaps,
+                      kept, yaw, cnt, mk, exit_t, escaped)  # fmt: skip
 
 
 # ================================================================================================= the solver

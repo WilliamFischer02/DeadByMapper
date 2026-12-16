@@ -192,9 +192,11 @@ def fit_similarity(p: np.ndarray, q: np.ndarray, w: np.ndarray) -> tuple[float, 
 
 # ================================================================================================= input
 def input_from_playback(data: Any) -> RouteInput:
-    """The DRAWN polyline of a loaded trial as the solver's input: its vertices with their times and walked length,
-    the gaps (carries / hooks) from the own statuses, the stops, the counted yaw, the HUD counter, the F9 / F10 marks.
-    THE one place the page builds a RouteInput (lead: swap for route_solve.route_input_from at the merge)."""
+    """The DRAWN polyline of a loaded trial as the solver's input: its vertices with their times and walked length;
+    gaps, stops, counted yaw, counter, marks, exit time and escape through ``route_solve.route_input_arrays`` - the
+    same code the placer uses (``route_input_from``)."""
+    from ..localization.route_solve import route_input_arrays
+
     path = list(getattr(data, "path", ()) or ())
     t = np.array([p[2] for p in path], dtype=np.float64)
     x = np.array([p[0] for p in path], dtype=np.float64)
@@ -207,37 +209,31 @@ def input_from_playback(data: Any) -> RouteInput:
     else:
         length = np.concatenate([[0.0], np.cumsum(np.hypot(np.diff(x), np.diff(y)))]) if len(x) else np.zeros(0)
     duration = float(getattr(data, "duration", t[-1] if len(t) else 0.0))
-    gaps = tuple(re_.gaps_from(list(getattr(data, "statuses", ()) or ()), duration))
-    stops = tuple(
+    stops = [
         (float(s["t"]), float(s["t"]) + float(s.get("secs", 0.0)), str(s["what"]))
         for s in (getattr(data, "stops", ()) or ())
-    )
-    counter = tuple((float(c[0]), int(c[1])) for c in (getattr(data, "counter", ()) or ()))
-    marks = tuple(
-        (float(m["t"]), str(m["kind"]))
-        for m in (getattr(data, "marks", ()) or ())
-        if m.get("kind") in ("generator", "exit_gate")
-    )  # the player's own F9 / F10: a generator / gate visit like a stop (ObjectGroup.visits may hold their times)
-    return RouteInput(t, x, y, length, gaps, stops, yaw=_counted_yaw(data, t), counter=counter, marks=marks)
+    ]
+    marks = [(float(m["t"]), str(m["kind"])) for m in (getattr(data, "marks", ()) or ())]
+    st = np.asarray(getattr(data, "t", np.zeros(0)), dtype=np.float64)
+    cam = np.asarray(getattr(data, "cam", np.zeros(0)), dtype=np.float64)
+    has_cam = len(cam) >= 2 and len(cam) == len(st)
+    return route_input_arrays(
+        t, x, y, length, statuses=list(getattr(data, "statuses", ()) or ()), stops=stops,
+        heading_t=st if has_cam else None, heading_deg=cam if has_cam else None,
+        counter=list(getattr(data, "counter", ()) or ()), marks=marks, end_t=duration,
+    )  # fmt: skip
 
 
 def _counted_yaw(data: Any, at: np.ndarray) -> np.ndarray | None:
-    """The SIGNED cumulative counted heading at the times ``at``: the camera heading of every sample, unwrapped, with
-    the turns counted while hooked dropped (the hooked camera is clamped). None when the trial has no camera heading."""
+    """The SIGNED cumulative counted heading at the times ``at`` (``route_solve.counted_heading``, the one rule); None
+    when the trial has no camera heading."""
+    from ..localization.route_solve import counted_heading
+
     st = np.asarray(getattr(data, "t", np.zeros(0)), dtype=np.float64)
     cam = np.asarray(getattr(data, "cam", np.zeros(0)), dtype=np.float64)
     if len(cam) < 2 or len(cam) != len(st) or not np.isfinite(cam).all() or not len(at):
         return None
-    step = np.diff(np.unwrap(np.radians(cam))) * (180.0 / math.pi)
-    hooked = np.zeros(len(step), dtype=bool)
-    changes = sorted(getattr(data, "statuses", ()) or ())
-    for k, (t0, what) in enumerate(changes):
-        if what == "hooked":
-            t1 = changes[k + 1][0] if k + 1 < len(changes) else math.inf
-            hooked |= (st[1:] > t0) & (st[1:] <= t1)
-    step[hooked] = 0.0
-    yaw = np.concatenate([[float(cam[0])], float(cam[0]) + np.cumsum(step)])
-    return np.interp(at, st, yaw)
+    return counted_heading(st, cam, sorted(getattr(data, "statuses", ()) or ()), at)
 
 
 def showable_from(data: Any, *, gap_s: float = 1.0) -> tuple[tuple[float, float], ...]:
