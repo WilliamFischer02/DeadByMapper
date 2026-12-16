@@ -383,6 +383,53 @@ def test_held_out_evaluation_is_bounded_by_sessions_not_examples(monkeypatch):
     assert "precision_est" in r
 
 
+def test_a_refit_shares_what_does_not_change_and_learns_the_same_model(monkeypatch):
+    """The held-out evaluation refits a model per session with ``loo=False``: every example is then
+    scored by the SAME all-rows model, which was refitted per example and per shrinkage, and ``align``
+    recomputed every snippet's rises in every iteration and every refit (both most of the 374 s of the
+    owner's aggregate). Shared now, and the model, threshold and scores are the same to the bit."""
+    rng = np.random.default_rng(21)
+    pos = [positive(rng, 0.03, False) for _ in range(10)]
+    negs = negatives(rng, 10, 0.03, False)
+
+    def fit(loo: bool):
+        return cuelib.fit_cue_model(SPEC, pos, negs, loo=loo, confirm=False)
+
+    def same(a, b) -> None:
+        (ma, ra), (mb, rb) = a, b
+        assert np.array_equal(ma.w, mb.w) and (ma.offset, ma.scale, ma.threshold) == (mb.offset, mb.scale, mb.threshold)
+        assert (ra.onsets_s, ra.pos_scores, ra.neg_q999, ra.shrink) == (
+            rb.onsets_s,
+            rb.pos_scores,
+            rb.neg_q999,
+            rb.shrink,
+        )
+
+    cuelib.clear_row_cache()
+    cold = {loo: fit(loo) for loo in (False, True)}
+    warm = {loo: fit(loo) for loo in (False, True)}  # the memoised rises of the first fits are reused
+    cuelib.clear_row_cache()
+    calls = []
+    real = cuelib._lda_from_stats
+
+    def counting(*a, **kw):
+        calls.append(1)
+        return real(*a, **kw)
+
+    monkeypatch.setattr(cuelib, "_rise_cached", cuelib._rise, raising=False)  # no memo
+    monkeypatch.setattr(cuelib, "_lda_from_stats", counting)
+    plain = fit(False)
+    shared_fits = len(calls)
+    plain_loo = fit(True)
+    for loo, ref in ((False, plain), (True, plain_loo)):
+        same(cold[loo], ref)
+        same(warm[loo], ref)
+    grid = len(cuelib.SHRINK_GRID)
+    assert shared_fits <= grid * (cuelib.NEG_FOLDS + 1) + 1  # was grid * (folds + examples) + 1
+    assert len(calls) - shared_fits >= grid * len(pos)  # held out: one model per example, as before
+    cuelib.clear_row_cache()
+
+
 # --------------------------------------------------------------------------- review 7: the trial-start guard
 def _guard_rig(tmp_path, trained):
     store = KnowledgeStore(tmp_path / "k")
