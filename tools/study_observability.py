@@ -61,7 +61,7 @@ from deadbymapper.core.geometry import points_in_polygon  # noqa: E402
 RES = 2.0  # m per filter cell
 NPSI = 90  # psi bins (4 deg)
 PSI_STEP = 360.0 / NPSI
-PAD = 6  # cells of padding around the outline (mass that leaves the map lands here and pays)
+PAD = 3  # cells of padding around the outline (mass that leaves the map lands here and pays)
 FINE = 0.25  # m per cell of the truth's world raster (clutter, raycasts)
 DT = 1.0  # s per filter step
 RMAX = 25.0  # m, rays: beyond this nothing is returned (fog / depth range)

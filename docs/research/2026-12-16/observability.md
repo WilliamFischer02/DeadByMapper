@@ -1,0 +1,261 @@
+# M14 - Observability: can this product lock, and what to buy first (lane `m14/observability`)
+
+Independent sceptic's report. Nothing shipped changed. New: `tools/study_observability.py` (an ideal-observer
+information study on the repo's real map outlines). Labels: **MEASURED** (a number this lane produced, with the
+command), **READ** (a page loaded, URL given; the survey was done by a research assistant of this lane who loaded
+each page - pages it could not load are marked UNREAD), **GUESS** (my judgement). Everything in section 2 is
+SIMULATION - no recording, no game data was used, and no simulator result is a result on the owner's footage.
+
+---------------------------------------------------------------------------------------------------------
+
+## 0. The answer in ten lines
+
+@@SUMMARY@@
+
+---------------------------------------------------------------------------------------------------------
+
+## 1. What the literature says, and what transfers
+
+Our setting, stated the way a localisation paper would: global localisation ("kidnapped robot" at t = 0) of a
+walker with (a) wheel-odometry-like dead reckoning whose HEADING drifts in jumps (10-25 deg per minute,
+docs/LOCALIZATION.md "Heading audit") and whose scale is known to +-7-11 %; (b) a prior map that holds only the
+OUTER WALL (+-2 m) and, at best, lists of possible landmark spots of IDENTICAL-looking objects, a random subset of
+which is present; (c) an interior that is partly re-randomised every run; (d) a third-person camera in fog at 15 fps;
+(e) a budget of ~90 s. Every published system below is easier on at least two of (a)-(d).
+
+### 1.1 Floor-plan localisation from images (needs the interior walls in the map)
+| work | what it does | numbers | needs | transfers? |
+|---|---|---|---|---|
+| F3Loc, CVPR 2024 (READ https://arxiv.org/abs/2403.03370) | per-column depth rays from mono / multi-view images, histogram filter over (x, y, theta) on a 2-D floor plan | single frame R@1 m 36.6 % mono / 45.2 % multiview (Gibson); sequential success @1 m 89.2 % mono, "tracks firmly" after ~10 steps in an 18 x 16 m plan; 27 Hz on a laptop RTX 3070 Ti. Failures: repeated corners / walls, ambiguous hallways, in-place rotation | the complete floor plan (every wall the camera sees) | The FILTER transfers (it is the same histogram filter as `StartPoseGrid` and this study's observer). The OBSERVATION does not: its rays are matched to walls that are in the plan; ours hit tiles that are not. Code: README says MIT, LICENSE file 404 (READ https://github.com/felix-ch/f3loc); weights on a Drive with no licence. |
+| LASER, CVPR 2022 (READ https://arxiv.org/abs/2204.00157; not 2024) | renders pose hypotheses into a learned latent space from the floor map, MCL | R@1 m 13.0 % (Gibson, from F3Loc's table) | floor map | idea only; no official code found |
+| LaLaLoc / LaLaLoc++ (ICCV 2021 / ECCV 2022, READ https://arxiv.org/abs/2104.09169) | panorama <-> room-layout embedding | "within 8.3 cm" in rooms | correct room layout | no - one room, correct layout; MIT (https://github.com/ActiveVisionLab/LaLaLoc) |
+| PF-net, CoRL 2018 (READ https://arxiv.org/abs/1805.08975) | differentiable particle filter, learned models | global localisation from a uniform belief over ALL rooms: 46 % (500 particles) / 76 % (3000) success; a classical beam model with LIDAR: 86 % on walls-only maps, **25 % once furniture is present** | schematic floor map | **The furniture result IS our case**: a map that omits what the sensor sees breaks a hand-made likelihood. MIT, Py2.7 / TF1.5. |
+| OrienterNet, CVPR 2023 (READ https://arxiv.org/abs/2304.02009) | neural BEV from one image matched exhaustively over (x, y, theta) against OSM | single image R@3 m 48.7 %; KITTI sequential (20 s) > 95 % at 3 m / 3 deg; AR glasses 3-6 % at 1 m. Failures: few distinctive features, features missing from the map, repeated features: tens of metres and ~180 deg flips | a SEMANTIC map whose content is actually there, and a GPS prior of 64-128 m | the exhaustive warp-and-multiply fusion transfers; the matcher needs map semantics we do not have. Weights CC-BY-NC (README) - not shippable. |
+| Brubaker, Geiger, Urtasun, "Lost!", CVPR 2013 / TPAMI 2016 (READ project page https://www.cs.toronto.edu/~mbrubake/projects/map) | visual odometry + the OSM ROAD GRAPH only | "within about 3 m after only a few seconds of driving" over > 2,150 km of roads; UNREAD (snippet): ~4 m after 52 s on KITTI; grid / Manhattan layouts are the slow cases | road graph | **The closest analogue** (odometry + map shape, nothing else) - and the warning: it works because a car is confined to a 1-D road network; turn SEQUENCES pin it. Our walker moves in 2-D with only an outer wall: the constraint per metre is orders of magnitude weaker (section 2 measures it). Code "personal and research use only". |
+
+### 1.2 Pedestrian dead reckoning + map, classic MCL (the honest baseline)
+- PALMS, 2024 (READ https://arxiv.org/html/2410.15694v1): VIO odometry (far better than ours) + floor plan, uniform
+  start: "converges" after **75.9 s / 130 m - and after convergence RMSE 31.5 m, only 16 % under 1 m**; with a
+  plan-derived start heat map 59 s / 110 m, RMSE 4.7 m. Lesson: a declared convergence is often the wrong mode,
+  and the START PRIOR matters more than the filter.
+- Sensors 2020 spatial study (READ https://pmc.ncbi.nlm.nih.gov/articles/PMC7700450/): wall constraints cut the
+  error 7.8 -> 3.3 m at corners, 3.5 -> 1.5 m in corridors, **0 in open space** (7.8 m both). A DBD trial is open
+  space plus one outer wall.
+- Woodman & Harle, UbiComp 2008 (READ https://www.cl.cam.ac.uk/~rkh23/site/publication/pub0): foot-mounted IMU,
+  0.73 m (95 %) after convergence on 8,725 m2 of building; they needed WiFi to INITIALISE because symmetry delays
+  or prevents convergence (UNREAD snippet of the follow-up).
+- Fox, Burgard, Thrun, JAIR 1999 (READ abstract https://arxiv.org/abs/1106.0222): grid Markov localisation, global
+  from scratch - the repo's `StartPoseGrid` is this. Thrun et al., AIJ 2001 (READ abstract
+  https://www.cs.cmu.edu/~thrun/movies/papers/thrun.robust-mcl.html): plain MCL fails in kidnapping and with very
+  accurate sensors; mixture proposals fix it. Sanchez et al. 2002 (READ https://arxiv.org/abs/cs/0204044): MCL
+  "often fails" in symmetric environments because samples impoverish - keep mass per cluster (the repo's grid +
+  governor already do; the study's exact filter has no sampling at all).
+
+### 1.3 Identical landmarks: robust registration cannot invent information
+TEASER++ (READ https://arxiv.org/abs/2001.07715, MIT), CLIPPER (READ https://arxiv.org/abs/2011.10202) and its
+all-to-all version (READ https://arxiv.org/html/2402.07284v1), GNC (READ https://arxiv.org/abs/1909.08605) are
+excellent at rejecting RANDOM outliers. CLIPPER 2024 states its assumption plainly: noise and outliers "random and
+unstructured"; repetitive geometry violates it and equal-size "competing cliques" cannot be told apart. With identical
+generators the association is all-to-all (inlier ratio <= 1/14 per sighting), the consistency threshold must be
+4-20 m (spot error + drift) against ~14 m spot spacing, so most pairs are "consistent" (GUESS, from the papers'
+definitions). **No robust estimator chooses between equally good registrations; only more evidence does.** That is
+the whole case against "try every generator against every place with bending" as an algorithmic fix (section 5).
+
+### 1.4 Aligning a locally built map to a prior plan
+Boniardi et al., IROS 2019 (READ https://ar5iv.labs.arxiv.org/html/1903.01804): layout edges + MCL on a floor plan,
+22-25 cm RMSE - but POSE TRACKING only, initialised within 10 cm / 15 deg. Auto-Complete Graph (Mielle et al. 2019,
+READ https://www.mdpi.com/2218-6581/8/2/40/htm): graph SLAM fused with an inaccurate prior map using robust kernels,
+works to 40 % odometry noise - and **needs a user-given initial pose**; partial views bend the prior wrongly.
+iS-Graphs (READ abstract https://arxiv.org/abs/2305.09295): situational graphs matched to architectural plans, LIDAR.
+Lesson: the field fuses a local map with a prior map routinely, but the GLOBAL alignment is assumed given. Ours is
+exactly the part they assume away.
+
+### 1.5 Place recognition (revisits)
+| model | size | R@1 (their tables) | code / weights licence |
+|---|---|---|---|
+| AnyLoc 2023 (READ https://arxiv.org/abs/2308.00688) | DINOv2 ViT-G, 49k-D VLAD | Baidu Mall 75.2, Hawkins 65.2 | BSD-3; DINOv2 weights (Meta's terms) |
+| SALAD, CVPR 2024 (READ https://arxiv.org/abs/2311.15937) | fine-tuned DINOv2, 8448-D | MSLS-val 92.2, Pitts30k 92.3 | **GPL-3.0** (study only) |
+| MegaLoc 2025 (READ https://arxiv.org/abs/2502.17237) | DINOv2-base + SALAD, 228 M params | Pitts30k 94.1, Baidu 87.7 | MIT; weights licence not stated (HF) |
+All retrieve against a DATABASE of the same place. Tiles move per trial, so there is no fixed database per map; they
+could only recognise places WITHIN a trial (revisits) or static parts (outer-wall features, fixed main buildings)
+from images the owner collects. None is evaluated on fog, 15 fps or a character in the middle of the view; the repo's
+own place recogniser reached recall 8/45 (0/14 for returns after more than a minute, docs/MAP_DETECTION.md "Place
+recognition"). And a revisit carries **zero bits about the absolute pose** under a rigid placement (it is invariant,
+docs/LOCALIZATION.md round 5) - its value is the heading drift it removes (section 2.4).
+
+### 1.6 Practitioners
+- ROS AMCL global localisation (UNREAD snippet of ROS Answers): "you cannot be sure it converges to the correct
+  localization due to aliasing" - verify before trusting, re-scatter, add distinctive features.
+- "How far can we go with pixels alone?" (Dark Souls / Elden Ring / Wukong navigation, READ
+  https://arxiv.org/html/2602.18981): even research groups localise in games by NCC template matching against
+  designer-captured reference frames per level; full-route success 0-50 %. **No open project was found that
+  estimates a game player's absolute position from pixels + input without a minimap or memory.** We are not behind
+  a known solution; there is none.
+- Newson & Krumm, HMM map matching (READ abstract
+  https://www.microsoft.com/en-us/research/publication/hidden-markov-map-matching-noise-sparseness/): map
+  CONNECTIVITY does the work and the method breaks down as observations get sparse - our checkpoints come once a
+  minute.
+
+### 1.7 What transfers to us (GUESS, ranked)
+1. Keep an exact (grid) posterior with all modes until evidence decides (Markov localisation, Sanchez): already the
+   repo's design; it is right.
+2. The START PRIOR dominates (PALMS: RMSE 31 m -> 4.7 m with a plan-derived heat map).
+3. Uniqueness comes from CONSTRAINT GEOMETRY that the motion has to fit (Brubaker's turn sequences). Open space with
+   one outer wall offers almost none: information must come from landmarks with known positions or an absolute
+   heading.
+4. Learned depth / layout observations need the observed structure IN the map (PF-net furniture: 86 % -> 25 %).
+5. Robust registration rejects random outliers, not symmetric twins.
+
+---------------------------------------------------------------------------------------------------------
+
+## 2. Information budget by simulation
+
+@@SECTION2@@
+
+---------------------------------------------------------------------------------------------------------
+
+## 3. Randomised layouts: what can be locked at all
+
+What the sources say (READ, docs/research/2026-12-14/5_game_rules_as_evidence.md rows 1.1, 1.6, 1.7, C1 - wiki
+Realms / Maze_Tiles / Patch 9.3.0): map variations are off in public matches since 8.6.0 (one layout FAMILY per
+map); trial grounds are "semi-procedural": major tiles with large structures "tend to remain in the same location",
+minor tiles "can be placed and rotated randomly"; maze tiles keep their general location but the iteration changes;
+even main buildings move on some maps (9.3.0). Nothing published says whether a GENERATOR spot belongs to a fixed
+anchor or to a tile that moves. Nobody in this repo has ever measured a generator spot twice (no map has two placed
+trials).
+
+**What is invariant, and therefore lockable, per trial:**
+| frame | defined by | lockable? |
+|---|---|---|
+| A. the outline frame | the outer wall (8 m posts), exit gates (on the wall), fixed major tiles (if verified) | yes in principle - but the outline alone gives ~0 bits in 3 minutes (rows R0-R3) and is exactly symmetric on some maps (Azarov 180 deg, Badham 90 deg: section 2.3) |
+| B. the published-layout frame | generator / pallet / building positions from diagrams or learned lists | only as far as the layout is fixed; a spot that moved one tile (16 m) with the list claiming 2 m is the M1 / M2 / H6 rows: **this is where wrong locks come from** |
+| C. this trial's own frame | the generators found so far, dropped pallets, the route itself | always (it is relative): a local map, no placement claim |
+
+**Proposed definition of "locked" for randomised maps (GUESS, to be benched):**
+LOCKED = the pose in frame A is unique (>= 0.9 of the posterior inside 5 m and 20 deg) AND confirmed by evidence
+that does NOT depend on the randomised layout, collected at least 10 m after the placement became heaviest (the
+existing `_hold` rule). Layout-dependent evidence (frame B: listed spots of minor tiles, pallets, tile walls) may
+CONFIRM a placement that layout-free evidence already leads with, never create one, and each such spot carries a
+per-map "moved" probability learned from the trials that disagreed with it (start at 0.3 until two placed trials
+agree). Frame-C state is shown always (trail + finds as an ego-centric local map, north = the first heading, no
+outline drawn under it) - honest, useful ("where were the gens I touched"), and immune to a wrong placement. The
+pane draws the published map under the local map only when LOCKED, and zooms in only then (the owner's wish).
+
+**SLAM alternative (a per-trial map loosely attached to the published one).** A pose graph per trial: nodes every
+few metres from dead reckoning, landmark nodes for every generator worked on (HUD), edges from revisits (place
+recognition) and same-generator returns (closures, `turn_scale.py` already does the association), with the
+heading-jump model as a robust (switchable) edge prior. Attachment to the published map = a multi-hypothesis
+registration of that graph (outline containment + listed spots, all placements kept, `StartPoseGrid` is exactly
+this) that the pane uses only when unique. What it buys: the local map stays right while the attachment is
+ambiguous (frame C above), finds keep their relative geometry, and a later attachment re-places the whole trial at
+once (the batch alignment does that offline already). What it does NOT buy: information. A local map is a
+relative object; every bit about where it sits on the published map still has to come from frame-A / frame-B
+evidence (section 2). And the local map itself is only as straight as the heading: at 15 deg/min the graph bends
+~15 deg per minute between closures, and closures are rare (repo place recognition recall 8/45). GUESS: build the
+per-trial graph for what the owner SEES (frame C), not as a localisation shortcut.
+
+---------------------------------------------------------------------------------------------------------
+
+## 4. Ground truth the owner can make ALONE
+
+Sources (READ by this lane's research assistant): the game has an in-game tutorial with "single-player Tutorial Bot
+Matches" since 5.0.0 (https://deadbydaylight.wiki.gg/wiki/Patch_5.0.0), and "Killer Bots are not yet available aside
+of an AI-controlled The Trapper in the In-Game Tutorial matches" (https://deadbydaylight.wiki.gg/wiki/Bots). In
+Custom Games survivor slots can be bots, the killer "must be a Player" (https://deadbydaylight.wiki.gg/wiki/Custom_Game,
+Bots page: 6.4.0). Up to 5 Custom Game spectators can watch any player's perspective (same page, 9.0.0). No replay
+system exists (director quoted 8 Aug 2026, READ https://www.pcgamesn.com/dead-by-daylight/dbd-ama-survivor-chat-wheel).
+No item or mode shows a survivor's own position (the Map item shows pallet / window / generator auras only, READ
+https://deadbydaylight.wiki.gg/wiki/Maps). UNREAD: which map the tutorial bot match uses, whether its layout is fixed,
+and whether it runs offline (the wiki does not say). **Nobody in this repo has seen the tutorial bot match on screen:
+step 0 below is one look, not a script.**
+
+So no in-game source of TRUE positions exists. What exists is geometry the player can stand against:
+- the outer wall, whose posts stand exactly 8 m apart (READ in the 2026-12-14 survey: wiki Distances), traced in the
+  outlines at the wall centre on a 4 m vertex grid;
+- outline CORNERS: a rectilinear outline has 4-24 of them; standing IN a corner fixes the position to ~1-2 m and the
+  heading modulo 90 deg (the two walls), without any detector.
+
+**The cheapest experiment (owner alone, ~45 s per trial, no new code, no new key):**
+0. One look (5 min): in Tutorials, is there a bot match against the AI Trapper, on which map, and is the map the same
+   twice in a row (intro title, first frame)? If it is a fixed map, it is the best TEST RANGE there is: same layout
+   every time, a killer that exists, no other humans. If not, use public matches (S9).
+1. Learn mode on. At the start of the trial run straight to the nearest outer wall, then ALONG it (wall on one side)
+   to the first corner; stand in the corner facing it for 3 s and press **F8** (`note`, exists); continue along the
+   next wall to the next corner, F8 again; two to four corners. Count posts if you like - the route does it anyway.
+2. Then play normally; press F9 on each generator as today.
+Offline (a scratch tool, nothing live): the counted lengths and the left / right turn sequence between F8 corners are
+matched against the outline's edge sequence (a 1-D problem with few solutions on asymmetric outlines; on Azarov and
+Badham the symmetric twins stay - use other maps first). Each identified corner is a TRUE pose: position ~2 m,
+heading mod 90 deg plus the corner's identity -> absolute. That gives, per trial and without any lock: (a) the true
+start of the route, so every generator touched in the first minute gets a position to ~3-5 m (dead reckoning over
+<= 60 m from a known pose) - the first real spot lists (section 2 says sigma <= 3 m is what counts); (b) a direct test
+of "do generator spots move between trials" (question 3) once a map repeats; (c) the turn rate and speed scale along
+walls of known length (S7 without a friend); (d) the outline error (`OUTLINE_ERR_M`, an assumption today); (e) a
+held-out truth set for every bench: a false-LOCKED row on real footage, the thing the repo has never had.
+Cost and risk: ~45 s of a public trial spent on walls (the owner already walks the wall first by habit); a wrong
+corner identification is visible offline as a misfit and that trial is dropped. Fair play: nothing new is read or
+shown; the marks are the owner's own key presses.
+
+A stronger variant that needs a fair-play decision first (not proposed for now): a Custom Game as the KILLER against
+survivor bots shows every generator's aura to the killer (base kit, READ in the 2026-12-14 survey: wiki Generators) -
+all seven spawned generators of that layout in one frame. It would measure spot lists fast, but it is killer-side
+information turned into survivor-side map data; the fair-play reviewer must rule on it before anyone records it.
+
+---------------------------------------------------------------------------------------------------------
+
+## 5. Blunt: what will not work on this evidence
+
+Ideas in the brief (docs/../BRIEF of M14, the owner's list) that will not deliver a LOCK on this evidence, and why.
+"Will not" means: the information is not in the inputs, measured in section 2 or argued from the sources in section 1.
+
+1. **"Try every detected generator against every expected generator place, with drift and slight bending, live and
+   offline."** There is no list of expected generator places for any map (CLAUDE.md section 1: "No generator / gate /
+   hook spots - they are learned from play"); the wiki tile diagrams are `fixed: false`, unknown sigma. With a list of
+   sigma 10 m a repair is worth 0.3 bits, with 5 m 1 bit (section 2.1); a pose needs ~11. Bending makes it worse, not
+   better: every bend is a degree of freedom that absorbs exactly the misfit that would reject a wrong placement, and
+   identical generators make the association all-to-all (section 1.3). It is the right OFFLINE tool once a list with
+   sigma <= 3 m exists, and it must keep every competing fit (the M rows show what one wrong list entry does).
+2. **"A 3-D extruded map painted in as the player moves, from what the camera sees (surround view)."** A car's surround
+   view knows where the car is and paints the 5 m around it; we do not know where the player is. A painted map in the
+   PUBLISHED frame inherits the 10-25 deg/min heading loss (it smears) and every wrong placement (it paints the wrong
+   place). As a per-trial ego-centric picture (frame C, section 3) it is honest and possibly nice - but it is not
+   evidence: depth against an outline-only map is one-sided (row R8-R10 vs R11: the full-interior row is the only one
+   where depth pays, and no such maps exist because tiles move).
+3. **"Walls and depth understood; a key held into a wall is not movement."** Worth doing for dead reckoning (it removes
+   2-6 m of false travel per push), but as POSITION evidence it is weak on outline maps: most blocks are against
+   things that are not in the map (row R4, `q` = 0.3 of blocks at the outer wall, an assumption; docs/research/
+   2026-12-14/3 table row 3: "~80 % of blocks").
+4. **Pallets, vaults, shack / main building recognised as landmarks.** Pallets are re-randomised per trial (9.3.0,
+   READ in the 2026-12-14 survey) - no absolute information, only revisits. The shack and main buildings are the only
+   UNIQUE objects; but their placement is `fixed: false` and even main buildings move on some maps (9.3.0). They become
+   evidence once two placed trials agree on where they stand - which needs ground truth first (section 4).
+5. **"Unlisted maps learned" / "how far until this map is good".** Learning needs placed trials; automatic placement
+   has never fired on a real or simulated trial (round 6: 0/60). The map improves only through the owner's placements
+   or a ground-truth protocol (section 4). A "map quality" number is honest only if it is the expected bits per repair
+   of its spot list (section 2.1) - and today that number is 0 for every map.
+6. **Visual odometry for heading** helps only in combination: heading 5 or 1 deg/min with the outline alone is still
+   ~0 bits (rows R2, R3, H1). Its value appears only next to precise spots or a spawn prior (compare C2 / H2 with R7).
+7. **Revisits / place recognition** give no absolute bits (placement-invariant); their only value is drift removal,
+   and the repo's recogniser recalls 8/45 (0/14 after a minute). The truth routes of this study offer
+   @@REV@@ revisit opportunities in the first 90 s (section 2.4) - there is nothing to recognise yet.
+8. **"Lock within 90 s".** In 90 s a survivor typically reaches ONE generator (section 2.2: median @@NREP@@ repairs by
+   90 s in the simulated routes, matching the real first-generator times of 14-50 s and 30-90 s per repair): ~3 bits
+   at best. The 11 bits needed do not exist in that window with any evidence the game gives a survivor, except an
+   absolute heading plus a spawn prior plus a precise spot list together, or a complete interior map (not available).
+
+**Risks of looking good on the simulator only (this study included):**
+- The generator spot lists, spawn spots and clutter here are drawn by the simulator: random, independent, with a
+  KNOWN sigma. Real lists (if ever made) have unknown, correlated errors and moved tiles - the M rows show a 30 %
+  moved share already turns "unique" into "wrong"; the real share is unknown.
+- Heading: the "today" model (random walk 5 deg/min + N(0, 15 deg) jumps once per 40 s + a 5 % turn offset on the net
+  counted yaw) is taken from docs/LOCALIZATION.md; carries, hooks, the intro fly-by, starved capture and HUD misreads
+  are NOT simulated. Real trials will be worse than "today".
+- The observer is IDEAL: it knows the true error model of every source. A real estimator does worse; a row that fails
+  here fails everywhere, a row that passes here is only a candidate.
+- Rays and sightings are geometric toys: a "depth ray" is the true distance + Gaussian noise with a see-through share
+  of 0.3 (ASSUMPTION; 0.05 in R14 / R11 shows the sensitivity); sightings fire with a fixed probability. Monocular
+  depth from a 15 fps orbit camera in fog is not this; generator detection in fog is not this.
+- Paired seeds make rows comparable, not true: 100 seeds x 3 outlines say nothing about maps with floors (Midwich,
+  The Game) or indoor maps.
+- The bits measure is on 2 m cells of the xy marginal; heading bits are not counted (a unique xy with a wrong heading
+  would still be caught by the "wrong" column only once the route moves on).
