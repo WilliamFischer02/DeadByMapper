@@ -5,10 +5,13 @@ import QtQuick.Shapes
 // for a dot). A soft disc that fades out to its edge plus a dashed hairline ring: a field, never a
 // point. No dot, no heading cone - nothing in it may look like a LOCKED position.
 // Centred on (x, y); `r` in pixels (already clamped by the canvas); `strength` 0..1 (the region's mass
-// against the heaviest one) sets how present it is.
+// against the heaviest one) sets how present it is. `squash` < 1: the 3-D map's tilted ground - the region is an
+// ellipse r wide and r x squash high (the same metres), its rim still a crisp hairline.
 Item {
     id: rm
     property real r: 20
+    property real squash: 1
+    readonly property real ry: r * squash
     property real strength: 1
     property real hair: 1
     width: 0
@@ -18,6 +21,8 @@ Item {
     Shape {
         x: -rm.r; y: -rm.r
         width: 2 * rm.r; height: 2 * rm.r
+        // the soft fill is a circle squashed onto the ground (a fill has no edge to blur)
+        transform: Scale { origin.x: rm.r; origin.y: rm.r; yScale: rm.squash }
         ShapePath {
             strokeColor: "transparent"
             fillGradient: RadialGradient {
@@ -35,8 +40,8 @@ Item {
         }
     }
     Shape {
-        x: -rm.r; y: -rm.r
-        width: 2 * rm.r; height: 2 * rm.r
+        x: -rm.r; y: -rm.ry
+        width: 2 * rm.r; height: 2 * rm.ry
         ShapePath {
             fillColor: "transparent"
             strokeColor: theme.regionEdge
@@ -44,8 +49,8 @@ Item {
             strokeStyle: ShapePath.DashLine
             dashPattern: [3, 3]
             PathAngleArc {
-                centerX: rm.r; centerY: rm.r
-                radiusX: rm.r - rm.hair / 2; radiusY: rm.r - rm.hair / 2
+                centerX: rm.r; centerY: rm.ry
+                radiusX: rm.r - rm.hair / 2; radiusY: rm.ry - rm.hair / 2
                 startAngle: 0; sweepAngle: 360
             }
         }

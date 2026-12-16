@@ -103,9 +103,28 @@ SCENES = (
     "maps_3d",
     "maps_3d_arena",
     "maps_3d_midwich",
+    # 2-D and 3-D side by side (docs/UI_DESIGN.md "3-D map"): the same moment in both views - the Test Arena locked
+    # (lock zoom off, then on), The Thompson House under an area, Midwich (two floors) under an area; the Maps page
+    # on the three maps (the model opens turned a third round), and the Test Arena's model dragged back to north-up
+    "cmp_arena_2d",
+    "cmp_arena_3d",
+    "cmp_arena_zoom_2d",
+    "cmp_arena_zoom_3d",
+    "cmp_thompson_2d",
+    "cmp_thompson_3d",
+    "cmp_midwich_2d",
+    "cmp_midwich_3d",
+    "cmp_maps_arena_2d",
+    "cmp_maps_arena_3d",
+    "cmp_maps_thompson_2d",
+    "cmp_maps_thompson_3d",
+    "cmp_maps_midwich_2d",
+    "cmp_maps_midwich_3d",
+    "cmp_maps_arena_north",
 )
 ARENA = "test_realm.test_arena"
 THOMPSON = "coldwind_farm.thompson_house"  # a real outline-only map: no generator / gate spots
+MIDWICH = "silent_hill.midwich_elementary_school"  # two floors in one frame: an area at most
 # route frame -> map for the scripted routes: map = R(35 deg) @ r + (20, 75)
 ROUTE_TRUE = (20.0, 75.0, 35.0)
 PANE_TITLE = "DeadByMapper - Minimap"
@@ -792,6 +811,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--frames", nargs="*", type=Path, default=[], help="game screenshots for see-through composites")
     ap.add_argument("--opacity", type=float, default=None, help="override settings.ui.pane_opacity")
     ap.add_argument("--pane-size", type=int, default=None, help="override settings.ui.pane_size (270 ... 630)")
+    ap.add_argument("--dash-size", default=None, help="the dashboard's size, WxH (e.g. 960x680)")
+    ap.add_argument(
+        "--fast",
+        action="store_true",
+        help="run only the steps of the scenes asked for (self-contained scenes, e.g. cmp_*), not the whole timeline",
+    )
     args = ap.parse_args(argv)
     _env()
 
@@ -1048,6 +1073,51 @@ def main(argv: list[str] | None = None) -> int:
 
         return go
 
+    def cmp_arena(view: str, zoom: bool) -> Callable[[], None]:
+        def go() -> None:
+            from deadbymapper.core.events import MatchState, MatchStateChanged
+
+            bridge.set_observed(None)
+            bridge.setPaneWindow("overlay")
+            bridge.setPaneMode("auto")
+            bridge.setMapCallouts("clock")
+            bridge.setMapTiles(True)
+            bridge.setLockZoom(zoom)
+            bridge.setMapView(view)
+            director.pub(MatchStateChanged(ts_ns=director.now(), state=MatchState.LOADING))
+            director.arena_trial()
+            director.locked()
+
+        return go
+
+    def cmp_area(map_id: str, view: str, region: tuple[float, float, float, float]) -> Callable[[], None]:
+        def go() -> None:
+            bridge.set_observed(None)
+            bridge.setLockZoom(True)
+            bridge.setMapView(view)
+            places(map_id, display="area", locked=False, regions=(region,), reason="not sure yet")()
+
+        return go
+
+    def cmp_maps(map_id: str, view: str, yaw: float | None = None) -> Callable[[], None]:
+        def go() -> None:
+            from PySide6.QtCore import QObject
+
+            from deadbymapper.core.events import MatchState, MatchStateChanged
+
+            bridge.set_observed(None)
+            director.pub(MatchStateChanged(ts_ns=director.now(), state=MatchState.MENU))
+            bridge.setMapView(view)
+            maps_sel(map_id)()
+            pump(0.4)
+            for win in qapp.topLevelWindows():
+                if win.title() == DASH_TITLE:
+                    mp = win.findChild(QObject, "mapsPage")
+                    if mp is not None and yaw is not None:
+                        mp.setProperty("yaw3d", yaw)
+
+        return go
+
     def routes_places() -> None:
         from deadbymapper.config.paths import recordings_dir
         from deadbymapper.core.events import MatchState, MatchStateChanged
@@ -1137,6 +1207,21 @@ def main(argv: list[str] | None = None) -> int:
         "maps_3d": (maps_3d(THOMPSON), ("dashboard",)),
         "maps_3d_arena": (maps_3d(ARENA), ("dashboard",)),
         "maps_3d_midwich": (maps_3d("silent_hill.midwich_elementary_school"), ("dashboard",)),
+        "cmp_arena_2d": (cmp_arena("2d", False), ("pane",)),
+        "cmp_arena_3d": (cmp_arena("3d", False), ("pane",)),
+        "cmp_arena_zoom_2d": (cmp_arena("2d", True), ("pane",)),
+        "cmp_arena_zoom_3d": (cmp_arena("3d", True), ("pane",)),
+        "cmp_thompson_2d": (cmp_area(THOMPSON, "2d", (60.0, 40.0, 14.0, 0.5)), ("pane",)),
+        "cmp_thompson_3d": (cmp_area(THOMPSON, "3d", (60.0, 40.0, 14.0, 0.5)), ("pane",)),
+        "cmp_midwich_2d": (cmp_area(MIDWICH, "2d", (40.0, 50.0, 14.0, 0.5)), ("pane",)),
+        "cmp_midwich_3d": (cmp_area(MIDWICH, "3d", (40.0, 50.0, 14.0, 0.5)), ("pane",)),
+        "cmp_maps_arena_2d": (cmp_maps(ARENA, "2d"), ("dashboard",)),
+        "cmp_maps_arena_3d": (cmp_maps(ARENA, "3d"), ("dashboard",)),
+        "cmp_maps_thompson_2d": (cmp_maps(THOMPSON, "2d"), ("dashboard",)),
+        "cmp_maps_thompson_3d": (cmp_maps(THOMPSON, "3d"), ("dashboard",)),
+        "cmp_maps_midwich_2d": (cmp_maps(MIDWICH, "2d"), ("dashboard",)),
+        "cmp_maps_midwich_3d": (cmp_maps(MIDWICH, "3d"), ("dashboard",)),
+        "cmp_maps_arena_north": (cmp_maps(ARENA, "3d", 0.0), ("dashboard",)),
     }
     delays = {
         "switch_mid": 0.18,
@@ -1145,9 +1230,18 @@ def main(argv: list[str] | None = None) -> int:
         "dot_marks": 0.6,
         "locked_zoom": 3.0,
         "locked_hint": 2.0,
+        "cmp_arena_zoom_2d": 3.6,
+        "cmp_arena_zoom_3d": 3.6,
     }
+    if args.dash_size:
+        dw, dh = (int(v) for v in args.dash_size.lower().split("x"))
+        for win in qapp.topLevelWindows():
+            if win.title() == DASH_TITLE:
+                win.resize(dw, dh)
     try:
         for name in SCENES:  # fixed order: the scenes are one trial's timeline
+            if args.fast and name not in args.scenes:
+                continue
             step, wins = steps[name]
             step()
             pump(delays.get(name, 1.2))

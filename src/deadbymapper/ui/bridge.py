@@ -1049,8 +1049,11 @@ EMPTY_MAP3D: dict[str, Any] = {
     "inset": [],
     "wallsAt": "",
     "zReserve": 0.0,
-    "ax": 0.0,
-    "ay": 0.0,
+    "squash": 1.0,
+    "zk": 0.0,
+    "genTop": 0.0,
+    "symbolM": 0.0,
+    "models": [],
     "floors": [],
 }
 GEN_PERCEIVED = ("spawned", "completed", "regressing")
@@ -1657,6 +1660,8 @@ class AppBridge(QObject):
         if keys.get("objects") != ko:
             keys["objects"] = ko
             out["objects"] = live.object_layer(mp, th, spots, finds)
+            # the generators standing as models: their 2-D badge stands on the model's top
+            out["models"] = [sp.id for sp in spots if sp.kind == "generator"]
             changed.append("objects")
         # observed walls: on the map only with a dot, else in the inset in the route frame
         obs = getattr(self, "_observed", None)
@@ -1685,8 +1690,9 @@ class AppBridge(QObject):
             {
                 "on": True,
                 "id": mp.id,
-                "ax": live.AX,
-                "ay": live.AY,
+                **live.view_params(),
+                "w": float(mp.width_m or 96.0),
+                "h": float(mp.height_m or 96.0),
                 "floors": live.floors_of(mp),
                 "wallsAt": at,
                 "ms": round(ms, 2),
@@ -1718,10 +1724,11 @@ class AppBridge(QObject):
             th = self._theme_cache = theme(self._app.settings.ui.palette)
         return th
 
-    @Slot(str, int, result="QVariantMap")
-    def map3dFor(self, map_id: str, level: int) -> dict[str, Any]:
+    @Slot(str, int, float, result="QVariantMap")
+    def map3dFor(self, map_id: str, level: int, yaw: float = 0.0) -> dict[str, Any]:
         """The 3-D map of any map for the Maps page: the map with its reference layout and the spots learned from
-        the player's trials. ``level``: the floor shown on a two-floor map (-1 = not chosen: every floor a ghost)."""
+        the player's trials. ``level``: the floor shown on a two-floor map (-1 = not chosen: every floor a ghost).
+        ``yaw``: the page's turn (degrees; dragging turns the model, a double-click resets it to 0)."""
         from .map3d import live
 
         reg = getattr(self._app, "maps", None) or self._app.registry
@@ -1760,19 +1767,23 @@ class AppBridge(QObject):
             for e in mp.exit_gates
             if str(e.id).startswith("learned_")
         ]
-        base = live.base_layer(mp, th, level=lvl, reference=True)
-        objects = live.object_layer(mp, th, spots, [])
+        turn = live.Turn.of(mp, float(yaw))
+        base = live.base_layer(mp, th, level=lvl, reference=True, turn=turn)
+        objects = live.object_layer(mp, th, spots, [], turn=turn)
         return {
             "on": True,
             "id": mp.id,
             "base": base,
             "objects": objects,
+            "models": [sp.id for sp in spots if sp.kind == "generator"],
             "walls": [],
             "inset": [],
             "wallsAt": "",
             "zReserve": live.z_reserve(mp),
-            "ax": live.AX,
-            "ay": live.AY,
+            **live.view_params(),
+            "yaw": round(float(yaw) % 360.0, 2),
+            "w": turn.w if turn is not None else float(mp.width_m or 96.0),
+            "h": turn.h if turn is not None else float(mp.height_m or 96.0),
             "floors": live.floors_of(mp),
             "level": -1 if lvl is None else lvl,
             "learned": len(spots),

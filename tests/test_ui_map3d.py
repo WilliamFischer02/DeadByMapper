@@ -258,8 +258,9 @@ def test_the_pane_in_3d_draws_the_layers_and_rebuilds_only_on_change(rig):
         bridge.refresh()
         qapp.processEvents()
     assert seen == []
-    # the fit keeps room for heights, and no zoom in 3-D
-    assert float(canvas.property("e3y")) > 0 and canvas.property("lockZoom") is False
+    # the fit keeps room for heights; the ground is squashed (the tilt), and the lock zoom works in 3-D too
+    assert float(canvas.property("e3y")) > 0 and canvas.property("lockZoom") is True
+    assert float(canvas.property("sy")) == pytest.approx(float(canvas.property("s")) * live.SQUASH, rel=1e-6)
     bridge.setMapView("2d")
     assert _wait(qapp, bridge, lambda: not bridge.map3d.get("on"), 2.0)
     assert canvas.property("view3d") is False
@@ -283,4 +284,128 @@ def test_observed_walls_go_on_the_map_with_a_dot_and_into_the_inset_without(rig)
     assert _wait(qapp, bridge, lambda: bridge.map3dAt.get("x") is not None, 2.0)
     _move(app, "dot", PoseStatus.SEARCHING)  # an estimate: not on the map either
     assert _wait(qapp, bridge, lambda: bridge.map3d.get("wallsAt") == "inset", 2.0)
+    assert warnings == []
+
+
+# ------------------------------------------------------------------------------------------ the tilted view
+def test_a_ground_point_is_the_2d_point_and_heights_go_straight_up():
+    assert live.ground(12.5, 40.0) == (12.5, 40.0)
+    u, v = live.ground(12.5, 40.0, 3.0)
+    assert u == 12.5 and v == pytest.approx(40.0 - 3.0 * live.ZK)
+    assert live.unground(u, v, 3.0) == pytest.approx((12.5, 40.0))
+    # the formula of docs/UI_DESIGN.md: py = oy + (y sin t - z Z_EXAG cos t) s, i.e. v * sy with sy = s sin t
+    import math
+
+    t = math.radians(live.TILT_DEG)
+    assert v * live.SQUASH == pytest.approx(40.0 * math.sin(t) - 3.0 * live.Z_EXAG * math.cos(t))
+
+
+def test_the_main_buildings_corner_stands_on_its_2d_corner(registry):
+    m = registry.get(ARENA)
+    main = next(s for s in m.structures if s.type in ("main_building", "building"))
+    faces = live.base_layer(m, theme(), reference=True)
+    pts = {(round(f["p"][i], 2), round(f["p"][i + 1], 2)) for f in faces for i in range(0, len(f["p"]), 2)}
+    for x, y in main.polygon_m:
+        assert (round(x, 2), round(y, 2)) in pts  # the wall's foot = the 2-D corner (z = 0)
+    # the outer wall: tall at the far (north) side, low where it faces the viewer
+    north = [f for f in faces if not f["line"] and max(f["p"][1::2]) <= 0.01 and min(f["p"][1::2]) < 0]
+    assert north and min(min(f["p"][1::2]) for f in north) == pytest.approx(-live.OUTER_WALL_H * live.ZK, abs=0.01)
+
+
+def test_the_maps_page_turn_keeps_the_model_in_its_box(registry):
+    m = registry.get(ARENA)
+    assert live.Turn.of(m, 0.0) is None and live.Turn.of(m, 360.0) is None
+    turn = live.Turn.of(m, 30.0)
+    faces = live.base_layer(m, theme(), turn=turn)
+    us = [c for f in faces for c in f["p"][0::2]]
+    vs = [c for f in faces for c in f["p"][1::2]]
+    assert min(us) >= -0.01 and max(us) <= turn.w + 0.01
+    assert max(vs) <= turn.h + 0.01 and min(vs) >= -live.z_reserve(m) * live.ZK - 0.01
+    assert turn.w > float(m.width_m)  # the turned square is wider than the map
+
+
+def test_two_floors_are_plates_and_the_floor_not_shown_is_faint(registry):
+    m = registry.get(MIDWICH)
+    th = theme()
+    ground = live.base_layer(m, th, level=0)
+    alpha = lambda f: int(f["fill"][1:3], 16) if f["fill"] != "transparent" else 0  # noqa: E731
+    # the upper plate floats: faces at height (v above its y) with plumb lines down to the ground
+    high = [f for f in ground if not f["line"] and f["fill"] != "transparent" and alpha(f) < 0x40]
+    assert high, "the upper floor is drawn faint while the ground floor is shown"
+    assert any(f["line"] and f["dash"] for f in ground)
+    upper = live.base_layer(m, th, level=1)
+    assert max(alpha(f) for f in upper) > max(alpha(f) for f in high)
+
+
+@pytest.mark.gui
+def test_the_dot_and_a_generator_land_on_the_same_metres_in_2d_and_3d(rig):
+    from PySide6.QtQuick import QQuickItem
+
+    qapp, app, bridge, canvas, warnings = rig
+    bridge.setLockZoom(False)
+
+    def items(pred):
+        out, todo = [], [canvas]
+        while todo:
+            it = todo.pop()
+            todo.extend(it.childItems())
+            if pred(it):
+                out.append(it)
+        return out
+
+    def undo(px, py):
+        ox, oy = float(canvas.property("ox")), float(canvas.property("oy"))
+        return (px - ox) / float(canvas.property("s")), (py - oy) / float(canvas.property("sy"))
+
+    seen = {}
+    for view in ("2d", "3d"):
+        bridge.setMapView(view)
+        _move(app, x=30.0, y=40.0)
+        assert _wait(qapp, bridge, lambda v=view: bool(canvas.property("view3d")) == (v == "3d"), 5.0)
+        _wait(qapp, bridge, lambda: False, 0.3)
+        dot = canvas.findChild(QQuickItem, "playerMarker")
+        gen = bridge.gens[0]
+        marker = next(
+            it
+            for it in items(lambda it: it.property("genState") is not None and it.property("lift") is not None)
+            if abs(undo(it.x() + it.width() / 2, 0)[0] - gen["x"]) < 0.6
+        )
+        assert float(marker.property("lift")) == 0.0  # an authored spot: no model, the badge is on the ground
+        seen[view] = (
+            undo(dot.x(), dot.y()),
+            undo(marker.x() + marker.width() / 2, marker.y() + marker.height() / 2),
+        )
+        if view == "3d":
+            base = canvas.findChild(QQuickItem, "m3dBase")
+            for k in ("s", "sy", "ox", "oy"):  # the faces are drawn with the very same ground mapping
+                assert float(base.property(k)) == pytest.approx(float(canvas.property(k)))
+    for view in ("2d", "3d"):
+        (dx, dy), (gx, gy) = seen[view]
+        assert (dx, dy) == pytest.approx((30.0, 40.0), abs=0.6)
+        assert (gx, gy) == pytest.approx((bridge.gens[0]["x"], bridge.gens[0]["y"]), abs=0.8)
+    assert warnings == []
+
+
+@pytest.mark.gui
+def test_a_region_covers_the_same_metres_in_2d_and_3d(rig):
+    qapp, app, bridge, canvas, warnings = rig
+    metres = {}
+    for view in ("2d", "3d"):
+        bridge.setMapView(view)
+        _move(app, "area", PoseStatus.SEARCHING, x=40.0, y=50.0)
+        assert _wait(qapp, bridge, lambda v=view: bool(canvas.property("view3d")) == (v == "3d"), 5.0)
+        _wait(qapp, bridge, lambda: False, 0.3)
+        todo, regions = [canvas], []
+        while todo:
+            it = todo.pop()
+            todo.extend(it.childItems())
+            if it.property("ry") is not None and it.property("strength") is not None and it.isVisible():
+                regions.append(it)
+        assert regions
+        r = regions[0]
+        s, sy = float(canvas.property("s")), float(canvas.property("sy"))
+        across, high = float(r.property("r")) / s, float(r.property("ry")) / sy
+        assert across == pytest.approx(high, rel=1e-6)  # an ellipse in 3-D, the same metres both ways
+        metres[view] = across
+    assert metres["2d"] == pytest.approx(metres["3d"], rel=1e-6) and metres["3d"] == pytest.approx(10.0, rel=0.02)
     assert warnings == []

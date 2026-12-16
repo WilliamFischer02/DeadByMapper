@@ -25,13 +25,19 @@ Item {
                 break
             }
     }
-    onMapShownChanged: { showSelected(); floor3d = 0; load3d() }
+    onMapShownChanged: { showSelected(); floor3d = 0; yaw3d = yawHome; load3d() }
     // the 3-D model of the map shown (docs/UI_DESIGN.md "3-D map"): built by the bridge when the map, the floor
     // or the view changes - never per frame
     property int floor3d: 0
     property var preview3d: ({})
-    function load3d() { preview3d = bridge.mapView === "3d" && mapShown ? bridge.map3dFor(mapShown, floor3d) : ({}) }
+    // the model turned by dragging left / right (3-D only; a double-click resets it): rebuilt at most every 30 ms.
+    // It opens a third of a turn round (a three-quarter view: every wall shows); dragged to 0 it is the pane's view.
+    readonly property real yawHome: 30
+    property real yaw3d: yawHome
+    function load3d() { preview3d = bridge.mapView === "3d" && mapShown ? bridge.map3dFor(mapShown, floor3d, yaw3d) : ({}) }
     onFloor3dChanged: load3d()
+    onYaw3dChanged: turnTimer.start()
+    Timer { id: turnTimer; interval: 30; onTriggered: mp.load3d() }
     Connections { target: bridge; function onMapDetailChanged() { mp.load3d() } }
     Component.onCompleted: load3d()
     onOrderChanged: Qt.callLater(showSelected)
@@ -207,6 +213,20 @@ Item {
                         m3d: mp.preview3d
                         mapData: mp.mapPreview && mp.mapPreview.map ? mp.mapPreview.map : ({})
                         under: mp.mapPreview && mp.mapPreview.underlay ? mp.mapPreview.underlay : ({})
+                        // drag left / right turns the 3-D model about the map's middle; a double-click resets it
+                        MouseArea {
+                            objectName: "mapsTurnArea"
+                            anchors.fill: parent
+                            enabled: libCanvas.view3d
+                            cursorShape: enabled ? (pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor) : Qt.ArrowCursor
+                            property real x0: 0
+                            property real yaw0: 0
+                            onPressed: (mouse) => { x0 = mouse.x; yaw0 = mp.yaw3d }
+                            onPositionChanged: (mouse) => {
+                                if (pressed) mp.yaw3d = ((Math.round(yaw0 + (mouse.x - x0) * 0.5) % 360) + 360) % 360
+                            }
+                            onDoubleClicked: mp.yaw3d = mp.yawHome
+                        }
                     }
                     // how well trained this map is, and what play has taught about it (bridge.library)
                     Column {
