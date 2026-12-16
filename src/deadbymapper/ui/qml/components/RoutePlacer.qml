@@ -340,6 +340,12 @@ FocusScope {
             for (i = 0; i < rp.objectList.length; ++i) {
                 var o = rp.objectList[i]
                 if (o.static) continue
+                if (o.question) {   // a question: its parts and its "?" select it; nothing of it is dragged
+                    var pts = o.parts.concat([{ x: o.x, y: o.y }])
+                    for (var j = 0; j < pts.length; ++j)
+                        if (Math.hypot(base.px(pts[j].x) - x, base.py(pts[j].y) - y) < 12) return { what: "question", t: o.id }
+                    continue
+                }
                 var dd = Math.hypot(base.px(o.x) - x, base.py(o.y) - y)
                 if (dd < bd) { bd = dd; best = { what: "object", t: o.id, x: o.x, y: o.y, kind: o.kind } }
             }
@@ -456,6 +462,7 @@ FocusScope {
                     else if (grab.what === "object") { rp.sel = "object:" + grab.t; rp.seekRequested(grab.t) }
                     else if (grab.what === "issue") { rp.sel = "issue:" + grab.i; rp.seekRequested(grab.t) }
                     else if (grab.what === "piece") rp.sel = "piece:" + grab.k
+                    else if (grab.what === "question") rp.sel = "object:" + grab.t
                     else if (grab.what === "moment" || grab.what === "line") rp.seekRequested(grab.t)
                     else rp.sel = ""
                 } else if (mode === 5 && join !== null) {
@@ -700,7 +707,7 @@ FocusScope {
             model: rp.objectList
             Item {
                 id: om
-                visible: ovl.inView(x, y, 0)
+                visible: !modelData.question && ovl.inView(x, y, 0)
                 x: Math.round(base.px(modelData.x)); y: Math.round(base.py(modelData.y))
                 readonly property bool picked: rp.selObject !== null && rp.selObject.id === modelData.id
                 readonly property bool joinTarget: false
@@ -757,6 +764,78 @@ FocusScope {
                         fillColor: "transparent"
                         startX: 0; startY: 0
                         PathLine { x: base.px(modelData.wx || 0) - om.x; y: base.py(modelData.wy || 0) - om.y }
+                    }
+                }
+            }
+        }
+
+        // a grouping the evidence does not decide: its visits apart, joined by a dashed line, and the question at the
+        // middle ("Same generator?  Yes / No" when it is selected; Yes joins, No keeps them apart - both undo)
+        Repeater {
+            objectName: "routeQuestions"
+            model: rp.objectList.filter(o => o.question)
+            Item {
+                id: qo
+                anchors.fill: parent
+                readonly property var obj: modelData
+                readonly property bool picked: rp.selObject !== null && rp.selObject.id === modelData.id
+                readonly property var seg: modelData.parts.length > 1
+                    ? ovl.clip(modelData.parts.map(p => Qt.point(base.px(p.x), base.py(p.y)))) : []
+                Shape {
+                    anchors.fill: parent
+                    ShapePath {
+                        strokeColor: theme.warn
+                        strokeWidth: qo.picked ? 2 : 1
+                        fillColor: "transparent"
+                        strokeStyle: ShapePath.DashLine
+                        dashPattern: [3, 3]
+                        PathMultiline { paths: qo.seg }
+                    }
+                }
+                Repeater {
+                    model: modelData.parts
+                    Item {
+                        visible: ovl.inView(x, y, 0)
+                        x: Math.round(base.px(modelData.x)); y: Math.round(base.py(modelData.y))
+                        GenMarker { visible: qo.obj.kind === "generator"; size: 12; x: -6; y: -6; genState: "spawned" }
+                        GateMarker { visible: qo.obj.kind === "exit_gate"; gateState: "found"; calm: true }
+                        Rectangle {
+                            visible: qo.picked
+                            x: -12; y: -12; width: 24; height: 24; radius: 12
+                            color: "transparent"; border.color: theme.focusRing; border.width: 1.5
+                        }
+                    }
+                }
+                // the "?" at the middle; selected, the question with its two answers
+                Rectangle {
+                    visible: !qo.picked && ovl.inView(x + 9, y + 9, 0)
+                    x: Math.round(base.px(modelData.x) - 9); y: Math.round(base.py(modelData.y) - 9)
+                    width: 18; height: 18; radius: 9
+                    color: theme.mapLabelBack
+                    border.color: theme.warn
+                    border.width: 1.5
+                    Text { anchors.centerIn: parent; text: "?"; color: theme.warn; font.family: theme.font; font.pixelSize: 12; font.weight: Font.Bold }
+                }
+                Rectangle {
+                    objectName: "sameQuestion"
+                    visible: qo.picked && mover.mode < 4 && ovl.width >= 200
+                    readonly property real ax: base.px(modelData.x)
+                    readonly property real ay: base.py(modelData.y)
+                    width: askRow.width + 16
+                    height: askRow.height + 12
+                    radius: theme.radiusSmall
+                    x: Math.round(Math.min(Math.max(ax - width / 2, 4), ovl.width - width - 4))
+                    y: Math.round(ay + 16 + height < ovl.height - 4 ? ay + 16 : Math.max(ay - 16 - height, 4))
+                    color: theme.surface2
+                    border.color: theme.hairlineStrong
+                    border.width: 1
+                    Row {
+                        id: askRow
+                        x: 8; y: 6
+                        spacing: 6
+                        Text { height: 24; verticalAlignment: Text.AlignVCenter; text: modelData.ask; color: theme.text; font.family: theme.font; font.pixelSize: 12; font.weight: Font.DemiBold }
+                        ActionButton { objectName: "sameYes"; text: "Yes"; pad: 16; height: 24; onClicked: rp.send("join", { t: modelData.id }) }
+                        ActionButton { objectName: "sameNo"; text: "No"; pad: 16; height: 24; onClicked: rp.send("keep_apart", { t: modelData.id }) }
                     }
                 }
             }

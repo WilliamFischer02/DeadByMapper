@@ -192,7 +192,7 @@ Item {
         // a generator / exit gate
         ActionButton {
             objectName: "stopPin"
-            visible: ins.what === "object"
+            visible: ins.what === "object" && ins.p.selObject.question !== true
             height: 28
             pad: 12
             text: ins.what === "object" && ins.p.selObject.anchored ? "Put back" : "It is right here"
@@ -202,20 +202,21 @@ Item {
         }
         ActionButton {
             objectName: "splitObject"
-            visible: ins.what === "object" && ins.p.selObject.count > 1
+            visible: ins.what === "object" && ins.p.selObject.count > 1 && ins.p.selObject.question !== true
             height: 28
             pad: 12
             text: "Split visits"
             enabledLook: ins.enabledLook
             Accessible.name: "These visits were to different generators: keep each apart"
-            onClicked: ins.edit("split", { t: ins.p.selObject.id })
+            onClicked: ins.edit("keep_apart", { t: ins.p.selObject.id })
         }
+        // a grouping that is a question: Yes and No look alike (the proposed merge can be wrong)
         Row {
-            visible: ins.what === "object" && ins.p.selObject.sure < 1
+            visible: ins.what === "object" && ins.p.selObject.question === true
             spacing: 4
-            Text { height: 28; verticalAlignment: Text.AlignVCenter; text: "Same one?"; color: theme.warn; font.family: theme.font; font.pixelSize: 12 }
-            ActionButton { height: 28; pad: 12; text: "Join"; enabledLook: ins.enabledLook; onClicked: ins.edit("join", { t: ins.p.selObject.id }) }
-            ActionButton { height: 28; pad: 12; text: "Keep apart"; enabledLook: ins.enabledLook; onClicked: ins.edit("keep_apart", { t: ins.p.selObject.id }) }
+            Text { height: 28; verticalAlignment: Text.AlignVCenter; text: ins.what === "object" ? ins.p.selObject.ask : ""; color: theme.warn; font.family: theme.font; font.pixelSize: 12 }
+            ActionButton { height: 28; pad: 16; text: "Yes"; enabledLook: ins.enabledLook; Accessible.name: "Yes, one: join them"; onClicked: ins.edit("join", { t: ins.p.selObject.id }) }
+            ActionButton { height: 28; pad: 16; text: "No"; enabledLook: ins.enabledLook; Accessible.name: "No, different: keep them apart"; onClicked: ins.edit("keep_apart", { t: ins.p.selObject.id }) }
         }
         ActionButton {
             objectName: "gateToWall"

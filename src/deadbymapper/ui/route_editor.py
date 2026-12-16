@@ -29,6 +29,8 @@ from typing import Any
 import numpy as np
 
 from ..localization import route_edit as re_
+from ..localization import route_objects as ro
+from ..localization.route_objects import APPLY_SURE
 from ..localization.route_edit import Anchor, ObjectGroup, Proposal, Question, RouteEdit, RouteInput, Solved
 
 log = logging.getLogger(__name__)
@@ -1458,6 +1460,19 @@ class EditSession:
             locked = any(v in _locked(st) for v in g.visits)
             word = KIND_WORD.get(g.kind, g.kind)
             label = f"{word} {n}" + (f" · visited {len(g.visits)} times" if len(g.visits) > 1 else "")
+            # a grouping the evidence does not decide is a QUESTION, not a fact: its visits are drawn apart (each where
+            # the route has it), joined by a dashed line, and the page asks (route_objects.APPLY_SURE)
+            question = len(g.visits) > 1 and float(g.sure) < APPLY_SURE and not anchored
+            parts = []
+            if question:
+                for v in g.visits:
+                    a = self._anchor(st, v)
+                    px_, py_ = (a.x, a.y) if a is not None else sol.at(v, self.inp.t)
+                    parts.append({"t": round(v, 2), "x": round(px_, 2), "y": round(py_, 2)})
+                ox = float(np.mean([q["x"] for q in parts[:2]]))
+                oy = float(np.mean([q["y"] for q in parts[:2]]))
+                spokes = []
+                label = f"{word} {n}: {len(g.visits)} visits that may be one"
             item = {
                 "id": g.visits[0],
                 "kind": g.kind,
@@ -1473,6 +1488,9 @@ class EditSession:
                 "locked": locked,
                 "static": False,
                 "label": label,
+                "question": question,
+                "parts": parts,
+                "ask": ("Same generator?" if g.kind == "generator" else "Same exit gate?") if question else "",
             }
             if g.kind == "exit_gate" and len(self.outline) >= 3:
                 wx, wy, d = wall_point(self.outline, ox, oy)
@@ -1481,7 +1499,7 @@ class EditSession:
                 )
                 gates.append((ox, oy))
             elif g.kind == "generator":
-                gens.append((ox, oy))
+                gens.extend([(q["x"], q["y"]) for q in parts] if question else [(ox, oy)])
             out.append(item)
         for t, kind in self.marks:  # an F10 the player pressed: a gate where they stood (not an object to drag)
             if kind == "exit_gate":
@@ -1541,6 +1559,14 @@ class EditSession:
                         g["y"],
                         {"op": "gate_to_wall", "args": {"t": g["id"]}, "label": "Put it on the wall"},
                     )
+        for i in ro.issues(self.groups(st.edit)):  # what counting decided (an eighth generator, a third gate)
+            if i.kind in have:
+                continue
+            g = next((o for o in objects if i.t in o["visits"]), None)
+            if g is not None:
+                act = {"select": f"object:{g['id']}", "label": "Look at it"}
+                add(i.t, i.kind, i.text, g["x"], g["y"], act)
+        have = {i["kind"] for i in out}
         if "third_gate" not in have and len(gates) > re_.MAX_GATES:
             g = gates[-1]
             other = min(gates[:-1], key=lambda o: math.hypot(o["x"] - g["x"], o["y"] - g["y"]))

@@ -70,9 +70,19 @@ class Page:
         _pump(self.qt, self.bridge, n)
 
     def find(self, name):
+        """By objectName, through the visual tree too (items a Repeater made are not QObject children)."""
         from PySide6.QtCore import QObject
 
-        return self.dash.findChild(QObject, name)
+        got = self.dash.findChild(QObject, name)
+        if got is not None:
+            return got
+        todo = [self.dash.contentItem()]
+        while todo:
+            it = todo.pop()
+            if it.objectName() == name:
+                return it
+            todo.extend(it.childItems())
+        return None
 
     def click(self, name):
         from PySide6.QtCore import QMetaObject
@@ -224,11 +234,45 @@ def test_a_generator_dropped_on_another_joins_them_as_one_undo_step(page):
     page.drag(page.pixel(b["x"], b["y"]), page.pixel(a["x"], a["y"]), steps=8)
     ev = page.ev()
     gens = [o for o in ev["objects"] if o["kind"] == "generator"]
-    assert len(gens) == 1 and gens[0]["count"] == 2 and "visited 2 times" in gens[0]["label"]
+    n = len({*a["visits"], *b["visits"]})  # (an F9 press at a generator is a visit too)
+    assert len(gens) == 1 and gens[0]["count"] == n and f"visited {n} times" in gens[0]["label"]
     assert ev["undoWords"].startswith("Undo: join")
     page.click("splitObject")
-    assert page.wait(lambda: len([o for o in page.ev()["objects"] if o["kind"] == "generator"]) == 2)
+    assert page.wait(lambda: len([o for o in page.ev()["objects"] if o["kind"] == "generator"]) == n)
     assert page.warnings == []
+
+
+@pytest.mark.gui
+def test_same_generator_is_a_question_with_yes_and_no_alike(qt, live, monkeypatch):  # noqa: F811
+    """A merge below route_objects.APPLY_SURE is asked (on Mother's Dwelling the proposed one is probably wrong)."""
+    from deadbymapper.localization import route_edit as re_mod
+    from deadbymapper.localization.route_edit import ObjectGroup
+
+    real = re_mod.group_objects
+
+    def unsure(inp, edit=None):
+        if edit is not None and (edit.joins or edit.splits):
+            return real(inp, edit)
+        return (ObjectGroup("generator", (10.0, 34.0), 0.5, "About 9 m apart after 70 m walked."),)
+
+    monkeypatch.setattr(re_mod, "group_objects", unsure)
+    page = Page(qt, live, two_gens=True)
+    try:
+        q = next(o for o in page.ev()["objects"] if o["question"])
+        mid = page.pixel(q["x"], q["y"])
+        page.tap(mid)
+        assert page.wait(
+            lambda: page.find("sameQuestion") is not None and page.find("sameQuestion").property("visible")
+        )
+        yes, no = page.find("sameYes"), page.find("sameNo")
+        assert yes.property("primary") is False and no.property("primary") is False  # neither is the "right" one
+        from PySide6.QtCore import QMetaObject
+
+        QMetaObject.invokeMethod(no, "clicked")
+        assert page.wait(lambda: page.ev()["undoWords"].startswith("Undo: keep the visits"))
+        assert page.warnings == []
+    finally:
+        page.close()
 
 
 @pytest.mark.gui

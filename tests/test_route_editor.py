@@ -177,9 +177,42 @@ def test_gates_go_on_the_wall_and_a_third_gate_is_said_with_its_fix():
     s.apply(off["action"]["op"], off["action"]["args"])
     g = next(o for o in s.view()["objects"] if o["id"] == off["action"]["args"]["t"])
     assert g["atWall"] is True and g["wallD"] < 0.01
+    # counting (route_objects) joined the likeliest two and says so at the place; "keep them apart" stays one click
     third = next(i for i in s.view()["issues"] if i["kind"] == "third_gate")
-    s.apply(third["action"]["op"], third["action"]["args"])
-    assert sum(1 for o in s.view()["objects"] if o["kind"] == "exit_gate") == 2
+    gid = float(third["action"]["select"].split(":")[1])
+    q = next(o for o in s.view()["objects"] if o["id"] == gid)
+    assert q["count"] == 2 and third["text"].startswith("Only two exit gates")
+    s.apply("keep_apart", {"t": gid})
+    gates = [o for o in s.view()["objects"] if o["kind"] == "exit_gate"]
+    assert s.view()["undoWords"].startswith("Undo: keep the visits")
+    assert not any(3.0 in g["visits"] and 15.0 in g["visits"] for g in gates)  # apart, as the player said
+    assert len(gates) == 2  # still two gates: counting pairs the third with the other one now, and says so
+
+
+def test_a_grouping_the_evidence_does_not_decide_is_asked_yes_and_no_alike(monkeypatch):
+    """route_objects.APPLY_SURE: below it a merge is a proposal - drawn apart, "Same generator? Yes / No"."""
+    from deadbymapper.localization import route_edit as re_mod
+    from deadbymapper.localization.route_edit import ObjectGroup
+
+    data = _data(stops=((3.0, 2.0, "generator"), (25.0, 2.0, "generator")))
+    real = re_mod.group_objects
+
+    def unsure(inp, edit=None):
+        got = real(inp, edit)
+        if any(len(j) > 1 for j in (edit.joins if edit else ())) or (edit and edit.splits):
+            return got
+        return (ObjectGroup("generator", (3.0, 25.0), 0.55, "About 6 m apart after 90 m walked."),)
+
+    monkeypatch.setattr(re_mod, "group_objects", unsure)
+    s = _session(data, saved=RouteEdit(10.0, 10.0, 0.0, 1.0))
+    q = s.view()["objects"][0]
+    assert q["question"] and q["ask"] == "Same generator?" and [p["t"] for p in q["parts"]] == [3.0, 25.0]
+    assert q["parts"][0] != q["parts"][1]  # each visit where the route has it
+    s.apply("join", {"t": 3.0})  # Yes
+    assert s.view()["undoWords"].startswith("Undo: ") and s.edit.joins
+    s.apply("undo")
+    s.apply("keep_apart", {"t": 3.0})  # No
+    assert s.edit.splits and s.view()["undoWords"].startswith("Undo: keep the visits")
 
 
 def test_a_dragged_keyframe_snaps_to_a_corner_and_to_a_wall_unless_told_not_to():
