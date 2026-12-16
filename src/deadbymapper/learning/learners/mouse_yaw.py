@@ -805,6 +805,8 @@ def route_turn_estimates(store: KnowledgeStore) -> list[dict[str, Any]]:
     outline with a sharp turn-scale posterior (map_layout evidence) - an independent measurement of
     deg/count (shape of the route vs. the map), FOV- and parallax-free. ``session`` / ``trial`` say
     which trial it came from (``aggregate_yaw`` drops those of starved recordings)."""
+    from ...localization.localizer import UNCALIBRATED_DEG_PER_COUNT
+
     settings = {
         f"{t.get('_session')}#{t.get('trial')}": t.get("settings", "")
         for t in store.evidence("trial_tracks")
@@ -817,7 +819,7 @@ def route_turn_estimates(store: KnowledgeStore) -> list[dict[str, Any]]:
         ks = float(b.get("k_sigma", 1.0))
         if ks > ROUTE_MAX_K_SIGMA or not b.get("dpc"):
             continue
-        if abs(float(b.get("dpc_base") or 0.0) - 0.04) < 1e-6:
+        if abs(float(b.get("dpc_base") or 0.0) - UNCALIBRATED_DEG_PER_COUNT) < 1e-6:
             continue  # searched around the uncalibrated placeholder: the real rate was never in its range
         key = settings.get(f"{b.get('_session')}#{b.get('trial')}")
         if key:

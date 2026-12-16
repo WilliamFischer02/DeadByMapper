@@ -24,13 +24,14 @@ import numpy as np
 from ...core.events import MotionObserved, TrialCue, UserMark
 from ...input.turn_prior import load_seed, select_prior
 from ...localization.input_trace import InputTrace
+from ...localization.localizer import UNCALIBRATED_DEG_PER_COUNT
 from ...localization.track import TRACK_HZ, find_stops, integrate, sample_trace
 from ..learner import LearnerContext
 from ..session import SessionData
 from .mouse_yaw import MIN_TRIAL_S, learned_yaw, plausible_dpc, settings_key, trial_windows
 
 NAME = "trial_tracks"
-PLACEHOLDER_DPC = 0.04  # localizer.UNCALIBRATED_DEG_PER_COUNT; positions are re-integrated later anyway
+PLACEHOLDER_DPC = UNCALIBRATED_DEG_PER_COUNT  # positions are re-integrated later anyway
 TIMELINE_KINDS = {"generator", "exit_gate", "heal", "hook", "chest", "totem", "locker"}
 
 
