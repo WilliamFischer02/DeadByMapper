@@ -134,7 +134,7 @@ def measure_sessions(knowledge: Path, recordings: Path, out: Path, sessions: lis
         fp.measure(sd, foot, a, start, stop, samples=td.samples, dpc=td.dpc,
                    path_at=lambda x, _r=r: float(np.interp(x, _r.t_s, _r.length)), carry_at=lambda x: 0,
                    keys_at=lambda x, _k=keys, _t=t_ms: bool(_k[min(int(np.searchsorted(_t, x * 1000)), len(_k) - 1)]),
-                   windows_ns=wins, mask_rects=rects, deadline=time.monotonic() + 3600)  # fmt: skip
+                   windows_ns=wins, mask_rects=rects, budget=fp.Budget(3600.0))  # fmt: skip
         print(f"{sid} {t['trial']} {start:.0f}-{stop:.0f} s: {len(foot.kfs)} keyframes, {len(foot.shifts)} pairs, "
               f"{foot.frames_read} frames, {time.perf_counter() - c0:.1f} s", flush=True)  # fmt: skip
         with dest.open("wb") as fh:

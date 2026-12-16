@@ -25,6 +25,7 @@ from ...localization.layout_learning import (
     batch_trial,
     candidates_from_json,
     floors_entry,
+    kept_entry,
     layout_entry,
     map_trials,
     merge_learned,
@@ -127,8 +128,8 @@ class MapLayoutLearner:
             except Exception:
                 log.exception("map layout failed for %s", map_id)
                 before = (ctx.store.section(NAME).get("by_map") or {}).get(map_id)
-                if before is not None:  # what was known stays: one odd trial must not empty the live map
-                    by_map[map_id] = before
+                if before is not None:
+                    by_map[map_id] = kept_entry(ctx.store, before)
         return {"by_map": by_map}
 
     def evaluate(self, evidence: list[dict[str, Any]], knowledge: dict[str, Any]) -> dict[str, float]:

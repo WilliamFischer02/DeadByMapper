@@ -26,7 +26,6 @@ evidence too (9 of 9 injected found, none on untouched footage - too few cases f
 from __future__ import annotations
 
 import logging
-import time
 from typing import Any
 
 import numpy as np
@@ -67,14 +66,16 @@ def _video_windows(store: KnowledgeStore, session: SessionData, track: dict[str,
     if fr is None:
         return [], ()
     h, w = fr[1].shape[:2]
-    return wins, name_mask_rects(w, h, recorded_hud_scales(session.dir))
+    rects = name_mask_rects(w, h, recorded_hud_scales(session.dir))
+    # nobody knows where the names are: nothing is looked at, as on the Routes page (review 12b)
+    return (wins, rects) if rects else ([], ())
 
 
 def footage_session(store: KnowledgeStore, session: SessionData, tracks: list[dict[str, Any]],
                     reviews: list[dict[str, Any]], timeline: list[dict[str, Any]], checkpoint: Any = None,
                     budget_s: float = BUDGET_S) -> list[dict[str, Any]]:  # fmt: skip
     """``picture`` items (one per stretch that wants one) and a ``footage`` item per trial."""
-    from ..footage import Footage, OutOfTimeError, measure
+    from ..footage import Budget, Footage, OutOfTimeError, measure, uncovered
 
     stamps = trial_stamps(store, session.id)
     if not stamps:
@@ -82,7 +83,8 @@ def footage_session(store: KnowledgeStore, session: SessionData, tracks: list[di
     by_trial = {int(t.get("trial", -1)): t for t in tracks if t.get("kind") == "track"}
     placed = alignment_labels(store, session.id)
     yaw = store.section("mouse_yaw")
-    deadline = time.monotonic() + budget_s
+    asked = session_stamp(store, session.id)
+    budget = Budget(budget_s, checkpoint, lambda: session_stamp(store, session.id) != asked)
     has_video = session.has_video
     items: list[dict[str, Any]] = []
     for trial, stamp in sorted(stamps.items()):
@@ -137,7 +139,7 @@ def footage_session(store: KnowledgeStore, session: SessionData, tracks: list[di
             try:
                 measure(session, foot, int(t["start_ns"]), max(0.0, w0), w1, samples=td.samples, dpc=dpc,
                         path_at=path_at, carry_at=carry_at, keys_at=keys_at, windows_ns=wins, mask_rects=rects,
-                        deadline=deadline, checkpoint=checkpoint)  # fmt: skip
+                        budget=budget)  # fmt: skip
                 done += 1
             except OutOfTimeError:
                 break
@@ -145,8 +147,7 @@ def footage_session(store: KnowledgeStore, session: SessionData, tracks: list[di
         heading = counted_heading_at(t_ms, np.asarray(td.samples.yaw), dpc, [k.t_s for k in foot.kfs])
         for lg in legs:
             a, b = float(lg["t0"]), float(lg["t1"])
-            reached = all(any(c0 <= x0 + 0.3 and c1 >= x1 - 0.3 for c0, c1 in foot.covered) for x0, x1 in
-                          [(max(0.0, a - END_S), a + END_S), (b - END_S, b + END_S), (a, b)])  # fmt: skip
+            reached = not uncovered(foot.covered, max(0.0, a - END_S), b + END_S)
             chk = check_window(foot.kfs, foot.shifts, heading, max(0.0, a - END_S), b + END_S, free=free)
             pic = {"video": True, "complete": reached, **chk.to_json()}
             if not reached:
@@ -199,7 +200,7 @@ class LegFootageLearner:
         pics = [e.get("picture", {}) for e in evidence if e.get("kind") == "picture"]
         return {
             "stretches": len(pics),
-            "with_video": sum(1 for p in pics if p.get("video") and "why" not in p),
+            "with_video": sum(1 for p in pics if p.get("keyframes")),  # really looked at
             "jumps": sum(len(p.get("jumps") or []) for p in pics),
             "still_keys": sum(1 for p in pics if (p.get("still_keys_s") or 0) > 0),
             "seconds": round(sum(float(e.get("seconds", 0.0)) for e in evidence if e.get("kind") == "footage"), 1),
@@ -210,12 +211,11 @@ class LegFootageLearner:
         return {"stretches": float(knowledge.get("stretches", 0)), "jumps": float(knowledge.get("jumps", 0))}
 
     def describe(self, knowledge: dict[str, Any]) -> list[str]:
-        n = int(knowledge.get("stretches", 0))
+        n, j = int(knowledge.get("with_video", 0)), int(knowledge.get("jumps", 0))
         if not n:
             return []
-        return [f"Moved generators: the picture of {n} stretch{'es' if n != 1 else ''} looked at, "
-                f"{int(knowledge.get('jumps', 0))} turn{'s' if knowledge.get('jumps', 0) != 1 else ''} "
-                f"the mouse did not make"]  # fmt: skip
+        return [f"Moved generators: footage of {n} stretch{'es' if n != 1 else ''} looked at, {j} "
+                f"moment{'s' if j != 1 else ''} where picture and mouse seem to part"]  # fmt: skip
 
     def level(self, knowledge: dict[str, Any]) -> float:
         return float(min(1.0, int(knowledge.get("stretches", 0)) / 30.0))

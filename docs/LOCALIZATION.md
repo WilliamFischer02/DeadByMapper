@@ -1184,7 +1184,7 @@ the session (`tests/test_leg_footage.py`). No video any more: the stretch says s
 
 | constant | value | why |
 |---|---|---|
-| `BUDGET_S` | 150 s per session | at the worker's idle priority, two threads: ~0.2 s of work per second of trial measured (800 keypoints), so 5-10 stretches with their ends |
+| `BUDGET_S` | 150 s of work per session (a pause for a trial is not work; a new move of a generator ends it) | at the worker's idle priority, two threads: ~0.2 s of work per second of trial measured (800 keypoints), so 5-10 stretches with their ends |
 | `END_S` | 10 s | before / during / after a moved generator |
 | `KF_N` | 800 | keypoints per keyframe: 400 left 41 % of the moments of one trial without a usable pair, 800 31 % |
 | `PAIR_WIN_S`, `PAIR_MAX` | 15 s, 16 | pairs per keyframe (the 6 nearest + spread): bounds the matching cost |
@@ -1218,14 +1218,14 @@ sizes calibrated). It is deaf for a third of the moments: across a flick of 150-
 correlation cannot follow flicks" limit of the heading audit, again. The jumps on untouched footage (0.02-0.08
 per minute) may be real heading losses (the heading audit measured 10-25 deg within a minute) or false; nothing
 tells them apart. Hence `PICTURE_CAUSES` stays OFF: the picture is a sentence beside the review ("Footage: at
-3:12 the picture turned about 35 degrees without the mouse"; never that it AGREES - silence proves nothing at this
+3:12 the picture seems to turn about 35 degrees without the mouse"; never that it AGREES - silence proves nothing at this
 recall), the leg's cause stays the events' own.
 
 Cost: measuring 25-44 s per 150 s of trial at nice 15 with two threads (0.17-0.29 s per trial second); the check
 itself 30-150 ms per stretch. End to end on 4 real trials (pins turned 35 deg after the second generator, so 8
 stretches wanted the picture; the counts themselves untouched): 36.8 s for one 86 s stretch, 76.8 s for two,
 and the budget stopped two sessions at 150 s with 8 of 9 / 5 of 6 windows measured - real stretches are long
-(50-400 s between moved generators). 6 of 8 said "says too little to check the direction", 1 "agrees", 1 an
+(50-400 s between moved generators). 6 of 8 had too little to compare, in 1 nothing stood out, 1 had an
 18 deg parting (+- 3, 22 views) on untouched counts - the same unknowable kind as the control jumps above. Not verified: a real stretch with real pins; the 4:3 / 5:4 / 16:10 layouts beyond
 the two laptop trials; the StaticMask of the heading audit (status icons that stay put) is not applied.
 

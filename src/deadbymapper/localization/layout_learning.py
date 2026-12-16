@@ -1103,6 +1103,22 @@ def map_trials(store: KnowledgeStore, map_id: str, *, learner: str = "map_layout
     return out
 
 
+def kept_entry(store: KnowledgeStore, before: dict[str, Any]) -> dict[str, Any]:
+    """A map's earlier knowledge, kept because rebuilding it failed (one odd trial must not empty the live map):
+    marked ``stale``, and without the spots of a placement the player has taken back since (review 12b)."""
+    gone = set()
+    for key, a in (before.get("alignments") or {}).items():
+        sess, _, trial = str(key).rpartition("#")
+        if a.get("source") == "manual" and int(trial or 0) not in alignment_labels(store, sess):
+            gone.add(key)
+    out = {**before, "stale": True, "alignments": {k: a for k, a in (before.get("alignments") or {}).items()
+                                                  if k not in gone}}  # fmt: skip
+    out["aligned"] = sum(1 for a in out["alignments"].values() if float(a.get("conf", 0.0)) >= ALIGN_MIN_CONF)
+    for kind in ("generators", "exit_gates"):
+        out[kind] = [c for c in before.get(kind) or [] if not gone & set(c.get("members") or [])]
+    return out
+
+
 def layout_entry(m: MapData, trials: list[TrialData]) -> dict[str, Any]:
     """The ``map_layout`` knowledge entry of one map."""
     res = learn_map(m, trials)

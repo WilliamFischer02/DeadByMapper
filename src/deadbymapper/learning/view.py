@@ -27,9 +27,13 @@ class MapProgress:
     spots: int = 0  # generator spots from those routes
     confirmed: int = 0  # of them, found in two trials or more: only these steer the live map
     waiting_for: str = ""  # "" | "map outline" | "floors": why nothing can be learned there yet
+    stale: bool = False  # the last rebuild failed: this is what was known before
 
     def line(self) -> str:
         """One plain sentence for the player."""
+        return self._line() + (" (the last update failed, see logs/digest.log)" if self.stale else "")
+
+    def _line(self) -> str:
         played = f"{self.trials} trial{'' if self.trials == 1 else 's'} recorded"
         if self.waiting_for in {"floors", "map outline"}:
             why = "two floors" if self.waiting_for == "floors" else "no layout yet"
@@ -58,6 +62,7 @@ def map_progress(section: dict[str, Any], *, min_trials: int = 2) -> tuple[MapPr
                 spots=len(gens),
                 confirmed=sum(1 for c in gens if int(c.get("trials") or 0) >= min_trials),
                 waiting_for=str(k.get("waiting_for") or ""),
+                stale=bool(k.get("stale")),
             )
         )
     return tuple(out)

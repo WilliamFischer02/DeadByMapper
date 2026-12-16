@@ -6,8 +6,10 @@ scoreboard, no spectating, nothing after the own death / escape), the HUD's name
 keypoint mask removes the HUD, the own character and the left column on top. Nothing but numbers leaves this
 module: angles, counts, times. No frame, crop or descriptor is stored.
 
-Bounded: every call takes a ``deadline`` (``time.monotonic()``) and a ``checkpoint`` called per batch of frames
-(the digest worker pauses there while a trial runs, and stops there when asked).
+No mask, no look: without rectangles to black out, ``measure`` refuses (playback shows nothing in that case either).
+
+Bounded: every call works on a ``Budget`` - seconds of WORK, tested per batch of frames, where the digest worker also
+pauses while a trial runs (a pause costs no budget) and stops when asked.
 """
 
 from __future__ import annotations
@@ -33,7 +35,35 @@ BATCH = 30  # frames between two checkpoints
 
 
 class OutOfTimeError(Exception):
-    """The session's footage budget is spent."""
+    """The session's footage budget is spent (or what was asked for has changed meanwhile)."""
+
+
+class Budget:
+    """``seconds`` of work. ``checkpoint`` may block for a whole trial: that time is not work (review 12b - one trial
+    played during the check used to eat the budget, and the cut-off result stood for good). ``changed``: the player
+    moved another generator, the answer would be thrown away - stop."""
+
+    def __init__(
+        self,
+        seconds: float,
+        checkpoint: Callable[[], None] | None = None,
+        changed: Callable[[], bool] | None = None,
+    ) -> None:
+        self.seconds, self.checkpoint, self.changed = seconds, checkpoint, changed
+        self.paused = 0.0
+        self._t0 = time.monotonic()
+
+    @property
+    def worked(self) -> float:
+        return time.monotonic() - self._t0 - self.paused
+
+    def check(self) -> None:
+        if self.checkpoint is not None:
+            t = time.monotonic()
+            self.checkpoint()
+            self.paused += time.monotonic() - t
+        if self.worked > self.seconds or (self.changed is not None and self.changed()):
+            raise OutOfTimeError
 
 
 @dataclass
@@ -86,18 +116,20 @@ def measure(
     keys_at: Callable[[float], bool],
     windows_ns: Sequence[tuple[int, int]],
     mask_rects: Sequence[tuple[float, float, float, float]],
-    deadline: float,
-    checkpoint: Callable[[], None] | None = None,
+    budget: Budget,
     kf_n: int = KF_N,
 ) -> None:
     """Add the keyframes of [t0_s, t1_s] (trial seconds) that are not measured yet, then match the new pairs.
-    Raises ``OutOfTimeError`` past ``deadline`` (what was measured stays in ``foot``)."""
+    Raises ``OutOfTimeError`` when ``budget`` is spent (what was measured stays in ``foot``, in time order; a span
+    counts as covered only once its pairs are matched too)."""
     from ..perception.place import balanced, frame_keypoints
     from ..perception.view_shift import SAME_SPOT_M
 
-    c0 = time.perf_counter()
+    if not mask_rects:
+        raise ValueError("no name mask for these frames: they are not looked at")
+    w_before = budget.worked
     try:
-        spans = _uncovered(foot.covered, t0_s, t1_s)
+        spans = uncovered(foot.covered, t0_s, t1_s)
         t_ms = np.asarray(samples.t_ms, np.float64)
         yaw = np.asarray(samples.yaw, np.float64)
         for a_s, b_s in spans:
@@ -111,10 +143,7 @@ def measure(
                     n += 1
                     foot.frames_read += 1
                     if n % BATCH == 0:
-                        if checkpoint is not None:
-                            checkpoint()
-                        if time.monotonic() > deadline:
-                            raise OutOfTimeError
+                        budget.check()
                     t = (ts - start_ns) / 1e9
                     h = counted_heading_at(t_ms, yaw, dpc, [t - 0.05, t + 0.05])
                     if not want_keyframe(t, last, abs(float(h[1] - h[0])) / 0.1):
@@ -125,7 +154,6 @@ def measure(
                     last = t
                     foot.kfs.append(Keyframe(t, float(path_at(t)), int(carry_at(t)), bool(keys_at(t))))
                     foot.kps.append(kp.take(balanced(kp.cell, kp.response, kf_n)))
-            foot.covered.append((a_s, b_s))
         session.close()
         _order(foot)
         have = {(p.i, p.j) for p in foot.shifts}
@@ -133,20 +161,20 @@ def measure(
             if (i, j) in have:
                 continue
             if k % 200 == 0:
-                if checkpoint is not None:
-                    checkpoint()
-                if time.monotonic() > deadline:
-                    raise OutOfTimeError
+                budget.check()
             same = abs(foot.kfs[i].path_m - foot.kfs[j].path_m) < SAME_SPOT_M
             ps = match_pair(foot.kps[i], foot.kps[j], i, j, same)
             if ps is not None:
                 foot.shifts.append(ps)
+        foot.covered += spans
     finally:
         session.close()
-        foot.seconds += time.perf_counter() - c0
+        _order(foot)
+        foot.seconds += budget.worked - w_before
 
 
-def _uncovered(covered: list[tuple[float, float]], a: float, b: float) -> list[tuple[float, float]]:
+def uncovered(covered: list[tuple[float, float]], a: float, b: float) -> list[tuple[float, float]]:
+    """The parts of [a, b] none of the measured spans covers (together, not one by one)."""
     out = [(a, b)]
     for c0, c1 in covered:
         nxt = []

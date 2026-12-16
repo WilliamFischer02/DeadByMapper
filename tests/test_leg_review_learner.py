@@ -212,10 +212,7 @@ def test_put_back_generators_leave_the_section_even_when_the_worker_is_ended(tmp
     with pytest.raises(Killed):
         dg.digest_session(sess, store, learners)
     monkeypatch.setattr(store, "write_evidence", real)
-    assert dg.needs_digest(sess, store, learners) or dg.aggregates_owed(store) == ["leg_review"]
-    if dg.needs_digest(sess, store, learners):
-        dg.digest_session(sess, store, learners)
-    else:
-        dg.finish_aggregates(store, learners)
+    assert not dg.needs_digest(sess, store, learners) and dg.aggregates_owed(store) == ["leg_review"]
+    dg.finish_aggregates(store, learners)
     assert store.section("leg_review")["legs"] == 0
     assert not dg.needs_digest(sess, store, learners) and not dg.aggregates_owed(store)

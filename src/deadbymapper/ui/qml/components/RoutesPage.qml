@@ -339,7 +339,7 @@ Item {
                     verticalAlignment: Text.AlignVCenter
                     elide: Text.ElideRight
                     readonly property var cu: page.pbMine ? bridge.playCursor : ({})
-                    text: placer.frozen ? "Your placement as saved. It can be changed once the recorded path is loaded."
+                    text: placer.frozen ? "The route can be changed once the recorded path is loaded."
                         : !page.pbMine || page.pb.state !== "ready" ? page.originLine()
                         : page.fmt(bridge.playPos) + " · " + (cu.known === true && !placer.youInView
                             ? "You are off the map at this moment — move the route"

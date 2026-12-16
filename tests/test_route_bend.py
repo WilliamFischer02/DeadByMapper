@@ -179,7 +179,14 @@ def test_one_odd_trial_never_empties_what_was_known_of_a_map(tmp_path, monkeypat
         raise ValueError("odd trial")
 
     monkeypatch.setattr(ml, "layout_entry", breaks)
-    assert ml.MapLayoutLearner().aggregate([], LearnerContext(store))["by_map"][map_id] == known
+    kept = ml.MapLayoutLearner().aggregate([], LearnerContext(store))["by_map"][map_id]
+    assert kept == {**known, "stale": True}
+    progress = ml.map_progress({"by_map": {map_id: kept}})[0]
+    assert progress.stale and "the last update failed" in progress.line()
+    # ... but a placement the player took back does not live on in it
+    (store.root / "labels" / f"{sid}.{REVIEW_OWNER}.json").write_text("[]", encoding="utf-8")
+    kept = ml.MapLayoutLearner().aggregate([], LearnerContext(store))["by_map"][map_id]
+    assert kept["generators"] == [] and kept["aligned"] == 0
 
 
 def test_only_a_stop_the_trial_is_sure_of_confirms_a_spot_for_the_live_map(tmp_path):

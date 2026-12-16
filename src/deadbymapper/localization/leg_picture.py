@@ -117,7 +117,7 @@ class PictureCheck:
 def counted_heading_at(t_ms: np.ndarray, yaw: np.ndarray, dpc: float, t_s: Sequence[float] | np.ndarray) -> np.ndarray:
     """Counted heading (deg, unwrapped) at trial times, TAU_S earlier (the picture lags the input)."""
     t = np.asarray(t_s, np.float64) - TAU_S
-    return np.interp(t * 1000.0, t_ms.astype(np.float64), yaw.astype(np.float64)) * dpc
+    return np.interp(t * 1000.0, np.asarray(t_ms, np.float64), np.asarray(yaw, np.float64)) * dpc
 
 
 def want_keyframe(t_s: float, last_s: float, turn_dps: float) -> bool:
@@ -286,15 +286,19 @@ def picture_sentence(check: dict[str, Any], t_offset_s: float = 0.0) -> str:
         j = max(jumps, key=lambda x: abs(x["size_deg"]))
         no_mouse = abs(j.get("counted_turn_deg", 0.0)) < 5.0
         what = (
-            f"the picture turned about {abs(j['size_deg']):.0f} degrees without the mouse"
+            f"the picture seems to turn about {abs(j['size_deg']):.0f} degrees without the mouse"
             if no_mouse
-            else f"the picture and the mouse parted by about {abs(j['size_deg']):.0f} degrees"
+            else f"the picture and the mouse seem to part by about {abs(j['size_deg']):.0f} degrees"
         )
-        return f"Footage: at {clock(j['t0'])} {what}."
+        return f"Footage: at {clock((j['t0'] + j['t1']) / 2)} {what}."
     if check.get("still_keys_s", 0.0) >= STILL_MIN_S:
         a, _b = check["still_spans"][0]
         held = f"{check['still_keys_s']:.0f} s"
-        return f"Footage: from {clock(a)} the keys were held for {held} but the picture stood still."
+        return f"Footage: the keys were held for {held} in all while the picture stood still, first at {clock(a)}."
+    if "keyframes" not in check:  # closed for privacy, or no route: nothing was compared
+        return "Footage: not looked at, because it is not certain to be your own view."
+    if check.get("complete") is False and not check["keyframes"]:
+        return "Footage: there was no time to look at this stretch."
     if check.get("complete") is False:
         return "Footage: only part of this stretch was looked at, and nothing stood out."
     if check.get("observed", 0.0) < 0.5:

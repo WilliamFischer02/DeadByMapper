@@ -329,7 +329,11 @@ def digest_session(
             # Everything built on the evidence that was just replaced is no longer done - in the SAME
             # ledger write. This run redoes it next (``stale``), but a digest that is stopped or ended
             # here used to leave the dependents "current" on the old upstream for good (review 6b).
-            for dep in _dependents(learners, ln.name):
+            deps = _dependents(learners, ln.name)
+            # one with an input stamp may have nothing to do any more: then only the note says its section is old
+            touched += [d for d in learners if d.name in deps and hasattr(d, "input_stamp")
+                        and entry["learners"].get(d.name) is not None and d not in touched]  # fmt: skip
+            for dep in deps:
                 entry["learners"].pop(dep, None)
             report.extracted[ln.name] = len(items)
             touched.append(ln)
