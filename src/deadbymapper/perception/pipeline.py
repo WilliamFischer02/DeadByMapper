@@ -6,7 +6,9 @@ readers by state (all rates are maxima; each reader also self-throttles on ``ts_
     state            readers
     intro / early    map title OCR (4 Hz, stops after 3 agreeing reads the identifier would believe)
     in_match         gen counter (4 Hz), progress label OCR (3 Hz), portraits (2 Hz), collapse bar (2 Hz),
-                     heart + optical flow (every call)
+                     heart + optical flow (every call), the player's acts at fixed places (player_acts.py:
+                     score feed <= 2 Hz behind a cheap gate, the prompt only around presses of the vault /
+                     pallet key, which the caller hands in with ``on_press``)
     tally / result   match-result words (from the classifier's text anchors) -> own DEAD / ESCAPED
 
 A trial starts at the first intro / in-match reading after a non-trial screen and ends at a confirmed
@@ -28,7 +30,7 @@ readers use the model leading the vote. At 16:9 nothing changes.
 from __future__ import annotations
 
 import time
-from collections import defaultdict
+from collections import defaultdict, deque
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -38,6 +40,7 @@ from ..core.events import (
     Event,
     InteractionObserved,
     MapCandidate,
+    PlaceObserved,
     PlayerStatus,
     PlayerStatusObserved,
 )
@@ -50,6 +53,7 @@ from .map_identifier import OCR_ACCEPT
 from .map_title import MapTitleReader
 from .motion_flow import HFOV_DEG, FlowMotionEstimator
 from .ocr import OcrBackend
+from .player_acts import BUSY_WITHIN_S, ActReader, PlayerAct
 from .prompt_reader import BAR_VISIBLE, ProgressReader, progress_bar_score
 from .screen_features import analysis_gray
 from .screen_text import TextSpotter, UiStrings, load_ui_strings
@@ -63,6 +67,23 @@ END_LABELS = ("tally", "lobby")  # end a trial on two agreeing reads; "menu" onl
 TITLE_WINDOW_S = 15.0  # read the title during the intro and the first seconds of the trial
 # own states in which the player cannot be working on anything (a running action ends at once)
 OWNED_STATES = frozenset({PlayerStatus.DOWNED, PlayerStatus.CARRIED, PlayerStatus.HOOKED, PlayerStatus.DEAD})
+# a press of the vault / pallet key in these own states is a wiggle / struggle, never a pallet or a vault
+NO_ACT_STATES = frozenset(s.value for s in OWNED_STATES)
+ACTS_END_STATES = frozenset({PlayerStatus.DEAD.value, PlayerStatus.ESCAPED.value})
+STALE_PRESS_NS = 2_000_000_000
+PRESS_QUEUE_MAX = 64  # presses waiting for the next analysed frame (bounded: a stuck key cannot grow it)
+
+
+def place_event(a: PlayerAct) -> PlaceObserved:
+    """The contract's event for a settled act; published when settled, placed at ``act_ns``."""
+    return PlaceObserved(
+        ts_ns=a.confirmed_ns or a.ts_ns,
+        kind=str(a.kind),
+        act_ns=a.ts_ns,
+        detail=a.detail,
+        confidence=a.confidence,
+        source=a.source,
+    )
 
 
 @dataclass
@@ -125,6 +146,9 @@ class PerceptionPipeline:
         self.gate_sighter = GateSighter(gate_models, hfov_deg=hfov_deg)  # silent without learned models
         self.title = MapTitleReader(regs["intro_map_title"], self.spotter, registry)
         self.heart = VisualHeartReader(regs["heart_search"]) if heart_enabled else None
+        self.acts = ActReader(self.spotter, regs) if "score_feed" in regs else None
+        self._presses: deque[int] = deque(maxlen=PRESS_QUEUE_MAX)  # filled by on_press (any thread)
+        self._acts_open = False  # the score feed / prompt may be read now (see _start_trial)
         self.stats = StageStats()
         self.in_trial = False
         self.trial_start_ns: int | None = None
@@ -170,6 +194,12 @@ class PerceptionPipeline:
         self._result_published = False
         if self.heart is not None:
             self.heart.reset()
+        if self.acts is not None:
+            self.acts.reset()
+        self._presses.clear()
+        # the score feed is the player's own only in a trial that began on screen: a "trial" entered from the
+        # scoreboard (SPECTATE) or joined late may show another player's feed - closed without evidence
+        self._acts_open = real_start
 
     def _end_trial(self, ts_ns: int, out: list[Event]) -> None:
         if self.progress.interp.active is not None:
@@ -185,6 +215,55 @@ class PerceptionPipeline:
         self.trial_end_ns = ts_ns
         self.menu_since_ns = None
         self.portraits.reset()  # the trial's portraits (references) do not sit in memory through menus
+        if self.acts is not None:  # what is settled now is final; nothing of the trial stays in memory
+            out.extend(place_event(a) for a in self.acts.flush(ts_ns))
+        self._presses.clear()
+
+    def _acts_after_menu(self, ts_ns: int, out: list[Event]) -> None:
+        """A "menu" in a trial is the Esc menu - or a misread scoreboard, after which SPECTATE shows another
+        player's HUD. The acts stay open only if the player was in play when it came: own status last
+        healthy / injured and generators still to do; otherwise they are closed for this trial (review 11)."""
+        if self.acts is None or not self._acts_open:
+            return
+        own = self.portraits.states[0]
+        if own in (PlayerStatus.HEALTHY.value, PlayerStatus.INJURED.value) and (self.gens.value or 0) > 0:
+            return
+        self._acts_open = False
+        self._presses.clear()
+        out.extend(place_event(a) for a in self.acts.flush(ts_ns))
+        self.acts.reset()
+
+    def on_press(self, ts_ns: int) -> None:
+        """A press of the vault / pallet key (thread-safe; only queues the time - read on the next frame)."""
+        self._presses.append(ts_ns)
+
+    def _player_acts(self, image_bgr: np.ndarray, ts_ns: int) -> list[Event]:
+        """The player's own pallet drops, vaults, basement exits (``in_match`` frames only)."""
+        acts = self.acts
+        if acts is None or not self._acts_open or "score_feed" in self.classifier.union_regions:
+            # (an undecided trial layout reads through the UNION of the candidates' boxes - at 16:10 that
+            # reaches the challenge tracker under the feed: nothing is read or queued until it is decided)
+            self._presses.clear()
+            return []
+        if self.portraits.states[0] in ACTS_END_STATES:
+            # the player is out (dead): from here the screen may follow someone else - settle what was
+            # seen, read nothing more this trial, keep nothing in memory
+            self._acts_open = False
+            self._presses.clear()
+            done = [place_event(a) for a in acts.flush(ts_ns)]
+            acts.reset()
+            return done
+        acts.on_frame(image_bgr, ts_ns)
+        while self._presses and self._presses[0] <= ts_ns:
+            t = self._presses.popleft()
+            if ts_ns - t > STALE_PRESS_NS:
+                continue  # waited through non-trial frames (a menu over the trial): its prompt is long gone
+            if self.portraits.states[0] in NO_ACT_STATES:
+                continue  # wiggling, struggling: never a pallet or a vault
+            last = self.progress.last
+            busy = bool(last and last.phrases and abs(t - last.ts_ns) <= BUSY_WITHIN_S * 1e9)
+            acts.on_press(t, busy=busy)
+        return [place_event(a) for a in acts.poll(ts_ns)]
 
     def _gate_opening(self, image_bgr: np.ndarray, ts_ns: int) -> list[InteractionObserved]:
         powered = self.gens.value == 0
@@ -214,6 +293,11 @@ class PerceptionPipeline:
         self.title.alt_regions = c.alternatives("intro_map_title")  # each candidate's own box while open
         if self.heart is not None:
             self.heart.region = regs["heart_search"]
+        if self.acts is not None:  # union of the candidates while undecided; names blacked out by the spotter
+            self.acts.set_regions(
+                union.get("score_feed") or regs["score_feed"],
+                union.get("interaction_prompt") or regs["interaction_prompt"],
+            )
 
     @property
     def layout_status(self) -> str:
@@ -243,6 +327,7 @@ class PerceptionPipeline:
             # left (and the tally screen was missed). The trial then ends where the menu began.
             if self.menu_since_ns is None:
                 self.menu_since_ns = ts_ns
+                self._acts_after_menu(ts_ns, out)
             if ts_ns - self.menu_since_ns >= MENU_ENDS_TRIAL_NS:
                 self._end_trial(self.menu_since_ns, out)
         elif label in TRIAL_LABELS:
@@ -319,8 +404,12 @@ class PerceptionPipeline:
                     m = self._timed("flow", self.flow.update, gray, ts_ns)
                     if m is not None:
                         out.append(m)
+                # --- the player's own acts at fixed places (pallet dropped, vaulted, basement left)
+                out.extend(self._timed("player_acts", self._player_acts, image_bgr, ts_ns))
             # --- visual terror-radius heart (needs a steady sample rate for the beat)
             if self.heart is not None and label in ("in_match", "unknown"):
                 heart, tr = self._timed("heart", self.heart.update, image_bgr, ts_ns)
                 out.extend(tr)
+        if not self.in_trial:
+            self._presses.clear()  # a press outside a trial is nobody's pallet
         return FrameResult(reading, out, heart, self.in_trial)

@@ -92,7 +92,7 @@ phrases only either way.
 - Not seen at all in the recordings (so nothing is claimed): the killer HUD, other languages, other HUD scales,
   a vault prompt for a killer-broken pallet.
 
-## 4. Detectors (offline; `src/deadbymapper/perception/player_acts.py`, NOT wired into the app)
+## 4. Detectors (`src/deadbymapper/perception/player_acts.py`; offline here, wired live in section 6)
 
 Inputs: score-feed reads at 3 Hz (`FeedSample`), and per space press the prompt read in the frames 0-0.9 s before
 it plus, after a PULL DOWN press, two more reads at +1.0 / +1.6 s (`PressRead`). `ActReader` does the reading
@@ -100,8 +100,9 @@ it plus, after a PULL DOWN press, two more reads at +1.0 / +1.6 s (`PressRead`).
 
 - `pallet_dropped`: PULL DOWN press + `PALLET DROP` / `KILLER STUN` within 2.5 s (conf 0.95, detail "stun" when
   stunned); PULL DOWN press + no line, but VAULT and no longer PULL DOWN offered afterwards (0.85); a PALLET DROP
-  line without a confirmed press, timed by the last press <= 3 s before it (0.8). A lone `DROP` read is the
-  PALLET DROP line (OCR loses PALLET now and then; no other score line holds DROP). Mashing through the drop is one
+  line without a confirmed press, timed by the last press <= 3 s before it (0.8). A lone `DROP` read confirms a
+  PULL DOWN press (OCR loses PALLET now and then) but is never a drop by itself: the challenge tracker under the
+  feed reads "DROP 1 PALLET(S) WHILE IN CHASE" (seen 2026-12-14_164517 339.0). Mashing through the drop is one
   drop.
 - `vaulted`: VAULT / FAST VAULT press (0.9; "fast" when a VAULT line follows within 4 s); a VAULT line without such
   a press (0.75, timed by the last press <= 3 s before, else 1.4 s before the line).

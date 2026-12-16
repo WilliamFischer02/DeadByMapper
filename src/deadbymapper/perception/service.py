@@ -11,6 +11,11 @@ frame, OCR / HUD readers scheduled by state inside the pipeline) and publishes i
     TerrorRadiusObserved(VISUAL_HEART)         -> MatchModel (low confidence, presence + bpm)
     MotionObserved (optical flow, in trial)    -> Localizer (stuck gate, yaw rate)
     ObjectSighted(exit_gate)                   -> MatchModel (only once a gate appearance is learned)
+    PlaceObserved (own pallet drop / vault / basement exit, 0.4-8 s after the act) -> MatchModel
+
+Input: presses of the vault / pallet key (``Action.RUSH`` in the KeyMap) arrive as ``KeyEvent`` on the bus,
+already gated by InputGate. The handler only queues the time (auto-repeat ignored); the reading happens on
+the perception thread with the next frame.
 
 HUD layout: the per-PC calibration folder (``calibration_dir``, normally ``<user dir>/calibration``) holds
 ``hud_<w>x<h>_<scale>.json`` for the game's client resolution: regions measured on this PC win over the
@@ -28,6 +33,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from collections import deque
 from collections.abc import Callable
 from pathlib import Path
 
@@ -35,7 +41,9 @@ from ..capture.base import FrameMailbox
 from ..capture.regions import CalibrationStore, calibration_file
 from ..core.bus import EventBus
 from ..core.clock import Clock
+from ..core.events import KeyEvent
 from ..core.lifecycle import Service
+from ..input.keymap import Action, KeyMap
 from ..world.map_registry import MapRegistry
 from .ocr import NullOcr, OcrBackend, best_backend
 from .pipeline import PerceptionPipeline
@@ -66,6 +74,7 @@ class PerceptionService(Service):
         flow_enabled: bool = True,
         gate_models: Callable[[], list] | None = None,
         calibration_dir: Path | None = None,
+        keymap: KeyMap | None = None,
     ) -> None:
         super().__init__(bus, clock)
         self.mailbox = mailbox
@@ -90,12 +99,27 @@ class PerceptionService(Service):
         self.last_label = "unknown"
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        # the vault / pallet key(s) as bound in the KeyMap (never a fixed code)
+        self.act_vks = frozenset((keymap or KeyMap.load()).bindings.get(Action.RUSH, ()))
+        self._held: set[int] = set()
+        self._presses: deque[int] = deque(maxlen=64)
+        self._unsub = bus.subscribe(KeyEvent, self._on_key) if self.act_vks else None
 
     # ------------------------------------------------------------------ lifecycle
     def start(self) -> None:
         self._stop.clear()
         self._thread = threading.Thread(target=self._run, name="perception", daemon=True)
         self._thread.start()
+
+    def _on_key(self, e: KeyEvent) -> None:
+        """Bus handler (< 1 ms): remember when the vault / pallet key went down; auto-repeat is not a press."""
+        if e.vk not in self.act_vks:
+            return
+        if not e.down:
+            self._held.discard(e.vk)
+        elif e.vk not in self._held:
+            self._held.add(e.vk)
+            self._presses.append(e.ts_ns)
 
     def stop(self) -> None:
         self._stop.set()
@@ -200,6 +224,8 @@ class PerceptionService(Service):
         """Analyse one frame and publish (tests call this directly)."""
         if self.pipeline is None:
             self.pipeline = self._build()
+        while self._presses:
+            self.pipeline.on_press(self._presses.popleft())
         try:
             r = self.pipeline.process(image, ts_ns)
         except Exception as exc:
