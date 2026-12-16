@@ -64,6 +64,8 @@ class RouteInput:
     yaw: F64 | None = None
     counter: tuple[tuple[float, int], ...] = ()  # HUD generator counter readings (t, remaining): what is done, and when
     marks: tuple[tuple[float, str], ...] = ()  # the player's own F9 / F10 presses (t, "generator" | "exit_gate")
+    exit_t: float | None = None  # when the player went out through a gate (that place is at the outer wall)
+    escaped: bool = False  # the own status said "escaped": the route's end is at a gate or the hatch
 
     @property
     def pieces(self) -> list[tuple[int, int]]:
