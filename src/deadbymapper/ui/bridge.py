@@ -28,7 +28,7 @@ from ..core.events import (
     UserMarkGenerator,
     UserTrialControl,
 )
-from ..localization.route_bend import KNOT_KINDS, pins_from
+from ..localization.old_labels import pins_from
 from ..world.map_model import MapData
 from . import around as ar
 from .pane_window import PANE_SIZE_STEPS, snap_pane_size
@@ -37,7 +37,6 @@ from .playback import (
     PlaybackData,
     PlaybackLoader,
     TrialPlayer,
-    bent_check,
     cursor_at,
     exit_from,
     make_frame_provider,
@@ -1508,18 +1507,6 @@ class AppBridge(QObject):
         if t is not None:
             self.seekPlayback(t)
 
-    @Slot(str, float, float, float, float, "QVariantList", result="QVariantMap")
-    def bendRoute(self, key: str, x0: float, y0: float, psi: float, scale: float, pins: Any) -> dict[str, Any]:
-        """The placement with single stops moved (``pins``: {t, what, x, y} in map metres): the legs the page
-        draws the route with (``route_bend.Leg``) and the times of the stops that were moved."""
-        data = self._pb_data if self._pb_data is not None and self._pb_data.key == key else None
-        vals = (_f(x0, float("nan")), _f(y0, float("nan")), _f(psi, float("nan")), _f(scale, float("nan")))
-        if data is None or not all(math.isfinite(v) for v in vals):
-            return {"legs": [], "pinned": []}
-        bend = data.bend(vals, _plain(pins))
-        movable = [float(s["t"]) for s in data.stops if s["what"] in KNOT_KINDS]
-        return {"legs": [g.to_json() for g in bend.legs], "pinned": [t for t in movable if bend.pinned_near(t)[0]]}
-
     @Slot(str, float, float, float, result="QVariantMap")
     @Slot(str, float, float, float, float, result="QVariantMap")
     @Slot(str, float, float, float, float, "QVariantList", result="QVariantMap")
@@ -1534,12 +1521,7 @@ class AppBridge(QObject):
         if geo is None:
             return {"line": "", "level": "none", "outside": [], "gate": {}, "gensIn": 0, "gens": 0}
         *arrays, leave_from = geo
-        data = self._pb_data if self._pb_data is not None and self._pb_data.key == key else None
-        moved = pins_from(_plain(pins)) if data is not None else ()
-        if data is not None and moved:
-            res = bent_check(data, data.bend(vals, moved), arrays[0], leave_from=leave_from)
-        else:
-            res = placement_check(*arrays, *vals, leave_from=leave_from)
+        res = placement_check(*arrays, *vals, leave_from=leave_from)  # ``pins``: old page, ignored (route_bend retired)
         res["gate"] = res["gate"] or {}  # QML: an empty map, never a null
         return res
 

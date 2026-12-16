@@ -55,11 +55,28 @@ DPC_TRUE = 0.05
 KS = (1, 2, 3, 5)
 
 
-def make_run(m, seed: int, duration: float = 420.0) -> dict | None:
+WORLDS = ("", "kept", "free", "scale")
+
+
+def make_run(m, seed: int, duration: float = 420.0, world: str = "") -> dict | None:
+    """One simulated trial. ``world`` "": round 1 (every realism switch: the killer turns the camera in the carry,
+    which walks straight at 3.68 m/s). The carry worlds (lane m16/carry) carry as measured (TrialPlan.carry_model)
+    and turn the camera over the carry by: "kept" N(0, 14 deg), 10 % of carries U(-180, 180); "free" U(-180, 180)
+    (the kept-heading assumption is false); "scale" as "kept", with the turn rate 10 % off (either sign)."""
     rng = np.random.default_rng(seed)
-    plan = TrialPlan(duration_s=duration, carry_at_s=float(rng.uniform(60, 110)))
-    res = run_trial_scenario(m, seed=seed, plan=plan, deg_per_count_true=DPC_TRUE, realism=Realism.from_names([]))
+    plan = TrialPlan(duration_s=duration, carry_at_s=float(rng.uniform(60, 110)),
+                     carry_model="measured" if world else "")  # fmt: skip
+    rz = Realism.from_names([])
+    if world:
+        wr = np.random.default_rng([seed, 99])
+        turn = float(wr.normal(0.0, 14.0)) if wr.random() > 0.1 else float(wr.uniform(-180.0, 180.0))
+        if world == "free":
+            turn = float(wr.uniform(-180.0, 180.0))
+        rz = replace(rz, carry_turn=True, carry_turn_deg=turn)
+    res = run_trial_scenario(m, seed=seed, plan=plan, deg_per_count_true=DPC_TRUE, realism=rz)
     eps = float(rng.normal(0.0, rs.TURN_SCALE_SIGMA))
+    if world == "scale":
+        eps = 0.10 if rng.random() < 0.5 else -0.10
     believed = (res.dpc_true or DPC_TRUE) / (1.0 + eps)
     td = track_from_sim(res, believed, f"s{seed}").data
     if td is None:
@@ -161,6 +178,57 @@ def main_table(runs: list[dict]) -> None:
                 print(f"| {mode} k={k} | {name} | {len(v)} | {med:.1f} | {np.percentile(e, 90):.1f} | {extra} |")
 
 
+def _round1(inp):
+    """The route as round 1 saw it: gaps without the kept heading and the soft limit."""
+    return replace(inp, gaps=tuple(replace(g, heading_sigma=None, soft_limit_m=None) for g in inp.gaps))
+
+
+def _kept(inp, ed):
+    """The solver with the kept-heading prior switched on (``route_solve.KEPT_HEADING_ON``, off by default)."""
+    was = rs.KEPT_HEADING_ON
+    rs.KEPT_HEADING_ON = True
+    try:
+        return re_.solve(inp, ed)
+    finally:
+        rs.KEPT_HEADING_ON = was
+
+
+def worlds_table(m, seeds: list[int]) -> None:
+    """rigid / the gaps as round 1 saw them / the default / with the kept-heading prior, in the three carry worlds."""
+    print("| world | anchors | rigid median | old gaps median | default median | kept median | "
+          "worse than rigid >5 m: old gaps / default / kept |")  # fmt: skip
+    print("|---|---|---|---|---|---|---|")
+    for world in WORLDS[1:]:
+        runs = [r for s in seeds if (r := make_run(m, s, world=world)) is not None]
+        for mode in ("any", "stops"):
+            for k in KS:
+                med: dict[str, list[float]] = {"rigid": [], "r1": [], "prior": [], "kept": []}
+                w5 = {"r1": 0, "prior": 0, "kept": 0}
+                pieces = 0
+                for r in runs:
+                    rng = np.random.default_rng(r["seed"] * 7 + k + (100 if mode == "stops" else 0))
+                    idx = pick_any(r, k, rng) if mode == "any" else pick_stops(r, k, rng)
+                    if not idx:
+                        continue
+                    an = [noisy(r, i, rng) for i in idx]
+                    ed = replace(r["edit"], anchors=tuple(an))
+                    rg = re_.solve_rigid(r["inp"], ed)
+                    out = {"r1": re_.solve(_round1(r["inp"]), ed), "prior": re_.solve(r["inp"], ed),
+                           "kept": _kept(r["inp"], ed)}  # fmt: skip
+                    med["rigid"].append(float(np.median(errors(r, rg.x, rg.y))))
+                    rgm = piece_medians(r, rg.x, rg.y)
+                    pieces += len(rgm)
+                    for name, sv in out.items():
+                        med[name].append(float(np.median(errors(r, sv.x, sv.y))))
+                        pm = piece_medians(r, sv.x, sv.y)
+                        w5[name] += sum(a_ > b_ + 5.0 for a_, b_ in zip(pm, rgm, strict=True))
+                if not med["rigid"]:
+                    continue
+                print(f"| {world} | {mode} k={k} | {np.median(med['rigid']):.1f} | {np.median(med['r1']):.1f} | "
+                      f"{np.median(med['prior']):.1f} | {np.median(med['kept']):.1f} | {pct(w5['r1'], pieces)} / "
+                      f"{pct(w5['prior'], pieces)} / {pct(w5['kept'], pieces)} |", flush=True)  # fmt: skip
+
+
 def _placed(r: dict):
     e, inp = r["edit"], r["inp"]
     c, s = math.cos(math.radians(e.psi)), math.sin(math.radians(e.psi))
@@ -259,13 +327,19 @@ def main() -> None:
     ap.add_argument("--seeds", type=int, default=50)
     ap.add_argument("--latency", action="store_true")
     ap.add_argument("--laws", action="store_true")
+    ap.add_argument("--worlds", action="store_true", help="the carry worlds: rigid / round 1 / kept-heading prior")
+    ap.add_argument("--world", default="", choices=WORLDS, help="the main table in one carry world")
     args = ap.parse_args()
     m = MapRegistry.load().get(ARENA)
+    if args.worlds:
+        worlds_table(m, list(range(args.first_seed, args.first_seed + args.seeds)))
+        return
     if args.latency:
         latency(m, list(range(args.first_seed, args.first_seed + 5)))
         return
     t0 = time.time()
-    runs = [r for s in range(args.first_seed, args.first_seed + args.seeds) if (r := make_run(m, s)) is not None]
+    seeds = range(args.first_seed, args.first_seed + args.seeds)
+    runs = [r for s in seeds if (r := make_run(m, s, world=args.world)) is not None]
     print(f"{len(runs)} trials, seeds {args.first_seed}-{args.first_seed + args.seeds - 1}, "
           f"{np.mean([len(r['inp'].pieces) for r in runs]):.1f} pieces each, law {rs.HEADING_LAW}\n")  # fmt: skip
     main_table(runs)

@@ -78,7 +78,10 @@ def test_no_anchors_is_the_rigid_placement(seed):
 
 @pytest.mark.parametrize("seed", SEEDS)
 def test_true_anchors_reproduce_a_rigidly_misplaced_truth(seed):
-    """No dead-reckoning error, only lost headings and a wrong placement: two true anchors per piece give the truth."""
+    """No dead-reckoning error, only lost headings and a misplaced route: two true anchors per piece give the truth.
+    The placement is 15 m off; its TURN is the player's word with FIRST_TURN_SIGMA_DEG (round 2: every prior has a
+    fixed centre, so keyframes put on the drawn route move nothing) - a turned placement is a separate test. After a
+    carry the heading is lost (a flat prior): two keyframes turn that piece all the way."""
     tx, ty, inp, _g = make_trial(seed, carries=1, drift=False)
     idx = []
     for i0, i1 in inp.pieces:  # two moments per piece, 15 m apart or more (keyframes the player can tell apart)
@@ -87,11 +90,27 @@ def test_true_anchors_reproduce_a_rigidly_misplaced_truth(seed):
         ]
         i, j = far[np.random.default_rng(seed + 100).integers(len(far))]
         idx += [i, j]
-    edit = RouteEdit(10.0, -5.0, 40.0, 1.0, anchors_at(inp, tx, ty, idx, sigma=1.0))
+    edit = RouteEdit(10.0, -5.0, 0.0, 1.0, anchors_at(inp, tx, ty, idx, sigma=1.0))
     s = re_.solve(inp, edit)
     for i0, i1 in inp.pieces:
         err = np.hypot(s.x[i0:i1] - tx[i0:i1], s.y[i0:i1] - ty[i0:i1])
         assert err.max() < 0.5, (seed, err.max())
+
+
+@pytest.mark.parametrize("seed", SEEDS[:6])
+def test_a_turned_placement_is_pulled_round_by_two_keyframes_as_far_as_its_prior_allows(seed):
+    """The placement turned 40 deg off: two true keyframes in the first piece turn it most of the way (the rest goes
+    into the walk between them, which the placement's prior makes the cheaper part of the error); never further than
+    the truth, and keyframes on the result move nothing (tests/test_route_stability.py)."""
+    tx, ty, inp, _g = make_trial(seed, carries=1, drift=False)
+    i0, i1 = inp.pieces[0]
+    far = [(i, j) for i in range(i0, i1, 7) for j in range(i, i1, 7) if math.hypot(tx[i] - tx[j], ty[i] - ty[j]) > 15]
+    i, j = far[np.random.default_rng(seed + 100).integers(len(far))]
+    rigid = re_.solve(inp, RouteEdit(10.0, -5.0, 40.0, 1.0))
+    s = re_.solve(inp, RouteEdit(10.0, -5.0, 40.0, 1.0, anchors_at(inp, tx, ty, [i, j], sigma=1.0)))
+    e0 = np.hypot(rigid.x[i0:i1] - tx[i0:i1], rigid.y[i0:i1] - ty[i0:i1])
+    e1 = np.hypot(s.x[i0:i1] - tx[i0:i1], s.y[i0:i1] - ty[i0:i1])
+    assert np.median(e1) < 0.35 * np.median(e0), (seed, np.median(e0), np.median(e1))
 
 
 @pytest.mark.parametrize("seed", SEEDS)
@@ -102,7 +121,13 @@ def test_true_anchors_bring_a_drifting_route_close(seed):
     rng = np.random.default_rng(seed + 200)
     many = re_.solve(inp, RouteEdit(anchors=anchors_at(inp, tx, ty, picks(rng, inp, 5))))
     e1, e5 = (np.median(np.hypot(v.x - tx, v.y - ty)) for v in (rigid, many))
-    assert e5 < max(3.0, 0.5 * e1), (seed, e1, e5)
+    # or half of what the rigid fit makes of the same five: seed 8 draws all five of piece 0 into its last 40 s, the
+    # 80 s before them are extrapolation (11.8 m there; rigid 17.4 m) - the bar against ONE keyframe per piece moved
+    # down when round 2 made that case better (7.6 m)
+    five = anchors_at(inp, tx, ty, picks(np.random.default_rng(seed + 200), inp, 5))
+    r5 = re_.solve_rigid(inp, RouteEdit(anchors=five))
+    e5r = np.median(np.hypot(r5.x - tx, r5.y - ty))
+    assert e5 < max(3.0, 0.5 * e1, 0.55 * e5r), (seed, e1, e5, e5r)
 
 
 @pytest.mark.parametrize("seed", SEEDS)

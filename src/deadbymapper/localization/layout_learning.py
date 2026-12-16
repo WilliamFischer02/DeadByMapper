@@ -35,8 +35,8 @@ from .batch_align import align_trial, view
 from .global_match import LOGP_FLOOR, POS_STEP_M, PSI_STEP_DEG, StartPoseGrid
 from .measurements import EXIT_GATE_STANDOFF_M, GENERATOR_STANDOFF_M
 from .occupancy import Occupancy
+from .old_labels import Pin, pins_from, pins_used
 from .path_matcher import LandmarkSet
-from .route_bend import Bend, Pin, pins_from
 from .route_edit import Anchor, anchors_from
 from .track import Route, TrackSamples, integrate, thin_route
 
@@ -126,7 +126,7 @@ class TrialData:
     statuses: list[tuple[float, str]] = field(default_factory=list)
     manual: tuple[float, float, float, float | None] | None = None  # player's (x0, y0, psi, dpc used)
     manual_scale: float = 1.0  # the size the player gave the route (map = scale * R(psi) @ route + (x0, y0))
-    pins: tuple[Pin, ...] = ()  # single stops the player moved to where they really were (route_bend; old labels)
+    pins: tuple[Pin, ...] = ()  # single stops the player moved to where they really were (old labels: old_labels)
     anchors: tuple[Anchor, ...] = ()  # the player's keyframes (route_edit; label key "anchors")
     joins: tuple[tuple[float, ...], ...] = ()  # stop times the player said are one object
     splits: tuple[float, ...] = ()  # ... and the ones they said are not
@@ -157,15 +157,17 @@ class TrialData:
                 self._routes.pop(next(iter(self._routes)))
         return r
 
-    def bend(self, route: Route, placement: tuple[float, float, float, float]) -> Bend:
-        """The route on the map under a placement, with the stops the player moved."""
-        stops = [(float(s.get("t0_s", 0.0)), str(s.get("what", ""))) for s in self.stops]
-        return Bend(route.t_s, route.x, route.y, route.length, stops, placement, self.pins)
+    def used_pins(self, route: Route) -> tuple[Pin, ...]:
+        """The old pins that still belong to a stop of this trial (``old_labels.pins_used``)."""
+        if not self.pins or not len(route.t_s):
+            return ()
+        return pins_used(self.pins, [(float(s.get("t0_s", 0.0)), str(s.get("what", ""))) for s in self.stops])
 
     def edit_anchors(self, route: Route, placement: tuple[float, float, float, float]) -> tuple[Anchor, ...]:
         """Every keyframe of this trial: the label's ``anchors`` and the old ``pins`` that still match a stop (a pin
-        whose stop is gone says nothing, as before). One per moment, the new key wins."""
-        legacy = [p.to_json() for p in self.bend(route, placement).used] if self.pins else []
+        whose stop is gone says nothing, as before). One per moment, the new key wins. (``placement``: unused since
+        the pins are read without route_bend; kept for the callers.)"""
+        legacy = [p.to_json() for p in self.used_pins(route)]
         return anchors_from([*legacy, *(a.to_json() for a in self.anchors)])
 
     def learn_stops(self, route: Route) -> list[tuple[int, str, float, float]]:
@@ -1282,7 +1284,7 @@ def routes_for_placement(store: KnowledgeStore, registry: MapRegistry, *, limit:
         dpc = _display_dpc(td)
         r = td.route(dpc)
         xy = thin_route(np.stack([r.x, r.y], axis=1))
-        bend = td.bend(r, (*td.manual[:3], td.manual_scale)) if td.manual is not None and td.pins else None
+        used = td.used_pins(r) if td.manual is not None else ()
         anchors = td.edit_anchors(r, (*td.manual[:3], td.manual_scale)) if td.manual is not None else ()
         stops = []
         for s in td.stops:
@@ -1323,8 +1325,8 @@ def routes_for_placement(store: KnowledgeStore, registry: MapRegistry, *, limit:
                 auto_placed=auto,
                 scale=td.manual_scale if td.manual is not None else 1.0,
                 dpc=dpc,
-                pins=bend.used if bend is not None else (),
-                lost_pins=len(td.pins) - len(bend.used) if bend is not None else 0,
+                pins=used,
+                lost_pins=len(td.pins) - len(used) if td.manual is not None and td.pins else 0,
                 on_map=_solved_view(td, r, dpc, anchors) if anchors else None,
                 anchors=anchors,
                 joins=td.joins if td.manual is not None else (),

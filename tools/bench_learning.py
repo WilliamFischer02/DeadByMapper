@@ -39,7 +39,7 @@ from deadbymapper.localization.layout_learning import (  # noqa: E402
     learn_layout,
     merge_learned,
 )
-from deadbymapper.localization.route_bend import Pin  # noqa: E402
+from deadbymapper.localization.old_labels import Pin  # noqa: E402
 from deadbymapper.sim.learning_sim import track_from_sim  # noqa: E402
 from deadbymapper.sim.maps import strip_landmarks  # noqa: E402
 from deadbymapper.sim.simulator import run_gen_scenario  # noqa: E402
