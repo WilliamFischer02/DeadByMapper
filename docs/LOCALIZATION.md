@@ -1405,8 +1405,9 @@ ships. 7-8 of the 20 trials are not right within six answers with any order (thr
 own two points; and the rule stops asking when the placements agree within 8 m even when they agree on a wrong place).
 
 Cost on one thread, below-normal priority (`bench_autoplace.py cost`, simulator seeds 9000-9009): 3 scales / 2.0 m
-cells / exact shares for all: p50 2872, p90 5618 ms; now (1 scale, 2.5 m, exact top three): see the table (p50 570, p90
-1170 ms on the 50 fresh seeds, two threads).
+cells / exact shares for all: p50 2872, p90 5618 ms; now (1 scale, 2.5 m, exact top three): p50 447, p90 1015, max
+1028 ms. Not yet used: the carry lane's kept heading across a gap (`Gap.heading_sigma`, 14 deg) and `Gap.move` - a gap
+is still a free turn here; the bench above was measured before that merge.
 
 ## Route solver (2026-12-16, M16 lane `solver`, `localization/route_solve.py`, entry `route_edit.solve`)
 
