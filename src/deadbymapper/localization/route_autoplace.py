@@ -98,7 +98,8 @@ THIRD_GATE_NATS = 3.0  # cost of every gate place beyond two
 EXACT_SHARES = 3  # proposals whose share is computed exactly (a restricted pass each); the rest by their ratio
 MINOR_MODEL_W = 0.15  # below: that reading of the list borrows the main reading's restricted pass (cost)
 LIST_TRUST = 0.7  # prior that the list of places holds for this trial at all (else it says nothing)
-TEMPER = 1.0  # all evidence x 1/TEMPER (the share calibration, tools/bench_autoplace.py calib)
+SHARE_CAL_A, SHARE_CAL_B = 1.15, -0.7  # share calibration: sigma(A logit(share) + B); 0.5 -> 0.33, 0.9 -> 0.86
+TEMPER = 1.0  # all evidence x 1/TEMPER: 1.5 / 2.2 calibrated better but placed worse (seeds 9000-9049) - the map above instead
 
 # ------------------------------------------------------------------------------------------------- the answer
 SAME_M = 8.0  # two placements are the same within 8 m at a piece's centre ...
@@ -907,7 +908,7 @@ def _run(
     """The proposals and the posterior spread of the route's place per moment (``ask_next``). The last two runs are
     kept in memory, keyed by the identity of the input objects (the page asks both for one opened trial)."""
     src = ident if ident is not None else (learned_spots, None)
-    consts = (SEG_M, MAX_SEGMENTS, SCALE_BANK, LIST_TRUST, TEMPER, GAP_HEAD_EPS, SOFT_RADIAL)
+    consts = (SHARE_CAL_A, SHARE_CAL_B, SEG_M, MAX_SEGMENTS, SCALE_BANK, LIST_TRUST, TEMPER, GAP_HEAD_EPS, SOFT_RADIAL)
     key = (id(inp), id(m), m.id, id(src[0]), src[1], edit, int(limit), exit_t, escaped, terms, consts)
     hit = _RUNS.get(key)
     if hit is not None:
@@ -918,6 +919,13 @@ def _run(
     while len(_RUNS) > 2:
         _RUNS.popitem(last=False)
     return got
+
+
+def _calibrated(share: float) -> float:
+    """The model's share -> how often such a placement was right (logistic map fitted on simulator seeds 9000-9049,
+    docs/LOCALIZATION.md): the raw share was overconfident above 0.2."""
+    p = min(max(share, 1e-6), 1.0 - 1e-6)
+    return 1.0 / (1.0 + math.exp(-(SHARE_CAL_A * math.log(p / (1.0 - p)) + SHARE_CAL_B)))
 
 
 @dataclass
@@ -1052,6 +1060,10 @@ def _compute(
             ex_share, ex_mass = ex_share + share, ex_mass + mass
         results.append((share, chain, piece_share))
     results = _cross_terms(pr, results)
+    results = [(_calibrated(sh), ch, ps) for sh, ch, ps in results]
+    total = sum(r[0] for r in results)
+    if total > 1.0:
+        results = [(sh / total, ch, ps) for sh, ch, ps in results]
     results.sort(key=lambda r: -r[0])
     out = tuple(_placed(pr, share, chain, ps) for share, chain, ps in results[: max(int(limit), 1)])
     return out, _spread_fn(pr, margs)
