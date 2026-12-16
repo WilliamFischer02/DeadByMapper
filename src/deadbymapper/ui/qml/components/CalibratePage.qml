@@ -6,14 +6,20 @@ import QtQuick
 //          improves it (just playing).
 //   right  an optional number of your own (replaces the learned value; "Use learned value" undoes it)
 //          and the fallback keys.
+// Small windows (docs/UI_DESIGN.md "Small windows"): two columns from bpTwoCol up, stacked below it;
+// every card at least its natural height, and the page scrolls when the window is shorter.
 Item {
     id: page
     readonly property var cal: bridge.calibration || ({})
     readonly property string src: cal.source || "placeholder"
     readonly property bool inTrial: bridge.mode === "match" || bridge.mode === "loading"
-    readonly property int gap: 16
+    property int gap: theme.gap
+    readonly property real boxW: ps.box.width
+    readonly property bool two: boxW >= theme.bpTwoCol
     // even widths: card edges land on whole device pixels at 150 % too
-    readonly property int leftW: 2 * Math.floor((width - gap) * 0.28)
+    readonly property int leftW: two ? 2 * Math.floor((boxW - gap) * (boxW >= theme.bpThreeCol ? 0.28 : 0.45) / 2) : boxW
+    readonly property real rightNeed: own.naturalHeight + gap + keys.naturalHeight
+    readonly property real twoH: Math.max(ps.height, used.naturalHeight, rightNeed)
     property string unit: "turn"     // "turn" = counts per full turn, "deg" = degrees per count
     property string saved: ""        // feedback after Use / Use learned
 
@@ -46,18 +52,24 @@ Item {
     }
     readonly property real preview: field.text.trim() === "" ? -1 : bridge.parseTurnRate(field.text, page.unit)
 
+    PageScroll {
+        id: ps
+        anchors.fill: parent
+        contentMinHeight: page.two ? page.twoH : used.naturalHeight + page.gap + page.rightNeed
+
     // ------------------------------------------------------------------ what the app uses
     Card {
         id: used
-        width: page.leftW; height: page.height
+        width: page.leftW; height: page.two ? page.twoH : naturalHeight
         eyebrow: "Mouse turn rate"
         title: page.title()
         pipColor: page.cal.rough ? theme.warn : page.src === "settings" ? theme.gate : theme.ok
         Column {
             width: parent.width
             spacing: 16
-            Row {
-                spacing: 32
+            Flow {
+                width: parent.width
+                spacing: 16
                 Column {
                     spacing: 2
                     Text { text: "COUNTS PER FULL TURN"; color: theme.textMute; font.family: theme.font; font.pixelSize: 11; font.letterSpacing: 1.3; font.weight: Font.DemiBold }
@@ -97,10 +109,13 @@ Item {
                 Item {
                     width: parent.width
                     height: 16
-                    Text { height: 16; verticalAlignment: Text.AlignVCenter; text: "HOW SURE"; color: theme.textMute; font.family: theme.font; font.pixelSize: 11; font.letterSpacing: 1.3; font.weight: Font.DemiBold }
+                    Text { id: sureLabel; height: 16; verticalAlignment: Text.AlignVCenter; text: "HOW SURE"; color: theme.textMute; font.family: theme.font; font.pixelSize: 11; font.letterSpacing: 1.3; font.weight: Font.DemiBold }
                     Text {
                         objectName: "calibrationWord"
                         anchors.right: parent.right
+                        width: Math.min(implicitWidth, parent.width - sureLabel.implicitWidth - 12)
+                        horizontalAlignment: Text.AlignRight
+                        elide: Text.ElideRight
                         height: 16
                         verticalAlignment: Text.AlignVCenter
                         text: page.cal.word || ""
@@ -156,8 +171,10 @@ Item {
     // ------------------------------------------------------------------ your own number (optional)
     Card {
         id: own
-        x: page.leftW + page.gap; width: 2 * Math.floor((page.width - x) / 2)
-        height: Math.min(292, Math.floor(page.height * 0.58))
+        x: page.two ? page.leftW + page.gap : 0
+        y: page.two ? 0 : used.height + page.gap
+        width: page.two ? 2 * Math.floor((page.boxW - x) / 2) : page.boxW
+        height: naturalHeight
         eyebrow: "Optional"
         title: "Use your own number"
         Column {
@@ -175,7 +192,8 @@ Item {
             SegmentedSwitch {
                 objectName: "turnUnitSwitch"
                 accessibleName: "Unit of the turn rate"
-                segW: Math.min(120, Math.floor((parent.width - 4) / 2))
+                segW: 64
+                fit: parent.width
                 options: ["Counts per turn", "Degrees per count"]
                 current: page.unit === "deg" ? 1 : 0
                 onPicked: (i) => { page.unit = i === 1 ? "deg" : "turn"; page.saved = "" }
@@ -260,8 +278,8 @@ Item {
     Card {
         id: keys
         x: own.x; width: own.width
-        y: own.height + page.gap
-        height: page.height - y
+        y: own.y + own.height + page.gap
+        height: page.two ? Math.max(naturalHeight, page.twoH - y) : naturalHeight
         eyebrow: "Keys in the game"
         title: "Minimap key and fallbacks"
         Column {
@@ -287,7 +305,9 @@ Item {
                     }
                     Text {
                         width: keys.width - 40 - 40 - 12
-                        height: 24
+                        wrapMode: Text.WordWrap
+                        maximumLineCount: 2
+                        height: Math.max(24, Math.ceil(contentHeight))
                         verticalAlignment: Text.AlignVCenter
                         elide: Text.ElideRight
                         text: modelData.what
@@ -307,5 +327,6 @@ Item {
                 lineHeight: 1.2
             }
         }
+    }
     }
 }

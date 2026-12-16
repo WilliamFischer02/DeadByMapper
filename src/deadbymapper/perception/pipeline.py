@@ -21,6 +21,12 @@ A running action (``InteractionObserved``) ends when its label is gone, and AT O
 own state takes the bar over (RECOVER / WIGGLE read) or the portrait says downed / carried / hooked /
 dead - the language-free bar must not keep a repair alive through a RECOVER bar.
 
+Checkpoints (checkpoints.py, m14): every generator / gate switch / hook the player stands at, ONE per visit,
+in ``FrameResult.checkpoints``. Evidence: the action label (one read is enough - no debounce), the offer row
+"REPAIR" / "OPEN ESCAPE" at the bottom centre (3 Hz, behind a cheap ink gate) - the prompt alone means the
+player is within arm's reach. The bar keeps a visit alive, never opens one. Only in a trial that began on
+screen (not SPECTATE), never after the own death / escape; movement keys (``on_move``) decide a pause.
+
 Aspect ratio: the classifier decides the HUD layout from the frames (hud_layout.py); whenever its
 layout changes the readers here are re-pointed (regions, portrait / progress-bar geometry). While the
 layout is undecided the title and action-label OCR read the union of the candidate boxes and the other
@@ -37,6 +43,7 @@ import numpy as np
 
 from ..capture.regions import HudLayout, Region, load_regions
 from ..core.events import (
+    CheckpointObserved,
     Event,
     InteractionObserved,
     MapCandidate,
@@ -45,6 +52,7 @@ from ..core.events import (
     PlayerStatusObserved,
 )
 from ..world.map_registry import MapRegistry
+from .checkpoints import Checkpoint, CheckpointTracker, OfferReader
 from .digits import GlyphDigitReader
 from .exit_gate import GateModel, GateOpeningInference, GateSighter
 from .heart import HeartSample, VisualHeartReader
@@ -58,12 +66,15 @@ from .prompt_reader import BAR_VISIBLE, ProgressReader, progress_bar_score
 from .screen_features import analysis_gray
 from .screen_text import TextSpotter, UiStrings, load_ui_strings
 from .state_classifier import ScreenClassifier, ScreenReading, StoreFactory
+from .state_machine import AGREE as SM_AGREE
 from .state_machine import MENU_ENDS_TRIAL_NS
+from .state_machine import MIN_CONF as SM_MIN_CONF
 
 TRIAL_LABELS = ("intro", "in_match")
 # a trial whose intro was missed still began on screen if the HUD follows a loading screen this closely
 REAL_START_AFTER_LOADING_NS = 60_000_000_000
-END_LABELS = ("tally", "lobby")  # end a trial on two agreeing reads; "menu" only after MENU_ENDS_TRIAL_NS
+END_LABELS = ("tally", "lobby")  # end a trial on two agreeing reads; "menu" only after MENU_ENDS_TRIAL_NS;
+# "loading" on SM_AGREE reads in a row, as the live state machine
 TITLE_WINDOW_S = 15.0  # read the title during the intro and the first seconds of the trial
 # own states in which the player cannot be working on anything (a running action ends at once)
 OWNED_STATES = frozenset({PlayerStatus.DOWNED, PlayerStatus.CARRIED, PlayerStatus.HOOKED, PlayerStatus.DEAD})
@@ -106,6 +117,8 @@ class FrameResult:
     events: list[Event]
     heart: HeartSample | None = None
     in_trial: bool = False
+    # the player stood at a generator / gate switch / hook (one per visit, perception/checkpoints.py)
+    checkpoints: tuple[Checkpoint, ...] = ()
 
 
 class PerceptionPipeline:
@@ -147,6 +160,10 @@ class PerceptionPipeline:
         self.title = MapTitleReader(regs["intro_map_title"], self.spotter, registry)
         self.heart = VisualHeartReader(regs["heart_search"]) if heart_enabled else None
         self.acts = ActReader(self.spotter, regs) if "score_feed" in regs else None
+        self.offers = OfferReader(self.spotter, regs["interaction_prompt"]) if "interaction_prompt" in regs else None
+        self.checkpoints = CheckpointTracker()
+        self._cp_open = False  # checkpoints only in a trial that began on screen (see _start_trial)
+        self._moving: bool | None = None  # a movement key is held (on_move); None: not known
         self._presses: deque[int] = deque(maxlen=PRESS_QUEUE_MAX)  # filled by on_press (any thread)
         self._acts_open = False  # the score feed / prompt may be read now (see _start_trial)
         self.stats = StageStats()
@@ -156,6 +173,7 @@ class PerceptionPipeline:
         self.menu_since_ns: int | None = None  # a menu has been showing during the trial since then
         self.trial_index = -1
         self._end_votes = 0
+        self._loading_run = 0  # loading reads in a row during the trial (see process)
         self._last_gens_ns = -(10**18)
         self._last_portrait_ns = -(10**18)
         self._last_collapse_ns = -(10**18)
@@ -180,6 +198,7 @@ class PerceptionPipeline:
         self.menu_since_ns = None
         self.trial_index += 1
         self._end_votes = 0
+        self._loading_run = 0
         self.gens.reset()
         self.portraits.reset(learn_refs=real_start)
         self.progress.reset()
@@ -196,6 +215,12 @@ class PerceptionPipeline:
             self.heart.reset()
         if self.acts is not None:
             self.acts.reset()
+        self.checkpoints.reset()
+        if self.offers is not None:
+            self.offers.reset()
+        # a checkpoint is the PLAYER's visit: not in a "trial" entered from the scoreboard (SPECTATE shows another
+        # player's camera and prompts) or joined late - the same rule as the score feed below
+        self._cp_open = real_start
         self._presses.clear()
         # the score feed is the player's own only in a trial that began on screen: a "trial" entered from the
         # scoreboard (SPECTATE) or joined late may show another player's feed - closed without evidence
@@ -215,6 +240,8 @@ class PerceptionPipeline:
         self.trial_end_ns = ts_ns
         self.menu_since_ns = None
         self.portraits.reset()  # the trial's portraits (references) do not sit in memory through menus
+        self.checkpoints.flush(ts_ns)
+        self._cp_open = False
         if self.acts is not None:  # what is settled now is final; nothing of the trial stays in memory
             out.extend(place_event(a) for a in self.acts.flush(ts_ns))
         self._presses.clear()
@@ -232,6 +259,38 @@ class PerceptionPipeline:
         self._presses.clear()
         out.extend(place_event(a) for a in self.acts.flush(ts_ns))
         self.acts.reset()
+
+    def on_move(self, held: bool | None) -> None:
+        """Whether a movement key is held now (the caller's own input, gated; None: unknown). Only tells the
+        checkpoint tracker whether the player walked away from an object."""
+        self._moving = held
+
+    def _checkpoints(self, image_bgr: np.ndarray, ts_ns: int, label_read: bool) -> list[Checkpoint]:
+        """Generator / gate / hook visits from the action label (read this frame?), the offer row and the bar."""
+        if not self._cp_open:
+            return []
+        own = self.portraits.states[0]
+        if own in ACTS_END_STATES:
+            self._cp_open = False  # out of the trial: the screen may follow someone else from here
+            self.checkpoints.flush(ts_ns)
+            return []
+        label: tuple[str, ...] = ()
+        bar = False
+        if label_read and self.progress.last is not None:
+            label = self.progress.last.phrases
+            if not label and self.checkpoints.open_kinds:
+                bar = progress_bar_score(image_bgr, self.layout) >= BAR_VISIBLE
+        offer: tuple[str, ...] = ()
+        if (
+            self.offers is not None
+            and own not in NO_ACT_STATES
+            and "interaction_prompt" not in self.classifier.union_regions
+        ):
+            offer = self.offers.read(image_bgr, ts_ns) or ()
+        gens = self.gens.value if self.gens.value is not None and self.gens.value >= 0 else None
+        return self.checkpoints.update(
+            ts_ns, label=label, offer=offer, bar=bar, own=own, gens=gens, moving=self._moving
+        )
 
     def on_press(self, ts_ns: int) -> None:
         """A press of the vault / pallet key (thread-safe; only queues the time - read on the next frame)."""
@@ -288,6 +347,8 @@ class PerceptionPipeline:
             self.collapse.region = regs["collapse_bar"]
         self.portraits.set_layout(c.layout)
         self.progress.region = union.get("progress_label") or regs["progress_label"]
+        if self.offers is not None:
+            self.offers.set_region(regs["interaction_prompt"])
         self.progress.layout = c.layout
         self.title.region = union.get("intro_map_title") or regs["intro_map_title"]
         self.title.alt_regions = c.alternatives("intro_map_title")  # each candidate's own box while open
@@ -314,12 +375,22 @@ class PerceptionPipeline:
         label = reading.label
         if label == "loading":
             self._last_loading_ns = ts_ns
+        if self.in_trial and label != "unknown" and reading.to_event().confidence >= SM_MIN_CONF:
+            # the live state machine's row of agreeing reads, for "loading" (an Esc menu, the HUD, a scoreboard
+            # break it; unknown and weak reads neither count nor break it)
+            self._loading_run = self._loading_run + 1 if label == "loading" else 0
         if label in TRIAL_LABELS and not self.in_trial:
             real = label == "intro" or ts_ns - self._last_loading_ns <= REAL_START_AFTER_LOADING_NS
             self._start_trial(ts_ns, real_start=real)
         elif self.in_trial and label in END_LABELS:
             self._end_votes += 1
             if self._end_votes >= 2:
+                self._end_trial(ts_ns, out)
+        elif self.in_trial and label == "loading":
+            # Scoreboard and lobby both missed: the next trial's loading screen ends this one - on the reads the
+            # live state machine needs (SM_AGREE in a row), never on one misread frame (the next trial would
+            # otherwise get no title window: it never "began").
+            if self._loading_run >= SM_AGREE:
                 self._end_trial(ts_ns, out)
         elif self.in_trial and label == "menu":
             # The game's Esc menu drawn over the trial (same rule as the live state machine): the
@@ -345,6 +416,7 @@ class PerceptionPipeline:
             self.portraits.force_own(st.value)
 
         heart: HeartSample | None = None
+        cps: list[Checkpoint] = []
         if self.in_trial:
             age_s = (ts_ns - (self.trial_start_ns or ts_ns)) / 1e9
             # --- map title (intro + first seconds)
@@ -352,6 +424,7 @@ class PerceptionPipeline:
             # misread frame could be a lobby or tally screen, whose bottom-left corner is the chat.
             title_frame = label == "intro" or (label == "in_match" and age_s <= TITLE_WINDOW_S)
             if title_frame and max(self._title_votes.values(), default=0) < 3:
+                self.title.may_be_unlisted = label == "intro" and self._cp_open
                 cands: list[MapCandidate] = self._timed("title_ocr", self.title.update, image_bgr, ts_ns)
                 # Only a read the identifier would believe is a vote. The realm line fades in BEFORE the
                 # map name: on Gas Heaven three fragments of "AUTOHAVEN WRECKERS" were read as the title,
@@ -366,7 +439,8 @@ class PerceptionPipeline:
                     self._last_gens_ns = ts_ns
                     out.extend(self._timed("gen_counter", self.gens.update, image_bgr, ts_ns))
                 # --- progress label (interactions + own-status cues)
-                if self.progress.due(ts_ns):
+                label_read = self.progress.due(ts_ns)
+                if label_read:
                     events, cue = self._timed("progress_ocr", self.progress.update, image_bgr, ts_ns)
                     out.extend(events)
                     if cue in ("downed", "carried") and self.portraits.states[0] != cue:
@@ -390,6 +464,14 @@ class PerceptionPipeline:
                                 self.progress.interp.end_now(e.ts_ns, keep_being_healed=e.status == PlayerStatus.DOWNED)
                             )
                     out.extend(found)
+                # --- checkpoints: the player at a generator / gate switch / hook, one per visit
+                cps = self._timed("checkpoints", self._checkpoints, image_bgr, ts_ns, label_read)
+                out.extend(
+                    CheckpointObserved(
+                        ts_ns=c.ts_ns, kind=str(c.kind), visit=c.visit, confidence=c.confidence, source=c.source
+                    )
+                    for c in cps
+                )
                 # --- end-game collapse timer (an exit gate was opened)
                 if self.collapse is not None and ts_ns - self._last_collapse_ns >= 500_000_000:
                     self._last_collapse_ns = ts_ns
@@ -412,4 +494,4 @@ class PerceptionPipeline:
                 out.extend(tr)
         if not self.in_trial:
             self._presses.clear()  # a press outside a trial is nobody's pallet
-        return FrameResult(reading, out, heart, self.in_trial)
+        return FrameResult(reading, out, heart, self.in_trial, tuple(cps))

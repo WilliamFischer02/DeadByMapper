@@ -51,13 +51,20 @@ OKABE_ITO = {
     "regionEdge": "#B3F2F5F8",  # dashed rim, 70 %
     "trail": "#66F2F5F8",
     "route": "#B3F2F5F8",  # post-match route, 70 % (the whole trial, drawn bolder than the live trail)
-    # 3-D map SCAFFOLD (ui/map3d, off and unreachable): faces are these tokens with RGB scaled per facing
-    # (top 1.0 / lit side 0.8 / dark side 0.62, project.shade) - no other colour is made up
-    "m3dStruct": "#4A5A6E",  # walls, roofs, stairs, window frames (tops; sides darker by shading)
-    "m3dEdge": "#7A8A9C",  # 1 px edge of a solid structure face
+    "trailRibbon": "#47F2F5F8",  # "around you" in 3-D: the trail as a ribbon on the tilted ground, 28 %
+    "aroundGrid": "#0FFFFFFF",  # "around you": the light ground grid that moves under the dot, 6 %
+    "aroundGridMajor": "#1AFFFFFF",  # ... every 4th line, 10 %
+    # 3-D map (ui/map3d, docs/UI_DESIGN.md "3-D map"): faces are these tokens with RGB scaled per facing
+    # (ui/map3d/live.py: top 1.0 / south wall 0.74 / sides and inside 0.52) - no other colour is made up
+    "m3dStruct": "#8595A8",  # walls, roofs, stairs, window frames: the roof tone; walls darker by facing
+    "m3dEdge": "#1E262F",  # 1 px edge of a solid face: dark, so light faces read as crisp volumes
+    "m3dWallTop": "#B4BFCB",  # the outer wall's top edge (the line the eye follows round the map)
+    "m3dShadow": "#59000000",  # a building's short ground shadow, black 35 %
     "m3dSlab": "#D918202B",  # an upper floor's surface, `surface2` at 85 %: what lies under it stays under it
     "m3dSlabRef": "#8C18202B",  # a floor whose outline is not verified, 55 % (with a dashed `refStroke` edge)
     "m3dGhost": "#59A7B0BC",  # ghost (a floor of unknown height, a thing upstairs): dashed edge, `textDim` 35 %
+    "m3dRefFill": "#738595A8",  # a reference building / shack in 3-D: `m3dStruct` at 45 %, seen through (dashed edge)
+    "m3dSeen": "#66F2F5F8",  # walls the depth lane observed on this walk: the `player` hue at 40 % (alpha x confidence)
     "pallet": "#F0E442",  # Okabe-Ito yellow - pallet (a board: standing = up, lying = dropped)
     # semantic markers
     "player": "#F2F5F8",
@@ -80,6 +87,7 @@ OKABE_ITO = {
     "gateCandidate": "#6156B4E9",  # possible (unconfirmed) gate spot, 38 %
     "playerHalo": "#38F2F5F8",  # uncertainty halo centre, 22 %
     "playerCone": "#73F2F5F8",  # heading cone base, 45 %
+    "playerConeStrong": "#C7F2F5F8",  # "around you": the cone of the strongest mark on the pane, 78 %
     "playerClear": "#00F2F5F8",  # gradient end: same hue at 0 % (no grey fringe)
     "badgeVerified": "#2E009E73",
     "badgePartial": "#29F5B83D",
@@ -113,6 +121,25 @@ OKABE_ITO = {
     "scrollBar": 4,  # slim scrollbar thickness; the list reserves a gutter of scrollBar + 8
     "paneW": 380,
     "paneH": 452,
+    # Layout system of the dashboard (docs/UI_DESIGN.md "Small windows"), logical px. The owner keeps the
+    # dashboard on a small side screen: every page works from dashMinW x dashMinH up. Pages decide their
+    # columns from THEIR OWN width against bpTwoCol / bpThreeCol and scroll vertically (PageScroll) when
+    # the window is shorter than what they need - nothing is cut off or overlaps, no control is out of reach.
+    "dashMinW": 480,
+    "dashMinH": 400,
+    "dashW": 1080,  # first-start size (shrunk to the screen it opens on, ui/dashboard_window.py)
+    "dashH": 720,
+    "bpRailCompact": 760,  # window narrower than this: the rail drops its captions (icons only)
+    "bpShort": 560,  # window shorter than this: compact head (no subtitle, one-line activity), no footer
+    "bpTwoCol": 680,  # page at least this wide: two columns
+    "bpThreeCol": 820,  # page at least this wide: three columns (Live; the 960 px window still has three)
+    "bpWideRoutes": 760,  # Routes page at least this wide: the list beside the work card
+    "railW": 80,
+    "railWCompact": 56,
+    "gutter": 28,  # page margin, roomy window
+    "gutterCompact": 12,  # page margin, compact window
+    "gap": 16,  # between cards
+    "gapCompact": 12,
     # type
     "font": "Segoe UI Variable Text",
     "fontDisplay": "Segoe UI Variable Display",

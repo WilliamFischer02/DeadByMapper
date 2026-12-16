@@ -98,6 +98,9 @@ class Learner(Protocol):
     # ``ctx.evidence_of`` when present. Either kind of dependency being re-extracted re-extracts this
     # learner for that session as well (better labels upstream = better evidence downstream).
     needs_media: bool  # False: events.jsonl is enough (works after the media was pruned)
+    # Optional attribute ``never_defer: bool``: its section is rebuilt after every session even while more are
+    # queued (``digest.deferred_sections``) - other learners or the live app read the SECTION itself, which the
+    # evidence links (requires / uses) do not show.
 
     def extract(self, session: SessionData, ctx: LearnerContext) -> list[dict[str, Any]]: ...
 

@@ -202,18 +202,54 @@ class FitReport:
 RISE_STEPS = 3
 
 
+def _rise_bands(steps: np.ndarray, s: int, b: int, levels: np.ndarray | None = None) -> np.ndarray | None:
+    """Per band: the positive jump of the next steps over BOTH the background median and the step just
+    before (None where no rise can be measured)."""
+    x = patch(steps, s, RISE_STEPS, b, levels)
+    if x is None or s < 1:
+        return None
+    body = steps[s : s + RISE_STEPS].mean(axis=0)
+    jump = np.clip(body - steps[s - 1], 0, None)
+    over_bg = np.clip(x.reshape(RISE_STEPS, -1), 0, None).mean(axis=0)
+    return np.minimum(jump, over_bg)
+
+
+def _weigh(r: np.ndarray | None, band_w: np.ndarray | None) -> float:
+    if r is None:
+        return -np.inf
+    return float((r * band_w).sum() if band_w is not None else r.sum())
+
+
 def _rise(steps: np.ndarray, s: int, b: int, band_w: np.ndarray | None = None) -> float:
     """How strongly sound appears AT step ``s``: the band-weighted positive jump of the next steps over
     BOTH the background median and the step just before (so a sustained sound peaks at its start, not
     anywhere along its body)."""
-    x = patch(steps, s, RISE_STEPS, b)
-    if x is None or s < 1:
-        return -np.inf
-    body = steps[s : s + RISE_STEPS].mean(axis=0)
-    jump = np.clip(body - steps[s - 1], 0, None)
-    over_bg = np.clip(x.reshape(RISE_STEPS, -1), 0, None).mean(axis=0)
-    r = np.minimum(jump, over_bg)
-    return float((r * band_w).sum() if band_w is not None else r.sum())
+    return _weigh(_rise_bands(steps, s, b), band_w)
+
+
+_RISES: dict[tuple[int, int], tuple[np.ndarray, np.ndarray, dict[int, np.ndarray | None]]] = {}
+
+
+def _rises_of(steps: np.ndarray, b: int) -> tuple[np.ndarray, dict[int, np.ndarray | None]]:
+    """(step levels, {step: rise per band}) of one snippet, memoised: the rise at a step depends only on
+    the snippet, and ``align`` asks for the same steps in every iteration and in every refit of a
+    held-out evaluation (it was a third of the aggregate)."""
+    key = (id(steps), b)
+    hit = _RISES.get(key)
+    if hit is not None and hit[0] is steps:
+        return hit[1], hit[2]
+    if len(_RISES) >= _ROWS_MAX:
+        _RISES.clear()
+    levels = step_levels(steps)
+    _RISES[key] = (steps, levels, {})  # keeps ``steps`` alive, so its id cannot be reused while cached
+    return levels, _RISES[key][2]
+
+
+def _rise_cached(steps: np.ndarray, s: int, b: int, band_w: np.ndarray | None) -> float:
+    levels, memo = _rises_of(steps, b)
+    if s not in memo:
+        memo[s] = _rise_bands(steps, s, b, levels)
+    return _weigh(memo[s], band_w)
 
 
 def align(
@@ -234,7 +270,7 @@ def align(
         onsets = []
         for steps, lo, hi in examples:
             cand = list(range(lo, hi + 1))
-            onsets.append(max(cand, key=lambda s, st=steps: _rise(st, s, b, band_w)) if cand else lo)
+            onsets.append(max(cand, key=lambda s, st=steps: _rise_cached(st, s, b, band_w)) if cand else lo)
         prof = [
             np.clip(st[o : o + RISE_STEPS].mean(axis=0) - st[o - 1], 0, None)
             for (st, _lo, _hi), o in zip(examples, onsets, strict=True)
@@ -342,6 +378,7 @@ def _background_rows(st: np.ndarray, p: int, b: int, stride: int) -> np.ndarray:
 
 def clear_row_cache() -> None:
     _ROWS.clear()
+    _RISES.clear()
 
 
 SHRINK_GRID = (0.3, 0.5, 0.8)
@@ -437,11 +474,17 @@ def fit_cue_model(
     cross = len(fold_x) >= 2 and all(len(x) >= 5 for x in fold_x)
     held_out = loo and len(positives) >= 2
 
+    # Inputs that do not depend on the shrinkage are built once, and a model fitted on the same rows is
+    # fitted once: without held-out examples every example is scored by the all-rows model, which was
+    # refitted per example and per shrinkage (most of the held-out evaluation's time; same numbers).
+    fold_rest = [_combine([st for j, st in enumerate(fold_st) if j != k]) for k in range(len(fold_x))] if cross else []
+    near = [patches(pe.steps, p, b, range(max(onsets[i] - 2, 0), onsets[i] + 3))[0] for i, pe in enumerate(positives)]
+
     def evaluate(sh: float) -> tuple[float, list[float]]:
         if cross:  # every background row scored by a model that never saw its fold
             parts = []
             for k, x in enumerate(fold_x):
-                wk, lk, ck = _lda_from_stats(xp_all, _combine([st for j, st in enumerate(fold_st) if j != k]), sh)
+                wk, lk, ck = _lda_from_stats(xp_all, fold_rest[k], sh)
                 parts.append((x @ wk - lk) / ck)
             neg_scores = np.concatenate(parts)
         else:
@@ -449,11 +492,16 @@ def fit_cue_model(
             neg_scores = (xn_all @ w0 - l0) / c0
         nq = float(np.quantile(neg_scores, NEG_QUANTILE))
         scores = []
-        for i, pe in enumerate(positives):
+        shared: tuple[np.ndarray, float, float] | None = None
+        for i in range(len(positives)):
             others = [x for j, x in enumerate(pos) if j != i and len(x)] if held_out else []
-            xp = np.vstack(others) if others else xp_all
-            wi, li, ci = _lda_from_stats(xp, st_all, sh)
-            x, _ = patches(pe.steps, p, b, range(max(onsets[i] - 2, 0), onsets[i] + 3))
+            if others:
+                wi, li, ci = _lda_from_stats(np.vstack(others), st_all, sh)
+            else:
+                if shared is None:
+                    shared = _lda_from_stats(xp_all, st_all, sh)
+                wi, li, ci = shared
+            x = near[i]
             scores.append(float(np.max((x @ wi - li) / ci)) if len(x) else 0.0)
         return nq, scores
 
@@ -606,19 +654,21 @@ class CueDetector:
         self.hits: list[CueHit] = []  # every threshold crossing (published or not), newest last
         self._trial_start_ns: int | None = None
 
-    def _max_steps(self) -> int:
+    def _max_steps(self, also: Iterable[CueModel] = ()) -> int:
         # the background check looks back AMBIENT_STEPS steps for the ambient level
-        return max([m.pattern_steps + AMBIENT_STEPS for m in self.models], default=1) + 1
+        return max([m.pattern_steps + AMBIENT_STEPS for m in (*self.models, *also)], default=1) + 1
 
     def trial_started(self, ts_ns: int | None) -> None:
         """The trial's OPENING began at ``ts_ns`` (IN_MATCH right after a loading screen): no cue fires
         before its ``earliest_s`` game rule. None: a trial joined late / re-entered - no guard."""
         self._trial_start_ns = ts_ns
 
-    def set_models(self, models: list[CueModel]) -> None:
+    def set_models(self, models: list[CueModel], *, history_for: Iterable[CueModel] = ()) -> None:
+        """Score ``models``. ``history_for``: models loaded but not scored (withheld) whose history is kept as
+        well, so one that starts publishing after a reload is scored from its first step (review 18)."""
         self.models = list(models)
         old = list(self._steps)
-        self._steps = deque(old, maxlen=self._max_steps())
+        self._steps = deque(old, maxlen=self._max_steps(history_for))
         self.last_scores.clear()
 
     def reset(self) -> None:

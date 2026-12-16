@@ -67,6 +67,11 @@ drawings (e.g. `MidwichElementarySchoolOutline_LowerFloor.png`, `TheGameOutline_
 per-floor areas from the wiki's `Module:Datatable` (CC BY-NC-SA 3.0). Each map names them in `sources`, in
 `floors[].source` and in its `notes` paragraph after `[floor import]`.
 
+Expected spots (`tools/import_spots.py`; `data/maps/_published_spots.json`, `_spawn_rules.json`, the `expected` block of the
+maps): short sentences about where objects can be, quoted verbatim with their URL and date from the wiki's map and
+realm pages (text CC BY-NC-SA 3.0, attribution: Dead by Daylight Wiki contributors) and one sentence each from the
+Steam community guides named beside them. The positions are our own registration of those sentences into each map's frame.
+
 ## Turn-rate seed (`data/game/turn_rate_seed.json`)
 
 Measured on the project owner's own recordings. Its provenance text quotes one factual sentence from a

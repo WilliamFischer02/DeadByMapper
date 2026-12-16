@@ -6,14 +6,23 @@ import argparse
 import contextlib
 import logging
 import logging.handlers
+import os
 import sys
 import time
 from pathlib import Path
 
 from . import __version__
 
+# BEFORE anything imports numpy: OpenBLAS otherwise starts one thread per core and reserves a buffer for each of
+# them - 757 MB of commit for ``import numpy`` on the 24-core laptop, in the app AND in the waiting recorder (50 MB
+# with two threads, measured 2026-12-16). Nothing live multiplies matrices large enough to need more. A value the
+# user or a script has set wins.
+BLAS_THREADS = "2"
+for _var in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
+    os.environ.setdefault(_var, BLAS_THREADS)
 
-def _setup_logging(level: str) -> None:
+
+def _setup_logging(level: str, filename: str = "deadbymapper.log") -> None:
     from .config.paths import logs_dir
 
     # Windowed (frozen) builds have no console: sys.stderr is None there.
@@ -21,7 +30,7 @@ def _setup_logging(level: str) -> None:
     with contextlib.suppress(OSError):
         handlers.append(
             logging.handlers.RotatingFileHandler(
-                logs_dir() / "deadbymapper.log", maxBytes=2_000_000, backupCount=3, encoding="utf-8"
+                logs_dir() / filename, maxBytes=2_000_000, backupCount=3, encoding="utf-8"
             )
         )
     logging.basicConfig(
@@ -38,6 +47,39 @@ def _limit_opencv_threads(n: int = 1) -> None:
         import cv2
 
         cv2.setNumThreads(n)
+
+
+def _attach_parent_console() -> None:
+    """The windowed exe has no console, so ``--recorder --status`` would print into nothing: borrow the
+    console of the shell that started it, if there is one."""
+    if sys.stdout is not None or sys.platform != "win32":
+        return
+    with contextlib.suppress(Exception):
+        import ctypes
+
+        if ctypes.windll.kernel32.AttachConsole(-1):  # ATTACH_PARENT_PROCESS
+            sys.stdout = open("CONOUT$", "w", encoding="utf-8", errors="replace")  # noqa: SIM115 - process lifetime
+            print()
+
+
+def _log_recorder_state(user_dir: Path, outcome: str) -> None:
+    """One line in the app's log about the background recorder (background_recorder.py), if one is
+    installed: the player can see there whether it ran and whether it handed over."""
+    from .core.single_instance import mutex_exists, mutex_name, read_recorder_status
+
+    doc = read_recorder_status(user_dir)
+    if doc is None:
+        return
+    running = mutex_exists(mutex_name(user_dir, "recorder"))
+    handed = " - it handed the live lock to this start" if outcome == "start" else ""
+    logging.getLogger(__name__).info(
+        "background recorder: %s, state %s, %s session(s) recorded, %s hand-over(s)%s",
+        f"running (pid {doc.get('pid')})" if running else "not running",
+        doc.get("state", "?"),
+        doc.get("sessions_started", 0),
+        doc.get("handovers", 0),
+        handed,
+    )
 
 
 def _status_line(snap: object) -> str:
@@ -97,6 +139,13 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="replay without the recorded manual actions (Start trial, map pick): detection must find them",
     )
+    ap.add_argument(
+        "--recorder",
+        action="store_true",
+        help="background recorder: no window, records the game into the recordings folder while the app is "
+        "closed and hands over to it when it starts (background_recorder.py)",
+    )
+    ap.add_argument("--status", action="store_true", help="with --recorder: print what the recorder is doing")
     ap.add_argument("--headless", type=float, metavar="SECONDS", help="run without UI for N seconds (diagnostics)")
     ap.add_argument(
         "--watch",
@@ -110,6 +159,17 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--version", action="version", version=f"DeadByMapper {__version__}")
     args = ap.parse_args(argv)
 
+    if args.recorder:
+        from .background_recorder import recorder_main
+
+        if args.status:
+            _attach_parent_console()
+            return recorder_main(status=True)
+        _setup_logging(args.log_level, "recorder.log")  # its own file: two processes never rotate one log
+        _limit_opencv_threads()
+        return recorder_main()
+    if args.status:
+        ap.error("--status goes with --recorder")
     _setup_logging(args.log_level)
     run_mode = "demo" if args.demo else ("replay" if args.replay else "live")
 
@@ -119,6 +179,7 @@ def main(argv: list[str] | None = None) -> int:
     from .core.single_instance import InstanceLock, needs_lock, second_launch, tell_stuck
 
     lock = InstanceLock(user_dir())
+    outcome = "free"
     if needs_lock(run_mode) and not lock.acquire():
         log = logging.getLogger(__name__)
         if args.headless or args.screenshot is not None:
@@ -133,7 +194,10 @@ def main(argv: list[str] | None = None) -> int:
             log.warning("already running, but the running copy did not answer within a few seconds")
             tell_stuck()
             return 4
-        log.info("the previous copy was closing and has let go: starting normally")
+        log.info("the previous copy was closing (or the background recorder handed over): starting normally")
+    if needs_lock(run_mode):
+        with contextlib.suppress(Exception):  # a status line must never stop the app
+            _log_recorder_state(user_dir(), outcome)
 
     _limit_opencv_threads()
     from .gamelink.win32_util import set_dpi_awareness

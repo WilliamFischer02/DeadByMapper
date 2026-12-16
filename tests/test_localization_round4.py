@@ -378,15 +378,17 @@ def test_bridge_passes_the_governed_display_through_and_lists_regions():
     rv = regions_view(area)
     assert rv == [{"x": 10.0, "y": 20.0, "r": 12.0, "w": 0.2}, {"x": 60.0, "y": 70.0, "r": 30.0, "w": 0.05}]
     snap = SimpleNamespace(match=SimpleNamespace(pose=area))
-    pl = AppBridge._player(None, snap)  # type: ignore[arg-type]
+    shown = SimpleNamespace(_s={"map": {"w": 100.0}})  # a bridge that shows a map
+    pl = AppBridge._player(shown, snap)  # type: ignore[arg-type]
     # MapCanvas draws the regions itself (no dot, no trail): the pose stays a map pose, not a breadcrumb
     assert pl["relative"] is False and pl["display"] == "area" and pl["switchSeq"] == 2
     assert pl["reason"] == "two places look alike"
+    assert (pl["x"], pl["y"], pl["heading"]) == (0.0, 0.0, -1.0)  # nothing of the position reaches the pane
     dot = PoseEstimate(ts_ns=1, status=PoseStatus.SEARCHING, x=10.0, y=20.0, display="dot")
-    pl = AppBridge._player(None, SimpleNamespace(match=SimpleNamespace(pose=dot)))  # type: ignore[arg-type]
+    pl = AppBridge._player(shown, SimpleNamespace(match=SimpleNamespace(pose=dot)))  # type: ignore[arg-type]
     assert pl["relative"] is False and regions_view(dot) == []
     old = PoseEstimate(ts_ns=1, status=PoseStatus.SEARCHING, x=10.0, y=20.0)  # ungoverned: today's behaviour
-    pl = AppBridge._player(None, SimpleNamespace(match=SimpleNamespace(pose=old)))  # type: ignore[arg-type]
+    pl = AppBridge._player(shown, SimpleNamespace(match=SimpleNamespace(pose=old)))  # type: ignore[arg-type]
     assert pl["relative"] is False and pl["display"] == ""
 
 

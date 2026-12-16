@@ -66,8 +66,8 @@ def _tell_user(report: Path | None) -> None:
     msg += f"A crash report was saved to:\n{report}" if report else "No crash report could be written."
     if sys.stderr is not None:
         print(msg, file=sys.stderr)
-    # never a dialog from a background run: the digest worker would put it over the game
-    if FROZEN and sys.platform == "win32" and not {"--headless", "--digest-worker"} & set(sys.argv):
+    # never a dialog from a background run: the digest worker or the recorder would put it over the game
+    if FROZEN and sys.platform == "win32" and not {"--headless", "--digest-worker", "--recorder"} & set(sys.argv):
         with contextlib.suppress(Exception):
             import ctypes
 
@@ -131,8 +131,14 @@ def _open_fault_log():  # type: ignore[no-untyped-def]
     necessarily a crash. Each launch writes a header so entries can be attributed."""
     # the digest worker writes its own: faulthandler.log lists the starts of the APP (which copy owns
     # the windows), and its size-triggered truncation must not be done under the running app
-    worker = "--digest-worker" in sys.argv
-    path = _logs_dir() / ("faulthandler-digest.log" if worker else "faulthandler.log")
+    # ... and so does the background recorder (it runs while the app starts and stops)
+    if "--digest-worker" in sys.argv:
+        name = "faulthandler-digest.log"
+    elif "--recorder" in sys.argv:
+        name = "faulthandler-recorder.log"
+    else:
+        name = "faulthandler.log"
+    path = _logs_dir() / name
     mode = "w" if path.exists() and path.stat().st_size > 1_000_000 else "a"
     f = path.open(mode, encoding="utf-8")
     f.write(f"--- {datetime.now().isoformat(timespec='seconds')} pid={os.getpid()} args={sys.argv[1:]}\n")
@@ -148,7 +154,7 @@ def run() -> int:
     try:
         from deadbymapper.__main__ import main
 
-        windowless = {"--headless", "--screenshot", "--digest-worker"}
+        windowless = {"--headless", "--screenshot", "--digest-worker", "--recorder"}
         if FROZEN and sys.platform == "win32" and not windowless & set(sys.argv):
             age = _process_age_s()
             # Process age at this point = time spent before the first line of Python ran.

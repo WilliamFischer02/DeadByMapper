@@ -10,8 +10,17 @@ import QtQuick.Controls.Basic
 // Data: bridge.routes (learning.placement.trial_routes, off the Qt thread), bridge.playback /
 // playPos / playCursor (ui/playback.py, off the Qt thread). A missing backend is an honest "nothing to
 // place yet", a pruned video an honest "the video was deleted" - never an error, never a dead end.
+// Small windows (docs/UI_DESIGN.md "Small windows"): from bpWideRoutes up the list sits beside the work
+// card; narrower, the list (a fixed height) is above it, the rows of buttons wrap, and the page scrolls.
 Item {
     id: page
+    property int gap: theme.gap
+    readonly property real boxW: ps.box.width
+    readonly property bool wide: boxW >= theme.bpWideRoutes
+    readonly property int listH: 232
+    // the work card needs this much to show video, map and both button rows (more when they wrap)
+    readonly property int workMin: wide ? 560 : 900
+    readonly property real workH: wide ? Math.max(ps.height, workMin) : Math.max(ps.height - listH - gap, workMin)
     readonly property var rs: bridge.routes || ({})
     readonly property var items: rs.items || []
     readonly property bool busy: rs.busy === true
@@ -134,10 +143,18 @@ Item {
         return "Starts in the middle of the map. Pause on a landmark, then move the route until you sit on it."
     }
 
+    PageScroll {
+        id: ps
+        anchors.fill: parent
+        contentMinHeight: page.wide ? page.workH : page.listH + page.gap + page.workH
+
     // ------------------------------------------------------------------ list of trials
     Card {
         id: listCard
-        width: Math.max(200, Math.min(260, 2 * Math.floor(page.width * 0.12))); height: page.height  // even: crisp at 150 %
+        // even: crisp at 150 %
+        width: page.wide ? Math.max(200, Math.min(260, 2 * Math.floor(page.boxW * 0.12))) : page.boxW
+        height: page.wide ? page.workH : page.listH
+        bodyNatural: 0
         eyebrow: "Recent trials"
         title: page.items.length ? page.items.length + (page.items.length === 1 ? " route" : " routes")
                                    + ((page.rs.waiting || 0) > 0 ? " · " + page.rs.waiting + " waiting" : "")
@@ -222,6 +239,7 @@ Item {
                 Text {
                     width: parent.width
                     horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.WordWrap
                     text: page.rs.state === "idle" ? "Looking for recorded trials…"
                         : page.rs.state === "error" ? "Could not read the trials"
                         : "Nothing to place yet"
@@ -262,7 +280,11 @@ Item {
     // ------------------------------------------------------------------ watch back + place
     Card {
         id: workCard
-        x: listCard.width + 16; width: 2 * Math.floor((page.width - x) / 2); height: page.height
+        objectName: "workCard"
+        x: page.wide ? listCard.width + page.gap : 0
+        y: page.wide ? 0 : listCard.height + page.gap
+        width: 2 * Math.floor((page.boxW - x) / 2); height: page.workH
+        bodyNatural: 0
         eyebrow: "Watch back and place"
         title: page.sel ? page.sel.mapName + " · " + page.sel.when : "Optional"
         actions: [
@@ -278,8 +300,8 @@ Item {
             anchors.fill: parent
             readonly property int gap: 16
             // three lines once generators were moved: why a stretch was off, and what its footage shows
-            readonly property int summaryH: page.sel !== null && ((page.sel.start.pins || []).length > 1 || page.lost > 0) ? 46 : 18
-            readonly property int bottomH: summaryH + 8 + 32
+            readonly property int summaryH: page.sel !== null && ((page.sel.start.pins || []).length > 1 || page.lost > 0 || !wide) ? 46 : 18
+            readonly property int bottomH: summaryH + 8 + actionsRow.height
             readonly property int mainH: height - bottomH - 12
             // side by side down to the smallest window (568 px here): stacked, the map would be a strip
             readonly property bool wide: width >= 540
@@ -357,10 +379,14 @@ Item {
                     id: nudges
                     y: caption.y + caption.height + 8
                     width: parent.width
-                    height: 72
+                    // narrow: undo / redo go to a third row (and the size value under its buttons)
+                    readonly property bool wrapUndo: turnRow.width + 12 + undoRow.width > width
+                    readonly property bool wrapSize: sizeButtons.width + 12 + sizeValue.implicitWidth > width
+                    height: 72 + (wrapUndo || wrapSize ? 40 : 0)
                     readonly property bool on: page.sel !== null && placer.hasMap && !page.busy && !placer.frozen
                     // size: the second row, with the value beside the buttons that change it
                     Row {
+                        id: sizeButtons
                         objectName: "sizeRow"
                         y: 40
                         spacing: 4
@@ -370,9 +396,10 @@ Item {
                         ActionButton { text: "+10%"; pad: 16; enabledLook: nudges.on && placer.size < placer.sizeMax; Accessible.name: "Make the route 10 percent larger"; onClicked: placer.nudgeSize(0.1) }
                     }
                     Text {
+                        id: sizeValue
                         objectName: "sizeReadout"
-                        anchors.right: parent.right
-                        y: 40
+                        x: nudges.wrapSize ? 0 : nudges.width - width
+                        y: nudges.wrapSize ? 80 : 40
                         height: 32
                         verticalAlignment: Text.AlignVCenter
                         text: "Size " + Math.round(placer.size * 100) + "%"
@@ -381,6 +408,7 @@ Item {
                         font.pixelSize: 12
                     }
                     Row {
+                        id: turnRow
                         spacing: 4
                         ActionButton { text: "−90°"; pad: 16; enabledLook: nudges.on; Accessible.name: "Turn 90 degrees left"; onClicked: placer.nudgeTurn(-90) }
                         ActionButton { text: "−5°"; pad: 16; enabledLook: nudges.on; Accessible.name: "Turn 5 degrees left"; onClicked: placer.nudgeTurn(-5) }
@@ -388,7 +416,9 @@ Item {
                         ActionButton { text: "+90°"; pad: 16; enabledLook: nudges.on; Accessible.name: "Turn 90 degrees right"; onClicked: placer.nudgeTurn(90) }
                     }
                     Row {
-                        anchors.right: parent.right
+                        id: undoRow
+                        x: nudges.width - width
+                        y: nudges.wrapUndo ? (nudges.wrapSize ? 80 : 80) : 0
                         spacing: 4
                         IconButton { objectName: "undoPlacement"; glyph: "undo"; label: "Undo"; enabledLook: nudges.on && placer.canUndo; onClicked: placer.undo() }
                         IconButton { objectName: "redoPlacement"; glyph: "redo"; label: "Redo"; enabledLook: nudges.on && placer.canRedo; onClicked: placer.redo() }
@@ -441,7 +471,12 @@ Item {
                 visible: page.sel !== null
                 y: summary.y + summary.height + 8
                 width: parent.width
-                height: 32
+                // narrow: Save goes to a second line, with the stop / suggestion buttons left of it
+                readonly property bool twoLines: leftActs.width + 24 + saveBtn.width > width
+                readonly property real midLeft: twoLines ? 0 : leftActs.width
+                readonly property real midY: twoLines ? 40 : 0
+                readonly property real midRoom: saveBtn.x - midLeft - 24
+                height: twoLines ? 72 : 32
                 readonly property bool on: page.sel !== null && placer.hasMap && !page.busy
                 readonly property bool editable: on && !placer.frozen
                 readonly property var sugs: page.pbSel.state === "ready" ? (page.pbSel.suggestions || []) : []
@@ -469,10 +504,11 @@ Item {
                     id: pinRow
                     objectName: "stopActions"
                     visible: placer.selStop !== null && page.pbMine
-                    x: leftActs.width + Math.max(6, Math.round((saveBtn.x - leftActs.width - width) / 2))
+                    x: actionsRow.midLeft + Math.max(actionsRow.twoLines ? 0 : 6, Math.round((saveBtn.x - actionsRow.midLeft - width) / 2))
+                    y: actionsRow.midY
                     spacing: 8
                     Text {
-                        visible: implicitWidth + 130 <= saveBtn.x - leftActs.width - 24
+                        visible: implicitWidth + 130 <= actionsRow.midRoom
                         height: 32
                         verticalAlignment: Text.AlignVCenter
                         text: placer.selStop !== null ? placer.stopName(placer.selStop) : ""
@@ -493,8 +529,9 @@ Item {
                 Row {
                     id: sugRow
                     objectName: "suggestions"
-                    visible: !pinRow.visible && actionsRow.sugs.length > 0 && width <= saveBtn.x - leftActs.width - 24
-                    x: leftActs.width + Math.round((saveBtn.x - leftActs.width - width) / 2)
+                    visible: !pinRow.visible && actionsRow.sugs.length > 0 && width <= actionsRow.midRoom
+                    x: actionsRow.midLeft + Math.round((saveBtn.x - actionsRow.midLeft - width) / 2)
+                    y: actionsRow.midY
                     spacing: 4
                     IconButton {
                         glyph: "left"; label: "Previous suggestion"
@@ -526,7 +563,8 @@ Item {
                 ActionButton {
                     id: saveBtn
                     objectName: "placeRoute"
-                    anchors.right: parent.right
+                    x: actionsRow.width - width
+                    y: actionsRow.midY
                     text: page.sel !== null && page.sel.state === "placed" ? "Save placement" : "Place route here"
                     primary: true
                     minWidth: 140
@@ -535,5 +573,6 @@ Item {
                 }
             }
         }
+    }
     }
 }

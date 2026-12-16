@@ -4,10 +4,11 @@ import QtQuick.Shapes
 // Something the player found THIS trial (bridge.discovered), drawn where they found it. Same shape
 // language as the map markers, plus a "yours" mark so it never reads as a mere candidate spot:
 //   generator  diamond inside a white diamond keyline. seen = hollow, worked on = solid orange,
-//              completed = green + tick (like a completed gen).
+//              completed = green + tick (like a completed gen). stood = the player stood at it without a key
+//              or a label (cf0e4c2): drawn like "worked on", dimmer (no new colour: the same fill at 55 %).
 //   exit gate  the gate bar on a dark badge with a gate-blue border: "a gate you saw / touched is
 //              HERE". Once the gates are powered the badge grows and a gate ring breathes around it
-//              (the powered-gate motion, docs/UI_DESIGN.md); calm after the trial.
+//              (the powered-gate motion, docs/UI_DESIGN.md); calm after the trial. stood: the bar dimmer.
 //   chest / totem / hook  small, quiet outlines in `minor`: a square, a triangle, a T.
 //   What the player DID at a place (PlaceObserved) - quieter than generators and gates (a trial can hold
 //   15+ vaults), never animated, never ringed, drawn UNDER the objectives:
@@ -34,6 +35,8 @@ Item {
     property real hair: 1          // basement: its rim is one device pixel
     property bool small: false     // basement: no word, the glyph only
     readonly property bool isArea: kind === "basement"
+    readonly property bool stood: discState === "stood"
+    readonly property real stoodDim: 0.55
     // the basement IS the approximate form (an area): its soft fill and rim say so, its label stays legible
     opacity: approx && !isArea ? 0.5 : 1.0
     width: 0
@@ -137,6 +140,7 @@ Item {
         Shape {
             x: -gen.s / 2; y: -gen.s / 2
             width: gen.s; height: gen.s
+            opacity: dm.stood ? dm.stoodDim : 1.0
             preferredRendererType: Shape.CurveRenderer
             ShapePath {
                 readonly property bool hollow: dm.discState === "seen"
@@ -184,7 +188,7 @@ Item {
             SequentialAnimation on opacity {
                 running: gateRing.visible && !dm.calm
                 onStopped: gateRing.opacity = 0.9
-                loops: Animation.Infinite
+                loops: 3  // nothing animates while nothing changes: a change pulses 3 times, then a still mark
                 NumberAnimation { to: 0.3; duration: 1400; easing.type: Easing.InOutSine }
                 NumberAnimation { to: 0.9; duration: 1400; easing.type: Easing.InOutSine }
             }
@@ -198,6 +202,7 @@ Item {
             border.width: Math.round(1.5 * dm.k * 2) / 2
             Rectangle {
                 anchors.centerIn: parent
+                opacity: dm.stood ? dm.stoodDim : 1.0
                 width: dm.vertical ? Math.round(4 * dm.k) : Math.round(parent.width * 0.62)
                 height: dm.vertical ? Math.round(parent.height * 0.62) : Math.round(4 * dm.k)
                 radius: Math.round(2 * dm.k)

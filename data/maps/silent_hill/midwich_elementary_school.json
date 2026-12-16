@@ -349,5 +349,171 @@
       "edge": "south",
       "note": "yellow exit-gate bar on the wiki drawing (Ground/1st Floor); not verified in game"
     }
-  ]
+  ],
+  "expected": {
+    "spots": [
+      {
+        "id": "gen_text_1",
+        "kind": "generator",
+        "pos_m": [
+          32.0,
+          32.0
+        ],
+        "floor": "ground",
+        "sigma_m": 9.0,
+        "weight": 0.28,
+        "p_present": 1.0,
+        "stability": "fixed",
+        "anchor": "map_centre:The Courtyard (middle of the map)",
+        "source": "Dead by Daylight Wiki, map page (The Courtyard (middle of the map) tied to the published map centre box of the nothing)",
+        "source_url": "https://deadbydaylight.wiki.gg/wiki/Midwich_Elementary_School",
+        "accessed": "2026-12-15",
+        "quote": "The Courtyard contains a Generator.",
+        "note": "The courtyard is the middle of the school (page); 64 sqT lower floor."
+      },
+      {
+        "id": "gate_1",
+        "kind": "exit_gate",
+        "pos_m": [
+          32.5,
+          0.0
+        ],
+        "floor": "ground",
+        "sigma_m": 5.0,
+        "weight": 0.5,
+        "stability": "unknown",
+        "anchor": "floorplan_gate_1",
+        "source": "BHVR layout diagram (wiki AltMapOutline), green exit bar (tools/extract_layout.py); patch 8.1.0 'updated the placement of the Exit Gates' - the diagram may predate it",
+        "note": "yellow exit-gate bar on the wiki drawing (Ground/1st Floor); not verified in game"
+      },
+      {
+        "id": "gate_2",
+        "kind": "exit_gate",
+        "pos_m": [
+          32.5,
+          64.0
+        ],
+        "floor": "ground",
+        "sigma_m": 5.0,
+        "weight": 0.5,
+        "stability": "unknown",
+        "anchor": "floorplan_gate_2",
+        "source": "BHVR layout diagram (wiki AltMapOutline), green exit bar (tools/extract_layout.py); patch 8.1.0 'updated the placement of the Exit Gates' - the diagram may predate it",
+        "note": "yellow exit-gate bar on the wiki drawing (Ground/1st Floor); not verified in game"
+      }
+    ],
+    "main_building": "unknown",
+    "killer_shack": "unknown",
+    "tile_slots": "fixed",
+    "exit_gates": "varies",
+    "mirrored_or_rotated": "unknown",
+    "facts": [
+      {
+        "about": "layout",
+        "claim": "The outer walls never change between iterations of a map (8 m segments).",
+        "quote": "The Wiki measures Map Sizes based on the length and structure of the outer walls surrounding all outdoor Maps, as it was discovered that they are constructed from segments that are exactly 8 metres in length (column to column) and never change between different iterations of a Map.",
+        "source_url": "https://deadbydaylight.wiki.gg/wiki/Realms",
+        "accessed": "2026-12-15",
+        "status": "read"
+      },
+      {
+        "about": "tile_slots",
+        "claim": "Minor tiles are placed and rotated randomly; major tiles with large structures tend to stay in the same location.",
+        "quote": "The Trial Grounds in Dead by Daylight come in a variety of sizes and consists of Tiles that are placed semi-procedurally between different Trials on the same Map. Minor tiles can be placed and rotated randomly, whereas major tiles with large structures tend to remain in the same location. Most Map tiles come in one of three sizes: 16x16, 16x32, or 32x32 metres.",
+        "source_url": "https://deadbydaylight.wiki.gg/wiki/Realms",
+        "accessed": "2026-12-15",
+        "status": "read"
+      },
+      {
+        "about": "generators",
+        "claim": "7 generators per ranked trial in predetermined locations; more possible locations than generators.",
+        "quote": "A regular ranked Trial spawns a total of 7 Generators in predetermined locations throughout the environment. As there are more possible spawn locations than Generators, whether one spawns in a given location or not varies between Trials on the same Map.",
+        "source_url": "https://deadbydaylight.wiki.gg/wiki/Generators",
+        "accessed": "2026-12-15",
+        "status": "read"
+      },
+      {
+        "about": "exit_gates",
+        "claim": "2 exit gates, located randomly in the outer border wall (3 in 2v8); placement logic changed in 8.1.0.",
+        "quote": "All regular Maps spawn with 2 Exit Gates, which are located randomly in the outer border wall surrounding the perimeter of the Map.",
+        "source_url": "https://deadbydaylight.wiki.gg/wiki/Exit_Gates",
+        "accessed": "2026-12-15",
+        "status": "read"
+      },
+      {
+        "about": "tile_slots",
+        "claim": "Tile CATEGORY per slot is fixed per map; which tile of the category and its rotation are random (2023 guide, 7.4.0).",
+        "quote": "the category of tile will always be in the same spot every time you load into that specific map. What is random is which tile is generated within that category, and which way it is rotated.",
+        "source_url": "https://steamcommunity.com/sharedfiles/filedetails/?id=2904838739",
+        "accessed": "2026-12-15",
+        "status": "read"
+      },
+      {
+        "about": "main_building",
+        "claim": "Main building layout fixed per map, may be rotated; the killer shack is always the same except for orientation (2023 guide, 7.4.0).",
+        "quote": "will always have the same layout on its particular map ... They may also be rotated in different orientations ... many maps always have the main building in the same orientation. / [Killer Shack] is always the same, except for orientation.",
+        "source_url": "https://steamcommunity.com/sharedfiles/filedetails/?id=2904838739",
+        "accessed": "2026-12-15",
+        "status": "read"
+      },
+      {
+        "about": "other",
+        "claim": "The Realm consists of 1 Map and is set in an elementary-school theme.",
+        "quote": "The Realm consists of 1 Map and is set in an elementary-school theme.",
+        "source_url": "https://deadbydaylight.wiki.gg/wiki/Silent_Hill",
+        "accessed": "2026-12-15",
+        "status": "read"
+      },
+      {
+        "about": "main_building",
+        "claim": "The Courtyard sits in the middle of the Map and can be accessed from numerous entrances.",
+        "quote": "The Courtyard sits in the middle of the Map and can be accessed from numerous entrances.",
+        "source_url": "https://deadbydaylight.wiki.gg/wiki/Midwich_Elementary_School",
+        "accessed": "2026-12-15",
+        "status": "read"
+      },
+      {
+        "about": "other",
+        "claim": "On the Map, there is a Secret Room located in the Clock Tower out in the courtyard of the school.",
+        "quote": "On the Map, there is a Secret Room located in the Clock Tower out in the courtyard of the school.",
+        "source_url": "https://deadbydaylight.wiki.gg/wiki/Midwich_Elementary_School",
+        "accessed": "2026-12-15",
+        "status": "read"
+      },
+      {
+        "about": "tile_slots",
+        "claim": "Applied a pass on both the interior (classroom) and exterior tiles, updating the Gameplay and adding new exterior tiles for variation.",
+        "quote": "Applied a pass on both the interior (classroom) and exterior tiles, updating the Gameplay and adding new exterior tiles for variation.",
+        "source_url": "https://deadbydaylight.wiki.gg/wiki/Midwich_Elementary_School",
+        "accessed": "2026-12-15",
+        "status": "read"
+      },
+      {
+        "about": "layout",
+        "claim": "Revisited the school to find a better combination of obstacles and reduce the long unimpeded Line of Sight down the school corridors.",
+        "quote": "Revisited the school to find a better combination of obstacles and reduce the long unimpeded Line of Sight down the school corridors.",
+        "source_url": "https://deadbydaylight.wiki.gg/wiki/Midwich_Elementary_School",
+        "accessed": "2026-12-15",
+        "status": "read"
+      }
+    ],
+    "checks": [
+      {
+        "kind": "generator",
+        "trials": 2,
+        "stops": 7,
+        "median_m": 22.6,
+        "chance_median_m": 25.7,
+        "hit_rate": 0.14,
+        "chance_hit_rate": 0.05,
+        "hit_m": 8.0,
+        "p_value": 0.2709,
+        "verdict": "no_better_than_chance",
+        "checked": "2026-12-15",
+        "note": "control: the placed trials against each other (2 pairs): median 25.3 m vs chance 18.7 m, within 8 m 0.00 vs 0.12"
+      }
+    ],
+    "verified": false,
+    "imported": "2026-12-15"
+  }
 }

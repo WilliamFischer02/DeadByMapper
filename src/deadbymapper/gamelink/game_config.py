@@ -9,12 +9,14 @@ in GameUserSettings.ini and axis ``Scale=`` values in Input.ini).
 
 from __future__ import annotations
 
+import math
 import os
 import re
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from ..config.paths import dbd_config_dirs
 
@@ -61,16 +63,19 @@ def parse_ini(text: str, path: Path | None = None) -> IniFile:
 MAX_INI_BYTES = 4 * 1024 * 1024  # a config file is a few kB; never slurp something else
 
 
-def read_bytes_shared(path: Path) -> bytes:
+def read_bytes_shared(path: Path, offset: int = 0, limit: int = MAX_INI_BYTES) -> bytes:
     """Read a file the GAME owns without getting in its way: opened for reading only, sharing read, write
     AND delete. Python's own ``open`` on Windows shares read and write but not delete, which would stop
     the game from renaming or deleting its own file during our read (review 8). Windows refuses to
     REPLACE a file anybody holds open, whatever the reader shares - so the handle lives only for this
     one read (well under a millisecond) and the watcher reads only after a change has held still.
-    We never write, lock or keep the handle."""
+    We never write, lock or keep the handle. ``offset`` / ``limit``: at most ``limit`` bytes from
+    ``offset`` on (the log tail reads its new bytes this way)."""
+    offset, limit = max(0, int(offset)), max(0, int(limit))
     if sys.platform != "win32":
         with path.open("rb") as f:
-            return f.read(MAX_INI_BYTES)
+            f.seek(offset)
+            return f.read(limit)
     import ctypes
     import msvcrt
     from ctypes import wintypes
@@ -93,7 +98,8 @@ def read_bytes_shared(path: Path) -> bytes:
         close(handle)  # never leave a handle on the game's file behind
         raise
     with os.fdopen(fd, "rb") as f:
-        return f.read(MAX_INI_BYTES)
+        f.seek(offset)
+        return f.read(limit)
 
 
 def read_ini(path: Path) -> IniFile:
@@ -168,6 +174,36 @@ def read_perception_settings(config_dir: Path | None = None) -> dict[str, str]:
     frame cap, the Input.ini smoothing flags, ...): ``read_game_settings(...).values`` - whitelisted keys
     only. Empty when no config folder is found."""
     return read_game_settings(config_dir).values
+
+
+# --------------------------------------------------------------------------- parsed values
+# ONE parser per setting that steers perception or a privacy mask. Each returns the value or None
+# (unknown: absent, not a number, not finite, or outside the range the app accepts); the CALLER decides
+# what unknown means (perception: the default with a health detail; a privacy mask: the widest mask).
+HUD_SCALE_RANGE = (0.5, 1.5)  # HudScaleFactor / 100 (a 0 in the file gave every HUD region zero area)
+HUD_SCALES_POSSIBLE = tuple(round(0.5 + 0.05 * n, 2) for n in range(21))  # the range in 5 % steps (masks)
+FOV_RANGE_DEG = (60.0, 130.0)  # FieldOfView, horizontal degrees
+
+
+def _number_in(settings: Any, key: str, lo: float, hi: float, scale: float = 1.0) -> float | None:
+    try:
+        raw = settings.get(key)
+        if raw is None or str(raw).strip() == "":
+            return None
+        v = float(str(raw).strip().rstrip("fF")) * scale
+    except (AttributeError, TypeError, ValueError):
+        return None
+    return v if math.isfinite(v) and lo <= v <= hi else None
+
+
+def hud_scale(settings: Any) -> float | None:
+    """The game's HUD scale as a fraction (``HudScaleFactor`` / 100), or None when it is unknown."""
+    return _number_in(settings, "HudScaleFactor", *HUD_SCALE_RANGE, scale=0.01)
+
+
+def field_of_view(settings: Any) -> float | None:
+    """The game's field of view in degrees (``FieldOfView``, measured to be HORIZONTAL), or None when unknown."""
+    return _number_in(settings, "FieldOfView", *FOV_RANGE_DEG)
 
 
 # --------------------------------------------------------------------------- the whitelist

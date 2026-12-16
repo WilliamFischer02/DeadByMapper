@@ -76,6 +76,13 @@ The app starts the digest as a child process: the same executable with `--digest
   every learner), so the next digest continues with the next learner.
 - **A stopped digest owes, it does not aggregate.** The sections whose evidence changed are listed in
   the ledger (`aggregate_pending`) and rebuilt by the next digest, or on their own when the app is idle.
+- **Heavy sections wait for the end of a queue.** While more sessions are queued, a section whose last
+  aggregate took more than `HEAVY_AGGREGATE_S` (10 s; time held by a trial not counted; today only
+  `audio_cues`, 1-2 min on the owner's 52 sessions) stays owed in `aggregate_pending`, together with whatever is built on it, and is
+  rebuilt once, after the last session (an app closed in between keeps the debt in the ledger). Never
+  deferred: a purge of sound that is not provably the game's (`purge_pending` in the ledger, also after an
+  ended digest) and learners with `never_defer` (`mouse_yaw`, `gate_appearance`: other learners or the live
+  app read their SECTION, which the evidence links do not show).
 - The worker writes its own log (`logs/digest.log`) and reports through `run/digest.result.json`
   (with the token the app gave it: a result left by an older worker is not believed). The knowledge
   folder is shared by two processes: every document is replaced as a whole (temp file per process +
@@ -138,6 +145,46 @@ Every learner follows one contract (`learning/learner.py`): `extract(session) ->
 Learners are auto-discovered from `learning/learners/*.py` (module-level `LEARNERS`), ordered by
 `requires`. `learners/sessions.py` is the minimal reference.
 
+## Map training (learning/readiness.py): how well a map is trained, honestly
+The Maps page (list and the map's own panel), the Learning page and the pane's quality line show one
+training level per map. It is a pure function of what the knowledge base really holds (`map_layout`
+section: trials, placements by hand and automatic, generator spots and how many trials agree on each,
+their spread), the map data (outline, floors, checked in game) and the turn rate's certainty.
+
+    a(n)   = 0 (n < 2), 0.6 (n = 2), 1.0 (n >= 3)      weight of a generator spot n trials agree on
+    C      = sum a(n) over the map's learned spots      confirmed spots
+    S      = spots seen at all
+    R      = routes placed by hand + sum(conf) of automatic fits the learner accepted (conf >= 0.75)
+    Q      = clamp(1 - (median spread of the confirmed spots - 1.5 m) / 6 m, 0.5, 1)   (1 without any)
+    P      = 1 - exp(-trials / 6)
+    terms  = 0.10 P + 0.25 (1 - exp(-R / 3)) + 0.50 min(1, C / 7) Q + 0.05 min(1, S / 10) [+ 0.10 walked]
+    base   = terms / 0.90       (/ 1.00 once the walked share of the outline is measured; not yet)
+    score  = 0.70 base, then
+             < 0.35 unless C >= 3 and the turn rate is not rough                 (gate to "Finds areas")
+             < 0.70 unless MEASURED: >= 3 trials checked, >= 2 correct locks, 0 wrong, one floor
+             = 0.70 + 0.30 min(1, correct / 5) once that gate is open           ("Locks on")
+    stage  = No data (no outline) | Outline only (never played) | Learning | Finds areas | Locks on
+
+- An untouched map is 0, a map without an outline is 0 - no friendly minimum.
+- Nothing reaches **Locks on** without measured correct locks on real trials: that number comes from the
+  autofit lane later (`FitMeasure`: trials scored, correct locks, false locks, median error). There are
+  none today, so no map can reach it; a two-floor map stops below it whatever is measured.
+- Agreeing data never lowers the score: every term grows with more trials, routes, accepted fits, spots
+  and confirmations (a test walks those steps). Only data that DISAGREES pulls it down: spots that spread
+  (Q) and a turn rate that becomes rough again.
+- **What limits it** is the first unmet item of: outline, played, floors, a placed route (or "the
+  automatic fits compete"), three confirmed spots, spots that agree, a settled turn rate, a checked lock,
+  more confirmed spots, an outline checked in game.
+- **What is likely left** (Learning -> Finds areas) simulates more placed trials at the player's OWN pace
+  - confirmed spot weight gained per placed route after each map's first, pooled over the maps with two or
+  more placed routes - when at least 3 such routes exist, else at a guessed 1.5 per trial; the sentence
+  always names its basis. Beyond Finds areas nobody can say how many trials a lock takes until locks are
+  checked, and it says "unknown". On the owner's knowledge (2026-12-15): measured pace 0.12 per placed
+  trial (5 routes on 4 maps), the best maps at 0.19 (Thompson House, Disturbed Ward), "about 20-25 more
+  placed trials" - the spots of different trials rarely agree yet.
+- All targets (7 confirmed spots, R / 3, trials / 6, the 0.35 / 0.70 stage lines) are GUESSES, named
+  constants in `readiness.py`, to be replaced by what the autofit lane measures.
+
 ## Timeline items (shared vocabulary between learners)
 `trial_timeline` turns a recorded trial into items other learners consume
 (`learning/labels.py` is authoritative): `state`, `trial`, `gen_counter`, `interaction`, `status`,
@@ -164,6 +211,18 @@ uv run python tools/learn.py prune --keep-gb 5
 uv run python tools/learn.py tidy [--apply]      # sessions in which nothing was played: list / delete
 uv run python tools/session_media.py <session> --frames 30 --out <dir>   # look inside a session
 ```
+
+## The background recorder (records while the app is closed)
+`DeadByMapper.exe --recorder` (installed and run from its own folder by `scripts\recorder.ps1`) records
+sessions in exactly this format **even when the Learn mode switch is OFF**: it is a separate program you
+start on purpose. It records only while Dead by Daylight runs and the app is closed, with the same masks
+and gates (names blacked out, game sound only, gated input incl. F9 / F10 / F8 / F6). When you start the
+app it closes its session and hands over in about a second (a trial in progress is split in two
+sessions; the app records the rest only if ITS Learn mode is on); when you close the app it takes over
+again. It never digests: the app learns from its sessions at its next start and applies the footage
+budget to them. It never deletes anything; above the budget + 10 GB it pauses until the app has tidied
+up. Stop: `scripts\recorder.ps1 stop` (a clean exit). Status: `recorder.ps1 status`, `recorder.status.json`,
+`logs\recorder.log`, and one line in the app's log at every app start.
 
 ## Fair play and privacy (docs/FAIR_PLAY.md is binding)
 - Learn mode observes exactly what normal mode observes - the player's own screen, the game's own

@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Window
 
 // One rail target: a 24 px icon over a short caption in a 64 x 60 hit area (>= 44 px both ways).
 // Selected = filled tile + full-ink icon + a 3 px accent bar at the rail edge (shape AND colour).
@@ -18,9 +19,12 @@ FocusScope {
     property string badge: ""         // "" | "rec" | "warn" | "count"
     property int badgeCount: 0
     property string caption: label    // what sits under the icon (the pane button shows its state)
+    // small window (docs/UI_DESIGN.md "Small windows"): a 44 x 44 icon-only target (still >= 44 px); the
+    // caption goes, the tooltip and the accessible name keep the words
+    property bool compact: false
     signal activated()
 
-    width: 64; height: 60
+    width: compact ? 44 : 64; height: compact ? 44 : 60
     activeFocusOnTab: true
     Accessible.role: kind === "pane" ? Accessible.Button : Accessible.PageTab
     Accessible.name: rb.tip !== "" ? rb.tip : rb.label
@@ -42,8 +46,8 @@ FocusScope {
     // selected: an accent bar on the rail's inner edge (position, not just a fill colour)
     Rectangle {
         visible: rb.current
-        x: -8; y: 16
-        width: 3; height: rb.height - 32
+        x: rb.compact ? -6 : -8; y: rb.compact ? 10 : 16
+        width: 3; height: rb.height - 2 * y
         radius: 1.5
         color: theme.player
     }
@@ -82,6 +86,7 @@ FocusScope {
         }
     }
     Text {
+        visible: !rb.compact
         x: 0; y: 38
         width: rb.width
         height: 14
@@ -105,18 +110,24 @@ FocusScope {
     Rectangle {
         id: tipBox
         property bool wanted: false
+        // never past the window's right edge (a small window wraps the words instead)
+        readonly property real room: Math.max(160, (rb.Window.width > 0 ? rb.Window.width : 1080) - rb.mapToItem(null, rb.width + 16, 0).x - 12)
         visible: rb.tip !== "" && (wanted || rb.activeFocus)
         x: rb.width + 16
         y: Math.round((rb.height - height) / 2)
         z: 10
-        width: tipTxt.implicitWidth + 20; height: 28
+        width: Math.ceil(Math.min(tipTxt.implicitWidth + 20, room)); height: Math.max(28, Math.ceil(tipTxt.contentHeight) + 12)
         radius: theme.radiusTiny
         color: theme.surface2
         border.color: theme.hairlineStrong
         border.width: 1
         Text {
             id: tipTxt
-            anchors.centerIn: parent
+            x: 10
+            width: tipBox.width - 20
+            height: tipBox.height
+            verticalAlignment: Text.AlignVCenter
+            wrapMode: Text.WordWrap
             text: rb.tip
             color: theme.text
             font.family: theme.font

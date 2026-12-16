@@ -78,6 +78,15 @@ fair-play-reviewer agent blocks anything outside it.
   `...\knowledge` (timestamps, numbers, and short raw GAME-audio snippets: a few seconds around each
   cue plus up to 3 minutes of in-trial background per session as counter-examples) and prunes the
   raw media. Nothing is uploaded; no game art or audio is committed.
+- **The background recorder** (`DeadByMapper.exe --recorder`, `background_recorder.py`) records like
+  Learn mode **even when the Learn mode switch is OFF** - it is a separate program the owner starts on
+  purpose with `scripts\recorder.ps1 start`. It records ONLY while Dead by Daylight runs and the app is
+  closed (it hands over to the app when the app starts), with the SAME masks and gates as Learn mode:
+  the name column blacked out in stored video, sound only from the game's own process loopback, input
+  only through `InputGate` (game keys and the app's hotkeys, only while the game window is in front).
+  It never digests, never writes settings or the HUD calibration, never deletes anything, and pauses
+  by itself when the recordings folder is over the footage budget + 10 GB. Stop it with
+  `scripts\recorder.ps1 stop` (a request file, a clean exit); `recorder.ps1 status` says whether it runs.
 - **Reference overheads from the web**: `tools/fetch_overlays.py` is the only network code in the
   repo. It runs only when the user invokes it, downloads community overhead images listed in
   `data/overlays/sources.json` into the user's personal overlays folder, sends nothing about the

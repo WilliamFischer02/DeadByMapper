@@ -70,7 +70,7 @@ END_SLACK_S = 15.0  # the end screen's first reading may come this long after th
 #                     by the Esc-menu rule or a dark fade): still the evidence that the picture stopped
 TOO_LARGE = 1.05  # a route longer than the map's longest diagonal by this much cannot lie inside it
 MASK_HUD_STEP = 0.05  # margin around a known HUD scale
-MASK_HUD_SCALES = tuple(round(0.5 + 0.05 * n, 2) for n in range(21))  # 0.5 .. 1.5, what app._mask_hud_scale allows
+MASK_HUD_SCALES = tuple(round(0.5 + 0.05 * n, 2) for n in range(21))  # 0.5 .. 1.5: learn_capture.mask_hud_scale
 GATE_AT_WALL_M = 4.0  # an exit-gate mark within this of the outer wall "sits at the wall"
 OUTSIDE_TOL_M = 1.0  # a route point less than this outside the outline counts as inside (wall hugging)
 STEP_PAST_S = 0.6  # "previous event" skips one that is just behind the playhead (else it sticks there)
@@ -308,9 +308,11 @@ def recorded_hud_scales(session_dir: Path) -> tuple[float, ...]:
     makes it "not known": the whole range (review 10c)."""
 
     def scale_of(settings: Any) -> float:
-        v = float(settings["HudScaleFactor"]) / 100.0
-        if not MASK_HUD_SCALES[0] <= v <= MASK_HUD_SCALES[-1]:
-            raise ValueError(f"HUD scale {v}")
+        from ..gamelink.game_config import hud_scale
+
+        v = hud_scale(settings)
+        if v is None:
+            raise ValueError("HUD scale unknown")
         return v
 
     def scale_in(folder: Path) -> float:

@@ -31,13 +31,20 @@ there is only ever one live copy (`core/single_instance.py`, `bridge.dashboardFo
 - **Uncertainty is spatial.** The halo radius equals sigma, ghost rings show the alternative
   hypotheses, and a breathing pip means "still locating". The pane never shows a confidence
   percentage.
+- **Nothing animates while nothing changes; a waiting state is a still mark** (perf review 2026-12-16: the Game-link
+  pip kept the dashboard at 120 fps with the game closed, the status pip the pane at the screen's 165 Hz all trial).
+  No infinite animation, no free-running timer: a pulse marks a CHANGE of state, at most 3 times, then the mark
+  stands still. The one beat that follows the game (the heartbeat) is stepped at 10 Hz inside the bridge's own
+  refresh, only while shown, so it lands in the frames the content already costs. The pane repaints at most as often
+  as its content changes (30 Hz: the bridge's tick); no tween on the dot or the cone.
 - **Calm by default; motion means "act now".** Only these animate:
-  - the rank-1 generator ring breathes (1.4 s);
-  - a regressing gen pulses (1.1 s);
-  - the terror band and the lit heartbeat-meter segments beat at the measured bpm (chase = solid);
-  - powered exit-gate rings breathe (1.4 s) until the trial ends;
+  - the rank-1 generator ring breathes 3 times when a generator becomes rank 1;
+  - a regressing gen pulses 3 times, then a still ring (1.1 s);
+  - the terror band and the lit heartbeat-meter segments beat at the measured bpm, in 10 Hz steps (chase = solid);
+  - powered exit-gate rings breathe 3 times when the gates are powered;
   - the gens-left number pops once (240 ms) when it drops;
-  - the status pip breathes while loading or locating;
+  - the status pip pulses 3 times when the status word changes while loading or locating, then stands hollow;
+  - a dashboard card pip (Game link waiting, Learn recording) pulses 3 times when its state changes;
   - a switch of the shown placement cross-fades ONCE (400 ms; see "Position display" below);
   - a key's toast appears at once, its glyph pops once per press (240 ms) and it fades out over its last
     400 ms (see "Your keys answer at once").
@@ -192,7 +199,7 @@ guidance > next gen.
 ```
 ┌──────────────────────────────────────┐
 │ COAL TOWER •                  ◆ 5    │  header: map name (caps, 12 px DemiBold), rec dot, gens left
-│ ● LOCKED  ●●●○                       │  status pip + word, survivor pips (only once someone is lost)
+│ ● LOCKED ▂▄▆ 3 checkpoints · 1 min ago ●●●○ │  status pip + word, quality meter + basis, survivor pips
 │ ▬▬▬▬▬▬▬▬▬▬ ▬▬▬▬▬▬▬▬▬▬ ──────────     │  heartbeat meter (here tier 2 of 3), hidden while silent
 │┌────────────────────────────────────┐│
 ││            map canvas              ││  north-up, metres, fit to bbox, 8 m grid
@@ -230,6 +237,55 @@ guidance > next gen.
   numbers / words, tile letters and structure labels, and the footer's "reference, may differ" legend
   and "noted" tally. The scale bar (the only text on the map) stays at 10 px; markers keep their
   shapes; the footer hint line elides.
+
+### Zoom on lock (`MapCanvas`, the Minimap card's ZOOM switch On lock | Off)
+Only when the display governor grants a dot AND the status is LOCKED (`disp` "" or "dot"), on a map with
+an outline and one floor, during a trial: the pane zooms in 1.6x (`zoomK`) so the area around the player
+reads larger.
+- **Hysteresis, never pumping**: in after the lock has held 2 s, out after it has been gone 1.5 s; a short
+  wobble (LOCKED -> CONVERGING -> LOCKED within 1.5 s) changes nothing. Out AT ONCE when the dot itself
+  goes (area, none, breadcrumb, the trial ends, the switch is turned off).
+- **Eased**: 600 ms in / out (InOutCubic). The view is recomputed, never a bitmap zoom: strokes stay 1 px,
+  text is laid out at its size.
+- **Centred, no dead space**: a dead-zone camera centres on the player when the zoom starts and
+  re-centres an axis (350 ms) only when the player has left the middle 40 % of the view on it; the centre
+  is clamped so the view never shows space beyond the map's border (on an axis where the zoomed map is
+  smaller than the view it stays centred). Between re-centrings nothing is re-tessellated.
+- Never for an area, an estimate, a breadcrumb or a two-floor map (`map.multiFloor`), whatever the status,
+  and not once the exit gates are powered: the gates are at the map's edges and the hint sends the player
+  to one (the first render had the remembered gate off the zoomed view).
+- Zoomed, when the ringed NEXT generator is outside the view, a tab stands in for it at the edge, where the
+  line from the dot to it leaves the view: the generator's own diamond (upright, its state) in a dark disc
+  ringed like the marker (breathing with it) and a pointer on the disc towards it. The camera never moves
+  for it; in view, unzoomed, gates powered or no next generator: no tab (`nextGenHint`, scene `locked_hint`).
+- Zoomed, a marker whose box would cross the canvas edge is not drawn (a vector glyph is not clipped by
+  every backend). The software scene graph (offscreen QA) still draws long structure / outline strokes past
+  the canvas edge while zoomed; the GPU backend the app runs on clips them.
+- The setting: `ui.lock_zoom` (default on, saved; Minimap card ZOOM "On lock" | "Off"). QA: scene `locked_zoom` (`qa_scenes`), the demo zooms once its
+  lock has held.
+
+### Data quality, at all times (`bridge.quality`, `ui/quality.py`)
+Not only when uncertain: during a trial the pane and the Live page always say how good the position
+and its data are.
+- **Level** = three bars of rising height (`QualityMeter`), filled up to 0 none / 1 low / 2 medium /
+  3 high; empty bars stay as dim filled bars. Count + shape carry it, the colour repeats it (muted,
+  amber, blue, the player's colour). The level follows what the pane may DRAW: only a LOCKED dot is high;
+  "area" is low and "none" is none whatever the localizer believes; an estimate / re-locating is low,
+  narrowing down medium; route-only (stub map) and no map are none.
+- **Basis**: checkpoints this trial (generators and exit gates worked on or seen, with a place on the
+  route), the last one's age in coarse words ("just now", "2 min ago"), the map's training stage
+  ("map learning"), "turn rate rough" when it is. No percentages, no metres.
+- **What helps now**: "work on a generator: each one is a checkpoint", "another generator or an exit gate",
+  "keep moving: the route re-locates it", "nothing in game: two floors show an area at most", "map data
+  for this map" - never an unusual action, never a hotkey.
+- Pane: row 2 of the header after the status word - the meter, then the basis (10 px, elided first; the
+  map stage is dropped at size S; the meter never). The survivor pips moved to the right end of that row,
+  next to the generator counter. "What helps" goes into the ONE guidance line only where the hint was
+  already about the estimate ("Rough estimate — helps: another generator or an exit gate"): no second
+  guidance line.
+- Live page (Generator plan card, in a trial): POSITION caption + meter + "estimate · low confidence",
+  "Based on ...", "Helps now: ...".
+- Published change-only (the age word changes once a minute at most).
 
 ### When and as what (`settings.ui.pane_mode`, `settings.ui.pane_window`)
 - **Auto** (default): shown from the loading screen to the scoreboard. **On**: always (to position it,
@@ -392,6 +448,68 @@ The live pool grouped by realm, with status badges, on the left; the selected ma
 (click a row; the current map first) with the same detail the pane draws (MAP / TILES), the reference
 legend inside the map. A map without a layout says so ("the pane shows your route as a breadcrumb").
 
+**Map training** (`TrainingBar`, learning/readiness.py, docs/LEARNING.md "Map training"): every list row
+carries a 120 x 6 px bar (the owner's "accuracy bar on each map", 2026-12-15) - fill = the score 0..1, two
+notches where "Finds areas" (0.35) and "Locks on" (0.70) begin - and the score in percent beside it,
+right-aligned in a fixed column so the list reads as a column of numbers. An untouched map is an empty
+track and "0 %". A short row shortens the bar first (down to 40 px, 4 px high below 96 px); the map-data
+status pill (stub / partial / verified) stays in a row only where name + bar + percent + pill all fit,
+and is always on the map's own panel, right of the TRAINING line. That panel adds the stage word,
+"Limited by: ..." and "Likely left: ... (basis)". The list can be ordered "By realm" (headers) or "Best
+trained" (flat, score then name; a view choice, not saved). The Learning page lists every map played in
+learn mode, best trained first (`MapTrainingCard`, bar + percent + stage). Meaning is never colour-only:
+the number, the fill length, the notches and the word carry it; the colour repeats it (amber Learning,
+blue Finds areas, green Locks on, muted No data / Outline only). The percent is the readiness model's
+score, not a measured accuracy: the stage and the limit say what it rests on.
+
+### Small windows (a layout system, not per-page patches)
+The owner keeps the dashboard on a small side screen. Every page is usable from **640 x 400 logical px**
+up and readable at 480 x 800; the window's minimum is 480 x 400 (`dashMinW` / `dashMinH`). The rules
+come from breakpoints in `ui/theme.py`, read by every page:
+
+| Token | Value | What changes |
+|---|---|---|
+| `bpRailCompact` | window < 760 wide, or short | rail 56 px (`railWCompact`), 44 px icon targets, no captions (tooltips and accessible names still say the page), gutters 12 px, gaps 12 px |
+| `bpShort` | window < 560 high | no subtitle, no footer line, the activity pill shrinks to its glyph and word |
+| `bpThreeCol` | page >= 820 wide | Live: three cards in a row (the 960 x 680 dashboard keeps three) |
+| `bpTwoCol` | page >= 680 wide | Live: plan + pane card side by side, Learning beside; Learning / Calibrate: two columns |
+| `bpWideRoutes` | page >= 760 wide | Routes: the trial list beside the work card; narrower, the list (232 px) sits above it |
+
+- **Every page scrolls** (`PageScroll`): when the window is shorter than the page needs, the page
+  scrolls vertically (wheel, drag, the slim bar). Never sideways, never a card cut off. The gutter for
+  the bar is constant (12 px) - a gutter that came and went would change the layout width, the card
+  heights and whether the page scrolls: a binding loop.
+- **Cards size themselves** (`Card.naturalHeight` = header + body + padding). Stacked cards take their
+  natural height; side by side they share the row's height. A card's header actions move under the title
+  when the title would keep less than `minTitleW`; beside it, body content stays out of the band the
+  actions reach down into (`actionsReach`).
+- **Rows of controls** (`SettingRow`): label left, switch right; the switch moves under its label when
+  both do not fit. `SegmentedSwitch` sizes its segments from the longest word (never cut) and can be told
+  to `fit` a width. Rows of buttons wrap to a second line (Routes: Save on its own line, undo / redo on a
+  third row).
+- Texts either wrap, or elide with the whole value in a tooltip / the accessible name. Elision is a
+  design choice, overflow is a bug.
+- **The window comes up fully visible** (`ui/dashboard_window.py`): never larger than its screen's
+  available area (down to the minimum), pushed back onto a screen when it is partly off one, moved to the
+  primary screen when its screen is unplugged, refitted when the screen's area changes. A window that
+  already fits is never touched. Where the PLAYER puts and sizes it is saved (`ui.dashboard_x/y/w/h`, not the
+  pane's `window_*`) and restored at the next start, fitted to the screens there are then; a geometry the
+  fitter set itself (its screen was gone) is never saved, so the spot on the side screen survives a start
+  without it. Maximised / minimised states are not saved.
+- The map picker's popup is never larger than the window.
+- **Checked by a machine, then by eye**: `ui/layout_audit.py` walks the rendered item tree and fails on
+  text wider than its box, wrapped text taller than its box, text on text, a control on a control or a
+  text, a card on a card, and anything outside the window that is not inside something that scrolls.
+  `tests/test_ui_small_windows.py` runs it on every page at 640 x 400, 480 x 800, 800 x 600, 1080 x 720
+  and 1366 x 768, at every screenful of a scrolling page, plus the pane at size S, and proves the audit
+  catches each fault on a probe. `uv run python -m deadbymapper.ui.qa_sizes --out <dir> --knowledge <a
+  copy>` renders and audits every page at 480 x 400 ... 1366 x 768 (run it with `QT_SCALE_FACTOR` 1.5 / 2
+  too) - then LOOK at the images.
+- Software-renderer caveat: the software scene graph (offscreen QA, tests) does not clip a Shape to a
+  Flickable. At 100 % a scrolling page is drawn through one layer there; at 150 / 200 % (where a software
+  layer comes out empty) software renders can show stray glyphs of a scrolled page. The GPU backend the
+  app runs on clips every node.
+
 ### Common
 
 Interaction states: 150 ms hover colour fade, `pressed` while pressed, keyboard focus = a 2 px
@@ -425,6 +543,11 @@ The dashboard may be denser, but still uses the same tokens and type ramp:
       - simulate deuteranopia, protanopia and tritanopia on the screenshot;
       - every state is still distinguishable by shape.
 - [ ] 60 fps: QML profiler shows no binding loops and no per-frame JS allocation in MapCanvas.
+- [ ] Frame budget (`tests/test_ui_frame_budget.py`): idle dashboard and pane < 10 frames in 2 s once the start
+      has settled and no animation runs for ever; a walking trial with the heartbeat heard < 35 frames per second
+      per window. A path (Shape) is only handed a new list when what it draws changed: the open piece of trail and
+      the pointers are their own bridge properties (`aroundHead`, `aroundArrows`), the pins persist (a Repeater by
+      count), and `player` stays still under "area" / "none" (nothing of it is drawn).
 - [ ] No AI-generated-looking art: no gradients-for-the-sake-of-it, no glow soup, no random
       decorative blobs, no stock illustrations. Flat, functional, aligned to a 4 px grid.
 
@@ -446,15 +569,145 @@ The dashboard may be denser, but still uses the same tokens and type ramp:
   - F6 = I'm changing floor here (stairs / a drop; "Floor change noted", a step glyph; never a find).
 - No key toggles the pane yet: any new observed key needs the player's explicit OK (FAIR_PLAY).
 
-## 3-D map (SCAFFOLD, off, unreachable - docs/research/2026-12-15/3_map3d.md)
-`ui/map3d/` builds a 3-D scene from the map data (our own low-poly models, no assets) and draws it in the 2-D
-scene graph (`Map3DView.qml`, oblique projection: the floor plan is exactly the 2-D map, height goes up-right).
-Cut-away: inside a building the roof and everything above the player's level are hidden and the storey on view
-is cut open to its 1.2 m wall band; on stairs the upper floor appears at 0.58 / disappears at 0.42 of the flight;
-a floor that is not known is its own state (every floor a ghost outline, a thing of unknown floor a plumb line).
-Reference material is dashed and unfilled. No page shows it and no setting reaches it (`ENABLED = False`, pinned
-by tests/test_map3d.py); the full version keeps the marker language above as its overlay. Prototype renders:
-`uv run python -m deadbymapper.ui.map3d.proto --out <dir>`.
+## 3-D map (`ui.map_view` "3d" | "2d", default "3d"; VIEW on the Minimap card, 2D | 3D on the Maps page)
+One setting, both places; 2D stays one click away (a file that says "2d" keeps it). The renderer is our own
+(docs/research/2026-12-15/3_map3d.md, option B: low-poly models, parallel projection, painter's order, Qt Quick
+Shapes - no new dependency, renders offscreen).
+
+**The projection: from the south, tilted, yaw 0 on the pane.**
+
+    px = ox + x * s
+    py = oy + (y * sin(t) - z * Z_EXAG * cos(t)) * s        t = 45 deg, Z_EXAG = 1.8
+
+Ground y is squashed by sin t, height goes straight up. `Z_EXAG` is a DRAWING STYLE (walls and symbols read at a
+glance; nothing is measured from it), as are the 3.5 m outer wall, the 1 m floor plates and a two-floor map's floors
+drawn 7 m apart. px(x) and py(y) stay SEPARABLE: on the ground (z = 0) it is the 2-D mapping with a smaller y scale
+`sy = s * sin t`. `MapCanvas` has `s` and `sy`, and every 2-D layer uses `sy` for y: ground circles become ellipses
+(soft regions, terror ring, the halo), the heading cone and the trail are squashed with the ground, icons and labels
+stay upright and unsquashed, and the hit test (`tapMap`), the lock zoom (dead zone, clamp) and the edge tab use the
+same mapping - zoom on lock works in 3-D too. `ui/map3d/live.py` returns faces in ground metres
+`(u, v) = (x, y - z * ZK)`, `ZK = Z_EXAG cos t / sin t`; `Faces3D.qml` maps them with the canvas's `ox + u s`,
+`oy + v sy`, so a ground point lands exactly where the 2-D layers draw it (tested: the dot, a generator and the main
+building's corner undo to the same metres in 2-D and 3-D; a region covers the same metres).
+
+Everything that depends on where the player is - the dot, the trail, the soft regions, the terror ring, the badges
+of generators / gates / finds, the edge tab - is still drawn by the 2-D layers on the ground, under the same governor
+gates: "nothing appears in 3-D that 2-D would refuse" holds by construction, not by a second copy of the rules.
+
+| Layer (`bridge.map3d`) | What | Look |
+|---|---|---|
+| ground (2-D) | the canvas's own outline fill and 8 m grid, squashed | drawn first; what stands on the ground covers the grid |
+| `base` | the outer wall in 6 m pieces (`OUTER_WALL_H` 3.5 m; a piece facing the viewer 0.5 m, so it never hides the floor) with a light top edge (`m3dWallTop`); buildings; a short ground shadow (`m3dShadow`, down-right); two-floor maps as plates | three tones per solid from `m3dStruct`: roof / top 1.0 (a north roof slope 0.86), south wall 0.74, sides and inside 0.52; dark 1 px edges (`m3dEdge`). Reference buildings / shack (`fixed: false`) are translucent volumes (`m3dRefFill`, 45 %) with a dashed `refStroke` edge and a half shadow - on the pane only under TILES, as in 2-D. Faces edge-on to the view (east / west walls at yaw 0) have no area and are not drawn |
+| `objects` | learned generator / gate spots (`learned_*`, confidence from their spread: 1 at <= 2 m, 0.5 at 4 m), perceived ones (worked on / found), the finds of this trial WITH a pin (dropped pallet, vault window, gate, basement, generator) | models standing on the ground in the 2-D colours; a generator has a flat diamond base mark at its true spot and its 2-D badge stands on the model's top (`genTop`); a learned spot's alpha = 0.3 + 0.7 x confidence; an `approx` pin is dashed and translucent; an authored candidate gets no model. Under ~10 px per model (`symbolM * s < 10`) there are no models, only the flat glyphs: nothing piles up at 270 px |
+| `walls` / `inset` | walls the depth lane observed (`live.ObservedMap`, ROUTE frame) | the player's hue (`m3dSeen`), alpha by confidence (dashed below 0.5). On the map only with a LOCKED dot (through the pose's route -> map transform); otherwise in a walls inset (bottom left, 24 m across, centred on the player, route-frame orientation, tilted like the map) - only while the map view is shown without a dot (`ui.pane_center` "map"); the "around you" view is their place later |
+
+- Two floors: the upper floor is a plate floating above the ground floor (dashed plumb lines at its corners show
+  the gap). Pane: the floor is not known (no floor state yet) - every plate a ghost, nothing preferred. Maps page:
+  a floor switch (Ground | Upper); the floor not shown is drawn at 25 %.
+- The building the LOCKED dot is in loses its roof (cut-away). No dot (area, estimate, nothing): no building is
+  "yours".
+- The fit keeps `live.z_reserve(map)` metres of height above the map (one number per map: nothing that appears
+  later moves the map). A square map in a square pane is wider than tall once tilted: the map fills the width and
+  leaves a band above and below (the map is never cropped east / west - gates and generators sit at its edges).
+- Maps page only (no live layers there): drag left / right turns the model about the map's middle (`live.Turn`);
+  it opens a third of a turn round (30 deg, a three-quarter view in which every wall shows), a double-click goes
+  back there, dragged to 0 it is the pane's view. Turned, the model draws its own ground and grid and the 2-D labels
+  give way (they are not turned).
+- Cost: rebuilt on CHANGE only (map / tiles / the dot's building; spots and pinned finds; observed walls' `seq` or
+  the route -> map transform; the Maps page's turn, at most every 30 ms while dragging), never per frame.
+- The depth lane's contract: `ObservedMap(seq, walls=(ObservedWall(pts, confidence, height_m),...), cells=((x, y,
+  confidence),...), cell_m)`, ROUTE frame metres; `cells_from_grid` turns a log-odds grid into merged cells (at most
+  600 drawn). `bridge.set_observed(obs)` takes it on the Qt thread (the app side is the lead's to wire).
+- QA: `cmp_*` scenes render the same moment in 2-D and 3-D (Test Arena locked with lock zoom off / on, Thompson
+  House and Midwich under an area, the Maps page on the three maps, the arena dragged to north-up); `--fast` runs
+  only the scenes asked for, `--dash-size WxH` sizes the dashboard. Older scenes: `places_3d`, `walls_3d`,
+  `places_3d_estimate`, `area_3d`, `walls_inset`, `maps_3d*`. The prototype view `Map3DView.qml` and `map3d.proto`
+  stay a prototype.
+
+## Around you (`ui.pane_center` "you" | "map", default "you"; CENTRE on the Minimap card)
+Where the player is on the PUBLISHED map is earned in a third to half of the trials at best, after minutes; where
+they are relative to their OWN trail and finds is known from the first step. So in a trial, whenever the pose is not
+LOCKED, the pane centres on the player (`AroundView.qml`, `ui/around.py`, `bridge.around` / `aroundAt` / `aroundOn`):
+
+- A sharp dot with its cone in the middle, always (from the first second; before any pose at the route's origin). The
+  world moves under it (one translation, nothing rebuilt per frame). Status word AROUND YOU; the hint says what it
+  is ("Around you — your own trail", "Your own trail since the hook") or, with an unfinished generator outside the
+  view, the answer first: "Generator ~30 m — your own trail". The pip stays hollow: this is not LOCKED. Before any
+  turn is counted the cone points up (up IS the start look).
+- The route frame: up = the way the player looked at the start of the trial. Never north, no clock numbers, no map
+  callouts, no conversion between the route frame and the map frame (`route_pose` reads `rel_xy`, never x / y).
+- This SEGMENT's trail (closed 20 m pieces, each fading as a whole, plus the open piece to the dot) and finds
+  (generators incl. done / stood, gates, dropped pallets, vaults, the basement area), a light 8 m ground grid, a scale
+  bar (the only text on the map). 3-D: the same tilted ground (`sy = s sin t`), finds as our models
+  (`live.find_model`, one copy per find, built once), the trail as a ribbon.
+- Zoom: 25-40 m from the dot to the nearer edge, fitted to the nearest unfinished generator (x 1.15 + 3 m), changed
+  only when the wanted radius moves 4 m. Generators not done and gates outside the view become edge pointers (the
+  find's glyph in a dark disc with a pointer; the nearest unfinished generator first, ringed, the rest quieter;
+  at most 4). No number on the map: the first pointer's distance is in the hint, in coarse steps (5 m below 30 m,
+  10 m below 100 m, then 50 m; never finer than 5 m).
+- The published map (with its soft area, or its outline and nothing when there is no position) is a small inset in
+  the bottom-right corner, captioned "rough area" / "estimate" / "no position yet" under it; pointers slide out of
+  its box. No inset without map geometry. While it says "no position yet" it is ~60 % as wide (never narrower than
+  its caption). The quality bars are not shown here: they rate the map position, which this view does not claim.
+- The player is the strongest mark: a 16 px dot in a 2.5 px dark ring, a 44 px cone at `playerConeStrong` (x k);
+  3-D find models at 3/4 size. Finds carry no soft base or dashed rim: one calm fade by length walked.
+- LOCKED (a dot the governor allows, `around.pose_locked`) held 3 s: the map view takes over (the inset grows back
+  into the view, 250 ms, the around view fades); no lock for 5 s: back. A lock that comes and goes never flaps.
+  `ui.pane_center` "map": the map as before (soft area all trial).
+
+**Honesty (measured).** Everything here is dead-reckoned. On 13 picture-confirmed revisits in 10 recorded trials
+(interaction stops whose frames match, ORB >= 60 inliers; the dead-reckoned route at each PC's learned turn rate) a
+find was 0.8-4.5 m off after 9-51 m walked (median 2.5 m), 2.9-9.2 m after 74-110 m, 10 m after 328 m and 42-57 m
+after 565-695 m (11 of the 13 are generator to generator: 5 within 50 m walked, median 2.5 m, max 3.5 m; 4 at
+51-110 m, median 3.7 m, max 9.2 m; 10.1 m at 328 m; 42 m at 695 m). `err90 = 3 m + 9 % of the length walked since the
+last visit` bounds all but one of them. A find
+(and a trail piece) is sharp while err90 <= 6 m (~33 m walked), then fades to 30 % at err90 = 30 m (300 m) and is
+not drawn beyond 40 m (~410 m: wider than the view; counted instead). No soft base (the owner's review: calm, one
+fade). A visit refreshes it: it is drawn where the player stood
+at the LAST visit (`DiscoveredView.lx/ly`), sharp again. A carry, a hook or an unhook (the killer moved the player)
+starts a new segment (`MatchSnapshot.segment`; 9 revisits across one were 18-85 m off): finds and trail of earlier
+segments are never drawn and never merged with new ones; the footer tally counts them ("◆◆◆ before the hook").
+An unhook ends the hook and is worded as the hook ("since the hook", "before the hook").
+The tally says "before the hook" only when EVERY undrawn find is from an earlier segment, and "drawn" means really on
+screen: inside the view radius or with a pointer (a 5th pointer, a pallet out of view, a faded find are counted). The
+hint gives the first pointer's distance only while its err90 is under half of it; with a turn rate that is still a
+guess or wide (`calibration.rough`) the quiet line is "Turn rate not learned yet" / "still being learned" (never next
+to an urgent one). **Only the player's own running trial** (review 16): the view is on for `match` and
+`MatchSnapshot.own_trial` and no outcome. IN_MATCH after the own death / escape without a loading screen between is
+SPECTATE (another player's camera): `own_trial` false, nothing found, walked or segmented, the own trial's outcome,
+finds and route kept; a loading screen makes the next trial the player's own. Without own-end evidence a re-entered
+trial stays the player's own. When the view goes off, its content stays through the 250 ms fade-out.
+
+**After the trial (escaped / died / over, not LOCKED).** The pane shows the whole trial's OWN route in the route frame
+(`bridge.aroundReview`, `around.review_view`): every segment as walked, broken where it broke (a segment a relink
+ties to the last one in its frame, the others as dead-reckoned), the finds on it (merged ones once), a hollow ring at
+the start and the player's dot at the end, fitted above the inset; 2-D and 3-D. Never on the map; the map inset only
+when it holds an area. No pointers, no tally (every find is drawn). Without a route the hint drops "this was your
+route" ("You escaped" is the status word).
+**Footer: one line, one message.** Under "around you" the tally is compact ("7 ◆ 2 ▬ before the hook": a count per
+kind) and joins the hint only when both fit whole and the hint is not urgent (heartbeat, chase, gates); the
+"reference, may differ" legend belongs to the inset and is not shown here.
+**Relinks (model and view, no event wiring yet).** `MatchModel.relink(seg_a, seg_b, turn_deg, shift_m, spread_m)`:
+the player is recognised back at a place of an earlier segment (also across a hook or carry). The earlier segment's
+trail and finds come back into the current frame (`DiscoveredView.ax / ay`, `MatchSnapshot.linked_trails`), their
+error raised by the spread (`fade(walked, spread)`; chains a-b-c add their spreads), finds of one kind within the
+spread merge into the current / firmer one (`merged_into`, the current one never moves), a second relink of the pair
+that agrees keeps the first, one that contradicts (> 15 deg or > the two spreads) removes the link and the pair stays
+apart for the trial (never averaged). A returning find gets a pointer without a distance. In the view the returning
+trail and finds fade in once over 0.5 s; nothing already shown moves.
+
+QA: `around_start` (the first second), `around_2d` / `around_3d` (a 150 m walk: three generators, a pallet, a gate,
+pointers, fading), `around_area_3d` (the inset under a rough area), `around_hook_2d` (after a hook), `around_footer`
+(a heartbeat after a hook at 360 px: the urgent line alone), `around_relink_2d` / `_3d` (the first segment back after
+the hook), `around_review_2d` / `_3d` (escaped: the whole route; 3-D with the area inset).
+**Never rest on the clip.** The software scene graph let the trail and models spill over the header at 150 / 200 %
+(the laptop's screen is scaled), so the view cuts its own geometry: trail and grid are cut (Liang-Barsky,
+`around.clip_polyline` / `AroundView.clipRuns`) against the canvas as seen from the dot's place re-taken every
+0.6 m, shrunk by 0.6 m - inside whatever the dot does until the next cut, rebuilt per 0.6 m walked, never per frame;
+a find is drawn only while its whole mark (3-D: its model's box) is inside, else a generator / gate gets a pin.
+Pins: one per find off screen, same-kind pins within two pin widths join (a count), other kinds slide apart.
+`qa_scenes --around-bleed` grabs the pane with and without the view and counts pixels that differ outside the
+canvas (animations left out); `tests/test_ui_around_bleed.py` runs it at scale 2 and wants 0.
 
 ## Visual QA workflow for agents
 ```
@@ -476,7 +729,8 @@ maps_arena / maps_partial (Maps page diagram; a real outline-only map with refer
 buildings), live_min (the 960 x 680 dashboard), places / places_estimate / places_area / places_crumbs (pallets,
 vault spots and the basement under a lock, dimmed under an estimate, not drawn but counted under an area, in the
 breadcrumb view), routes_places (the Routes page with a watched trial's places).
-`scripts/qa_screens.ps1` runs both at 1 / 1.5 / 2. Composites over game frames are the player's
+`uv run python -m deadbymapper.ui.qa_sizes --out <dir>` renders and audits every dashboard page at the
+small-window sizes (see "Small windows"). `scripts/qa_screens.ps1` runs both at 1 / 1.5 / 2. Composites over game frames are the player's
 private screen: qa/ only, never git. Look at them with your image tool, compare them against
 docs/design/*.png (the baseline), and list every pixel-level issue you see before you claim a UI
 task is done. Re-render at `QT_SCALE_FACTOR=1.5` and `2`.

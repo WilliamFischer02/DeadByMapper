@@ -24,17 +24,12 @@ class InputSettings(_Base):
     # Mouse yaw calibration: degrees of in-game camera yaw per raw mouse count (survivor camera).
     # None = uncalibrated -> run the 360 deg calibration wizard (docs/LOCALIZATION.md).
     survivor_deg_per_count: float | None = None
-    killer_deg_per_count: float | None = None
-    keybind_overrides: dict[str, list[int]] = Field(default_factory=dict)  # action -> VK codes
 
 
 class CaptureSettings(_Base):
-    backend: str = "auto"  # "auto" | "wgc" | "dxgi"
     capture_fps: float = 30.0  # frames delivered into the FrameMailbox (WGC pacing)
     perception_fps: float = 10.0  # screen perception rate (state check every frame, OCR scheduled inside)
     analysis_width: int = 960  # frames are downscaled to this width for CV
-    hud_scale: float = 1.0  # mirror DBD's HUD scale setting (calibrated ROIs override)
-    ui_scale: float = 1.0
 
 
 class AudioSettings(_Base):
@@ -47,7 +42,6 @@ class AudioSettings(_Base):
 class LocalizationSettings(_Base):
     n_particles: int = 4000
     tick_hz: float = 60.0
-    default_terror_radius_m: float = 32.0
     # The player's own habit, switched on by the player (docs/LOCALIZATION.md "wall first"): at the start
     # of a trial they walk to the nearest OUTER wall and often follow it to their first generator. With it
     # on, the first time the player is stopped by something before the first generator counts as the outer
@@ -80,16 +74,29 @@ class UiSettings(_Base):
     # Pane glass: header/footer alpha (the map viewport is lighter still); 0.4-1.0, dashboard slider.
     pane_opacity: float = 0.8
     click_through: bool = True
-    north_up: bool = True
     palette: str = "okabe_ito"  # colour-blind-safe default
-    show_trail_s: float = 25.0
-    show_hypotheses: bool = True
     # Map detail drawn from NUMBERS (never anybody's picture). Plain strings like pane_mode.
     # Callouts: "clock" (1-12 around the edge, the community standard), "zones" (3 x 3 keypad), "off".
     map_callouts: str = "clock"
     # The 16 m tile lattice and the reference squares of the tile grid (main building M, shack S, maze
     # tiles): one published arrangement, drawn as reference (dashed, dim) - never as a claim about the trial.
     map_tiles: bool = True
+    # The pane zooms in (1.6x, centred on the dot) while a LOCKED dot is shown (docs/UI_DESIGN.md "Zoom on lock").
+    lock_zoom: bool = True
+    # How the map is drawn on the Maps page and the pane: "3d" (seen from the south, tilted; our own meshes,
+    # docs/UI_DESIGN.md "3-D map") or "2d" (top-down). A plain string like pane_mode: an unknown value is "3d"
+    # in the UI and never invalidates the settings file; a file that says "2d" keeps it.
+    map_view: str = "3d"
+    # What the pane centres on in a trial while the position is not LOCKED: "you" (the "around you" view - your
+    # own trail and finds in the route frame, the published map as a small inset; docs/UI_DESIGN.md) or "map"
+    # (the map as before, its soft area). LOCKED always shows the map. A plain string: anything else is "you".
+    pane_center: str = "you"
+    # The dashboard window's own geometry (logical px; None = not placed yet: Qt's default size, centred).
+    # Fitted to the screens on restore (ui/dashboard_window.py). Not the pane's window_x/y/w/h above.
+    dashboard_x: int | None = None
+    dashboard_y: int | None = None
+    dashboard_w: int | None = None
+    dashboard_h: int | None = None
 
 
 class LearnSettings(_Base):

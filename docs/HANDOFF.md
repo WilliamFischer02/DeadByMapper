@@ -15,6 +15,66 @@ what's next, what we need from the user. Details go in DECISIONS.md, ROADMAP.md 
 
 ---
 
+## 2026-12-16 (night) - M14 - recorder without the app, finds without keys, 3-D map, and what can pin the player at all
+**Asked:** a pinpoint all match, 3-D, training bars, small windows, projection of the view onto the map, automatic checkpoints and route
+fitting, an independent recorder, many research agents, then an optimisation round. Owner opens / closes the app on request.
+**State:** `780f5bf`: 1409 passed / 2 skipped, built (exe sha256 4e5c2f4c...), smoke test exit 0, NOT installed (the owner's app was open);
+the next build replaces it. Safe copy of the build in the session scratchpad. Background recorder installed and running (built from `53f371a`),
+it has not recorded a real match yet.
+**Merged:**
+- `m14/recorder`: `DeadByMapper.exe --recorder` (own install folder, `scripts/recorder.ps1 install|start|stop|status|update`), records while
+  the app is closed, hands over when it starts. No autostart. Review 14: ten findings fixed. Found later by a flaky test: its status time
+  is rounded and half the time lay in the future, so a launch did not wait for the hand-over (`03ec172`).
+- `m14/checkpoints` + `CheckpointObserved`: a generator / powered gate the player stands at is a find without a key. Laptop 112 of 112 visits
+  (live app 94), desktop 84 of 85 (82 before two fixes made on that data), no false one; all 34 F9 marks. Review 15: seven findings fixed.
+- `m14/ui`: readiness per map, quality line, small windows, zoom on lock, the 3-D map (tilted on the pane, turnable on the Maps page).
+- `m14/gens`: published layouts as data, read by nothing live.
+**Measured, and it changes the plan:**
+- Outline alone: 0 bits in four minutes at any heading quality. Tiles, generators and gates are random per trial; fixed and unique are the
+  outline, the main building and the shack. Best realistic case (simulation, ideal observer): right by 90 s in a third of the trials, in
+  half by 2-2.5 min. (`m14/observability`, docs/research/2026-12-16/observability.md)
+- Automatic fit to expected generator spots (`m14/autofit`, af5530f, NOT merged, off): with THIS trial's seven generators known 90 % right,
+  with a list that misses a quarter of the spots it is confidently wrong now and then; agrees with the owner in 2 of 28 real read-outs.
+- The owner's placements of one map agree at chance on 3 of 5 maps. Undecided: wrong placements or a pool of more than 28 places. Hand
+  placements must not create spots that steer anything; the owner was told to stop placing routes for now.
+- Live walls from the picture: motion stereo gives wall cells no better than chance (same score when the profile is rotated at random);
+  learned depth live has a scale error of 26-37 %. Not shipped.
+- Walking into walls does not bend routes (about 1 m per trial). Heading and speed each cause about half; walk speed may be 1.6, not 2.26.
+- Reconstruction from video (MapAnything, Apache-2.0): right speed over 10-30 s, no usable shape over a whole trial.
+- A generator detector (RT-DETRv2, trained on our own pseudo-labels) finds close generators (28 of 32, 1 false in 144 frames) and runs once a
+  second on the Intel GPU; it has never seen a distant one.
+**Second half of the night (after `780f5bf`), all on `m14/integration`:**
+- "Around you" (`ui/around.py`, `AroundView.qml`, segments in `match_model`): dot, own trail and finds from the first second; the map is an
+  inset until LOCKED. On two replayed trials the dot was there in 15 of 15 shots. Coming back to a generator: 2.5 m off after up to 42 m walked,
+  3.7 m after 51-110 m, 10-57 m beyond 300 m (n = 3); the fade follows 3 m + 9 % of the metres walked. A carry or hook starts a new segment.
+- Moving / standing gate from `perception/body_motion.py`, ON: 278 -> 51 flips on a replayed trial; route lost to the gate 6.0 -> 0.8 % (laptop),
+  4.4 -> 0.6 % (desktop), held out; no LOCKED on 31 recorded trials before or after; simulator 1 wrong run of 15 locked (old), 0 of 18 (new).
+  Open: it lets more still samples through (44.5 against 28.9 %); keys held against a wall were never measured.
+- A spectated trial is not the player's (`own_trial`); a lobby or loading screen makes the next one theirs.
+- `m14/integrity`: seven faults found by a read-only structure review, all confirmed with failing tests first.
+- BLAS pool capped in `__main__` (757 -> 50 MB of commit per process). Perf lane's ranked list: scratchpad only, the rest of it is below.
+- `tools/corner_fit.py --session`: F8 pressed in four outer corners in a row = a true pose track offline (turn rate, speed, outline scale).
+- Nothing animates while nothing changes (idle dashboard 109 -> 0 fps offscreen); the owner's CPU with the game closed is to be read on their screen.
+- Reviews 17 and 18: PASS WITH FIXES, all fixed (SPECTATE after an unread death wiped the own trial; a purge of foreign sound was deferred).
+- Heavy learner sections are rebuilt once per queue; `audio_cues.aggregate` 431 -> 102 s under the profiler, section byte-identical.
+- Code structure: learn capture out of `app.py` (1084 -> 736 lines, `learn_capture.py`), the bridge's pure view builders out of `ui/bridge.py`
+  (2740 -> 1407, `ui/views/`), both pinned before the move (`test_learn_capture_pin`, `test_bridge_surface`), refresh not slower. Review 19: PASS
+  WITH FIXES, fixed (tests for "no trail through an area" and "only the game's own sound"). A map cleared while a session's first events are
+  written stopped that session: fixed. Golden file: regenerate (`DBM_WRITE_BRIDGE_GOLDEN=1`) only on a known-good bridge, e.g. after map data changes.
+- Turn rate per session: the desktop was +9..10 % on 2026-11-11 and within 3 % before; the laptop within about 4 %; cause unknown (asked the owner).
+**INSTALLED on the laptop 2026-12-16 09:33, app and background recorder: `eab0cad`**: 1565 passed / 2 skipped on `e4b279d` (after it only two tests, one comment and notes; those tests pass), smoke test
+exit 0, hand-over to the recorder 3 of 3 in a throw-away folder, exe sha256 `3e26161b...`, 276.9 MB, copy in scratchpad `lead/rel_eab0cad`.
+Fallback: `e46ec57` (1559 / 2, sha256 `b5820485...`, `lead/rel_e46ec57`). The version before is kept in `lead/rel_installed_30bb409`. Not yet seen on the owner's screen or in a real match.
+**Negative results of the night (do not repeat):** live loop closures (`m14/landmarks`) stay OFF: the first 8 trials were the longest ones; on 17 others 0
+confirmed in the offline harness, 1 link in 45 breaks, about 10 points of a core, 8.2 -> 7.6 m on one trial. Speeds and turn rate fitted to the closures: no held-out gain
+on the laptop (6.6 -> 7.2 m), so the motion model stays; today's turn rate and walk speed agree with the closures.
+**Running:** nothing.
+**Next:** what the owner sees in the first matches (Learn mode is OFF in their settings); capture at 15 fps after a live check; turn rate
+re-estimated within a trial (needs the place matcher and a false-LOCKED row).
+**Needs from the user:** look at the 3-D map and the side screen; later perhaps F8 at outer corners (instructions follow).
+
+---
+
 ## 2026-12-15 (evening) - Round 8 (m13) started - move single generators of a route
 **Asked:** move each generator of a recorded route to where it was, the path before and after it follows, and the app learns from the
 footage why it was wrong. The owner waits for "restart the app".

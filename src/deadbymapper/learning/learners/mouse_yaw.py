@@ -25,6 +25,7 @@ from typing import Any
 import numpy as np
 
 from ...core.events import MatchState, MatchStateChanged, MotionObserved, PlayerStatusObserved, Role, ServiceHealth
+from ...gamelink import game_config
 from ...input import turn_prior as tp
 from ...localization import yaw_calibration as yc
 from ...localization.input_trace import InputTrace
@@ -652,6 +653,7 @@ class MouseYawLearner:
     #    had been merged - a digest in between would have kept owner-unknown closures as "current".)
     version = 5
     requires: tuple[str, ...] = ("trial_timeline",)
+    never_defer = True  # trial_tracks, leg_review, leg_footage, map_layout and the live app read the SECTION
     needs_media = True
     title = "Mouse turn rate"
 
@@ -660,10 +662,7 @@ class MouseYawLearner:
             return []
         trace = InputTrace.from_events(session.events)
         gs = session.game_settings
-        try:
-            fov = float(gs.get("FieldOfView", "nan"))
-        except ValueError:
-            fov = float("nan")
+        fov = game_config.field_of_view(gs)  # the one parser (None: unknown or implausible)
         items: list[dict[str, Any]] = []
         t0 = session.events[0].ts_ns if session.events else session.start_ns
         for index, start, end in trial_windows(session, ctx):
@@ -678,7 +677,7 @@ class MouseYawLearner:
                 "kind": "yaw_estimate",
                 "trial": index,
                 "settings": settings_key(gs),
-                "fov_setting": fov if math.isfinite(fov) else None,
+                "fov_setting": fov,
                 "trial_s": [round((start - t0) / 1e9, 1), round((end - t0) / 1e9, 1)],
                 "starved_frac": round(starved_frac, 3),
                 "foreign_s": [[round((a - t0) / 1e9, 1), round((b - t0) / 1e9, 1)] for a, b in foreign],
@@ -694,7 +693,7 @@ class MouseYawLearner:
                 start,
                 end,
                 trace,
-                fov_setting=fov if math.isfinite(fov) else None,
+                fov_setting=fov,
                 checkpoint=ctx.checkpoint,
                 exclude=merge_intervals([*foreign, *starved, *stalls]),
             )
@@ -805,6 +804,8 @@ def route_turn_estimates(store: KnowledgeStore) -> list[dict[str, Any]]:
     outline with a sharp turn-scale posterior (map_layout evidence) - an independent measurement of
     deg/count (shape of the route vs. the map), FOV- and parallax-free. ``session`` / ``trial`` say
     which trial it came from (``aggregate_yaw`` drops those of starved recordings)."""
+    from ...localization.localizer import UNCALIBRATED_DEG_PER_COUNT
+
     settings = {
         f"{t.get('_session')}#{t.get('trial')}": t.get("settings", "")
         for t in store.evidence("trial_tracks")
@@ -817,7 +818,7 @@ def route_turn_estimates(store: KnowledgeStore) -> list[dict[str, Any]]:
         ks = float(b.get("k_sigma", 1.0))
         if ks > ROUTE_MAX_K_SIGMA or not b.get("dpc"):
             continue
-        if abs(float(b.get("dpc_base") or 0.0) - 0.04) < 1e-6:
+        if abs(float(b.get("dpc_base") or 0.0) - UNCALIBRATED_DEG_PER_COUNT) < 1e-6:
             continue  # searched around the uncalibrated placeholder: the real rate was never in its range
         key = settings.get(f"{b.get('_session')}#{b.get('trial')}")
         if key:

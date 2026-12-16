@@ -90,6 +90,7 @@ class GateAppearanceLearner:
     title = "Recognising exit gates"
     version = 2  # 2: one harvest per still-camera window (mouse counts), not over the whole opening
     requires: tuple[str, ...] = ("trial_timeline",)
+    never_defer = True  # the live app loads the gate models for the next trial
     needs_media = True
 
     # ------------------------------------------------------------------ extract

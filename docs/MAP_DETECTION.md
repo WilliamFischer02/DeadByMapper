@@ -501,7 +501,7 @@ Not verified / open:
   `height` the portrait column ends at x 0.105 and the perks start at 0.81, still inside them; learned
   exit-gate models store keypoints as frame fractions and `exit_gate.similarity` assumes 16:9 pixels
   (a model harvested at 16:9 is not comparable with a 16:10 frame); `mouse_yaw` falls back to 9/16 when
-  the session has no resolution; the stored-video name mask (`app._stored_video_mask`) is the 16:9
+  the session has no resolution; the stored-video name mask (`learn_capture.stored_video_mask`) is the 16:9
   rectangle - `capture/regions.privacy_mask_rects` gives the union over every candidate for the real
   client size (wiring is the lead's).
 - FOV: perception takes the ini `FieldOfView` as the HORIZONTAL angle (`motion_flow` focal and yaw

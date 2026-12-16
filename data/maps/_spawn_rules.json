@@ -1,0 +1,154 @@
+{
+ "schema_version": 1,
+ "updated": "2026-12-15",
+ "rules": [
+  {
+   "id": "generators_spawned_1v4",
+   "claim": "7 generators spawn per 1v4 trial, in predetermined locations; there are more locations than generators.",
+   "value": 7,
+   "unit": "generators",
+   "applies": "1v4 public matches",
+   "usable_as": "constraint",
+   "source_url": "https://deadbydaylight.wiki.gg/wiki/Generators",
+   "accessed": "2026-12-14",
+   "status": "read"
+  },
+  {
+   "id": "generators_to_repair_1v4",
+   "claim": "5 generators must be repaired to power the exit gates.",
+   "value": 5,
+   "unit": "generators",
+   "applies": "1v4 public matches",
+   "usable_as": "constraint",
+   "source_url": "https://deadbydaylight.wiki.gg/wiki/Generators",
+   "accessed": "2026-12-14",
+   "status": "read"
+  },
+  {
+   "id": "generators_spawned_custom",
+   "claim": "Custom games: number of survivors + 3 generators spawn, survivors + 1 must be repaired (a solo custom game with bots counts its survivors).",
+   "unit": "generators",
+   "applies": "custom games",
+   "usable_as": "constraint",
+   "source_url": "https://deadbydaylight.wiki.gg/wiki/Generators",
+   "accessed": "2026-12-14",
+   "status": "read"
+  },
+  {
+   "id": "generators_spawned_2v8",
+   "claim": "2v8: 13 generators spawn, 8 must be repaired.",
+   "value": 13,
+   "unit": "generators",
+   "applies": "2v8",
+   "usable_as": "constraint",
+   "source_url": "https://deadbydaylight.wiki.gg/wiki/Generators",
+   "accessed": "2026-12-14",
+   "status": "read"
+  },
+  {
+   "id": "exit_gates_1v4",
+   "claim": "2 exit gates per regular map (3 in 2v8), located randomly in the outer border wall; indoor maps use the equivalent border spots.",
+   "value": 2,
+   "unit": "gates",
+   "applies": "1v4",
+   "usable_as": "constraint",
+   "source_url": "https://deadbydaylight.wiki.gg/wiki/Exit_Gates",
+   "accessed": "2026-12-14",
+   "status": "read"
+  },
+  {
+   "id": "variations_disabled",
+   "claim": "Map variations were disabled in public matches with patch 8.6.0 (2 Apr 2025); they can still be chosen in custom games. One layout family per map in public matches.",
+   "applies": "public matches",
+   "usable_as": "prior",
+   "source_url": "https://deadbydaylight.wiki.gg/wiki/Realms",
+   "accessed": "2026-12-14",
+   "patch": "8.6.0",
+   "status": "read"
+  },
+  {
+   "id": "generator_min_spacing",
+   "claim": "Generators are said to be placed one at a time on authored spots, skipping spots too close to those already placed (16 m quoted). Only player posts say so; no BHVR source.",
+   "unit": "m",
+   "applies": "1v4",
+   "usable_as": "prior",
+   "source_url": "https://forums.bhvr.com/dead-by-daylight/discussion/229361/survivor-generator-and-killer-spawn-locations",
+   "accessed": "2026-12-15",
+   "status": "guess",
+   "value": 16.0
+  },
+  {
+   "id": "generator_clusters_are_bugs",
+   "claim": "BHVR fixes generators spawning together per map as bugs (one room, one house, one side): spawns are meant to be spread, but no general rule or distance is published.",
+   "usable_as": "prior",
+   "applies": "1v4",
+   "status": "read",
+   "accessed": "2026-12-15",
+   "source_url": "https://deadbydaylight.wiki.gg/wiki/Patch_10.3.0",
+   "quote": "Fixed an issue in Trickster's Delusion where three generators spawn close to each other."
+  },
+  {
+   "id": "generators_indoor_one_area",
+   "claim": "Indoor-generator maps (Lampkin Lane, The Game) could spawn several generators in one area until 2.5.0.",
+   "usable_as": "prior",
+   "applies": "1v4",
+   "patch": "2.5.0",
+   "status": "read",
+   "accessed": "2026-12-15",
+   "source_url": "https://deadbydaylight.wiki.gg/wiki/Patch_2.5.0",
+   "quote": "Fixed an issue that could cause multiple generators to spawn in one area in multiple maps that use the indoor generators (ie: Lampkin Lane, The Game, etc)."
+  },
+  {
+   "id": "main_building_generator_not_universal",
+   "claim": "\"A generator in the main building\" is not a rule for every map: guides say \"almost always\", and some map pages name none.",
+   "usable_as": "none",
+   "applies": "1v4",
+   "status": "read",
+   "accessed": "2026-12-15",
+   "source_url": "https://eip.gg/dbd/guides/survivor-101-how-to-escape-the-trial/",
+   "quote": "There is almost always a generator in the main building on the map"
+  },
+  {
+   "id": "exit_gates_separated",
+   "claim": "Some minimum separation between the two gates exists (fixed per map as a bug), distance unknown; placement logic changed in 8.1.0 without numbers.",
+   "usable_as": "prior",
+   "applies": "1v4",
+   "status": "read",
+   "accessed": "2026-12-15",
+   "source_url": "https://deadbydaylight.wiki.gg/wiki/Patches/2021",
+   "quote": "Fixed an issue which could cause the exit gates to spawn too close together on Rancid Abattoir."
+  },
+  {
+   "id": "hook_min_spacing",
+   "claim": "Hooks at least 20 m apart (2.3.0); since 2.5.0 a per-map minimum distance and count.",
+   "value": 20.0,
+   "unit": "m",
+   "usable_as": "prior",
+   "applies": "1v4",
+   "patch": "2.3.0",
+   "status": "read",
+   "accessed": "2026-12-15",
+   "source_url": "https://deadbydaylight.wiki.gg/wiki/Patch_2.3.0",
+   "quote": "Hooks will now spawn at least 20 meters away from each other"
+  },
+  {
+   "id": "shack_single_spot",
+   "claim": "The killer shack has one spot per map (orientation may vary); Sanctum of Wrath is the only map with several possible spots (2023 guide).",
+   "usable_as": "prior",
+   "applies": "1v4",
+   "patch": "7.4.0",
+   "status": "read",
+   "accessed": "2026-12-15",
+   "source_url": "https://steamcommunity.com/sharedfiles/filedetails/?id=2904838739"
+  },
+  {
+   "id": "whole_map_mirroring",
+   "claim": "No public source says a whole map layout is mirrored or flipped between trials; every statement is about rotating tiles / buildings.",
+   "usable_as": "none",
+   "applies": "1v4",
+   "status": "guess",
+   "accessed": "2026-12-15",
+   "source_url": "https://deadbydaylight.wiki.gg/wiki/Realms"
+  }
+ ]
+}

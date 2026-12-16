@@ -363,10 +363,9 @@ def test_scaffold_is_pure_python_without_qt():
         assert "PySide6" not in text and "QtQuick" not in text, name
 
 
-def test_scaffold_is_off_and_unreachable_from_the_shipped_ui():
-    import deadbymapper.ui.map3d as m3d
-
-    assert m3d.ENABLED is False
+def test_the_app_reaches_the_3d_map_only_through_live():
+    """Since m14/ui the 3-D map is switched on (``ui.map_view``); the app imports ``ui.map3d.live`` from the bridge
+    only, and the prototype view ``Map3DView`` is still used by nothing but the prototype."""
     qml = SRC / "ui" / "qml"
     users = [
         f.name
@@ -374,12 +373,19 @@ def test_scaffold_is_off_and_unreachable_from_the_shipped_ui():
         if f.name != "Map3DView.qml" and re.search(r"\bMap3DView\b", f.read_text(encoding="utf-8"))
     ]
     assert users == [], f"Map3DView is instantiated by {users}"
-    importers = [
-        str(f.relative_to(SRC))
+    uses_map3d = re.compile(r"ui\.map3d|from \.+map3d\b|import map3d")  # also from a sub-package (ui/views)
+    importers = sorted(
+        str(f.relative_to(SRC)).replace("\\", "/")
         for f in SRC.rglob("*.py")
-        if "map3d" not in f.parts and re.search(r"ui\.map3d|from \.map3d|import map3d", f.read_text(encoding="utf-8"))
-    ]
-    assert importers == [], f"the app reaches ui.map3d from {importers}"
+        if "map3d" not in f.parts and uses_map3d.search(f.read_text(encoding="utf-8"))
+    )
+    # the bridge's 3-D helpers (which spots and finds become models) live in ui/views/map3d_layers.py since m14
+    assert importers == ["ui/bridge.py", "ui/qa_scenes.py", "ui/views/map3d_layers.py"], importers
+    for f in SRC.rglob("*.py"):
+        if "map3d" in f.parts:
+            continue
+        for mod in re.findall(r"map3d\.(\w+)", f.read_text(encoding="utf-8")):
+            assert mod in ("live", "scene"), (f.name, mod)
 
 
 @pytest.mark.gui

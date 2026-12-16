@@ -5,7 +5,8 @@ score it against the session's labels (manual labels + the vision timeline evide
 
 What runs is exactly the live path: recorded source-rate blocks (with their recorded timestamps) ->
 HeartbeatPipeline (resampler, analyser with the learned TR-presence model, 0.1 s ticks as live, change-only
-publisher) + the learned cue detector on ``pipeline.taps`` (audio/learned.py). A second pipeline
+publisher) + a cue detector with EVERY learned model on ``pipeline.taps`` (the live app scores only the models
+that may publish, audio/learned.py; this tool scores the withheld ones too). A second pipeline
 without learned knowledge runs alongside as the M1 baseline.
 
 Prints: per labelled cue moment hit/miss and when the detector fired relative to the HUD change;
@@ -28,7 +29,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
 from deadbymapper.audio.blocks import AudioBlock  # noqa: E402
-from deadbymapper.audio.cues import CUE_SPECS  # noqa: E402
+from deadbymapper.audio.cues import CUE_SPECS, SECTION, CueDetector, models_from_knowledge  # noqa: E402
 from deadbymapper.audio.heartbeat import HeartbeatAnalyzer  # noqa: E402
 from deadbymapper.audio.learned import install_audio_knowledge  # noqa: E402
 from deadbymapper.audio.pipeline import HeartbeatPipeline  # noqa: E402
@@ -56,6 +57,12 @@ def _tier_at(pub: list[TerrorRadiusObserved], t_ns: int) -> int:
     ts = [e.ts_ns for e in pub]
     k = int(np.searchsorted(ts, t_ns, side="right")) - 1
     return pub[k].tier if k >= 0 else 0
+
+
+def own_cue_detector(store: KnowledgeStore) -> CueDetector:
+    """Every cue model in the knowledge, published or withheld (as tools/audio_cue_bench.py): the live
+    detector holds only those that may publish, and this tool would print "no model" for the others."""
+    return CueDetector(models_from_knowledge(store.section(SECTION), Path(store.root) / SECTION), active=True)
 
 
 def main() -> int:
@@ -91,6 +98,8 @@ def main() -> int:
     base = HeartbeatPipeline(clock, HeartbeatAnalyzer(), base_pub.append, tick_s=0.1)
     bus = _Bus()
     know = install_audio_knowledge(bus, clock, pipe, store, require_trial=False)
+    detector = own_cue_detector(store)
+    pipe.taps.append(detector.feed)
     pipe.set_source_rate(sr)
     base.set_source_rate(sr)
     for seg, off, n, ts in idx:
@@ -108,7 +117,7 @@ def main() -> int:
     print("NOTE: if the knowledge was learned from this session, everything below is in-sample.\n")
 
     # ---------------------------------------------------------------- cues
-    hits = list(know.detector.hits)
+    hits = list(detector.hits)
     used: set[int] = set()
     print("cue moments (label = HUD change):")
     print(f"  {'cue':<22}{'label s':>9}  {'result':<8}{'fired at':>9}{'vs label':>10}{'score':>7}")
@@ -128,7 +137,7 @@ def main() -> int:
                 f"{(h.ts_ns - m.t_ns) / 1e9:+10.2f}{h.score:7.2f}"
             )
         else:
-            known = any(mm.cue == m.cue for mm in know.detector.models)
+            known = any(mm.cue == m.cue for mm in detector.models)
             print(f"  {m.cue.value:<22}{rel(m.t_ns):9.1f}  {'miss' if known else 'no model':<8}")
     in_trial = sum((b - a) / 1e9 for a, b in spans)
     total = pcm.size / sr

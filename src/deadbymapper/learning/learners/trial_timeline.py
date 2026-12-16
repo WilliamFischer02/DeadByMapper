@@ -11,6 +11,11 @@ interaction, status, cue), plus three kinds added by the vision lane (existing k
     {"kind": "eval", ...}                                           detector-vs-manual-label counts
     {"kind": "trial_fragment", "start_ns", "end_ns", "map_id", "why"}  a "trial" under 45 s (a session
                                                                     that rotated mid-trial): NOT a trial
+    {"kind": "checkpoint", "t_ns", "what", "visit", "conf", "source"}  the player stood at a generator /
+                                                                    gate switch / hook, one per visit (m14)
+
+``checkpoint`` items were added FORWARD-ONLY (no version bump, 2026-12-15): sessions digested before carry none;
+a re-digest would add them (5-10 min per session) - nothing that already exists changes.
 
 Manual labels (knowledge/labels/<session>.json) win: a detected item of the same kind within 3 s of a
 manual one (or overlapping it, for intervals and trials) is dropped, and the manual item is used. The
@@ -87,6 +92,30 @@ def _recorded_calibration(gs: dict[str, str], hud: float):
     return factory
 
 
+def _with_movement(session: SessionData, pipeline, frames):
+    """Hand the pipeline whether a movement key was held at each frame (the session's recorded, gated input):
+    the checkpoint tracker ends a visit only when the player walked away. No key events: unknown (None)."""
+    from ...core.events import KeyEvent
+    from ...input.keymap import Action, KeyMap
+
+    km = KeyMap.load()
+    moves = (Action.MOVE_FORWARD, Action.MOVE_BACK, Action.MOVE_LEFT, Action.MOVE_RIGHT)
+    move = set().union(*(km.bindings.get(a, set()) for a in moves))
+    keys = [(e.ts_ns, e.vk, e.down) for e in session.events_of(KeyEvent) if e.vk in move]
+    if not keys:
+        yield from frames
+        return
+    held: set[int] = set()
+    i = 0
+    for ts, img in frames:
+        while i < len(keys) and keys[i][0] <= ts:
+            _t, vk, down = keys[i]
+            (held.add if down else held.discard)(vk)
+            i += 1
+        pipeline.on_move(bool(held))
+        yield ts, img
+
+
 class TrialTimelineLearner:
     name = "trial_timeline"
     title = "Reading the game screen"
@@ -119,24 +148,20 @@ class TrialTimelineLearner:
         from ...world.map_registry import MapRegistry
 
         cv2.setNumThreads(1)
+        from ...gamelink.game_config import field_of_view, hud_scale
+
         gs = session.game_settings
-        try:
-            hud = float(gs.get("HudScaleFactor", "100") or 100) / 100.0
-        except ValueError:
-            hud = 1.0
+        hud = hud_scale(gs) or 1.0  # unknown (absent, 0, junk): the default, as the live app does
         lang = (gs.get("Language") or "en").lower()
         ocr = self.ocr_factory() if self.ocr_factory else best_backend("en-US" if lang.startswith("en") else None)
-        try:
-            fov = float(gs.get("FieldOfView", "95") or 95)  # horizontal (measured by the localization lane)
-        except ValueError:
-            fov = 95.0
+        fov = field_of_view(gs) or 95.0  # horizontal (measured by the localization lane)
         pipeline = PerceptionPipeline(
             MapRegistry.load(), ocr, hud_scale=hud, hfov_deg=fov, store_factory=_recorded_calibration(gs, hud)
         )
         # Video decoding + OCR take minutes per trial: yield to a starting trial (DigestInterrupted).
         ctx.checkpoint()
         run = run_frames(
-            session.iter_frames(every_s=1.0 / ANALYSIS_FPS),
+            _with_movement(session, pipeline, session.iter_frames(every_s=1.0 / ANALYSIS_FPS)),
             pipeline,
             checkpoint=ctx.checkpoint,
             min_trial_s=self.min_trial_s,
@@ -202,7 +227,7 @@ class TrialTimelineLearner:
             "map_read_rate": round(with_map / n_trials, 3) if n_trials else 0.0,
             "maps": dict(sorted(maps.items())),
             "outcomes": dict(outcomes),
-            "items": {k: counts.get(k, 0) for k in (*TIMELINE_KINDS, "terror", "map_read")},
+            "items": {k: counts.get(k, 0) for k in (*TIMELINE_KINDS, "terror", "map_read", "checkpoint")},
             "agreement": agreement,
             "sessions_with_ocr": sum(1 for e in evals if e.get("ocr")),
         }

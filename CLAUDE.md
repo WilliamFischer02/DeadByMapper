@@ -28,7 +28,7 @@ require it, stop and ask. The fair-play-reviewer agent audits every milestone.
 | Other resolutions | The HUD layout at a non-16:9 size (the laptop is 2560x1600) is chosen by evidence among four candidate models (`capture/regions.py` `HudLayout`, `perception/hud_layout.py`), saved per resolution in `calibration/`. First laptop session (`2026-12-14_164517`, two public trials): map titles, trial start and action labels read; **the TRIAL HUD at 16:10 is the "box" model (16:9, client-wide, centred vertically) while menus / lobby / loading follow another rule** - so the layout is decided per SCOPE (one arbiter for the trial HUD, one for the menus, `layouts: {trial, menu}`), and the game's own 16:9 letterbox at 16:10 (40 of 800 rows) is not the intro. On that session after the fix: generator counter 5-4-3-2 and 5-4-3-2-1-0, 23 interactions, own status incl. downed / carried / hooked, both titles at 1.00. Not read there: the outcome (MATCH RESULT), the event loading screen. Flow / gate / heart masks are still whole-frame fractions. 16:9 is bit-identical. |
 | UI | Map detail on pane and Maps page: clock numbers / zones (`ui.map_callouts`), tile grid + reference layout (`ui.map_tiles`), governed display (dot / soft regions / nothing + reason). One live copy per user folder (a second launch brings the running dashboard to the front). See-through pane (opacity setting), trial states (loading / in trial / gates powered / escaped / died), heartbeat meter without a fix, reference underlay, found objects (generators worked on, remembered exit gates), icon rail (Live / Routes / Learning / Calibrate / Maps), minimap Auto/On/Off (F7 in the game shows / hides it for now, never saved), overlay or normal-window mode (`ui/pane_window.py`), **overlay size S - XXL (`ui.pane_size`)**, **the dashboard stays open during a trial unless switched to "Minimap only" (`ui.dashboard_in_trial`)**, calibration page, **routes page: watch a trial's stored video back next to its map with "you" at the video's time, and place the route (drag, turn, undo, suggestions) - `ui/playback.py`; only the player's own trial picture is ever shown**, footage budget on the Learning page. Rendered offscreen only so far - needs the user's eyes on the real display. Marks answer: a 2 s pill over the map per F9 / F10 / F8 ("Generator noted" ...) and a footer tally - the one toast the pane has. |
 | Simulator, `--demo`, `--replay` | Demo exercises loading, cues, gates, escape. `--replay <learn session>` runs the WHOLE live pipeline on the recorded picture and sound. |
-| Packaging | **Laptop: the installed exe is `735933a`** (round 7, built 2026-12-15 17:40, 1201 passed / 2 skipped, smoke test exit 0, 276.1 MB, owner's settings unchanged). Before it: `a6e948b` (round 6 + review 10b fixes + the F6 key, built 2026-12-14 22:21, smoke test exit 0, 275.9 MB; Desktop + Start Menu shortcuts). Before it: `3a92e34` (21:52), `a93c120` (round 5). The owner's settings there have Learn mode OFF - with the exe nothing is recorded until it is switched on in the dashboard. On the desktop: exe build + installer (`packaging/build.ps1`): **the installed exe is still `ec01b38`** - the evening round of 2026-11-11 (model, portraits, audio v3, mouse_yaw v4) is NOT built or installed, because the owner's app was running. Last build: rebuilt and reinstalled 2026-11-11 01:35 at `ec01b38` (digest worker process, map per trial, dark-map intro, whole-line titles, reviews 6 and 6b). Checked on the built exe with a throw-away folder: the worker digests a copied session, is held while a real trial runs, stops when the app closes and leaves by itself when the app is gone. The build of 00:28 (`03ec32e`) was used by the owner for three trials: maps identified and cleared per trial, capture at 30 fps. |
+| Packaging | **Laptop: the installed exe is `eab0cad`** (M14, installed 2026-12-16 09:33, the background recorder runs from the same build; 1565 passed / 2 skipped on `e4b279d`, smoke test exit 0, 276.9 MB, settings unchanged; not yet seen in a real match). Before it: `30bb409` (round 8: single generators can be moved, reasons, footage check; built 2026-12-15, 1251 passed / 2 skipped, smoke test exit 0, 276.2 MB). Before it: `735933a` (round 7, built 2026-12-15 17:40, 1201 passed / 2 skipped, smoke test exit 0, 276.1 MB, owner's settings unchanged). Before it: `a6e948b` (round 6 + review 10b fixes + the F6 key, built 2026-12-14 22:21, smoke test exit 0, 275.9 MB; Desktop + Start Menu shortcuts). Before it: `3a92e34` (21:52), `a93c120` (round 5). The owner's settings there have Learn mode OFF - with the exe nothing is recorded until it is switched on in the dashboard. On the desktop: exe build + installer (`packaging/build.ps1`): **the installed exe is still `ec01b38`** - the evening round of 2026-11-11 (model, portraits, audio v3, mouse_yaw v4) is NOT built or installed, because the owner's app was running. Last build: rebuilt and reinstalled 2026-11-11 01:35 at `ec01b38` (digest worker process, map per trial, dark-map intro, whole-line titles, reviews 6 and 6b). Checked on the built exe with a throw-away folder: the worker digests a copied session, is held while a real trial runs, stops when the app closes and leaves by itself when the app is gone. The build of 00:28 (`03ec32e`) was used by the owner for three trials: maps identified and cleared per trial, capture at 30 fps. |
 
 ## 2. Commands (Windows, from repo root; Claude Code's shell is Git Bash - these work there too)
 ```
@@ -200,7 +200,7 @@ quit, tell me the folder name." Recordings land in `%LOCALAPPDATA%\DeadByMapper\
   minimum amount of evidence and a combination no single measurement can decide: formal fit errors lie.
   When a trial looks absurd (dot off the map), check `knowledge/mouse_yaw.json` first.
 - Sessions rotate per trial: anything a later session needs to stand alone goes into
-  `App._write_session_context` (process, window, state, map).
+  `LearnCapture.write_session_context` (process, window, state, map).
 - Finds are PINNED in map coordinates when made (`DiscoveredView.mx/my/pin`); never re-map an old route
   point through the pose of the moment (it drags along every change of hypothesis and all drift since).
   A pin made under an estimate is `approx` for the pane (dimmed, no snap).
@@ -225,7 +225,7 @@ quit, tell me the folder name." Recordings land in `%LOCALAPPDATA%\DeadByMapper\
 - Qt: a worker thread must never hold a reference to a QObject (the bridge). If it holds the last one,
   the object and its QTimers are destroyed on the worker thread when the job ends -> access violation
   in the next event-loop pass (seen as a native crash in the test suite). Background work lives in
-  plain objects (`ui/bridge.py` `RoutesJob`) whose results the bridge polls from its refresh timer.
+  plain objects (`ui/views/routes.py` `RoutesJob`) whose results the bridge polls from its refresh timer.
 - The dead-reckoned heading is lost in JUMPS (10-25 deg within a minute, about 150 deg once), measured
   between two visits to the same view (docs/MAP_DETECTION.md "Place recognition"): not a turn-rate scale
   error. Checking it against the picture needs TRACKED FAR points: the far scenery follows the camera
@@ -373,7 +373,7 @@ quit, tell me the folder name." Recordings land in `%LOCALAPPDATA%\DeadByMapper\
   script that said "Custom Game with bots" as survivor was unrunnable alone. Ask for public matches
   (docs/DATA_COLLECTION.md S9) unless the owner says a friend plays killer - and never write a game
   feature into a script that nobody has seen on screen.
-- The owner's footage budget on the laptop is 30 GB (`learn.keep_media_gb`, their call, 2026-12-14);
+- The owner's footage budget on the laptop is 50 GB (`learn.keep_media_gb`, their call, 2026-12-15; 30 GB before);
   beyond it video is deleted and only evidence stays. No `keep` files unless they ask.
 - The trial span ends on a frame ALREADY read as the scoreboard (the pipeline needs two end readings), and
   the stored video masks the HUD's name column only. Anything that SHOWS stored frames goes through
@@ -422,3 +422,27 @@ quit, tell me the folder name." Recordings land in `%LOCALAPPDATA%\DeadByMapper\
 - A check that finds a third of the losses may say what it saw, never that all is well.
 - A text region measured on one resolution cuts the text off on another: the 16:10 result banner is smaller and higher, 0 of 13 laptop
   trials had an outcome and nothing complained. After a new resolution, check each reader for "never fired".
+- Windows PowerShell 5.1 leaves `$PSScriptRoot` empty in parameter DEFAULTS: work the path out in the script body. `recorder.ps1 install`
+  failed on the owner's PC for that and had only ever been run with `-Source`.
+- A written time that is ROUNDED can lie in the future: a freshness test `0 <= age` then fails half the time (recorder hand-over, 2026-12-16).
+  A test that fails once in a full run and "passes alone" is run until the reason is known: two of two such failures were real faults that day.
+- A score for something drawn on a map needs a control that knows nothing: wall cells were "right 90 %" - and so were the same profiles turned to
+  a random bearing. Compare with rotated / shuffled data before believing any hit rate.
+- The HUD counter dropping says that A generator is done, not whose: a teammate's drop marked the player's unfinished one as completed. REPAIR
+  shown at it again proves it is not done (`match_model._reopen`).
+- A reader of recorded events skips records it does not know, one by one: the recorder and the app are updated separately.
+- The generators, gates and tiles of a map are random per trial. Fixed and unique: the outline, the main building, the shack. A list of "generator
+  spots" is at best slot-level, and a wrong list gives confident wrong placements (`m14/observability`, `m14/autofit`).
+- Any automatic label for a picture is checked for the OWN CHARACTER: she stands in front of everything, and two of three labellers boxed or
+  tracked her instead of the generator.
+- `import numpy` reserves a buffer per core (757 MB of commit on 24 cores): every process that imports it caps OPENBLAS / OMP / MKL threads BEFORE the
+  import (`__main__`, the worker). Look at commit (private bytes), not at the working set: the owner's learner died with a MemoryError at 8 GB "free".
+- An animation with `Animation.Infinite` repaints its whole window at the screen's rate for ever, also when nobody looks.
+- Straight from the scoreboard into a trial is SPECTATE: another player's camera, REPAIR labels and status. Only a lobby or a loading screen makes the next
+  trial the player's own (`MatchModel.own_trial`); blinding the player's own trial would be the worse fault, so either of the two is enough.
+- Long lane jobs on the owner's PC: 8 GB of commit free before a start, batches from disk, and a watch on the job: one training run held 13.5 GB.
+- The mouse turn rate is not constant per machine: on the desktop it was about 0 % off on 2026-11-09/10, +9..10 % on two sessions of 2026-11-11, +5 % on
+  11-12, with identical game settings (cause unknown; the laptop stays within about 4 %). An error that flips its sign with the direction of the turn is a
+  scale, not an event. In `rate_rows.json`-like tables check whether a column is the picture's yaw or the error before reading it.
+- `cmd; tail log` reports the tail's exit code: keep `rc=$?` of the test run and print it, or a failed suite reads as "exit 0".
+- Score a method on trials that were not picked for being long: "the 8 longest" gave 20 closures, 17 others none.

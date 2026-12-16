@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Window
 import QtQuick.Shapes
 import QtQuick.Controls.Basic
 
@@ -151,8 +152,10 @@ Column {
         parent: field
         x: field.width - width
         y: field.height + 4
-        width: 320
-        height: 400
+        // kept inside the window (a small dashboard): pushed back from its edges, never taller than it
+        margins: 8
+        width: Math.min(320, Math.max(220, (field.Window.width > 0 ? field.Window.width : 336) - 16))
+        height: Math.min(400, Math.max(200, (field.Window.height > 0 ? field.Window.height : 416) - 16))
         padding: 8
         focus: true
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent

@@ -46,6 +46,11 @@ _SCREEN_TO_STATE = {
 # recording in two and reset the pane. Only a menu that stays this long is believed: the tally screen was
 # missed and the player really is back in the main menu.
 MENU_ENDS_TRIAL_NS = 60_000_000_000
+# A screen changes the state after this many agreeing reads in a row (reads of no known screen and reads below
+# MIN_CONF do not count and do not break the row; an Esc menu during a trial breaks it). The offline pipeline
+# ends a trial on a loading screen by the same rule (perception/pipeline.py).
+AGREE = 3
+MIN_CONF = 0.6
 
 _LOG_TO_STATE = {
     "lobby": MatchState.LOBBY,
@@ -56,7 +61,7 @@ _LOG_TO_STATE = {
 
 
 class MatchStateMachine:
-    def __init__(self, clock: Clock, *, agree: int = 3, min_conf: float = 0.6) -> None:
+    def __init__(self, clock: Clock, *, agree: int = AGREE, min_conf: float = MIN_CONF) -> None:
         self.clock = clock
         self.agree = agree
         self.min_conf = min_conf

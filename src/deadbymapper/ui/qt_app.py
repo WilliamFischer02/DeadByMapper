@@ -84,6 +84,16 @@ def run_ui(app: App, *, screenshot_dir: Path | None = None, screenshot_delay_ms:
 
     pane_ctl = install_pane_window(qapp, bridge, app.settings.ui)  # noqa: F841 - lives as long as the app
     install_pane_styles(qapp, bridge)
+    # The dashboard comes up fully visible on whatever screen it opens on (a small side screen), and is
+    # brought back when its screen goes away. Offscreen (QA, warm-up) there is no real screen to fit to.
+    dash_fit = None
+    if os.environ.get("QT_QPA_PLATFORM") != "offscreen":
+        from .dashboard_window import install_dashboard_fit
+
+        # ... and where the player puts it is remembered (settings.ui.dashboard_x/y/w/h)
+        dash_fit = install_dashboard_fit(  # noqa: F841 - lives as long as the app
+            qapp, DASHBOARD_TITLE, app.settings.ui, bridge.request_save
+        )
 
     # Every programmatic exit goes through the bridge, never qapp.quit() directly: the pane window
     # answers a close by hiding, and Qt cancels a quit that a visible window vetoes.

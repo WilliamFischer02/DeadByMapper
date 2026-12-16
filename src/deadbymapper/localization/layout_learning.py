@@ -976,12 +976,16 @@ def trial_data_from_track(
     samples = TrackSamples.from_json(t["samples"])
     if len(samples.t_ms) < 2:
         return None
-    entry = yaw_knowledge.get("by_settings", {}).get(t.get("settings", ""), {})
-    if entry.get("usable") and entry.get("deg_per_count"):
-        dpc = float(entry["deg_per_count"])
-        k_sigma = float(entry.get("rel_sigma") or 0.1)
+    from ..input.turn_prior import find_learned_entry_for_key, usable_entry
+    from .localizer import UNCALIBRATED_DEG_PER_COUNT
+
+    # the app's and trial_tracks' lookup (an older key that recorded less counts; the tightest usable entry)
+    found = find_learned_entry_for_key(yaw_knowledge.get("by_settings", {}), str(t.get("settings", "")))
+    got = usable_entry(found[1]) if found else None
+    if got is not None:
+        dpc, k_sigma = got
     else:
-        dpc = float(t.get("dpc_used") or 0.04)
+        dpc = float(t.get("dpc_used") or UNCALIBRATED_DEG_PER_COUNT)
         k_sigma = 0.1 if t.get("dpc_source") in ("learned", "this_session") else 0.25
     sess = session or str(t.get("_session", ""))
     statuses = [(float(s["t_s"]), str(s["status"])) for s in t.get("statuses", []) if "t_s" in s and s.get("status")]

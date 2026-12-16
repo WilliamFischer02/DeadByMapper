@@ -5,6 +5,7 @@ import QtQuick.Controls.Basic
 //   SHOW  Auto | On | Off      - when the pane appears (Auto: loading screen -> scoreboard)
 //   AS    Overlay | Window     - on top of the game (click-through) or a normal window (other monitor)
 //   TRIAL Dashboard stays | Minimap only - whether this dashboard stays open while a trial runs
+//   CENTRE You | Map           - until a LOCKED dot: your own trail around you (map as an inset), or the map
 //   MAP   Clock | Zones | Off  - callout labels on the map (clock numbers around the edge, 3 x 3 zones)
 //   TILES On | Off             - the 16 m tile lattice + the reference layout (dashed, one arrangement)
 //   OPACITY                    - how see-through the overlay is (a window is solid)
@@ -18,6 +19,10 @@ Card {
     title: pm === "off" ? "Off until you switch it on"
          : (windowed ? "Window" : "Overlay") + (pm === "on" ? " · always shown" : " · shown in trials")
     pipColor: pm === "off" ? theme.off : "transparent"
+    // every switch must fit (`minHeight`); the notes take what is left. Stacked (small window): room for all
+    readonly property real switchesH: sizeRow.y + sizeRow.height
+    readonly property real minHeight: Math.ceil(bodyTop + switchesH + 20)
+    bodyNatural: switchesH + 8 + 3 * 15 + 6 + 2 * 15
 
     function keys() {
         var out = []
@@ -45,12 +50,13 @@ Card {
         width: parent.width
         spacing: 6
 
-        // label column + switch, one row each (fits the narrowest dashboard)
-        Row {
-            spacing: 0
-            Label { width: 48; height: 28; text: "SHOW" }
+        // label column + switch, one row each; a row too narrow for both stacks the label above the switch
+        SettingRow {
+            width: parent.width; label: "SHOW"; controlNatural: modeSw.naturalWidth
             SegmentedSwitch {
+                id: modeSw
                 objectName: "paneModeSwitch"
+                x: parent.controlX; y: parent.controlY; fit: parent.controlFit
                 height: 28
                 accessibleName: "Show the minimap"
                 segW: 46
@@ -59,11 +65,12 @@ Card {
                 onPicked: (i) => bridge.setPaneMode(["auto", "on", "off"][i])
             }
         }
-        Row {
-            spacing: 0
-            Label { width: 48; height: 28; text: "AS" }
+        SettingRow {
+            width: parent.width; label: "AS"; controlNatural: formSw.naturalWidth
             SegmentedSwitch {
+                id: formSw
                 objectName: "paneWindowSwitch"
+                x: parent.controlX; y: parent.controlY; fit: parent.controlFit
                 height: 28
                 accessibleName: "Minimap as overlay or window"
                 segW: 69
@@ -74,11 +81,12 @@ Card {
         }
         // during a trial: this dashboard stays open (map picker, trial controls at hand) or only the
         // minimap remains (settings.ui.dashboard_in_trial; a trial never raises or focuses the dashboard)
-        Row {
-            spacing: 0
-            Label { width: 48; height: 28; text: "TRIAL" }
+        SettingRow {
+            width: parent.width; label: "TRIAL"; controlNatural: trialSw.naturalWidth
             SegmentedSwitch {
+                id: trialSw
                 objectName: "dashboardInTrialSwitch"
+                x: parent.controlX; y: parent.controlY; fit: parent.controlFit
                 height: 28
                 accessibleName: "During a trial: keep this dashboard open, or show only the minimap"
                 segW: 92
@@ -87,12 +95,44 @@ Card {
                 onPicked: (i) => bridge.setDashboardInTrial(i === 0)
             }
         }
-        // map detail, drawn from numbers: callout labels and the tile layer (also on the dashboard maps)
-        Row {
-            spacing: 0
-            Label { width: 48; height: 28; text: "MAP" }
+        // the map top-down or as a 3-D model (docs/UI_DESIGN.md "3-D map"; also the dashboard's Maps page)
+        SettingRow {
+            width: parent.width; label: "VIEW"; controlNatural: viewSw.naturalWidth
             SegmentedSwitch {
+                id: viewSw
+                objectName: "mapViewSwitch"
+                x: parent.controlX; y: parent.controlY; fit: parent.controlFit
+                height: 28
+                accessibleName: "Map view: top-down or 3-D"
+                segW: 46
+                options: ["2D", "3D"]
+                current: bridge.mapView === "3d" ? 1 : 0
+                onPicked: (i) => bridge.setMapView(i === 1 ? "3d" : "2d")
+            }
+        }
+        // in a trial without a LOCKED dot: your own trail around you (the map as an inset), or the map as before
+        // (docs/UI_DESIGN.md "Around you"; settings.ui.pane_center). LOCKED always shows the map.
+        SettingRow {
+            width: parent.width; label: "CENTRE"; controlNatural: centerSw.naturalWidth
+            SegmentedSwitch {
+                id: centerSw
+                objectName: "paneCenterSwitch"
+                x: parent.controlX; y: parent.controlY; fit: parent.controlFit
+                height: 28
+                accessibleName: "Until you are located: centre the minimap on you, or show the map"
+                segW: 52
+                options: ["You", "Map"]
+                current: bridge.paneCenter === "map" ? 1 : 0
+                onPicked: (i) => bridge.setPaneCenter(i === 1 ? "map" : "you")
+            }
+        }
+        // map detail, drawn from numbers: callout labels and the tile layer (also on the dashboard maps)
+        SettingRow {
+            width: parent.width; label: "MAP"; controlNatural: calloutSw.naturalWidth
+            SegmentedSwitch {
+                id: calloutSw
                 objectName: "mapCalloutsSwitch"
+                x: parent.controlX; y: parent.controlY; fit: parent.controlFit
                 height: 28
                 accessibleName: "Map labels: clock numbers, zone numbers or none"
                 segW: 48
@@ -101,11 +141,12 @@ Card {
                 onPicked: (i) => bridge.setMapCallouts(["clock", "zones", "off"][i])
             }
         }
-        Row {
-            spacing: 0
-            Label { width: 48; height: 28; text: "TILES" }
+        SettingRow {
+            width: parent.width; label: "TILES"; controlNatural: tilesSw.naturalWidth
             SegmentedSwitch {
+                id: tilesSw
                 objectName: "mapTilesSwitch"
+                x: parent.controlX; y: parent.controlY; fit: parent.controlFit
                 height: 28
                 accessibleName: "Tile lattice and reference layout on the map"
                 segW: 46
@@ -114,16 +155,31 @@ Card {
                 onPicked: (i) => bridge.setMapTiles(i === 0)
             }
         }
+        // zoom in a little while a LOCKED dot is shown (docs/UI_DESIGN.md "Zoom on lock")
+        SettingRow {
+            width: parent.width; label: "ZOOM"; controlNatural: zoomSw.naturalWidth
+            SegmentedSwitch {
+                id: zoomSw
+                objectName: "lockZoomSwitch"
+                x: parent.controlX; y: parent.controlY; fit: parent.controlFit
+                height: 28
+                accessibleName: "Zoom in on the map while the position is locked"
+                segW: 46
+                options: ["On lock", "Off"]
+                current: bridge.lockZoom === false ? 1 : 0
+                onPicked: (i) => bridge.setLockZoom(i === 0)
+            }
+        }
 
         // opacity: label, slider and value on one row
         Item {
             width: parent.width
             height: 28
-            Label { width: 48; height: 28; text: "OPACITY" }
+            Label { id: opacityLabel; height: 28; text: "OPACITY" }
             Text {
                 id: opacityValue
                 anchors.right: parent.right
-                width: 40
+                width: Math.max(40, Math.ceil(implicitWidth))
                 height: 28
                 horizontalAlignment: Text.AlignRight
                 verticalAlignment: Text.AlignVCenter
@@ -136,7 +192,7 @@ Card {
             Slider {
                 id: slider
                 objectName: "paneOpacitySlider"
-                x: 56
+                x: Math.max(48, Math.ceil(opacityLabel.implicitWidth) + 8)
                 width: parent.width - x - opacityValue.width - 8
                 y: 2
                 height: 24
@@ -175,15 +231,17 @@ Card {
             }
         }
         // overlay size: five steps, words not pixels (a window is resized by dragging its edges)
-        Row {
-            spacing: 0
-            Label { width: 48; height: 28; text: "SIZE" }
+        SettingRow {
+            id: sizeRow
+            width: parent.width; label: "SIZE"; controlNatural: sizeSw.naturalWidth
             SegmentedSwitch {
+                id: sizeSw
                 objectName: "paneSizeSwitch"
                 readonly property var steps: bridge.paneSizeSteps || [270, 360, 450, 540, 630]
+                x: parent.controlX; y: parent.controlY; fit: parent.controlFit
                 height: 28
                 accessibleName: "Overlay size, small to largest"
-                segW: 28  // five words in the width of the MAP row (the narrowest dashboard, 960 x 680)
+                segW: 28
                 enabled: !pc.windowed
                 opacity: pc.windowed ? 0.5 : 1.0
                 activeFocusOnTab: !pc.windowed
