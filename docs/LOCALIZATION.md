@@ -1300,6 +1300,61 @@ Medians move by <= 0.3 m. Older finds do not gain (their error is the heading, w
 with the trail so that they stay on it. Not wired: a live merge by COUNTING (8th generator / 3rd gate) - wrong merges are
 worse live, and on the owner's trials the new rule never needs one inside a segment.
 
+## Placing a route automatically (2026-12-16, M16 lane `placer`, `localization/route_autoplace.py`)
+The Routes page asks `propose(inp, map, learned, edit=None, limit=5)` off the Qt thread for the best placements of a trial,
+best first, each a `RouteEdit` (the player's anchors in `edit` kept as the same objects), a `share` and plain reasons, and
+`ask_next(...)` for the one moment worth the player's answer. Pure and deterministic: nothing is written, nothing is learned
+from a proposal, `AUTO_PLACE` stays False, the last two runs are kept in memory (`_RUNS`, keyed by the identity of the
+caller's objects: ask `propose` and `ask_next` with the SAME objects). `()` / None when there is nothing to say (no
+outline, two floors, `{"waiting_for": "floors"}`, odd input - it never raises).
+
+**Model.** A trial is cut into PIECES at its gaps (carry, hook, ... `RouteInput.pieces`) and each piece into SEGMENTS of
+at most `SEG_M` of path. Per segment an exact grid posterior over (turn, start cell); a chain links the segments: inside a
+piece the next segment starts where this one ends and its turn differs by a 4 deg core or a 20 deg jump (heading audit),
+across a gap the next piece starts anywhere within the gap's `limit_m` (+3 m, soft 3 m edge) with a free turn. Exact
+forward-backward gives every segment's marginal. Evidence per segment, each a switch in `Terms` (ablation below):
+inside the outline (one point per 4 m, the exit tail allowed past the wall), gates at the wall, an escaped route ends at
+the wall, generator groups (`route_edit.group_objects`, the lane `tether` rule) near expected places (learned spots by
+quality, published spots at their chance value, tile slots and the main building OFF), and the player's anchors.
+Across pieces (outside the chain): two generator groups 4-12 m apart cost 1.5 nats (one generator re-visited, or two at
+least 12 m apart), every gate place beyond two costs 3 nats. A tether group with `sure < route_objects.APPLY_SURE` counts
+as its separate visits and is never paired with itself; inside one piece no pair term at all (the route's own drift is
+in the route sigma).
+
+**Proposals and share.** Every piece is judged at its middle segment. The proposals are the disjoint families (8 m, 20
+deg) of the most uncertain of those, each completed by the best placement of every other segment; `share` = P(every
+piece's middle lies in this proposal's family), computed exactly by a restricted forward pass for the top
+`EXACT_SHARES`, by the same ratio for the rest. Disjoint at the lead, so the shares add up to at most 1. Below
+`SURE_SHARE` the first reason says "A guess: ...". The list of places may be wrong for the whole trial (another layout,
+a shuffled list): the evidence is a mixture of "the list holds" (`LIST_TRUST`) and "it says nothing", weighted by how
+well each explains the trial.
+
+| constant | value | why |
+|---|---|---|
+| `CELL_M` | 2.5 m | a third of the 8 m "right" radius; 2.0 m cost 1.6x for no measured gain |
+| `PSI_STEP_DEG` | 6 | 4.2 m at 40 m from a segment's start; 5 deg cost 1.2x |
+| `SCALE_BANK` | (1.0,) | the size bank (0.94, 1.0, 1.06) bought nothing measurable on 24 tuning seeds with a +-4 % speed error (all pieces right: pool 25 vs 21 %, miss25 21 vs 17 % - one seed each) at 2.8x the cost; the segments absorb the size error |
+| `SEG_M` | 80 m | rigid pieces were confidently wrong (one 371 m piece: 18 m rms residual of its own best rigid fit, 80 m off at share 0.78); 50 / 120 m in the ablation |
+| `HEAD_CORE_DEG` / `HEAD_JUMP_DEG` / `HEAD_JUMP_RATE_S` | 4 / 20 / 1/60 s | turn-rate error over one segment / heading audit jumps (10-25 deg) / autofit's rate |
+| `OUT_TOL_M`, `OUT_COST_PER_M`, `OUT_CAP`, `OUT_WEIGHT` | 2 m, 1.2, 4, 0.5 | the outline's drawing error, global_match's cost, a capped corner, points 4 m apart are not independent |
+| `ESCAPE_WALL_M` | 4 m | an escaped route ends past the wall or this close inside |
+| `ROUTE_SIGMA_M` + `ROUTE_SIGMA_FRAC` | 2 m + 2 % of the segment | where a stop lies in its segment |
+| `P_OFF_LIST_MIN` | 0.3 | a generator is on none of the listed places at least this often (missing places) |
+| `LIST_TRUST` | 0.7 | prior that the list holds for this trial; 1.0 = the list believed whole (row trust1) |
+| `GENS_SAME_M` / `GENS_APART_M` / `GENS_BETWEEN_NATS` | 4 / 12 m / 1.5 | one generator vs two (layout_learning.AUTO_GEN_GAP_M) |
+| `THIRD_GATE_NATS` | 3 | at most two gates |
+| `EXACT_SHARES` / `MINOR_MODEL_W` | 3 / 0.15 | cost: the rest of the proposals take the exact ones' ratio; a reading of the list under 15 % borrows the main reading's restricted pass (error <= its weight) |
+| `TEMPER` | 1.0 | the shares were calibrated within bin noise on the tuning seeds (below); no temper chosen |
+| `ASK_SPREAD_M` | 8 m | no question when the remaining placements lie closer than the "right" radius everywhere |
+| `ASK_AWAY_S` / `ASK_STEP_S` / `ASK_FIXED_M` | 3 s / 2 s / 5 m | not next to a point already set / moments considered / a piece fixed by two points this far apart |
+
+**ask_next.** A piece nobody has touched first (the longest): its first generator stop + 1 s, else its first moment;
+then the moment where the remaining placements lie farthest apart (the posterior spread per moment from the segment
+marginals); None when that spread is under `ASK_SPREAD_M` everywhere. Never inside a gap (+-0.5 s), never within 3 s of a
+point the player set, never where `showable(t)` says no picture (the caller's predicate: downed, carried, no video).
+
+BENCH_PLACEHOLDER
+
 ## Simulator benchmarks (2026-11-10, round 2; before = round-1 code 4f5c871 with the same simulator and bench)
 Outline columns: runs (of 20) whose dot was ever within 5 m of the truth, median [p25-p75] time when
 it first was; "settled" = from then on >= 80 % of samples within 5 m; FALSE-LOCKED = LOCKED samples

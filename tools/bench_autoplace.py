@@ -57,7 +57,7 @@ cv2.setNumThreads(2)
 from deadbymapper.localization import route_autoplace as ap  # noqa: E402
 from deadbymapper.localization.layout_learning import Candidate, batch_trial  # noqa: E402
 from deadbymapper.localization.occupancy import Occupancy  # noqa: E402
-from deadbymapper.localization.route_edit import Anchor, Gap, RouteEdit, RouteInput  # noqa: E402
+from deadbymapper.localization.route_edit import Anchor, Gap, RouteEdit, RouteInput, gaps_from  # noqa: E402
 from deadbymapper.sim.learning_sim import track_from_sim  # noqa: E402
 from deadbymapper.sim.simulator import Realism, TrialPlan, run_trial_scenario  # noqa: E402
 from deadbymapper.world.map_model import ExitGateCandidate, MapData, SpawnCandidate  # noqa: E402
@@ -142,6 +142,32 @@ class Trial:
     extra_gap: bool
 
 
+def route_input(td: Any, dpc: float | None = None) -> RouteInput:
+    """A stored / simulated trial -> RouteInput: lane solver's ``route_solve.route_input_from`` when merged (THE one
+    builder), else the same fields made here (bench only)."""
+    escaped = any(st == "escaped" for _t, st in td.statuses)
+    try:
+        from deadbymapper.localization.route_solve import route_input_from  # type: ignore[import-not-found]
+    except ImportError:
+        route_input_from = None
+    if route_input_from is not None:
+        inp = route_input_from(td, dpc)
+        return replace(inp, exit_t=td.exit_t, escaped=escaped) if inp.exit_t is None and not inp.escaped else inp
+    r = td.route(td.aligned_dpc if dpc is None else dpc)
+    end = float(r.t_s[-1]) if len(r.t_s) else 0.0
+    stops = tuple(
+        (float(s.get("t0_s", 0.0)), float(s.get("t1_s", s.get("t0_s", 0.0))), str(s.get("what", "")))
+        for s in td.stops
+        if s.get("what") in ("generator", "exit_gate")
+    )
+    return RouteInput(
+        np.asarray(r.t_s, float), np.asarray(r.x, float), np.asarray(r.y, float), np.asarray(r.length, float),
+        tuple(gaps_from(td.statuses, end)), stops, counter=tuple((float(t), int(n)) for t, n in td.counter),
+        marks=tuple((float(t), "exit_gate") for t, k in td.cues if k == "mark_exit_gate"),
+        exit_t=td.exit_t, escaped=escaped,
+    )  # fmt: skip
+
+
 def make_trial(seed: int, reg: MapRegistry, *, extra_gap: bool) -> Trial:
     map_id = MAPS[seed % len(MAPS)]
     m = reg.get(map_id)
@@ -172,7 +198,8 @@ def make_trial(seed: int, reg: MapRegistry, *, extra_gap: bool) -> Trial:
     )
     dpc = DPC * float(1.0 + rng.uniform(-YAW_ERR, YAW_ERR))  # the turn rate the app believes: off by up to YAW_ERR
     td = track_from_sim(res, dpc, f"sim#{seed}", k_sigma=0.05).data
-    inp, exit_t, escaped = ap.input_from_trial(td, dpc)
+    inp = route_input(td, dpc)
+    exit_t, escaped = inp.exit_t, inp.escaped
     tt = np.array([p[0] for p in res.truth])
     t_rel = tt - tt[0]
     tx = np.interp(inp.t, t_rel, np.array([p[1] for p in res.truth]))
@@ -307,7 +334,7 @@ def load_autofit() -> Any | None:
 # ============================================================================ sim
 def run_mine(tr: Trial, m: MapData, learned: list, edit: RouteEdit | None, terms: ap.Terms) -> dict[str, Any]:
     t0 = time.perf_counter()
-    pl = ap.propose_placed(tr.inp, m, learned, edit, 5, exit_t=tr.exit_t, escaped=tr.escaped, terms=terms)
+    pl = ap.propose_placed(tr.inp, m, learned, edit, 5, terms=terms)
     ms = 1000.0 * (time.perf_counter() - t0)
     if not pl:
         return {"ms": ms, "share": 0.0, "first": False, "all": False, "top3": False, "n": 0}
@@ -490,8 +517,7 @@ def _allowed(tr: Trial, t: float, anchors: list[Anchor]) -> bool:
 def next_moment(strategy: str, tr: Trial, lst: list, anchors: list[Anchor], rng: np.random.Generator) -> float | None:
     inp = tr.inp
     if strategy == "rule":
-        q = ap.ask_next(inp, tr.base, lst, RouteEdit(anchors=tuple(anchors)) if anchors else None,
-                        exit_t=tr.exit_t, escaped=tr.escaped)  # fmt: skip
+        q = ap.ask_next(inp, tr.base, lst, RouteEdit(anchors=tuple(anchors)) if anchors else None)
         return None if q is None else q.t
     ts = np.arange(float(inp.t[0]) + 1.0, float(inp.t[-1]) - 0.5, 2.0)
     free = [float(t) for t in ts if _allowed(tr, float(t), anchors)]
@@ -532,7 +558,7 @@ def ask(args: argparse.Namespace) -> int:
                 n_needed = None
                 for step in range(args.max + 1):
                     edit = RouteEdit(anchors=tuple(anchors)) if anchors else None
-                    pl = ap.propose_placed(tr.inp, tr.base, lst, edit, 5, exit_t=tr.exit_t, escaped=tr.escaped)
+                    pl = ap.propose_placed(tr.inp, tr.base, lst, edit, 5)
                     if pl and all(piece_right(tr.inp, pl[0].x, pl[0].y, tr.tx, tr.ty)):
                         n_needed = step
                         break
@@ -580,7 +606,7 @@ def cost(args: argparse.Namespace) -> int:
         lst = app_list(tr, "miss25", np.random.default_rng(seed))
         ap._FIELDS.clear()
         t0 = time.perf_counter()
-        ap.propose(tr.inp, tr.base, lst, None, 5, exit_t=tr.exit_t, escaped=tr.escaped)
+        ap.propose(tr.inp, tr.base, lst, None, 5)
         ms.append(1000 * (time.perf_counter() - t0))
         print(f"seed {seed}: {tr.inp.t[-1]:.0f} s trial, {len(tr.inp.pieces)} pieces, {ms[-1]:.0f} ms", flush=True)
     print(f"p50 {np.percentile(ms, 50):.0f} ms, p90 {np.percentile(ms, 90):.0f} ms, max {max(ms):.0f} ms")
@@ -602,10 +628,10 @@ def real(args: argparse.Namespace) -> int:
             continue
         m = reg.get(map_id)
         for td in map_trials(store, map_id):
-            inp, exit_t, escaped = ap.input_from_trial(td)
+            inp = route_input(td)
             t0 = time.perf_counter()
             props = ap.propose_placed(inp, m, ap.learned_places(section.get(map_id, {}), exclude=td.key) or [], None,
-                                      5, exit_t=exit_t, escaped=escaped)  # fmt: skip
+                                      5)  # fmt: skip
             ms = 1000 * (time.perf_counter() - t0)
             if m.is_multi_floor:
                 props = ()
@@ -654,7 +680,7 @@ def pinned(store: Any, reg: MapRegistry, args: argparse.Namespace) -> int:
         if td is None:
             continue
         m = reg.get(map_id)
-        inp, exit_t, escaped = ap.input_from_trial(td)
+        inp = route_input(td)
         pins = [Anchor(p.t, p.what if p.what in ("generator", "exit_gate") else "point", p.x, p.y, 2.0)
                 for p in td.pins]  # fmt: skip
         section = store.section("map_layout").get("by_map", {}).get(map_id, {})
@@ -666,7 +692,7 @@ def pinned(store: Any, reg: MapRegistry, args: argparse.Namespace) -> int:
             for shown in combinations(range(len(pins)), k_shown):
                 hidden = [i for i in range(len(pins)) if i not in shown]
                 edit = RouteEdit(anchors=tuple(pins[i] for i in shown)) if shown else None
-                pl = ap.propose_placed(inp, m, learned, edit, 5, exit_t=exit_t, escaped=escaped)
+                pl = ap.propose_placed(inp, m, learned, edit, 5)
                 if not pl:
                     continue
 

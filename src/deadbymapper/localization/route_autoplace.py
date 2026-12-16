@@ -73,7 +73,8 @@ GATE_IN_M = outline_mod.GATE_STAND_IN_M
 GATE_SIGMA_M = outline_mod.GATE_SIGMA_M
 GATE_HIT = outline_mod.GATE_HIT
 GATE_SPAN_M = outline_mod.GATE_UNIFORM_SPAN_M
-ESCAPE_WALL_M = 4.0  # an escaped route ends past the wall or at most this far inside it
+ESCAPE_WALL_M = 4.0  # an escape through a gate ends past the wall or at most this far inside it ...
+P_GATE_ESCAPE = 0.75  # ... and an escape (with the gates open) was through a gate this often; else the hatch: anywhere
 GEN_STANDOFF_M = 1.1  # the player stands ~1 m from a generator, on any side
 ROUTE_SIGMA_M = 2.0  # where a stop lies in its piece, rigid model: a floor ...
 ROUTE_SIGMA_FRAC = 0.02  # ... plus this share of the piece's length (heading drift inside a piece)
@@ -137,33 +138,6 @@ class Placed:
 
 
 # ================================================================================================= input helpers
-def input_from_trial(td: Any, dpc: float | None = None) -> tuple[RouteInput, float | None, bool]:
-    """``layout_learning.TrialData`` -> (RouteInput, exit_t, escaped) at the turn rate ``dpc`` (default: the one its
-    alignment used). Convenience for the page and the bench."""
-    r = td.route(td.aligned_dpc if dpc is None else dpc)
-    end = float(r.t_s[-1]) if len(r.t_s) else 0.0
-    gaps = tuple(re_.gaps_from(td.statuses, end))
-    stops = tuple(
-        (float(s.get("t0_s", 0.0)), float(s.get("t1_s", s.get("t0_s", 0.0))), str(s.get("what", "")))
-        for s in td.stops
-        if s.get("what") in ("generator", "exit_gate")
-    )
-    escaped = any(st == "escaped" for _t, st in td.statuses)
-    marks = tuple((float(t), "exit_gate") for t, k in getattr(td, "cues", ()) if k == "mark_exit_gate")
-    counter = tuple((float(t), int(n)) for t, n in getattr(td, "counter", ()))
-    inp = RouteInput(
-        np.asarray(r.t_s, float),
-        np.asarray(r.x, float),
-        np.asarray(r.y, float),
-        np.asarray(r.length, float),
-        gaps,
-        stops,
-        counter=counter,
-        marks=marks,
-    )
-    return inp, td.exit_t, escaped
-
-
 # ================================================================================================= map fields
 @dataclass
 class _Fields:
@@ -241,9 +215,14 @@ def _gate_ll(f: _Fields) -> F32:
 
 
 def _escape_ll(f: _Fields) -> F32:
+    """Where an escaped route ends: at a gate (past the wall or at most ``ESCAPE_WALL_M`` inside) with probability
+    ``P_GATE_ESCAPE``, else through the hatch - anywhere inside. A mixture: "escaped" never forces the end to the
+    wall."""
     over = np.maximum(f.in_d - ESCAPE_WALL_M, 0.0)
     far = np.maximum(f.out_d - exit_tail.EXIT_TAIL_M, 0.0)
-    return (-np.minimum(0.5 * over + OUT_COST_PER_M * far, OUT_CAP)).astype(np.float32)
+    gate = -np.minimum(0.5 * over + OUT_COST_PER_M * far, OUT_CAP)
+    hatch = np.where(f.out_d > OUT_TOL_M, -OUT_CAP, 0.0)
+    return np.log(P_GATE_ESCAPE * np.exp(gate) + (1.0 - P_GATE_ESCAPE) * np.exp(hatch)).astype(np.float32)
 
 
 @dataclass(frozen=True, slots=True)
@@ -742,12 +721,15 @@ def _apply(pose: tuple[float, float, float, float], x: F64, y: F64) -> tuple[F64
 
 
 # ================================================================================================= entry point
-def learned_places(learned: Any, exclude: str | None = None) -> list[Any] | None:
+def learned_places(learned: Any, exclude: Any = None) -> list[Any] | None:
     """The learned generator places of one map from what the page has: the raw ``map_layout`` entry
     (``section["by_map"][map_id]``: {"generators": [...], ...}), a list of candidates (objects or dicts), or nothing.
     None when the map waits for a floor state (``{"waiting_for": "floors"}``: nothing is proposed there).
-    ``exclude``: a trial key ("<session>#<trial>") whose own stops made places - those places are left out (a trial
-    must not be placed by its own earlier placement)."""
+
+    ``exclude``: the trial being placed - (session, start_ns) (every trial of that session) or "<session>#<trial>".
+    Its own visits are taken out of every place (the weight shrinks by their share; a place only it made is gone): a
+    trial must not be placed by its own earlier placement. Without ``exclude`` only places that two or more trials
+    made are used, so that forgetting it cannot make a trial confirm itself."""
     if learned is None:
         return []
     if isinstance(learned, dict):
@@ -758,13 +740,40 @@ def learned_places(learned: Any, exclude: str | None = None) -> list[Any] | None
         items = learned
     if not isinstance(items, (list, tuple)):
         return []
+    if isinstance(exclude, (tuple, list)) and exclude:
+        session = str(exclude[0])
+
+        def mine(k: str) -> bool:
+            return k.split("#", 1)[0] == session
+    elif isinstance(exclude, str):
+
+        def mine(k: str) -> bool:
+            return k == exclude
+    else:
+        mine = None
     out = []
     for c in items:
         members = c.get("members", []) if isinstance(c, dict) else getattr(c, "members", [])
-        if exclude is not None and isinstance(members, (list, tuple)) and exclude in members:
+        members = [str(k) for k in members] if isinstance(members, (list, tuple)) else []
+        if mine is None:
+            n = len(set(members)) if members else int(_get(c, "trials", 0) or 0)
+            if n >= 2:
+                out.append(c)
             continue
-        out.append(c)
+        own = sum(mine(k) for k in members)
+        if own == 0:
+            out.append(c)
+        elif own < len(members):
+            keep = (len(members) - own) / len(members)
+            d = dict(c) if isinstance(c, dict) else {k: _get(c, k) for k in ("kind", "x", "y", "sigma", "approx")}
+            d["weight"] = float(_get(c, "weight", 1.0) or 1.0) * keep
+            d["members"] = [k for k in members if not mine(k)]
+            out.append(d)
     return out
+
+
+def _get(c: Any, k: str, d: Any = None) -> Any:
+    return c.get(k, d) if isinstance(c, dict) else getattr(c, k, d)
 
 
 def _input_ok(inp: Any) -> bool:
@@ -787,23 +796,21 @@ def propose(
     edit: RouteEdit | None = None,
     limit: int = 5,
     *,
-    exit_t: float | None = None,
-    escaped: bool = False,
-    exclude: str | None = None,
-    terms: Terms = DEFAULT_TERMS,
+    exclude: Any = None,
 ) -> tuple[Proposal, ...]:
     """The best placements of a finished route on its map, best first (at most ``limit``). Pure and deterministic;
     () when there is nothing to say (no outline, two floors, a route too short) - never raises for odd input.
 
     ``learned``: the map's raw ``map_layout`` entry or a list of learned generator places (``learned_places``).
     ``edit``: what the player already set; its player anchors are hard evidence and come back untouched in every
-    proposal. ``exit_t`` / ``escaped``: from when the route may leave the map (exit_tail) and whether it ended in an
-    escape. ``exclude``: this trial's key, so that its own earlier placement does not place it."""
+    proposal. ``inp.exit_t`` / ``inp.escaped``: from when the route may run past the outer wall (exit_tail) and whether
+    it ended in an escape. ``exclude``: this trial ((session, start_ns) or "<session>#<trial>"), so that its own earlier
+    placement does not place it; without it only places that two or more trials made are used."""
     try:
         spots = learned_places(learned, exclude)
         if spots is None or m is None or m.is_multi_floor or not _input_ok(inp):
             return ()
-        got = _run(inp, m, spots, edit, limit, exit_t, escaped, terms, None, (learned, exclude))[0]
+        got = _run(inp, m, spots, edit, limit, *_exit(inp), DEFAULT_TERMS, None, (learned, exclude))[0]
         return tuple(p.proposal for p in got)
     except (ValueError, TypeError, ArithmeticError, IndexError, KeyError, AttributeError, cv2.error):
         return ()
@@ -816,13 +823,17 @@ def propose_placed(
     edit: RouteEdit | None = None,
     limit: int = 5,
     *,
-    exit_t: float | None = None,
-    escaped: bool = False,
     terms: Terms = DEFAULT_TERMS,
     checkpoint: Callable[[], None] | None = None,
 ) -> tuple[Placed, ...]:
-    """``propose`` with each proposal's per-sample map positions and per-piece poses (the bench, the page)."""
-    return _run(inp, m, learned_spots, edit, limit, exit_t, escaped, terms, checkpoint, (learned_spots, None))[0]
+    """``propose`` with each proposal's per-sample map positions and per-piece poses (the bench, the page);
+    ``learned_spots`` already chosen (``learned_places``)."""
+    return _run(inp, m, learned_spots, edit, limit, *_exit(inp), terms, checkpoint, (learned_spots, None))[0]
+
+
+def _exit(inp: RouteInput) -> tuple[float | None, bool]:
+    t = getattr(inp, "exit_t", None)
+    return (None if t is None else float(t)), bool(getattr(inp, "escaped", False))
 
 
 _RUNS: OrderedDict[tuple[Any, ...], tuple[tuple[tuple[Placed, ...], Callable[[F64], F64] | None], Any]] = OrderedDict()
@@ -1044,9 +1055,7 @@ def ask_next(
     proposals: Sequence[Proposal] | None = None,
     *,
     showable: Callable[[float], bool] | None = None,
-    exit_t: float | None = None,
-    escaped: bool = False,
-    exclude: str | None = None,
+    exclude: Any = None,
 ) -> Question | None:
     """The one moment whose place would help most, or None when the placements agree within ``ASK_SPREAD_M``.
 
@@ -1060,7 +1069,7 @@ def ask_next(
         spots = learned_places(learned, exclude)
         if spots is None or m is None or m.is_multi_floor or not _input_ok(inp):
             return None
-        return _ask(inp, m, spots, edit, showable, exit_t, escaped, (learned, exclude))
+        return _ask(inp, m, spots, edit, showable, *_exit(inp), (learned, exclude))
     except (ValueError, TypeError, ArithmeticError, IndexError, KeyError, AttributeError, cv2.error):
         return None
 
@@ -1365,5 +1374,5 @@ def best_guess(proposals: Sequence[Proposal]) -> tuple[Proposal | None, bool]:
     return proposals[0], proposals[0].share >= SURE_SHARE
 
 
-__all__ = ["DEFAULT_TERMS", "Placed", "Terms", "ask_next", "best_guess", "input_from_trial", "learned_places",
+__all__ = ["DEFAULT_TERMS", "Placed", "Terms", "ask_next", "best_guess", "learned_places",
            "places_for", "propose", "propose_placed"]  # fmt: skip

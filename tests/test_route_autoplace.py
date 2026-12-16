@@ -117,8 +117,9 @@ def test_nothing_to_say_is_an_empty_answer(trial):
 def test_learned_places_from_the_raw_entry():
     g = {"kind": "generator", "sigma": 2, "weight": 1}
     entry = {"generators": [{**g, "x": 1, "y": 2, "members": ["s#0"]}, {**g, "x": 5, "y": 6, "members": ["s#1"]}]}
-    assert len(ap.learned_places(entry)) == 2
+    assert ap.learned_places(entry) == []  # one trial behind each: not without ``exclude``
     assert [c["x"] for c in ap.learned_places(entry, exclude="s#0")] == [5]
+    assert [c["x"] for c in ap.learned_places(entry, exclude=("s", 0))] == []  # (session, start_ns): the whole session
     assert ap.learned_places({"waiting_for": "floors"}) is None
     assert ap.learned_places(None) == [] and ap.learned_places({}) == [] and ap.learned_places("x") == []
 
@@ -150,3 +151,38 @@ def test_auto_place_stays_off():
     from deadbymapper.localization import layout_learning
 
     assert layout_learning.AUTO_PLACE is False
+
+
+def test_a_trial_is_not_placed_by_its_own_earlier_placement(trial):
+    """Places that only this trial's placement made: the same proposals with and without them when ``exclude`` names
+    the trial, and without ``exclude`` a place needs two trials behind it."""
+    inp, _x, _y = trial
+    g = {"kind": "generator", "sigma": 2.0, "weight": 1.0}
+    own = {"generators": [{**g, "x": gx, "y": gy, "members": ["sess#0"]} for gx, gy in GENS]}
+    bare = ap.propose(inp, lmap(), {"generators": []}, exclude=("sess", 123))
+    assert bare
+    assert ap.propose(inp, lmap(), own, exclude=("sess", 123)) == bare
+    assert ap.propose(inp, lmap(), own, exclude="sess#0") == bare
+    assert ap.propose(inp, lmap(), own) == bare  # forgotten exclude: one trial behind a place is not enough
+    shared = {"generators": [{**g, "x": gx, "y": gy, "members": ["sess#0", "other#0"]} for gx, gy in GENS]}
+    kept = ap.learned_places(shared, exclude=("sess", 123))
+    assert [c["members"] for c in kept] == [["other#0"], ["other#0"]] and kept[0]["weight"] == pytest.approx(0.5)
+    assert len(ap.learned_places(shared)) == 2
+
+
+def test_an_escape_through_the_hatch_is_not_forced_to_the_wall():
+    """ "escaped" with the gates open: the route may end anywhere inside (the hatch) - the end stays where the walk
+    put it, 15 m from every wall."""
+    truth = [*TRUTH, (20, 15)]
+    t, x, y, length = walk(truth)
+    rx, ry = turned(x - x[0], y - y[0], 130.0)
+    stops = []
+    for gx, gy in GENS:
+        i = int(np.argmin(np.hypot(x - gx, y - gy)))
+        stops.append((float(t[i]), float(t[i]) + 10.0, "generator"))
+    inp = RouteInput(t, rx, ry, length, (), tuple(stops), exit_t=float(t[int(0.8 * len(t))]), escaped=True)
+    learned = [{"kind": "generator", "x": gx, "y": gy, "sigma": 2.0, "weight": 1.0} for gx, gy in GENS]
+    got = ap.propose_placed(inp, lmap(), learned)
+    assert got
+    assert math.hypot(got[0].x[-1] - 20.0, got[0].y[-1] - 15.0) < 6.0
+    assert float(np.median(np.hypot(got[0].x - x, got[0].y - y))) < 8.0
