@@ -1,0 +1,1461 @@
+{
+ "demo_constants": {
+  "dpcMax": "d84bdb34d4eeef40",
+  "dpcMin": "9fca51987c96ba92",
+  "floorHotkey": "171f17c69e8dd84e",
+  "footageOptions": "1de4e88c0c55c234",
+  "gateHotkey": "2fc604912ec2b583",
+  "genHotkey": "fce343bbef024103",
+  "isDemo": "b5bea41b6c623f7c",
+  "markFlashMs": "81a83544cf93c245",
+  "noteHotkey": "2d4b001427a55e4e",
+  "paneHotkey": "79a1de1d2119d64f",
+  "paneKeys": "c457d7f573af2198",
+  "paneOpacityMax": "d0ff5974b6aa52cf",
+  "paneOpacityMin": "f3e360d89952f40d",
+  "paneSizeSteps": "60a0ddd13ff26013",
+  "pickableMaps": "8c61aac2b51d4ed2"
+ },
+ "surface": {
+  "class": "AppBridge",
+  "methods": [
+   {
+    "access": "Public",
+    "kind": "Signal",
+    "returns": "void",
+    "sig": "modeChanged()"
+   },
+   {
+    "access": "Public",
+    "kind": "Signal",
+    "returns": "void",
+    "sig": "linkChanged()"
+   },
+   {
+    "access": "Public",
+    "kind": "Signal",
+    "returns": "void",
+    "sig": "chipsChanged()"
+   },
+   {
+    "access": "Public",
+    "kind": "Signal",
+    "returns": "void",
+    "sig": "mapChanged()"
+   },
+   {
+    "access": "Public",
+    "kind": "Signal",
+    "returns": "void",
+    "sig": "gensChanged()"
+   },
+   {
+    "access": "Public",
+    "kind": "Signal",
+    "returns": "void",
+    "sig": "gatesChanged()"
+   },
+   {
+    "access": "Public",
+    "kind": "Signal",
+    "returns": "void",
+    "sig": "playerChanged()"
+   },
+   {
+    "access": "Public",
+    "kind": "Signal",
+    "returns": "void",
+    "sig": "trailChanged()"
+   },
+   {
+    "access": "Public",
+    "kind": "Signal",
+    "returns": "void",
+    "sig": "crumbsChanged()"
+   },
+   {
+    "access": "Public",
+    "kind": "Signal",
+    "returns": "void",
+    "sig": "hypothesesChanged()"
+   },
+   {
+    "access": "Public",
+    "kind": "Signal",
+    "returns": "void",
+    "sig": "regionsChanged()"
+   },
+   {
+    "access": "Public",
+    "kind": "Signal",
+    "returns": "void",
+    "sig": "map3dChanged()"
+   },
+   {
+    "access": "Public",
+    "kind": "Signal",
+    "returns": "void",
+    "sig": "map3dAtChanged()"
+   },
+   {
+    "access": "Public",
+    "kind": "Signal",
+    "returns": "void",
+    "sig": "terrorChanged()"
+   },
+   {
+    "access": "Public",
+    "kind": "Signal",
+    "returns": "void",
+    "sig": "hudChanged()"
+   },
+   {
+    "access": "Public",
+    "kind": "Signal",
+    "returns": "void",
+    "sig": "libraryChanged()"
+   },
+   {
+    "access": "Public",
+    "kind": "Signal",
+    "returns": "void",
+    "sig": "uiChanged()"
+   },
+   {
+    "access": "Public",
+    "kind": "Signal",
+    "returns": "void",
+    "sig": "quittingChanged()"
+   },
+   {
+    "access": "Public",
+    "kind": "Signal",
+    "returns": "void",
+    "sig": "underlayChanged()"
+   },
+   {
+    "access": "Public",
+    "kind": "Signal",
+    "returns": "void",
+    "sig": "learnChanged()"
+   },
+   {
+    "access": "Public",
+    "kind": "Signal",
+    "returns": "void",
+    "sig": "activityChanged()"
+   },
+   {
+    "access": "Public",
+    "kind": "Signal",
+    "returns": "void",
+    "sig": "paneOpacityChanged()"
+   },
+   {
+    "access": "Public",
+    "kind": "Signal",
+    "returns": "void",
+    "sig": "paneSizeChanged()"
+   },
+   {
+    "access": "Public",
+    "kind": "Signal",
+    "returns": "void",
+    "sig": "paneChanged()"
+   },
+   {
+    "access": "Public",
+    "kind": "Signal",
+    "returns": "void",
+    "sig": "dashboardChanged()"
+   },
+   {
+    "access": "Public",
+    "kind": "Signal",
+    "returns": "void",
+    "sig": "calibrationChanged()"
+   },
+   {
+    "access": "Public",
+    "kind": "Signal",
+    "returns": "void",
+    "sig": "discoveredChanged()"
+   },
+   {
+    "access": "Public",
+    "kind": "Signal",
+    "returns": "void",
+    "sig": "notedChanged()"
+   },
+   {
+    "access": "Public",
+    "kind": "Signal",
+    "returns": "void",
+    "sig": "routesChanged()"
+   },
+   {
+    "access": "Public",
+    "kind": "Signal",
+    "returns": "void",
+    "sig": "mapDetailChanged()"
+   },
+   {
+    "access": "Public",
+    "kind": "Signal",
+    "returns": "void",
+    "sig": "playbackChanged()"
+   },
+   {
+    "access": "Public",
+    "kind": "Signal",
+    "returns": "void",
+    "sig": "playPosChanged()"
+   },
+   {
+    "access": "Public",
+    "kind": "Signal",
+    "returns": "void",
+    "sig": "playStateChanged()"
+   },
+   {
+    "access": "Public",
+    "kind": "Signal",
+    "returns": "void",
+    "sig": "playFrameChanged()"
+   },
+   {
+    "access": "Public",
+    "kind": "Signal",
+    "returns": "void",
+    "sig": "playCursorChanged()"
+   },
+   {
+    "access": "Public",
+    "kind": "Signal",
+    "returns": "void",
+    "sig": "keepMediaChanged()"
+   },
+   {
+    "access": "Public",
+    "kind": "Signal",
+    "returns": "void",
+    "sig": "qualityChanged()"
+   },
+   {
+    "access": "Public",
+    "kind": "Signal",
+    "returns": "void",
+    "sig": "aroundChanged()"
+   },
+   {
+    "access": "Public",
+    "kind": "Signal",
+    "returns": "void",
+    "sig": "aroundAtChanged()"
+   },
+   {
+    "access": "Public",
+    "kind": "Signal",
+    "returns": "void",
+    "sig": "aroundOnChanged()"
+   },
+   {
+    "access": "Public",
+    "kind": "Signal",
+    "returns": "void",
+    "sig": "aroundLinkedChanged()"
+   },
+   {
+    "access": "Public",
+    "kind": "Signal",
+    "returns": "void",
+    "sig": "heartBeatChanged()"
+   },
+   {
+    "access": "Public",
+    "kind": "Signal",
+    "returns": "void",
+    "sig": "aroundHeadChanged()"
+   },
+   {
+    "access": "Public",
+    "kind": "Signal",
+    "returns": "void",
+    "sig": "aroundArrowsChanged()"
+   },
+   {
+    "access": "Public",
+    "kind": "Signal",
+    "returns": "void",
+    "sig": "aroundReviewChanged()"
+   },
+   {
+    "access": "Public",
+    "kind": "Slot",
+    "returns": "void",
+    "sig": "refresh()"
+   },
+   {
+    "access": "Public",
+    "kind": "Slot",
+    "returns": "QVariantMap",
+    "sig": "map3dFor(QString,int,double)"
+   },
+   {
+    "access": "Public",
+    "kind": "Slot",
+    "returns": "void",
+    "sig": "tapMap(double,double)"
+   },
+   {
+    "access": "Public",
+    "kind": "Slot",
+    "returns": "void",
+    "sig": "setHeading(double)"
+   },
+   {
+    "access": "Public",
+    "kind": "Slot",
+    "returns": "void",
+    "sig": "confirmMap(QString)"
+   },
+   {
+    "access": "Public",
+    "kind": "Slot",
+    "returns": "void",
+    "sig": "startTrial()"
+   },
+   {
+    "access": "Public",
+    "kind": "Slot",
+    "returns": "void",
+    "sig": "stopTrial()"
+   },
+   {
+    "access": "Public",
+    "kind": "Slot",
+    "returns": "void",
+    "sig": "markGen(QString,QString)"
+   },
+   {
+    "access": "Public",
+    "kind": "Slot",
+    "returns": "void",
+    "sig": "setClickThrough(bool)"
+   },
+   {
+    "access": "Public",
+    "kind": "Slot",
+    "returns": "void",
+    "sig": "setPaneOpacity(double)"
+   },
+   {
+    "access": "Public",
+    "kind": "Slot",
+    "returns": "void",
+    "sig": "setPaneSize(int)"
+   },
+   {
+    "access": "Public",
+    "kind": "Slot",
+    "returns": "void",
+    "sig": "setPaneMode(QString)"
+   },
+   {
+    "access": "Public",
+    "kind": "Slot",
+    "returns": "void",
+    "sig": "cyclePaneMode()"
+   },
+   {
+    "access": "Public",
+    "kind": "Slot",
+    "returns": "void",
+    "sig": "togglePane()"
+   },
+   {
+    "access": "Public",
+    "kind": "Slot",
+    "returns": "void",
+    "sig": "setPaneWindow(QString)"
+   },
+   {
+    "access": "Public",
+    "kind": "Slot",
+    "returns": "void",
+    "sig": "setMapCallouts(QString)"
+   },
+   {
+    "access": "Public",
+    "kind": "Slot",
+    "returns": "void",
+    "sig": "setMapTiles(bool)"
+   },
+   {
+    "access": "Public",
+    "kind": "Slot",
+    "returns": "void",
+    "sig": "setLockZoom(bool)"
+   },
+   {
+    "access": "Public",
+    "kind": "Slot",
+    "returns": "void",
+    "sig": "setMapView(QString)"
+   },
+   {
+    "access": "Public",
+    "kind": "Slot",
+    "returns": "void",
+    "sig": "setPaneCenter(QString)"
+   },
+   {
+    "access": "Public",
+    "kind": "Slot",
+    "returns": "void",
+    "sig": "setDashboardInTrial(bool)"
+   },
+   {
+    "access": "Public",
+    "kind": "Slot",
+    "returns": "void",
+    "sig": "showDashboard()"
+   },
+   {
+    "access": "Public",
+    "kind": "Slot",
+    "returns": "void",
+    "sig": "requestQuit()"
+   },
+   {
+    "access": "Public",
+    "kind": "Slot",
+    "returns": "void",
+    "sig": "dismissPane()"
+   },
+   {
+    "access": "Public",
+    "kind": "Slot",
+    "returns": "bool",
+    "sig": "setTurnRate(QString,QString)"
+   },
+   {
+    "access": "Public",
+    "kind": "Slot",
+    "returns": "double",
+    "sig": "parseTurnRate(QString,QString)"
+   },
+   {
+    "access": "Public",
+    "kind": "Slot",
+    "returns": "void",
+    "sig": "clearTurnRate()"
+   },
+   {
+    "access": "Public",
+    "kind": "Slot",
+    "returns": "void",
+    "sig": "refreshRoutes()"
+   },
+   {
+    "access": "Public",
+    "kind": "Slot",
+    "returns": "void",
+    "sig": "placeRoute(QString,int,double,double,double,double,QVariantList)"
+   },
+   {
+    "access": "Public",
+    "kind": "Slot",
+    "returns": "void",
+    "sig": "placeRoute(QString,int,double,double,double,double)"
+   },
+   {
+    "access": "Public",
+    "kind": "Slot",
+    "returns": "void",
+    "sig": "placeRoute(QString,int,double,double,double)"
+   },
+   {
+    "access": "Public",
+    "kind": "Slot",
+    "returns": "void",
+    "sig": "unplaceRoute(QString,int)"
+   },
+   {
+    "access": "Public",
+    "kind": "Slot",
+    "returns": "QVariantMap",
+    "sig": "routeMap(QString)"
+   },
+   {
+    "access": "Public",
+    "kind": "Slot",
+    "returns": "void",
+    "sig": "openPlayback(QString,int)"
+   },
+   {
+    "access": "Public",
+    "kind": "Slot",
+    "returns": "void",
+    "sig": "setPlaybackActive(bool)"
+   },
+   {
+    "access": "Public",
+    "kind": "Slot",
+    "returns": "void",
+    "sig": "closePlayback()"
+   },
+   {
+    "access": "Public",
+    "kind": "Slot",
+    "returns": "void",
+    "sig": "setPlaying(bool)"
+   },
+   {
+    "access": "Public",
+    "kind": "Slot",
+    "returns": "void",
+    "sig": "togglePlaying()"
+   },
+   {
+    "access": "Public",
+    "kind": "Slot",
+    "returns": "void",
+    "sig": "setPlaySpeed(double)"
+   },
+   {
+    "access": "Public",
+    "kind": "Slot",
+    "returns": "void",
+    "sig": "seekPlayback(double)"
+   },
+   {
+    "access": "Public",
+    "kind": "Slot",
+    "returns": "void",
+    "sig": "stepPlayback(int)"
+   },
+   {
+    "access": "Public",
+    "kind": "Slot",
+    "returns": "QVariantMap",
+    "sig": "bendRoute(QString,double,double,double,double,QVariantList)"
+   },
+   {
+    "access": "Public",
+    "kind": "Slot",
+    "returns": "QVariantMap",
+    "sig": "checkPlacement(QString,double,double,double,double,QVariantList)"
+   },
+   {
+    "access": "Public",
+    "kind": "Slot",
+    "returns": "QVariantMap",
+    "sig": "checkPlacement(QString,double,double,double,double)"
+   },
+   {
+    "access": "Public",
+    "kind": "Slot",
+    "returns": "QVariantMap",
+    "sig": "checkPlacement(QString,double,double,double)"
+   },
+   {
+    "access": "Public",
+    "kind": "Slot",
+    "returns": "void",
+    "sig": "setKeepMediaGb(double)"
+   },
+   {
+    "access": "Public",
+    "kind": "Slot",
+    "returns": "void",
+    "sig": "_save_settings()"
+   },
+   {
+    "access": "Public",
+    "kind": "Slot",
+    "returns": "void",
+    "sig": "setLearn(bool)"
+   }
+  ],
+  "properties": {
+   "activity": {
+    "constant": false,
+    "notify": "activityChanged()",
+    "type": "QVariantMap",
+    "writable": false
+   },
+   "around": {
+    "constant": false,
+    "notify": "aroundChanged()",
+    "type": "QVariantMap",
+    "writable": false
+   },
+   "aroundArrows": {
+    "constant": false,
+    "notify": "aroundArrowsChanged()",
+    "type": "QVariantList",
+    "writable": false
+   },
+   "aroundAt": {
+    "constant": false,
+    "notify": "aroundAtChanged()",
+    "type": "QVariantMap",
+    "writable": false
+   },
+   "aroundHead": {
+    "constant": false,
+    "notify": "aroundHeadChanged()",
+    "type": "QVariantList",
+    "writable": false
+   },
+   "aroundLinked": {
+    "constant": false,
+    "notify": "aroundLinkedChanged()",
+    "type": "QVariantList",
+    "writable": false
+   },
+   "aroundOn": {
+    "constant": false,
+    "notify": "aroundOnChanged()",
+    "type": "bool",
+    "writable": false
+   },
+   "aroundReview": {
+    "constant": false,
+    "notify": "aroundReviewChanged()",
+    "type": "QVariantMap",
+    "writable": false
+   },
+   "calibration": {
+    "constant": false,
+    "notify": "calibrationChanged()",
+    "type": "QVariantMap",
+    "writable": false
+   },
+   "chips": {
+    "constant": false,
+    "notify": "chipsChanged()",
+    "type": "QVariantList",
+    "writable": false
+   },
+   "clickThrough": {
+    "constant": false,
+    "notify": "uiChanged()",
+    "type": "bool",
+    "writable": false
+   },
+   "crumbs": {
+    "constant": false,
+    "notify": "crumbsChanged()",
+    "type": "QVariantList",
+    "writable": false
+   },
+   "dashboardForced": {
+    "constant": false,
+    "notify": "dashboardChanged()",
+    "type": "bool",
+    "writable": false
+   },
+   "dashboardInTrial": {
+    "constant": false,
+    "notify": "hudChanged()",
+    "type": "bool",
+    "writable": false
+   },
+   "discovered": {
+    "constant": false,
+    "notify": "discoveredChanged()",
+    "type": "QVariantMap",
+    "writable": false
+   },
+   "dpcMax": {
+    "constant": true,
+    "notify": "",
+    "type": "double",
+    "writable": false
+   },
+   "dpcMin": {
+    "constant": true,
+    "notify": "",
+    "type": "double",
+    "writable": false
+   },
+   "floorHotkey": {
+    "constant": true,
+    "notify": "",
+    "type": "QString",
+    "writable": false
+   },
+   "footageOptions": {
+    "constant": true,
+    "notify": "",
+    "type": "QVariantList",
+    "writable": false
+   },
+   "frameProvider": {
+    "constant": false,
+    "notify": "playFrameChanged()",
+    "type": "bool",
+    "writable": false
+   },
+   "gateHotkey": {
+    "constant": true,
+    "notify": "",
+    "type": "QString",
+    "writable": false
+   },
+   "gates": {
+    "constant": false,
+    "notify": "gatesChanged()",
+    "type": "QVariantList",
+    "writable": false
+   },
+   "genHotkey": {
+    "constant": true,
+    "notify": "",
+    "type": "QString",
+    "writable": false
+   },
+   "gens": {
+    "constant": false,
+    "notify": "gensChanged()",
+    "type": "QVariantList",
+    "writable": false
+   },
+   "heartBeat": {
+    "constant": false,
+    "notify": "heartBeatChanged()",
+    "type": "double",
+    "writable": false
+   },
+   "hud": {
+    "constant": false,
+    "notify": "hudChanged()",
+    "type": "QVariantMap",
+    "writable": false
+   },
+   "hypotheses": {
+    "constant": false,
+    "notify": "hypothesesChanged()",
+    "type": "QVariantList",
+    "writable": false
+   },
+   "isDemo": {
+    "constant": true,
+    "notify": "",
+    "type": "bool",
+    "writable": false
+   },
+   "keepMediaGb": {
+    "constant": false,
+    "notify": "keepMediaChanged()",
+    "type": "double",
+    "writable": false
+   },
+   "learn": {
+    "constant": false,
+    "notify": "learnChanged()",
+    "type": "QVariantMap",
+    "writable": false
+   },
+   "library": {
+    "constant": false,
+    "notify": "libraryChanged()",
+    "type": "QVariantMap",
+    "writable": false
+   },
+   "link": {
+    "constant": false,
+    "notify": "linkChanged()",
+    "type": "QVariantMap",
+    "writable": false
+   },
+   "lockZoom": {
+    "constant": false,
+    "notify": "mapDetailChanged()",
+    "type": "bool",
+    "writable": false
+   },
+   "map": {
+    "constant": false,
+    "notify": "mapChanged()",
+    "type": "QVariantMap",
+    "writable": false
+   },
+   "map3d": {
+    "constant": false,
+    "notify": "map3dChanged()",
+    "type": "QVariantMap",
+    "writable": false
+   },
+   "map3dAt": {
+    "constant": false,
+    "notify": "map3dAtChanged()",
+    "type": "QVariantMap",
+    "writable": false
+   },
+   "mapCallouts": {
+    "constant": false,
+    "notify": "mapDetailChanged()",
+    "type": "QString",
+    "writable": false
+   },
+   "mapTiles": {
+    "constant": false,
+    "notify": "mapDetailChanged()",
+    "type": "bool",
+    "writable": false
+   },
+   "mapView": {
+    "constant": false,
+    "notify": "mapDetailChanged()",
+    "type": "QString",
+    "writable": false
+   },
+   "markFlashMs": {
+    "constant": true,
+    "notify": "",
+    "type": "int",
+    "writable": false
+   },
+   "mode": {
+    "constant": false,
+    "notify": "modeChanged()",
+    "type": "QString",
+    "writable": false
+   },
+   "noteHotkey": {
+    "constant": true,
+    "notify": "",
+    "type": "QString",
+    "writable": false
+   },
+   "noted": {
+    "constant": false,
+    "notify": "notedChanged()",
+    "type": "QVariantMap",
+    "writable": false
+   },
+   "paneCenter": {
+    "constant": false,
+    "notify": "mapDetailChanged()",
+    "type": "QString",
+    "writable": false
+   },
+   "paneHotkey": {
+    "constant": true,
+    "notify": "",
+    "type": "QString",
+    "writable": false
+   },
+   "paneKeys": {
+    "constant": true,
+    "notify": "",
+    "type": "QVariantList",
+    "writable": false
+   },
+   "paneMode": {
+    "constant": false,
+    "notify": "paneChanged()",
+    "type": "QString",
+    "writable": false
+   },
+   "paneOpacity": {
+    "constant": false,
+    "notify": "paneOpacityChanged()",
+    "type": "double",
+    "writable": false
+   },
+   "paneOpacityMax": {
+    "constant": true,
+    "notify": "",
+    "type": "double",
+    "writable": false
+   },
+   "paneOpacityMin": {
+    "constant": true,
+    "notify": "",
+    "type": "double",
+    "writable": false
+   },
+   "paneSize": {
+    "constant": false,
+    "notify": "paneSizeChanged()",
+    "type": "int",
+    "writable": false
+   },
+   "paneSizeSteps": {
+    "constant": true,
+    "notify": "",
+    "type": "QVariantList",
+    "writable": false
+   },
+   "paneVisible": {
+    "constant": false,
+    "notify": "paneChanged()",
+    "type": "bool",
+    "writable": false
+   },
+   "paneWindow": {
+    "constant": false,
+    "notify": "paneChanged()",
+    "type": "QString",
+    "writable": false
+   },
+   "pickableMaps": {
+    "constant": true,
+    "notify": "",
+    "type": "QVariantList",
+    "writable": false
+   },
+   "playAllowed": {
+    "constant": false,
+    "notify": "playStateChanged()",
+    "type": "bool",
+    "writable": false
+   },
+   "playCursor": {
+    "constant": false,
+    "notify": "playCursorChanged()",
+    "type": "QVariantMap",
+    "writable": false
+   },
+   "playFrame": {
+    "constant": false,
+    "notify": "playFrameChanged()",
+    "type": "int",
+    "writable": false
+   },
+   "playPos": {
+    "constant": false,
+    "notify": "playPosChanged()",
+    "type": "double",
+    "writable": false
+   },
+   "playSpeed": {
+    "constant": false,
+    "notify": "playStateChanged()",
+    "type": "double",
+    "writable": false
+   },
+   "playback": {
+    "constant": false,
+    "notify": "playbackChanged()",
+    "type": "QVariantMap",
+    "writable": false
+   },
+   "player": {
+    "constant": false,
+    "notify": "playerChanged()",
+    "type": "QVariantMap",
+    "writable": false
+   },
+   "playing": {
+    "constant": false,
+    "notify": "playStateChanged()",
+    "type": "bool",
+    "writable": false
+   },
+   "quality": {
+    "constant": false,
+    "notify": "qualityChanged()",
+    "type": "QVariantMap",
+    "writable": false
+   },
+   "quitting": {
+    "constant": false,
+    "notify": "quittingChanged()",
+    "type": "bool",
+    "writable": false
+   },
+   "regions": {
+    "constant": false,
+    "notify": "regionsChanged()",
+    "type": "QVariantList",
+    "writable": false
+   },
+   "routes": {
+    "constant": false,
+    "notify": "routesChanged()",
+    "type": "QVariantMap",
+    "writable": false
+   },
+   "showDashboardInMatch": {
+    "constant": false,
+    "notify": "hudChanged()",
+    "type": "bool",
+    "writable": false
+   },
+   "terror": {
+    "constant": false,
+    "notify": "terrorChanged()",
+    "type": "QVariantMap",
+    "writable": false
+   },
+   "trail": {
+    "constant": false,
+    "notify": "trailChanged()",
+    "type": "QVariantList",
+    "writable": false
+   },
+   "underlay": {
+    "constant": false,
+    "notify": "underlayChanged()",
+    "type": "QVariantMap",
+    "writable": false
+   }
+  }
+ },
+ "values": {
+  "area_2d": {
+   "activity": "2ca1d27e98168ec8",
+   "around": "4a46af8f937b2190",
+   "aroundArrows": "ee9171ef89791f38",
+   "aroundAt": "9d584a530dd6c00b",
+   "aroundHead": "6919aad1537f6c2f",
+   "aroundLinked": "4f53cda18c2baa0c",
+   "aroundOn": "b5bea41b6c623f7c",
+   "aroundReview": "44136fa355b3678a",
+   "calibration": "38c8bdb66abf6e34",
+   "chips": "10452a30676a23ae",
+   "clickThrough": "b5bea41b6c623f7c",
+   "crumbs": "4f53cda18c2baa0c",
+   "dashboardForced": "fcbcf165908dd18a",
+   "dashboardInTrial": "b5bea41b6c623f7c",
+   "discovered": "a33001dee7a38fe1",
+   "dpcMax": "d84bdb34d4eeef40",
+   "dpcMin": "9fca51987c96ba92",
+   "floorHotkey": "171f17c69e8dd84e",
+   "footageOptions": "1de4e88c0c55c234",
+   "frameProvider": "fcbcf165908dd18a",
+   "gateHotkey": "2fc604912ec2b583",
+   "gates": "4f53cda18c2baa0c",
+   "genHotkey": "fce343bbef024103",
+   "gens": "4f53cda18c2baa0c",
+   "heartBeat": "d0ff5974b6aa52cf",
+   "hud": "5cdd37bc9c73b228",
+   "hypotheses": "4f53cda18c2baa0c",
+   "isDemo": "fcbcf165908dd18a",
+   "keepMediaGb": "f1e42019aecc858f",
+   "learn": "0ed46b317cb74388",
+   "library": "7fb5f069b0351f9f",
+   "link": "bc480ad3b50cd1e6",
+   "lockZoom": "b5bea41b6c623f7c",
+   "map": "88f27e2b8fd82279",
+   "map3d": "dc5ce97e1c051c81",
+   "map3dAt": "44136fa355b3678a",
+   "mapCallouts": "49f3c56ed1545326",
+   "mapTiles": "b5bea41b6c623f7c",
+   "mapView": "f95d4d0ecb84e09a",
+   "markFlashMs": "81a83544cf93c245",
+   "mode": "7c820ad751d2e934",
+   "noteHotkey": "2d4b001427a55e4e",
+   "noted": "2f891aece2f64056",
+   "paneCenter": "9d1a4d7e2b6e1f5d",
+   "paneHotkey": "79a1de1d2119d64f",
+   "paneKeys": "c457d7f573af2198",
+   "paneMode": "634635a2166efa2a",
+   "paneOpacity": "1e9d7c27c8bbc8dd",
+   "paneOpacityMax": "d0ff5974b6aa52cf",
+   "paneOpacityMin": "f3e360d89952f40d",
+   "paneSize": "838f461c2fa673ce",
+   "paneSizeSteps": "60a0ddd13ff26013",
+   "paneVisible": "b5bea41b6c623f7c",
+   "paneWindow": "65dd31ba17c2c0e9",
+   "pickableMaps": "8c61aac2b51d4ed2",
+   "playAllowed": "fcbcf165908dd18a",
+   "playCursor": "44136fa355b3678a",
+   "playFrame": "5feceb66ffc86f38",
+   "playPos": "8aed642bf5118b9d",
+   "playSpeed": "d0ff5974b6aa52cf",
+   "playback": "5414e496e8af453f",
+   "player": "670c6cbcdac48fb8",
+   "playing": "fcbcf165908dd18a",
+   "quality": "78911ec507b0d0dd",
+   "quitting": "fcbcf165908dd18a",
+   "regions": "99aebaa803851c14",
+   "routes": "a07373d5692a9864",
+   "showDashboardInMatch": "b5bea41b6c623f7c",
+   "terror": "7410be1a1dec3ea0",
+   "trail": "4f53cda18c2baa0c",
+   "underlay": "44136fa355b3678a"
+  },
+  "around_3d": {
+   "activity": "2ca1d27e98168ec8",
+   "around": "cfc5964587e7facd",
+   "aroundArrows": "4f53cda18c2baa0c",
+   "aroundAt": "b5ddabcbe9be568e",
+   "aroundHead": "21ad4c83244ee8cc",
+   "aroundLinked": "327fa9a7911f93de",
+   "aroundOn": "b5bea41b6c623f7c",
+   "aroundReview": "44136fa355b3678a",
+   "calibration": "38c8bdb66abf6e34",
+   "chips": "10452a30676a23ae",
+   "clickThrough": "b5bea41b6c623f7c",
+   "crumbs": "b07f5ea0cd6dc0e3",
+   "dashboardForced": "fcbcf165908dd18a",
+   "dashboardInTrial": "b5bea41b6c623f7c",
+   "discovered": "0b5dd386cddd6ab4",
+   "dpcMax": "d84bdb34d4eeef40",
+   "dpcMin": "9fca51987c96ba92",
+   "floorHotkey": "171f17c69e8dd84e",
+   "footageOptions": "1de4e88c0c55c234",
+   "frameProvider": "fcbcf165908dd18a",
+   "gateHotkey": "2fc604912ec2b583",
+   "gates": "4f53cda18c2baa0c",
+   "genHotkey": "fce343bbef024103",
+   "gens": "4f53cda18c2baa0c",
+   "heartBeat": "d0ff5974b6aa52cf",
+   "hud": "d87f0c6ed57b3627",
+   "hypotheses": "4f53cda18c2baa0c",
+   "isDemo": "fcbcf165908dd18a",
+   "keepMediaGb": "f1e42019aecc858f",
+   "learn": "0ed46b317cb74388",
+   "library": "7fb5f069b0351f9f",
+   "link": "bc480ad3b50cd1e6",
+   "lockZoom": "b5bea41b6c623f7c",
+   "map": "88f27e2b8fd82279",
+   "map3d": "9dfc7f106a98a513",
+   "map3dAt": "44136fa355b3678a",
+   "mapCallouts": "49f3c56ed1545326",
+   "mapTiles": "b5bea41b6c623f7c",
+   "mapView": "39b401188d184d2b",
+   "markFlashMs": "81a83544cf93c245",
+   "mode": "7c820ad751d2e934",
+   "noteHotkey": "2d4b001427a55e4e",
+   "noted": "5267b30d12264653",
+   "paneCenter": "9d1a4d7e2b6e1f5d",
+   "paneHotkey": "79a1de1d2119d64f",
+   "paneKeys": "c457d7f573af2198",
+   "paneMode": "634635a2166efa2a",
+   "paneOpacity": "1e9d7c27c8bbc8dd",
+   "paneOpacityMax": "d0ff5974b6aa52cf",
+   "paneOpacityMin": "f3e360d89952f40d",
+   "paneSize": "838f461c2fa673ce",
+   "paneSizeSteps": "60a0ddd13ff26013",
+   "paneVisible": "b5bea41b6c623f7c",
+   "paneWindow": "65dd31ba17c2c0e9",
+   "pickableMaps": "8c61aac2b51d4ed2",
+   "playAllowed": "fcbcf165908dd18a",
+   "playCursor": "44136fa355b3678a",
+   "playFrame": "5feceb66ffc86f38",
+   "playPos": "8aed642bf5118b9d",
+   "playSpeed": "d0ff5974b6aa52cf",
+   "playback": "5414e496e8af453f",
+   "player": "8ffd27487deefb81",
+   "playing": "fcbcf165908dd18a",
+   "quality": "a0c3e7267b533cbc",
+   "quitting": "fcbcf165908dd18a",
+   "regions": "4f53cda18c2baa0c",
+   "routes": "a07373d5692a9864",
+   "showDashboardInMatch": "b5bea41b6c623f7c",
+   "terror": "7410be1a1dec3ea0",
+   "trail": "4f53cda18c2baa0c",
+   "underlay": "44136fa355b3678a"
+  },
+  "estimate_2d": {
+   "activity": "2ca1d27e98168ec8",
+   "around": "983277fcdff47bef",
+   "aroundArrows": "4f53cda18c2baa0c",
+   "aroundAt": "44136fa355b3678a",
+   "aroundHead": "4f53cda18c2baa0c",
+   "aroundLinked": "4f53cda18c2baa0c",
+   "aroundOn": "fcbcf165908dd18a",
+   "aroundReview": "44136fa355b3678a",
+   "calibration": "38c8bdb66abf6e34",
+   "chips": "89dc2d004b5069a8",
+   "clickThrough": "b5bea41b6c623f7c",
+   "crumbs": "4f53cda18c2baa0c",
+   "dashboardForced": "fcbcf165908dd18a",
+   "dashboardInTrial": "b5bea41b6c623f7c",
+   "discovered": "b9e1a964e8e37bda",
+   "dpcMax": "d84bdb34d4eeef40",
+   "dpcMin": "9fca51987c96ba92",
+   "floorHotkey": "171f17c69e8dd84e",
+   "footageOptions": "1de4e88c0c55c234",
+   "frameProvider": "fcbcf165908dd18a",
+   "gateHotkey": "2fc604912ec2b583",
+   "gates": "83f08713696c1a2f",
+   "genHotkey": "fce343bbef024103",
+   "gens": "83d358874471f993",
+   "heartBeat": "d0ff5974b6aa52cf",
+   "hud": "8bd904d7f6249fc2",
+   "hypotheses": "e8984eff5361d2c3",
+   "isDemo": "fcbcf165908dd18a",
+   "keepMediaGb": "f1e42019aecc858f",
+   "learn": "0ed46b317cb74388",
+   "library": "7fb5f069b0351f9f",
+   "link": "bc480ad3b50cd1e6",
+   "lockZoom": "b5bea41b6c623f7c",
+   "map": "812aff5dd9706d46",
+   "map3d": "dc5ce97e1c051c81",
+   "map3dAt": "44136fa355b3678a",
+   "mapCallouts": "fccf47d989979d25",
+   "mapTiles": "b5bea41b6c623f7c",
+   "mapView": "f95d4d0ecb84e09a",
+   "markFlashMs": "81a83544cf93c245",
+   "mode": "7c820ad751d2e934",
+   "noteHotkey": "2d4b001427a55e4e",
+   "noted": "573c42a862cc9d1b",
+   "paneCenter": "33dffa18ca3f5697",
+   "paneHotkey": "79a1de1d2119d64f",
+   "paneKeys": "c457d7f573af2198",
+   "paneMode": "634635a2166efa2a",
+   "paneOpacity": "1e9d7c27c8bbc8dd",
+   "paneOpacityMax": "d0ff5974b6aa52cf",
+   "paneOpacityMin": "f3e360d89952f40d",
+   "paneSize": "838f461c2fa673ce",
+   "paneSizeSteps": "60a0ddd13ff26013",
+   "paneVisible": "b5bea41b6c623f7c",
+   "paneWindow": "65dd31ba17c2c0e9",
+   "pickableMaps": "8c61aac2b51d4ed2",
+   "playAllowed": "fcbcf165908dd18a",
+   "playCursor": "44136fa355b3678a",
+   "playFrame": "5feceb66ffc86f38",
+   "playPos": "8aed642bf5118b9d",
+   "playSpeed": "d0ff5974b6aa52cf",
+   "playback": "5414e496e8af453f",
+   "player": "9f5f3c375a7331d7",
+   "playing": "fcbcf165908dd18a",
+   "quality": "7b261a267850231d",
+   "quitting": "fcbcf165908dd18a",
+   "regions": "4f53cda18c2baa0c",
+   "routes": "a07373d5692a9864",
+   "showDashboardInMatch": "b5bea41b6c623f7c",
+   "terror": "2512cd5577c10e74",
+   "trail": "e1a49f8bf7e02b35",
+   "underlay": "44136fa355b3678a"
+  },
+  "locked_3d": {
+   "activity": "2ca1d27e98168ec8",
+   "around": "983277fcdff47bef",
+   "aroundArrows": "4f53cda18c2baa0c",
+   "aroundAt": "44136fa355b3678a",
+   "aroundHead": "4f53cda18c2baa0c",
+   "aroundLinked": "4f53cda18c2baa0c",
+   "aroundOn": "fcbcf165908dd18a",
+   "aroundReview": "44136fa355b3678a",
+   "calibration": "38c8bdb66abf6e34",
+   "chips": "10452a30676a23ae",
+   "clickThrough": "b5bea41b6c623f7c",
+   "crumbs": "4f53cda18c2baa0c",
+   "dashboardForced": "fcbcf165908dd18a",
+   "dashboardInTrial": "b5bea41b6c623f7c",
+   "discovered": "bf3e09fc0fd8bbae",
+   "dpcMax": "d84bdb34d4eeef40",
+   "dpcMin": "9fca51987c96ba92",
+   "floorHotkey": "171f17c69e8dd84e",
+   "footageOptions": "1de4e88c0c55c234",
+   "frameProvider": "fcbcf165908dd18a",
+   "gateHotkey": "2fc604912ec2b583",
+   "gates": "83f08713696c1a2f",
+   "genHotkey": "fce343bbef024103",
+   "gens": "83d358874471f993",
+   "heartBeat": "d0ff5974b6aa52cf",
+   "hud": "8e9766cc698ac7d1",
+   "hypotheses": "4f53cda18c2baa0c",
+   "isDemo": "fcbcf165908dd18a",
+   "keepMediaGb": "f1e42019aecc858f",
+   "learn": "0ed46b317cb74388",
+   "library": "7fb5f069b0351f9f",
+   "link": "bc480ad3b50cd1e6",
+   "lockZoom": "b5bea41b6c623f7c",
+   "map": "88f27e2b8fd82279",
+   "map3d": "b81260bf400993c9",
+   "map3dAt": "44136fa355b3678a",
+   "mapCallouts": "49f3c56ed1545326",
+   "mapTiles": "b5bea41b6c623f7c",
+   "mapView": "39b401188d184d2b",
+   "markFlashMs": "81a83544cf93c245",
+   "mode": "7c820ad751d2e934",
+   "noteHotkey": "2d4b001427a55e4e",
+   "noted": "573c42a862cc9d1b",
+   "paneCenter": "33dffa18ca3f5697",
+   "paneHotkey": "79a1de1d2119d64f",
+   "paneKeys": "c457d7f573af2198",
+   "paneMode": "634635a2166efa2a",
+   "paneOpacity": "1e9d7c27c8bbc8dd",
+   "paneOpacityMax": "d0ff5974b6aa52cf",
+   "paneOpacityMin": "f3e360d89952f40d",
+   "paneSize": "838f461c2fa673ce",
+   "paneSizeSteps": "60a0ddd13ff26013",
+   "paneVisible": "b5bea41b6c623f7c",
+   "paneWindow": "65dd31ba17c2c0e9",
+   "pickableMaps": "8c61aac2b51d4ed2",
+   "playAllowed": "fcbcf165908dd18a",
+   "playCursor": "44136fa355b3678a",
+   "playFrame": "5feceb66ffc86f38",
+   "playPos": "8aed642bf5118b9d",
+   "playSpeed": "d0ff5974b6aa52cf",
+   "playback": "5414e496e8af453f",
+   "player": "ae419fd8b54c0db6",
+   "playing": "fcbcf165908dd18a",
+   "quality": "67259b6dd7ad2d47",
+   "quitting": "fcbcf165908dd18a",
+   "regions": "4f53cda18c2baa0c",
+   "routes": "a07373d5692a9864",
+   "showDashboardInMatch": "b5bea41b6c623f7c",
+   "terror": "510a2cddf95bed2f",
+   "trail": "3faa8b732eeda962",
+   "underlay": "44136fa355b3678a"
+  },
+  "menu": {
+   "activity": "e5aa53b8e313276f",
+   "around": "983277fcdff47bef",
+   "aroundArrows": "4f53cda18c2baa0c",
+   "aroundAt": "44136fa355b3678a",
+   "aroundHead": "4f53cda18c2baa0c",
+   "aroundLinked": "4f53cda18c2baa0c",
+   "aroundOn": "fcbcf165908dd18a",
+   "aroundReview": "44136fa355b3678a",
+   "calibration": "38c8bdb66abf6e34",
+   "chips": "3380ec38bdfc4cc0",
+   "clickThrough": "fcbcf165908dd18a",
+   "crumbs": "4f53cda18c2baa0c",
+   "dashboardForced": "fcbcf165908dd18a",
+   "dashboardInTrial": "b5bea41b6c623f7c",
+   "discovered": "a33001dee7a38fe1",
+   "dpcMax": "d84bdb34d4eeef40",
+   "dpcMin": "9fca51987c96ba92",
+   "floorHotkey": "171f17c69e8dd84e",
+   "footageOptions": "1de4e88c0c55c234",
+   "frameProvider": "fcbcf165908dd18a",
+   "gateHotkey": "2fc604912ec2b583",
+   "gates": "4f53cda18c2baa0c",
+   "genHotkey": "fce343bbef024103",
+   "gens": "4f53cda18c2baa0c",
+   "heartBeat": "d0ff5974b6aa52cf",
+   "hud": "9d5d8b448bcc7123",
+   "hypotheses": "4f53cda18c2baa0c",
+   "isDemo": "fcbcf165908dd18a",
+   "keepMediaGb": "f1e42019aecc858f",
+   "learn": "0ed46b317cb74388",
+   "library": "7fb5f069b0351f9f",
+   "link": "bc480ad3b50cd1e6",
+   "lockZoom": "b5bea41b6c623f7c",
+   "map": "0b1ba1578bf087de",
+   "map3d": "dc5ce97e1c051c81",
+   "map3dAt": "44136fa355b3678a",
+   "mapCallouts": "49f3c56ed1545326",
+   "mapTiles": "b5bea41b6c623f7c",
+   "mapView": "f95d4d0ecb84e09a",
+   "markFlashMs": "81a83544cf93c245",
+   "mode": "7d124c1a7f40100a",
+   "noteHotkey": "2d4b001427a55e4e",
+   "noted": "6f1be0f0fdfa221d",
+   "paneCenter": "9d1a4d7e2b6e1f5d",
+   "paneHotkey": "79a1de1d2119d64f",
+   "paneKeys": "c457d7f573af2198",
+   "paneMode": "634635a2166efa2a",
+   "paneOpacity": "1e9d7c27c8bbc8dd",
+   "paneOpacityMax": "d0ff5974b6aa52cf",
+   "paneOpacityMin": "f3e360d89952f40d",
+   "paneSize": "838f461c2fa673ce",
+   "paneSizeSteps": "60a0ddd13ff26013",
+   "paneVisible": "fcbcf165908dd18a",
+   "paneWindow": "65dd31ba17c2c0e9",
+   "pickableMaps": "8c61aac2b51d4ed2",
+   "playAllowed": "b5bea41b6c623f7c",
+   "playCursor": "44136fa355b3678a",
+   "playFrame": "5feceb66ffc86f38",
+   "playPos": "8aed642bf5118b9d",
+   "playSpeed": "d0ff5974b6aa52cf",
+   "playback": "5414e496e8af453f",
+   "player": "5f07bc6208fd45dc",
+   "playing": "fcbcf165908dd18a",
+   "quality": "bd81dfc65234be7c",
+   "quitting": "fcbcf165908dd18a",
+   "regions": "4f53cda18c2baa0c",
+   "routes": "a07373d5692a9864",
+   "showDashboardInMatch": "b5bea41b6c623f7c",
+   "terror": "7410be1a1dec3ea0",
+   "trail": "4f53cda18c2baa0c",
+   "underlay": "44136fa355b3678a"
+  },
+  "review_3d": {
+   "activity": "e5aa53b8e313276f",
+   "around": "983277fcdff47bef",
+   "aroundArrows": "4f53cda18c2baa0c",
+   "aroundAt": "44136fa355b3678a",
+   "aroundHead": "4f53cda18c2baa0c",
+   "aroundLinked": "4f53cda18c2baa0c",
+   "aroundOn": "fcbcf165908dd18a",
+   "aroundReview": "63af43e91046104c",
+   "calibration": "38c8bdb66abf6e34",
+   "chips": "10452a30676a23ae",
+   "clickThrough": "b5bea41b6c623f7c",
+   "crumbs": "4f53cda18c2baa0c",
+   "dashboardForced": "fcbcf165908dd18a",
+   "dashboardInTrial": "b5bea41b6c623f7c",
+   "discovered": "ac6c8eeac47b06ea",
+   "dpcMax": "d84bdb34d4eeef40",
+   "dpcMin": "9fca51987c96ba92",
+   "floorHotkey": "171f17c69e8dd84e",
+   "footageOptions": "1de4e88c0c55c234",
+   "frameProvider": "fcbcf165908dd18a",
+   "gateHotkey": "2fc604912ec2b583",
+   "gates": "4f53cda18c2baa0c",
+   "genHotkey": "fce343bbef024103",
+   "gens": "4f53cda18c2baa0c",
+   "heartBeat": "d0ff5974b6aa52cf",
+   "hud": "c7c64859153d4fcb",
+   "hypotheses": "4f53cda18c2baa0c",
+   "isDemo": "fcbcf165908dd18a",
+   "keepMediaGb": "f1e42019aecc858f",
+   "learn": "0ed46b317cb74388",
+   "library": "7fb5f069b0351f9f",
+   "link": "bc480ad3b50cd1e6",
+   "lockZoom": "b5bea41b6c623f7c",
+   "map": "88f27e2b8fd82279",
+   "map3d": "f1a80ad69489ab5d",
+   "map3dAt": "44136fa355b3678a",
+   "mapCallouts": "49f3c56ed1545326",
+   "mapTiles": "b5bea41b6c623f7c",
+   "mapView": "39b401188d184d2b",
+   "markFlashMs": "81a83544cf93c245",
+   "mode": "fe82cb229e29dfc8",
+   "noteHotkey": "2d4b001427a55e4e",
+   "noted": "6f1be0f0fdfa221d",
+   "paneCenter": "9d1a4d7e2b6e1f5d",
+   "paneHotkey": "79a1de1d2119d64f",
+   "paneKeys": "c457d7f573af2198",
+   "paneMode": "634635a2166efa2a",
+   "paneOpacity": "1e9d7c27c8bbc8dd",
+   "paneOpacityMax": "d0ff5974b6aa52cf",
+   "paneOpacityMin": "f3e360d89952f40d",
+   "paneSize": "838f461c2fa673ce",
+   "paneSizeSteps": "60a0ddd13ff26013",
+   "paneVisible": "b5bea41b6c623f7c",
+   "paneWindow": "65dd31ba17c2c0e9",
+   "pickableMaps": "8c61aac2b51d4ed2",
+   "playAllowed": "fcbcf165908dd18a",
+   "playCursor": "44136fa355b3678a",
+   "playFrame": "5feceb66ffc86f38",
+   "playPos": "8aed642bf5118b9d",
+   "playSpeed": "d0ff5974b6aa52cf",
+   "playback": "5414e496e8af453f",
+   "player": "ae419fd8b54c0db6",
+   "playing": "fcbcf165908dd18a",
+   "quality": "c97ea5628600ff23",
+   "quitting": "fcbcf165908dd18a",
+   "regions": "4f53cda18c2baa0c",
+   "routes": "a07373d5692a9864",
+   "showDashboardInMatch": "b5bea41b6c623f7c",
+   "terror": "7410be1a1dec3ea0",
+   "trail": "9a74fe3b8a62dfe0",
+   "underlay": "44136fa355b3678a"
+  },
+  "slots": {
+   "bendRoute(unknown)": "ad2c8db90d603243",
+   "checkPlacement(unknown)": "3455af0a9d897e3a",
+   "map3dFor(arena,0,0)": "0417fd5bbab00b4c",
+   "map3dFor(none)": "dc5ce97e1c051c81",
+   "map3dFor(thompson,-1,30)": "7767d4e545eda249",
+   "parseTurnRate": "55821e196a099fea",
+   "routeMap(arena)": "4e8f264c71e0d306",
+   "routeMap(none)": "1f4ac11b238a99b3",
+   "routeMap(thompson)": "ff3291b5b772602b"
+  }
+ }
+}
