@@ -1172,7 +1172,9 @@ class AppBridge(QObject):
     def unplaceRoute(self, session: str, trial: int) -> None:
         if not session:
             return
-
+        # the player took the route off the map: their edits go with it (the page opens it afresh)
+        if self._editors.pop(f"{session}#{int(trial)}", None) is not None:
+            self._bump_edit()
         knowledge = self._app.knowledge
 
         def unplace() -> None:

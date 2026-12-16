@@ -752,7 +752,7 @@ class EditSession:
             if old.t in _locked(base):
                 return self._refuse(f"The keyframe at {fmt_t(t)} is locked. Unlock it to move it.")
             x, y = old.x + dx, old.y + dy
-            new = replace(old, x=round(x, 2), y=round(y, 2), source="player")
+            new = replace(old, x=round(x, 2), y=round(y, 2), source="player", blind=False)
             self._change(
                 words or f"move the keyframe at {fmt_t(t)}",
                 replace(base, edit=replace(base.edit, anchors=(*self._without(base, [t]), new))),
@@ -789,7 +789,7 @@ class EditSession:
         for x in e.anchors:
             if x.t in times:
                 nx, ny = similarity(x.x, x.y, dx=dx, dy=dy, dpsi=dpsi, k=k, px=px, py=py)
-                moved.append(replace(x, x=round(nx, 3), y=round(ny, 3)))
+                moved.append(replace(x, x=round(nx, 3), y=round(ny, 3), blind=False))  # moved with the route shown
             else:
                 moved.append(x)
         e = replace(e, anchors=tuple(moved))
@@ -1301,6 +1301,7 @@ class EditSession:
                     "label": f"{KIND_WORD.get(x.kind, 'Keyframe')} · {fmt_t(x.t)}",
                     "wall": x.wall,
                     "snapped": x.snapped,
+                    "blind": x.blind,
                     "askWall": x.snapped
                     and not x.wall
                     and round(x.t, 2) not in self.wall_dismissed

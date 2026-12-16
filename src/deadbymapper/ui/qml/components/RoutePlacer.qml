@@ -24,7 +24,11 @@ FocusScope {
     property var cursor: ({})      // bridge.playCursor
     property string sel: ""        // "" | "route" | "piece:k" | "anchor:t" | "object:t0" | "issue:i"
     property bool snapOn: true
-    property bool hintShown: false
+    // "Help me place it": while a question is open the route is hidden (the view has none) and a click on the map is the
+    // answer (`guidePick`, confirmed on the page); Enter confirms
+    readonly property bool asking: ready && !!ev.guide && ev.guide.blind === true && ev.guide.t >= 0
+    property var guidePick: null
+    signal guideConfirm()
     signal editRequested(string op, var args, bool later)
     signal seekRequested(real t)
     signal playToggleRequested()
@@ -186,6 +190,7 @@ FocusScope {
         else if (e.key === Qt.Key_Escape) { if (mover.mode >= 4) mover.cancel(); else sel = ""; e.accepted = true }
         else if (e.key === Qt.Key_F || e.key === Qt.Key_Home) { fit(); e.accepted = true }
         else if (e.key === Qt.Key_Space) { playToggleRequested(); e.accepted = true }
+        else if ((e.key === Qt.Key_Return || e.key === Qt.Key_Enter) && asking && guidePick !== null) { guideConfirm(); e.accepted = true }
     }
     Keys.onReleased: (e) => { if (e.key === Qt.Key_C && !e.isAutoRepeat) { compareRequested(false); e.accepted = true } }
     onActiveFocusChanged: if (!activeFocus && ev.compare === true) compareRequested(false)
@@ -214,8 +219,6 @@ FocusScope {
         anchors.fill: base
         visible: base.hasMap
         function inView(x, y, m) { return x >= -m && y >= -m && x <= width + m && y <= height + m }
-        function X(xm) { return base.px(xm) }
-        function Y(ym) { return base.py(ym) }
 
         // canvas pixels of every drawn vertex (one pass per new solve or view change)
         readonly property var routePath: {
@@ -391,12 +394,13 @@ FocusScope {
             property string over: ""
             cursorShape: mode >= 4 ? Qt.ClosedHandCursor : mode === 2 ? Qt.ClosedHandCursor
                        : over === "anchor" || over === "object" || over === "you" ? Qt.SizeAllCursor
+                       : rp.asking ? Qt.CrossCursor
                        : over !== "" ? Qt.PointingHandCursor : base.userZoom > 1 ? Qt.OpenHandCursor : Qt.ArrowCursor
             function cancel() { rp.send("cancel"); mode = 0; join = null; ovl.ghost = [] }
             onPressed: (m) => {
                 rp.forceActiveFocus()
                 px0 = lx = m.x; py0 = ly = m.y
-                grab = ovl.hit(m.x, m.y)
+                grab = rp.asking ? { what: "" } : ovl.hit(m.x, m.y)
                 join = null
                 if (grab.what === "you") { mode = 3; return }
                 if ((m.modifiers & Qt.ControlModifier) && rp.target !== "" && rp.editable) { mode = 6; return }
@@ -440,7 +444,9 @@ FocusScope {
                 lx = m.x; ly = m.y
             }
             onReleased: (m) => {
-                if (mode === 1) {   // a click: select and watch from that moment
+                if (mode === 1 && rp.asking) {   // the answer to "where were you here?"
+                    rp.guidePick = { x: (m.x - base.ox) / base.s, y: (m.y - base.oy) / base.sy }
+                } else if (mode === 1) {   // a click: select and watch from that moment
                     if (grab.what === "anchor") { rp.sel = "anchor:" + grab.t; rp.seekRequested(grab.t) }
                     else if (grab.what === "object") { rp.sel = "object:" + grab.t; rp.seekRequested(grab.t) }
                     else if (grab.what === "issue") { rp.sel = "issue:" + grab.i; rp.seekRequested(grab.t) }
@@ -850,6 +856,20 @@ FocusScope {
                 Rectangle { x: 11; y: -16; width: 2; height: 5; color: theme.onLight }
                 Rectangle { x: 11; y: -10; width: 2; height: 2; color: theme.onLight }
             }
+        }
+
+        // the answer being given: a target the player can click again to move
+        Item {
+            objectName: "guidePick"
+            visible: rp.asking && rp.guidePick !== null
+            x: rp.guidePick ? Math.round(base.px(rp.guidePick.x)) : 0
+            y: rp.guidePick ? Math.round(base.py(rp.guidePick.y)) : 0
+            Rectangle { x: -11; y: -11; width: 22; height: 22; radius: 11; color: "transparent"; border.color: theme.onLight; border.width: 4 }
+            Rectangle { x: -11; y: -11; width: 22; height: 22; radius: 11; color: "transparent"; border.color: theme.player; border.width: 2 }
+            Rectangle { x: -16; y: 0; width: 9; height: 1; color: theme.player }
+            Rectangle { x: 8; y: 0; width: 9; height: 1; color: theme.player }
+            Rectangle { x: 0; y: -16; width: 1; height: 9; color: theme.player }
+            Rectangle { x: 0; y: 8; width: 1; height: 9; color: theme.player }
         }
 
         // a snap: a ring on the corner / a tick on the wall where the point landed (while it holds)
