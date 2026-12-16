@@ -198,6 +198,11 @@ class Realism:
     speed_burst_factor: float = 1.5
     speed_burst_s: float = 3.0
     measured_camera: bool = False
+    # ``flow_model`` (m14/odometry): MotionObserved imitates a MEASURED optical-flow gate instead of the ideal
+    # 0.93 / 0.1 / 0.05. "old" = the two-feature live model, "new" = BodyMotion (smoothed, tau 0.4 s). Logit =
+    # class mean (lagged for "new") + AR(1) noise, calibrated to the held-out per-sample rates at the 0.35 gate
+    # (17 recorded trials): old misses 6.1 % of moving samples and passes 28.9 % of still ones; new 0.8 % / 44.5 %.
+    flow_model: str = ""
 
     @property
     def any(self) -> bool:
@@ -224,8 +229,39 @@ REALISM_SWITCHES: dict[str, dict[str, object]] = {
     "obstacles": {"obstacle_every_s": 60.0},
     "speed-bursts": {"speed_burst_every_s": 60.0},
     "measured-camera": {"measured_camera": True, "carry_turn": True},
+    "flow-old": {"flow_model": "old"},
+    "flow-new": {"flow_model": "new"},
 }
-REALISM_OPT_IN = frozenset({"measured-camera"})  # only when named (round 7)
+REALISM_OPT_IN = frozenset({"measured-camera", "flow-old", "flow-new"})  # only when named (round 7, m14)
+
+# flow_model: (logit mean moving, logit mean still, noise sigma, noise correlation time s, lag tau s). The gate is
+# logit(0.35) = -0.619; sigma 1.5: mean = gate + sigma * z(1 - miss) / gate - sigma * z(1 - false).
+FLOW_MODELS: dict[str, tuple[float, float, float, float, float]] = {
+    "old": (-0.619 + 1.5 * 1.546, -0.619 - 1.5 * 0.556, 1.5, 0.2, 0.0),  # miss 0.061, false 0.289
+    "new": (-0.619 + 1.5 * 2.409, -0.619 - 1.5 * 0.138, 1.5, 0.45, 0.4),  # miss 0.008, false 0.445
+}
+
+
+class FlowImitation:
+    """MotionObserved.translating_prob as a measured gate produces it: a class mean (moving / still, lagged by
+    ``tau``) plus slowly varying noise (misses and false passes come in runs, ~0.2-0.5 s)."""
+
+    def __init__(self, model: str, rng: np.random.Generator) -> None:
+        self.mu_m, self.mu_s, self.sigma, self.corr_s, self.tau = FLOW_MODELS[model]
+        self.rng = rng
+        self._n = float(rng.normal())
+        self._mean: float | None = None
+
+    def step(self, moving: bool, dt: float) -> float:
+        a = math.exp(-dt / self.corr_s)
+        self._n = a * self._n + math.sqrt(1.0 - a * a) * float(self.rng.normal())
+        target = self.mu_m if moving else self.mu_s
+        if self._mean is None or self.tau <= 0.0:
+            self._mean = target
+        else:
+            self._mean += (1.0 - math.exp(-dt / self.tau)) * (target - self._mean)
+        z = self._mean + self.sigma * self._n
+        return 1.0 / (1.0 + math.exp(-max(-30.0, min(30.0, z))))
 
 
 @dataclass
@@ -296,6 +332,8 @@ class SurvivorSim:
         self._haste_until = -1.0
         self._ghost = False  # the truth walks through walls (an escape through the exit gate's passage)
         self._clamped = False  # the camera ignores the counts (hooked, realism measured_camera)
+        flow_rng = np.random.default_rng(self.cfg.seed + 5511)  # own stream: routes unchanged with or without
+        self._flow = FlowImitation(rz.flow_model, flow_rng) if rz.flow_model else None
 
     # ------------------------------------------------------------------ primitives
     def _ts(self) -> int:
@@ -395,7 +433,10 @@ class SurvivorSim:
         self.truth.append((self.t, st.x, st.y, st.cam_heading))
         if self.t >= self._next_flow_t:
             self._next_flow_t = self.t + 1.0 / self.cfg.flow_hz
-            p = (0.93 if self._moved_frac > 0.5 else 0.1) if moving else 0.05
+            if self._flow is not None:
+                p = round(self._flow.step(moving and self._moved_frac > 0.5, 1.0 / self.cfg.flow_hz), 4)
+            else:
+                p = (0.93 if self._moved_frac > 0.5 else 0.1) if moving else 0.05
             self.emit(MotionObserved(ts_ns=self._ts(), translating_prob=p))
         az = self.cfg.anchor_azimuth_deg
         if az is not None and self.t >= self._next_anchor_t:
