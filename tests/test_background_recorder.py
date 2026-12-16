@@ -590,3 +590,288 @@ def test_a_pipeline_that_fails_to_start_frees_the_lock_and_is_not_retried_in_a_t
         r.request_stop()
         t.join(5)
     assert not t.is_alive()
+
+
+# --------------------------------------------------------------------------- review 14 (PASS WITH FIXES)
+def test_a_host_whose_start_fails_part_way_is_stopped_and_not_stacked(tmp_path):
+    events: list[str] = []
+    hosts: list[str] = []
+
+    class HalfStarted(_Host):
+        def start(self) -> None:
+            hosts.append("started")
+            self.events.append("start")
+            raise RuntimeError("audio device vanished")  # sensors already running
+
+    r = BackgroundRecorder(
+        tmp_path,
+        host_factory=lambda gate: HalfStarted(events, gate),
+        is_game_running=lambda: True,
+        lock=_Lock(events),  # type: ignore[arg-type]
+        poll_idle_s=0.01,
+        poll_hold_s=0.01,
+    )
+    t = _start(r)
+    try:
+        assert _wait_for(lambda: (read_recorder_status(tmp_path) or {}).get("state") == "error")
+        assert _wait_for(lambda: "stop" in events)  # the half-started sensors are stopped
+        assert events.index("release") < events.index("stop") or "release" in events
+    finally:
+        r.request_stop()
+        t.join(5)
+    assert hosts == ["started"]
+
+
+def test_a_media_start_failure_rolls_the_session_recorder_back(monkeypatch):
+    from deadbymapper.recording.media import MediaRecorder
+
+    made = []
+    real = app_mod.SessionRecorder
+
+    class Tracked(real):  # type: ignore[misc, valid-type]
+        def __init__(self, *a, **k) -> None:
+            super().__init__(*a, **k)
+            made.append(self)
+
+    monkeypatch.setattr(app_mod, "SessionRecorder", Tracked)
+    monkeypatch.setattr(app_mod.App, "_build_live", _fake_live)
+    app = App("live", Settings(), recorder=True)
+    gate = [False]
+    app.record_gate = lambda: gate[0]
+    app.start()
+    try:
+        gate[0] = True
+
+        def broken(self) -> None:
+            raise RuntimeError("no video writer")
+
+        monkeypatch.setattr(MediaRecorder, "start", broken)
+        with pytest.raises(RuntimeError):
+            app._start_learn_capture()
+        assert app.recorder is None and app.media is None and not app._learn_owns_recorder
+        assert made and made[-1]._f.closed
+        assert all(getattr(h, "__self__", None) is not made[-1] for h in app.bus._handlers[None])  # detached
+    finally:
+        app.stop()
+
+
+@pytest.mark.windows_only
+def test_the_recorder_locks_fail_closed_and_access_denied_counts_as_held(tmp_path, monkeypatch):
+    import deadbymapper.core.single_instance as si
+
+    monkeypatch.setattr(si, "_create_mutex", lambda _name: (0, si.ERROR_ACCESS_DENIED))
+    assert not si.InstanceLock(tmp_path).acquire()  # the app: an elevated copy holds it -> second launch
+    assert not si.InstanceLock(tmp_path, fail_open=False).acquire()
+    monkeypatch.setattr(si, "_create_mutex", lambda _name: (0, 87))  # any other failure of the lock itself
+    assert si.InstanceLock(tmp_path).acquire()  # the app still starts (a guard never blocks the first copy)
+    assert not si.InstanceLock(tmp_path, fail_open=False).acquire()  # the recorder does not
+    monkeypatch.setattr(si, "_open_mutex", lambda _name: (0, si.ERROR_ACCESS_DENIED))
+    assert si.mutex_exists("x")
+    monkeypatch.setattr(si, "_open_mutex", lambda _name: (0, 2))
+    assert not si.mutex_exists("x")
+    r = BackgroundRecorder(tmp_path, host_factory=lambda g: None)  # type: ignore[arg-type, return-value]
+    assert r.lock.fail_open is False
+
+
+def test_the_recorder_never_writes_the_hud_calibration_and_gates_its_sessions(tmp_path, monkeypatch):
+    from deadbymapper.background_recorder import AppHost
+    from deadbymapper.capture.regions import CalibrationStore
+
+    monkeypatch.setattr(CalibrationStore, "process_readonly", False, raising=False)  # restored after the test
+    monkeypatch.setattr(app_mod.App, "_build_live", _fake_live)
+    gate = lambda: True  # noqa: E731
+    host = AppHost(gate)
+    assert host.app.record_gate is gate and host.app.recorder_mode
+    store = CalibrationStore(tmp_path / "calibration" / "2560x1600_hud100.json")
+    assert store.save_layout({"model": "box", "decided": True}) is False
+    assert not (tmp_path / "calibration").exists()
+
+
+def test_settings_are_read_only_a_broken_file_stays_and_record_sessions_is_off(monkeypatch):
+    from deadbymapper.background_recorder import read_settings_readonly
+
+    path = settings_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("{broken", encoding="utf-8")
+    s = read_settings_readonly()
+    assert path.read_text(encoding="utf-8") == "{broken" and not path.with_suffix(".bad.json").exists()
+    assert s.record_sessions is False
+    path.write_text('{"record_sessions": true, "learn": {"enabled": false, "auto_digest": true}}', encoding="utf-8")
+    s = read_settings_readonly()
+    assert s.record_sessions is False and s.learn.auto_digest is False
+
+
+def test_the_recorders_video_gets_the_apps_name_mask(monkeypatch):
+    monkeypatch.setattr(app_mod.App, "_build_live", _fake_live)
+    app = App("live", Settings(), recorder=True)
+    app.start()
+    try:
+        assert app.media is not None
+        assert app.media.mask == app._stored_video_mask() and app.media.mask
+        assert app.media.mask_for is not None and app.media.mask_for(1280, 800)  # 16:10: a mask too
+    finally:
+        app.stop()
+
+
+def test_a_recordings_folder_over_budget_pauses_and_resumes_by_itself(tmp_path):
+    events: list[str] = []
+    big = tmp_path / "recordings" / "2026-12-15_200000" / "frames_000.mp4"
+    big.parent.mkdir(parents=True)
+    big.write_bytes(b"\0" * 20_000)
+    r = BackgroundRecorder(
+        tmp_path,
+        host_factory=lambda gate: _Host(events, gate),
+        is_game_running=lambda: True,
+        lock=_Lock(events),  # type: ignore[arg-type]
+        poll_idle_s=0.02,
+        poll_hold_s=0.01,
+        budget_gb=lambda: 10_000 / 1e9,  # the player's budget + 10 GB, scaled down
+        budget_check_s=0.05,
+    )
+    t = _start(r)
+    try:
+        assert _wait_for(lambda: (read_recorder_status(tmp_path) or {}).get("state") == "paused_budget")
+        doc = read_recorder_status(tmp_path)
+        assert "GB" in doc["state_text"] and "app" in doc["state_text"] and not doc["holds_lock"]
+        assert events == [] and big.exists()  # nothing recorded, nothing deleted
+        big.unlink()  # the app pruned
+        assert _wait_for(lambda: "session" in events)
+    finally:
+        r.request_stop()
+        t.join(5)
+
+
+def test_a_failing_game_check_is_unknown_and_does_not_end_the_recorder(tmp_path):
+    events: list[str] = []
+    calls = [0]
+
+    def flaky() -> bool:
+        calls[0] += 1
+        if calls[0] <= 3:
+            raise OSError("access denied while listing processes")
+        return True
+
+    r = BackgroundRecorder(
+        tmp_path,
+        host_factory=lambda gate: _Host(events, gate),
+        is_game_running=flaky,
+        lock=_Lock(events),  # type: ignore[arg-type]
+        poll_idle_s=0.02,
+        poll_hold_s=0.01,
+        game_check_s=0.02,
+    )
+    t = _start(r)
+    try:
+        assert _wait_for(lambda: "session" in events)
+        assert t.is_alive()
+        calls[0] = -100  # it fails again while recording: unknown keeps the current state
+        time.sleep(0.2)
+        assert "closed" not in events and t.is_alive()
+    finally:
+        r.request_stop()
+        t.join(5)
+
+
+def test_no_recording_status_is_written_once_the_hand_over_has_begun(tmp_path):
+    r = _runner(tmp_path, [], [False])
+    r._set_state("handing_over", "app", force=True)
+    r._closing = True
+    r._set_state("recording", unless_closing=True)
+    assert r.state == "handing_over" and read_recorder_status(tmp_path)["state"] == "handing_over"
+
+
+def test_a_starting_recorder_retries_its_guard_for_a_moment():
+    from deadbymapper.core.single_instance import acquire_retrying
+
+    class Lock:
+        def __init__(self, free_after: int) -> None:
+            self.calls, self.free_after = 0, free_after
+
+        def acquire(self) -> bool:
+            self.calls += 1
+            return self.calls > self.free_after
+
+    assert acquire_retrying(Lock(3), timeout_s=1.0, poll_s=0.01)  # a --status probe held it for a moment
+    assert not acquire_retrying(Lock(10**9), timeout_s=0.1, poll_s=0.01)  # a recorder really runs
+
+
+def test_recording_without_a_picture_says_so_and_status_shows_what_was_recorded(tmp_path):
+    events: list[str] = []
+
+    class Blind(_Host):
+        def info(self) -> dict:
+            return {
+                "session": "S1",
+                "recorded_min": 0.0,
+                "in_trial": False,
+                "paused": "",
+                "frames": 0,
+                "key_events": 12,
+                "sound_s": 30.5,
+                "foreground": True,
+            }
+
+    r = BackgroundRecorder(
+        tmp_path,
+        host_factory=lambda gate: Blind(events, gate),
+        is_game_running=lambda: True,
+        lock=_Lock(events),  # type: ignore[arg-type]
+        poll_idle_s=0.02,
+        poll_hold_s=0.01,
+        status_every_s=0.05,
+        no_picture_s=0.2,
+    )
+    t = _start(r)
+    try:
+        assert _wait_for(lambda: "no picture" in ((read_recorder_status(tmp_path) or {}).get("detail") or ""), 5)
+        text, _ = status_text(tmp_path, running=True)
+        assert "no picture" in text and "0 frames" in text and "12 key events" in text and "30 s of sound" in text
+    finally:
+        r.request_stop()
+        t.join(5)
+
+
+def _ps1(*args: str, env_user: Path) -> subprocess.CompletedProcess:
+    env = dict(os.environ)
+    env["DBM_USER_DIR"] = str(env_user)
+    return subprocess.run(
+        [
+            "powershell",
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            str(ROOT / "scripts" / "recorder.ps1"),
+            *args,
+        ],
+        env=env,
+        capture_output=True,
+        check=False,
+        text=True,
+        timeout=120,
+    )
+
+
+@pytest.mark.windows_only
+def test_recorder_ps1_refuses_a_wrong_folder_and_a_half_built_source(tmp_path):
+    user = tmp_path / "user"
+    user.mkdir()
+    full = tmp_path / "full"
+    (full / "_internal").mkdir(parents=True)
+    (full / "DeadByMapper.exe").write_bytes(b"MZ not really")
+    half = tmp_path / "half"
+    half.mkdir()
+    (half / "DeadByMapper.exe").write_bytes(b"MZ not really")
+    # a folder whose last part is not DeadByMapperRecorder (it would be MIRRORED - emptied - by robocopy)
+    wrong = tmp_path / "Documents"
+    res = _ps1("install", "-Source", str(full), "-RecorderDir", str(wrong), "-NoStart", env_user=user)
+    assert res.returncode != 0 and "DeadByMapperRecorder" in (res.stdout + res.stderr) and not wrong.exists()
+    # the user folder itself
+    res = _ps1("install", "-Source", str(full), "-RecorderDir", str(user), "-NoStart", env_user=user)
+    assert res.returncode != 0 and not (user / "_internal").exists()
+    # a half-built source (no _internal) and one whose exe does not answer --version
+    target = tmp_path / "DeadByMapperRecorder"
+    for src in (half, full):
+        res = _ps1("install", "-Source", str(src), "-RecorderDir", str(target), "-NoStart", env_user=user)
+        assert res.returncode != 0 and "build" in (res.stdout + res.stderr).lower()
+        assert not target.exists() or not any(target.iterdir())

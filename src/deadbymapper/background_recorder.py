@@ -22,6 +22,10 @@ Never two live copies on one user folder (core/single_instance.py):
 * The app closes -> the recorder takes over at its next check.
 * ``recorder.stop`` in the user folder (scripts/recorder.ps1 stop) -> clean exit. Never a kill.
 
+Its locks fail CLOSED (a lock Windows will not give it - e.g. an elevated app holds it - is not its own),
+it never writes the app's HUD calibration (``CalibrationStore.process_readonly``), never deletes anything,
+and pauses while the recordings folder is over ``learn.keep_media_gb`` + 10 GB (only the app prunes).
+
 What it is doing is in ``recorder.status.json`` (``--recorder --status`` prints it), its log is
 ``logs/recorder.log``, and the app writes one line about it into its own log when it starts.
 """
@@ -46,6 +50,7 @@ from .core.single_instance import (
     RECORDER_STOP,
     SHOW_REQUEST,
     InstanceLock,
+    acquire_retrying,
     mutex_exists,
     mutex_name,
     read_recorder_status,
@@ -57,6 +62,9 @@ DRY_ENV = "DBM_RECORDER_DRY"  # tests and the build check only: no sensors, a sy
 DRY_GAME_FILE = "dry.game"  # in dry mode "the game runs" while this file exists in the user folder
 SHOW_FRESH_S = 20.0  # a show.request older than this belongs to no waiting launch (they wait 15 s at most)
 ERROR_RETRY_S = 30.0  # the live pipeline failed to start: try again this much later, never in a tight loop
+BUDGET_SLACK_GB = 10.0  # pause above the player's footage budget + this (only the app prunes and tidies)
+BUDGET_CHECK_S = 300.0  # the recordings folder is measured this rarely (one directory walk)
+NO_PICTURE_S = 30.0  # no stored frame for this long while the game is in front: say so
 
 STATE_TEXT = {
     "starting": "starting",
@@ -67,6 +75,8 @@ STATE_TEXT = {
     "stopping": "stopping",
     "stopped": "stopped",
     "error": "the live pipeline failed to start - trying again shortly",
+    "paused_budget": "paused: the recordings folder is over your footage budget + 10 GB - start the app once "
+    "so it can learn from and tidy the sessions; recording resumes by itself",
 }
 
 
@@ -114,6 +124,26 @@ def read_settings_readonly() -> Any:
     return settings
 
 
+def recordings_bytes(root: Path) -> int:
+    """Bytes in the session folders (one level deep): what the media budget is about. Never raises."""
+    total = 0
+    try:
+        sessions = list(os.scandir(root))
+    except OSError:
+        return 0
+    for d in sessions:
+        try:
+            if not d.is_dir():
+                continue
+            for f in os.scandir(d.path):
+                with contextlib.suppress(OSError):
+                    if f.is_file():
+                        total += f.stat().st_size
+        except OSError:
+            continue
+    return total
+
+
 # --------------------------------------------------------------------------- hosts
 class AppHost:
     """The live app without a window: every sensor, perception (for the menu thinning and the per-trial
@@ -121,9 +151,19 @@ class AppHost:
 
     def __init__(self, gate: Callable[[], bool]) -> None:
         from .app import App
+        from .capture.regions import CalibrationStore
+        from .core.events import KeyEvent
 
+        # The per-PC HUD calibration is the app's: read it, never write it (also not after a hand-over).
+        CalibrationStore.process_readonly = True
         self.app = App("live", read_settings_readonly(), learn=True, recorder=True)
         self.app.record_gate = gate
+        self._keys = 0
+        self._keys_session = ""
+        self.app.bus.subscribe(KeyEvent, self._on_key)
+
+    def _on_key(self, _e: Any) -> None:  # bus thread: count only (gated keys - input/privacy.py)
+        self._keys += 1
 
     def start(self) -> None:
         self.app.start()
@@ -135,12 +175,22 @@ class AppHost:
         self.app.stop()
 
     def info(self) -> dict[str, Any]:
-        view = self.app.learn_view()
+        app = self.app
+        view = app.learn_view()
+        media = app.media
+        stats = media.stats() if media is not None else None
+        if view.session != self._keys_session:  # key events of THIS session
+            self._keys_session, self._keys = view.session, 0
+        win = app._win
         return {
             "session": view.session,
             "recorded_min": view.recorded_min,
             "paused": view.paused,
-            "in_trial": self.app._trial_in_progress(),
+            "in_trial": app._trial_in_progress(),
+            "frames": stats.frames if stats else 0,
+            "sound_s": round(stats.audio_s, 1) if stats else 0.0,
+            "key_events": self._keys,
+            "foreground": bool(win is not None and win.focused and win.hwnd),
         }
 
 
@@ -232,6 +282,10 @@ class DryHost:
             "recorded_min": round(frames / 15.0 / 60.0, 2),
             "paused": "",
             "in_trial": False,
+            "frames": frames,
+            "sound_s": round(media.stats().audio_s, 1) if media is not None else 0.0,
+            "key_events": 0,
+            "foreground": False,
         }
 
 
@@ -249,11 +303,21 @@ class BackgroundRecorder:
         game_check_s: float = 3.0,
         status_every_s: float = 5.0,
         after_handover_s: float = 5.0,
+        budget_gb: Callable[[], float | None] | None = None,
+        budget_check_s: float = BUDGET_CHECK_S,
+        no_picture_s: float = NO_PICTURE_S,
     ) -> None:
         self.user_dir = Path(user_dir)
         self.host_factory = host_factory
         self.is_game_running = is_game_running
-        self.lock = lock or InstanceLock(self.user_dir)
+        # fail CLOSED: a lock the operating system cannot give us is not ours (an elevated app holds it)
+        self.lock = lock or InstanceLock(self.user_dir, fail_open=False)
+        self.budget_gb = budget_gb
+        self.budget_check_s = budget_check_s
+        self.no_picture_s = no_picture_s
+        self._budget_next = 0.0
+        self._over: tuple[float, float] | None = None  # (folder GB, limit GB) when over the limit
+        self._game_failing = False
         self.poll_idle_s = poll_idle_s
         self.poll_hold_s = poll_hold_s
         self.game_check_s = game_check_s
@@ -301,8 +365,11 @@ class BackgroundRecorder:
         return max(age, 0.0)
 
     # ------------------------------------------------------------------ status
-    def _set_state(self, state: str, detail: str = "", *, force: bool = False) -> None:
+    def _set_state(self, state: str, detail: str = "", *, force: bool = False, unless_closing: bool = False) -> None:
+        """``unless_closing``: not once the hand-over has begun (a late "recording" over "handing over")."""
         with self._status_lock:
+            if unless_closing and self._closing:
+                return
             changed = state != self.state or detail != self.detail
             if changed:
                 self._since = time.time()
@@ -321,7 +388,7 @@ class BackgroundRecorder:
             "exe": sys.executable,
             "frozen": bool(getattr(sys, "frozen", False)),
             "state": self.state,
-            "state_text": STATE_TEXT.get(self.state, self.state),
+            "state_text": STATE_TEXT.get(self.state, self.state) + (f" ({self.detail})" if self.detail else ""),
             "detail": self.detail,
             "holds_lock": self.holds_lock,
             "since_unix": round(self._since, 1),
@@ -330,6 +397,9 @@ class BackgroundRecorder:
             "recorded_min": self._info.get("recorded_min", 0.0) if self.holds_lock else 0.0,
             "in_trial": bool(self._info.get("in_trial")) if self.holds_lock else False,
             "paused": self._info.get("paused", "") if self.holds_lock else "",
+            "frames": int(self._info.get("frames", 0)) if self.holds_lock else 0,
+            "key_events": int(self._info.get("key_events", 0)) if self.holds_lock else 0,
+            "sound_s": float(self._info.get("sound_s", 0.0)) if self.holds_lock else 0.0,
             "free_gb": free_gb,
             "sessions_started": self.sessions_started,
             "handovers": self.handovers,
@@ -366,8 +436,18 @@ class BackgroundRecorder:
         )
         try:
             while not self.stop_requested():
-                if not self.is_game_running():
+                game = self._game()
+                if game is None:  # unknown: keep the current state, look again
+                    self._set_state(self.state, self.detail)
+                    self._stop.wait(self.poll_idle_s)
+                    continue
+                if not game:
                     self._set_state("waiting_for_game")
+                    self._stop.wait(self.poll_idle_s)
+                    continue
+                over = self._over_budget()
+                if over is not None:
+                    self._set_state("paused_budget", f"{over[0]:.1f} GB of recordings, limit {over[1]:.1f} GB")
                     self._stop.wait(self.poll_idle_s)
                     continue
                 if self._show_age() is not None:
@@ -394,6 +474,47 @@ class BackgroundRecorder:
             log.info("background recorder stopped")
         return 0
 
+    def _game(self) -> bool | None:
+        """``is_game_running()``, or None when it fails (logged once per streak): unknown is not "gone"."""
+        try:
+            running = bool(self.is_game_running())
+        except Exception:
+            if not self._game_failing:
+                log.warning("could not tell whether the game runs - keeping the current state", exc_info=True)
+            self._game_failing = True
+            return None
+        if self._game_failing:
+            log.info("the game check works again")
+        self._game_failing = False
+        return running
+
+    def _over_budget(self) -> tuple[float, float] | None:
+        """(folder GB, limit GB) when the recordings folder is over the player's footage budget + 10 GB.
+        Measured at most every ``budget_check_s`` (one walk of the session folders); never deletes."""
+        if self.budget_gb is None:
+            return None
+        now = time.monotonic()
+        if now < self._budget_next:
+            return self._over
+        self._budget_next = now + self.budget_check_s
+        try:
+            limit = self.budget_gb()
+        except Exception:
+            log.warning("could not read the footage budget", exc_info=True)
+            limit = None
+        if limit is None:
+            self._over = None
+            return None
+        size = recordings_bytes(self.user_dir / "recordings") / 1e9
+        over = (size, float(limit)) if size > limit else None
+        if (over is None) != (self._over is None):
+            if over:
+                log.warning("pausing: %.1f GB of recordings, more than the budget + 10 GB (%.1f GB)", *over)
+            else:
+                log.info("the recordings folder is back under its limit (%.1f GB): recording again", size)
+        self._over = over
+        return over
+
     def _may_record(self) -> bool:
         """The host's ``record_gate``: no session opens once the hand-over has begun."""
         return not self._closing
@@ -409,7 +530,7 @@ class BackgroundRecorder:
         watcher = threading.Thread(target=self._watch, name="recorder.watch", daemon=True)
         watcher.start()
         host: Host | None = None
-        started = False
+        started = False  # start() was CALLED: a host that raised half-way has sensors running too
         try:
             try:
                 host = self.host_factory(self._may_record)
@@ -417,8 +538,8 @@ class BackgroundRecorder:
                     if self._closing:  # a launch asked while the pipeline was being built: never start it
                         return self._reason
                     self._host = host
-                host.start()
                 started = True
+                host.start()
             except Exception:
                 log.exception("the live pipeline failed to start")
                 self._begin_close("error")
@@ -426,14 +547,29 @@ class BackgroundRecorder:
                 return "error"
             self.sessions_started += 1
             next_game = time.monotonic() + self.game_check_s
+            picture = (-1, "", time.monotonic())  # (frames, session, when the frame count last grew)
             while not self._done.wait(min(1.0, self.status_every_s)):
                 with contextlib.suppress(Exception):
                     self._info = host.info()
-                self._set_state("recording", "a trial is running" if self._info.get("in_trial") else "")
+                info = self._info
+                frames, session, now = int(info.get("frames", 0)), str(info.get("session", "")), time.monotonic()
+                if frames > picture[0] or session != picture[1]:
+                    picture = (frames, session, now)
+                detail = "a trial is running" if info.get("in_trial") else ""
+                if (
+                    session
+                    and info.get("foreground")
+                    and not info.get("paused")
+                    and now - picture[2] > self.no_picture_s
+                ):
+                    detail = f"recording, but no picture for {now - picture[2]:.0f} s while the game is in front"
+                self._set_state("recording", detail, unless_closing=True)
                 if time.monotonic() >= next_game:
                     next_game = time.monotonic() + self.game_check_s
-                    if not self.is_game_running():
+                    if self._game() is False:
                         self._begin_close("game")
+                    elif self._over_budget() is not None:
+                        self._begin_close("budget")
             return self._reason
         except BaseException:
             self._begin_close("stop")
@@ -535,6 +671,10 @@ def status_text(user_dir: Path, *, running: bool | None = None, now: float | Non
             lines.append(
                 f"  session:   {doc['session']}, {float(doc.get('recorded_min', 0.0)):.1f} min recorded{trial}{paused}"
             )
+            lines.append(
+                f"  recorded:  {int(doc.get('frames', 0))} frames, {int(doc.get('key_events', 0))} key events, "
+                f"{float(doc.get('sound_s', 0.0)):.0f} s of sound"
+            )
         else:
             lines.append("  session:   none open")
     else:
@@ -557,6 +697,11 @@ def status_text(user_dir: Path, *, running: bool | None = None, now: float | Non
     return "\n".join(lines), running
 
 
+def _budget_gb() -> float:
+    """The player's footage budget (``learn.keep_media_gb``, read fresh) + ``BUDGET_SLACK_GB``."""
+    return float(read_settings_readonly().learn.keep_media_gb) + BUDGET_SLACK_GB
+
+
 def recorder_main(*, status: bool = False) -> int:
     from .config.paths import user_dir
 
@@ -570,8 +715,8 @@ def recorder_main(*, status: bool = False) -> int:
     if dry and not os.environ.get("DBM_USER_DIR"):
         log.error("%s is for tests only and needs a throw-away DBM_USER_DIR - not starting", DRY_ENV)
         return 2
-    guard = InstanceLock(ud, kind="recorder")
-    if not guard.acquire():
+    guard = InstanceLock(ud, kind="recorder", fail_open=False)
+    if not acquire_retrying(guard, timeout_s=1.5):  # a --status probe may hold it for an instant
         log.warning("a background recorder already runs for %s - not starting a second one", ud)
         if sys.stderr is not None:
             print("A DeadByMapper background recorder is already running for this user folder.", file=sys.stderr)
@@ -579,12 +724,15 @@ def recorder_main(*, status: bool = False) -> int:
     try:
         if dry:
             dry_game = ud / DRY_GAME_FILE
-            runner = BackgroundRecorder(ud, host_factory=DryHost, is_game_running=dry_game.exists)
+            runner = BackgroundRecorder(ud, host_factory=DryHost, is_game_running=dry_game.exists, budget_gb=_budget_gb)
         else:
             from .gamelink.win32_util import set_dpi_awareness
 
             set_dpi_awareness()
-            runner = BackgroundRecorder(ud, host_factory=AppHost)
+            from .capture.regions import CalibrationStore
+
+            CalibrationStore.process_readonly = True  # the per-PC HUD calibration belongs to the app
+            runner = BackgroundRecorder(ud, host_factory=AppHost, budget_gb=_budget_gb)
         return runner.run()
     finally:
         guard.release()

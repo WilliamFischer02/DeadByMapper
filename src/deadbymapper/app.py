@@ -699,6 +699,7 @@ class App:
             gate = self.record_gate
             if gate is not None and not gate():
                 return
+            opened_here = self.recorder is None
             if self.recorder is None:
                 self.recorder = SessionRecorder(notes="mode=live", meta=self._session_meta(learn=True))
                 self._write_session_context(self.recorder)
@@ -706,33 +707,59 @@ class App:
                 self._learn_owns_recorder = True
             else:
                 self.recorder.update_meta(self._session_meta(learn=True))
-            media = MediaRecorder(
-                self.bus,
-                self.clock,
-                self.recorder.dir,
-                self.capture.mailbox,  # type: ignore[attr-defined]
-                fps=self.settings.learn.video_fps,
-                max_width=self.settings.learn.video_width,
-                # a session the player asked for with --record keeps its whole menu trail
-                idle_keep_segments=5 if self._learn_owns_recorder else None,
-                # Only the game's own sound is ever stored: if Windows falls back to device loopback
-                # (every app's audio), the recorder refuses the blocks (docs/FAIR_PLAY.md).
-                audio_allowed=lambda audio=self.audio: bool(getattr(audio, "game_only", False)),
-                mask=self._stored_video_mask(),
-                mask_for=self._stored_video_mask_for(),
-            )
-            pipeline = getattr(self.audio, "pipeline", None)
-            if pipeline is not None:
-                # copy-on-write: the audio analysis thread iterates this list
-                pipeline.raw_taps = [*pipeline.raw_taps, media.audio_tap]
+            try:
+                self._start_media(self.recorder)
+            except BaseException:
+                # Nothing half-open stays behind (review 14): the session this call opened is detached and
+                # closed, so a failed start neither keeps writing events nor holds events.jsonl open.
+                if opened_here and self.recorder is not None:
+                    try:
+                        self.recorder.close()
+                    except Exception:
+                        log.exception("could not close the session after a failed start")
+                    self.recorder = None
+                    self._learn_owns_recorder = False
+                raise
+
+    def _start_media(self, recorder: SessionRecorder) -> None:
+        """The picture and sound half of ``_start_learn_capture`` (the learn lock is held). A recorder that
+        fails to start takes back its audio tap and whatever it had opened before it raises."""
+        media = MediaRecorder(
+            self.bus,
+            self.clock,
+            recorder.dir,
+            self.capture.mailbox,  # type: ignore[union-attr]
+            fps=self.settings.learn.video_fps,
+            max_width=self.settings.learn.video_width,
+            # a session the player asked for with --record keeps its whole menu trail
+            idle_keep_segments=5 if self._learn_owns_recorder else None,
+            # Only the game's own sound is ever stored: if Windows falls back to device loopback
+            # (every app's audio), the recorder refuses the blocks (docs/FAIR_PLAY.md).
+            audio_allowed=lambda audio=self.audio: bool(getattr(audio, "game_only", False)),
+            mask=self._stored_video_mask(),
+            mask_for=self._stored_video_mask_for(),
+        )
+        pipeline = getattr(self.audio, "pipeline", None)
+        if pipeline is not None:
+            # copy-on-write: the audio analysis thread iterates this list
+            pipeline.raw_taps = [*pipeline.raw_taps, media.audio_tap]
+        try:
             media.start()
-            self.media = media
-            if self._learn_owns_recorder:
-                # Menus: a thin trail of ticks and per-frame observations instead of 60+ lines a second.
-                # A session the player asked for with --record keeps every event (exact replay).
-                self.recorder.idle = lambda m=media: m.idle
-            self._session_had_trial = False
-            self.digest.active_session = self.recorder.dir.name
+        except BaseException:
+            if pipeline is not None:
+                pipeline.raw_taps = [t for t in pipeline.raw_taps if t != media.audio_tap]
+            try:
+                media.stop()  # threads or index files it opened before it failed
+            except Exception:
+                log.exception("could not stop a learn recorder that failed to start")
+            raise
+        self.media = media
+        if self._learn_owns_recorder:
+            # Menus: a thin trail of ticks and per-frame observations instead of 60+ lines a second.
+            # A session the player asked for with --record keeps every event (exact replay).
+            recorder.idle = lambda m=media: m.idle
+        self._session_had_trial = False
+        self.digest.active_session = recorder.dir.name
 
     def _write_session_context(self, recorder: SessionRecorder) -> None:
         """A session that starts while the app is already running (learn mode switched on later, or the
