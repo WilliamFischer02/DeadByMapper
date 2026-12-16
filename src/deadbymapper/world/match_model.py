@@ -89,6 +89,14 @@ PALLET_REPEAT_S = 3.0  # two reports of one drop; otherwise every drop is a NEW 
 VAULT_MERGE_M = 4.0  # a vault this close to the player's own dropped pallet (or an earlier vault) is the same spot
 BASEMENT_LEAD_S = 2.0  # the BASEMENT TIME line shows 0-4 s after the player came up the stairs
 # Poses that place the route on the map: an estimate (the best placement so far) or a lock.
+# The trial's own route is dead-reckoned. A carry, a hook or an unhook breaks the chain (the killer moved the player,
+# the hooked camera is not theirs): a new SEGMENT begins and nothing found before it may be drawn as if its place
+# relative to the player were known (the pane's "around you" view; finds never merge across segments). Across a
+# break the recorded revisits were 18-85 m off (9 picture-confirmed pairs), within one 1-10 m below 350 m walked.
+SEGMENT_BREAKS = {PlayerStatus.CARRIED: "carry", PlayerStatus.HOOKED: "hook"}
+WALK_JUMP_M = 8.0  # a step longer than this between two poses is not walking (a frame reset): not counted
+SEG_TRAIL_STEP_M = 0.5  # one point of the segment's trail per half metre walked
+SEG_TRAIL_POINTS = 2400  # ... at most (1.2 km); the oldest go first
 _ESTIMATE_STATUSES = (PoseStatus.SEARCHING, PoseStatus.CONVERGING, PoseStatus.LOST)
 CUE_HISTORY = 8
 
@@ -215,6 +223,14 @@ class DiscoveredView:
     located: bool = True
     marked: bool = False
     done_ns: int = 0  # when it was taken for completed
+    # The route segment it was found in (see SEGMENT_BREAKS) and the length the player had walked since the trial
+    # began at its first / last VISIT (a sighting is not a visit). ``lx`` / ``ly``: where the player stood at the
+    # last visit (route frame) - the newest word on where it is relative to them; None = the first place (rx, ry).
+    segment: int = 0
+    first_walked_m: float = 0.0
+    last_walked_m: float = 0.0
+    lx: float | None = None
+    ly: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -256,6 +272,13 @@ class MatchSnapshot:
     mark_seq: int = 0
     mark_kind: str = ""
     mark_find: int = -1
+    # The route segment the player is in (0 from the trial's start; see SEGMENT_BREAKS), why the last one ended
+    # ("" | "carry" | "hook" | "unhook"), the length walked since the trial began (route frame, metres), and the
+    # current segment's trail: (route x, route y, walked_m at that point), oldest first.
+    segment: int = 0
+    segment_cause: str = ""
+    walked_m: float = 0.0
+    seg_trail: tuple[tuple[float, float, float], ...] = ()
 
 
 class MatchModel:
@@ -283,6 +306,10 @@ class MatchModel:
         self._let_go: tuple[int, int] | None = None  # (index, when) the player last stopped repairing
         self._visited: dict[str, tuple[int, int]] = {}  # per kind: (index, when) of the last visit
         self._rel_history: deque[tuple[int, float, float]] = deque()  # (ts, route x, y) of the last PLACE_HISTORY_S
+        self._segment = 0
+        self._walked = 0.0
+        self._last_rel: tuple[float, float] | None = None
+        self._seg_trail: deque[tuple[float, float, float]] = deque(maxlen=SEG_TRAIL_POINTS)
 
     # ------------------------------------------------------------------ wiring
     def attach(self, bus: EventBus) -> None:
@@ -374,8 +401,14 @@ class MatchModel:
             self._active_discovery = self._let_go = self._done = None
             self._visited = {}
             self._rel_history.clear()
+            self._segment, self._walked, self._last_rel = 0, 0.0, None
+            self._seg_trail.clear()
             self._publish(
                 discovered=(),
+                segment=0,
+                segment_cause="",
+                walked_m=0.0,
+                seg_trail=(),
                 gens_remaining=None if e.role == Role.KILLER else GENS_TO_POWER_GATES,
                 gens_counter_seen=False,
                 gates_powered=False,
@@ -413,10 +446,26 @@ class MatchModel:
             changes["discovered"] = tuple(self._discovered)
         self._publish(**changes)
         rel = self._rel_pose()
+        self._walk(rel)
         if rel is not None and (not self._rel_history or e.ts_ns - self._rel_history[-1][0] >= PLACE_STEP_NS):
             self._rel_history.append((e.ts_ns, rel[0], rel[1]))
             while e.ts_ns - self._rel_history[0][0] > PLACE_HISTORY_S * 1e9:
                 self._rel_history.popleft()
+
+    def _walk(self, rel: tuple[float, float, float | None] | None) -> None:
+        """Length walked (route frame) and the current segment's trail, from consecutive route positions."""
+        if rel is None:
+            return
+        x, y = rel[0], rel[1]
+        if self._last_rel is not None:
+            step = math.hypot(x - self._last_rel[0], y - self._last_rel[1])
+            if step <= WALK_JUMP_M:
+                self._walked += step
+        self._last_rel = (x, y)
+        last = self._seg_trail[-1] if self._seg_trail else None
+        if last is None or math.hypot(x - last[0], y - last[1]) >= SEG_TRAIL_STEP_M:
+            self._seg_trail.append((round(x, 2), round(y, 2), round(self._walked, 2)))
+            self._publish(walked_m=round(self._walked, 2), seg_trail=tuple(self._seg_trail))
 
     def _pin_point(self, rx: float, ry: float, pose: PoseEstimate | None) -> tuple[float, float] | None:
         xy = route_to_map(rx, ry, pose)
@@ -440,6 +489,16 @@ class MatchModel:
         outcome = {PlayerStatus.DEAD: "dead", PlayerStatus.ESCAPED: "escaped"}.get(e.status, self._snap.outcome)
         if e.status in STATUS_COLUMN_ONLY:
             self._hud_status_seen = True  # slot 0 of the status column; the teammates are the slots below
+        prev = self._snap.player_status
+        cause = SEGMENT_BREAKS.get(e.status, "") if e.status != prev else ""
+        if not cause and prev == PlayerStatus.HOOKED and e.status not in (PlayerStatus.HOOKED, PlayerStatus.DEAD):
+            cause = "unhook"
+        if cause and self._snap.match_state == MatchState.IN_MATCH:
+            self._segment += 1
+            self._seg_trail.clear()
+            self._active_discovery = self._let_go = self._done = None
+            self._visited = {}
+            self._publish(segment=self._segment, segment_cause=cause, seg_trail=())
         self._publish(player_status=e.status, outcome=outcome)
 
     def _on_interaction(self, e: InteractionObserved) -> None:
@@ -525,7 +584,7 @@ class MatchModel:
             near = [
                 (math.hypot(d.rx - rx, d.ry - ry), i)
                 for i, d in enumerate(self._discovered)
-                if d.kind == "pallet" and d.located and d.first_ns < at
+                if d.kind == "pallet" and d.located and d.first_ns < at and d.segment == self._segment
             ]
             if near and min(near)[0] <= VAULT_MERGE_M:
                 i = min(near)[1]
@@ -572,7 +631,8 @@ class MatchModel:
         xy = self._pin_point(rx, ry, pose) if quality else None
         marked = how == "marked"
         for i, d in enumerate(self._discovered):
-            if d.located and d.kind == kind and math.hypot(d.rx - rx, d.ry - ry) < merge_m:
+            same_segment = d.segment == self._segment
+            if d.located and d.kind == kind and same_segment and math.hypot(d.rx - rx, d.ry - ry) < merge_m:
                 if d.state == "completed" and how in ("touched", "stood") and ts_ns - d.done_ns > DONE_LAG_S * 1e9:
                     state = "touched"  # REPAIR shows at it: it is not done after all (a teammate's was)
                 elif how == "seen" or d.state == "completed":
@@ -588,6 +648,8 @@ class MatchModel:
                     last_ns=max(d.last_ns, ts_ns),
                     marked=d.marked or marked,
                 )
+                if how != "seen" and ts_ns >= d.last_ns:
+                    hit = replace(hit, last_walked_m=round(self._walked, 2), lx=round(rx, 2), ly=round(ry, 2))
                 if xy is not None and how != "seen" and quality >= d.pin:
                     # back at it: where the player stands now is the newest word on where it is
                     hit = replace(hit, mx=round(xy[0], 2), my=round(xy[1], 2), pin=quality)
@@ -596,8 +658,22 @@ class MatchModel:
                 return i
         pinned = (None, None, 0) if xy is None else (round(xy[0], 2), round(xy[1], 2), quality)
         state = "touched" if marked else how
+        walked = round(self._walked, 2)
         self._discovered.append(
-            DiscoveredView(kind, round(rx, 2), round(ry, 2), state, 1, ts_ns, ts_ns, *pinned, marked=marked)
+            DiscoveredView(
+                kind,
+                round(rx, 2),
+                round(ry, 2),
+                state,
+                1,
+                ts_ns,
+                ts_ns,
+                *pinned,
+                marked=marked,
+                segment=self._segment,
+                first_walked_m=walked,
+                last_walked_m=walked,
+            )
         )
         self._publish(discovered=tuple(self._discovered))
         return len(self._discovered) - 1
@@ -610,7 +686,11 @@ class MatchModel:
                 self._discovered[i] = replace(d, visits=d.visits + 1, last_ns=ts_ns)
                 self._publish(discovered=tuple(self._discovered))
                 return i
-        self._discovered.append(DiscoveredView(kind, 0.0, 0.0, "touched", 1, ts_ns, ts_ns, located=False, marked=True))
+        self._discovered.append(
+            DiscoveredView(
+                kind, 0.0, 0.0, "touched", 1, ts_ns, ts_ns, located=False, marked=True, segment=self._segment
+            )
+        )
         self._publish(discovered=tuple(self._discovered))
         return len(self._discovered) - 1
 
