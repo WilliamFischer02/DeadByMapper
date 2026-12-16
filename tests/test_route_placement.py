@@ -10,7 +10,7 @@ import pytest
 from deadbymapper.learning.placement import REVIEW_OWNER, place_trial, trial_routes, unplace_trial
 from deadbymapper.learning.store import KnowledgeStore
 from deadbymapper.localization.layout_learning import alignment_labels, edit_labels, pin_labels
-from deadbymapper.localization.route_bend import Pin, pins_from
+from deadbymapper.localization.old_labels import Pin, pins_from
 from deadbymapper.localization.route_edit import Anchor
 from deadbymapper.world.map_registry import MapRegistry
 from test_positioning2 import DPC, _track_item, run_gen_scenario

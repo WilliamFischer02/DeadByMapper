@@ -569,12 +569,6 @@
     "access": "Public",
     "kind": "Slot",
     "returns": "QVariantMap",
-    "sig": "bendRoute(QString,double,double,double,double,QVariantList)"
-   },
-   {
-    "access": "Public",
-    "kind": "Slot",
-    "returns": "QVariantMap",
     "sig": "checkPlacement(QString,double,double,double,double,QVariantList)"
    },
    {
@@ -1513,7 +1507,6 @@
    "underlay": "44136fa355b3678a"
   },
   "slots": {
-   "bendRoute(unknown)": "ad2c8db90d603243",
    "checkPlacement(unknown)": "3455af0a9d897e3a",
    "map3dFor(arena,0,0)": "0417fd5bbab00b4c",
    "map3dFor(none)": "dc5ce97e1c051c81",
