@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Shapes
 
 // A square dashboard button with a vector glyph (same look and states as ActionButton, outlined):
-// play, pause, prev (to the previous event), next, undo, redo, left, right. `label` is the accessible
+// play, pause, prev (to the previous event), next, undo, redo, left, right, up, down, plus, minus, fit. `label` is the accessible
 // name - a glyph never stands alone for a screen reader. Keyboard: Tab focuses, Enter / Space activates.
 FocusScope {
     id: ib
@@ -110,6 +110,44 @@ FocusScope {
                 startX: 5; startY: 2
                 PathLine { x: 2; y: 5 }
                 PathLine { x: 5; y: 8 }
+            }
+        }
+        // plus / minus (zoom, size steps), fit (four corners: the whole map), up / down (chevrons)
+        Rectangle { visible: ib.glyph === "plus" || ib.glyph === "minus"; x: 2; y: 6; width: 10; height: 2; color: ib.ink }
+        Rectangle { visible: ib.glyph === "plus"; x: 6; y: 2; width: 2; height: 10; color: ib.ink }
+        Shape {
+            visible: ib.glyph === "fit"
+            anchors.fill: parent
+            ShapePath {
+                strokeColor: ib.ink; strokeWidth: 1.5; fillColor: "transparent"; capStyle: ShapePath.SquareCap
+                startX: 1; startY: 5
+                PathLine { x: 1; y: 1 }
+                PathLine { x: 5; y: 1 }
+                PathMove { x: 9; y: 1 }
+                PathLine { x: 13; y: 1 }
+                PathLine { x: 13; y: 5 }
+                PathMove { x: 13; y: 9 }
+                PathLine { x: 13; y: 13 }
+                PathLine { x: 9; y: 13 }
+                PathMove { x: 5; y: 13 }
+                PathLine { x: 1; y: 13 }
+                PathLine { x: 1; y: 9 }
+            }
+        }
+        Shape {
+            visible: ib.glyph === "up" || ib.glyph === "down"
+            anchors.fill: parent
+            preferredRendererType: Shape.CurveRenderer
+            transform: Scale { origin.y: 7; yScale: ib.glyph === "down" ? -1 : 1 }
+            ShapePath {
+                strokeColor: ib.ink
+                strokeWidth: 1.75
+                fillColor: "transparent"
+                capStyle: ShapePath.RoundCap
+                joinStyle: ShapePath.RoundJoin
+                startX: 2; startY: 9
+                PathLine { x: 7; y: 4 }
+                PathLine { x: 12; y: 9 }
             }
         }
         // left / right: a chevron

@@ -1,90 +1,53 @@
 import QtQuick
 import QtQuick.Shapes
 
-// One trial's route on its map, to be dragged and turned into place (Routes page, outside trials).
-// The route is in its own frame (origin = spawn, metres, +y down); its placement is (x0, y0, psi, size):
-//     map = size * R(psi) @ route_point + (x0, y0)   (R clockwise in the y-down frame, learning/placement.py)
+// One trial's route on its map, as the editor has it (Routes page, outside trials; docs/UI_DESIGN.md "Routes").
+// ALL geometry is Python's (ui/route_editor.py through bridge.routeEdit): `ev` holds the solved route per DRAWN vertex
+// (xs / ys, map metres, the same vertices as pb.path), its pieces (they part at a carry / hook), the carries as links,
+// one marker per generator / gate with its visits, the keyframes, the issues and the strain. This file only draws them
+// and turns pointer / keys into edit requests (`editRequested`) - never a coordinate of its own.
 //
-// Watching back (`pb` = bridge.playback of THIS route): the drawn line is the timed route, walked up to
-// the playhead in full ink and dim after it; "you" (the pane's own player marker, with the camera's
-// heading) sits where the player was at that moment and follows the placement live while it is moved.
-// Linked both ways: click the line or a stop / mark to watch from there, drag "you" along the line to
-// scrub. While "you" is shown, turning happens about "you" (pause on a frame that shows a landmark,
-// move the route until "you" sits on it, then turn the rest into place); otherwise about the route's
-// middle. The centroid is clamped to the map box, so the route can never be lost off the map.
-//
-// Single generators / exit gates: drag the marker to where it really was. It becomes a PIN in map metres
-// (white keyline = the player's word), the path to the stop before and after it bends to connect them
-// (`bender` = bridge.bendRoute -> legs, localization/route_bend.py; here they are only applied), and moving or
-// turning the whole route later leaves it where it was put. Click = select; Alt + arrows = 1 m (Shift: 5 m);
-// Delete = put it back on the route; Escape = nothing selected.
-//
-// Input: drag (anywhere off the line) = move; the round handle / Q E (Shift: 5 deg) / [ ] / the wheel
-// (Shift: 1 deg) = turn; + / - (Shift: 10 %) or Ctrl + wheel = size, about the same pivot; arrows = 1 m
-// (Shift: 5 m); Ctrl+Z / Ctrl+Y = undo / redo; Space = play.
+// Gestures (nothing happens by accident):
+//   plain drag on the map or the line   = pan (when zoomed in); wheel = zoom about the pointer; F = fit
+//   click the line / a moment           = watch from there; drag "you" = scrub
+//   drag a keyframe / generator / gate  = move it (one undo step); it snaps to wall corners and walls, Alt = no snap;
+//                                         a generator dropped on another generator joins them
+//   the selection's grips               = move (four arrows) and turn (round grip on the arm) about the pivot
+//                                         (crosshair: drag it to turn about another point); Ctrl + drag = move it too
+//   keys (map focused)                  = arrows 1 m, Q / E 1 deg, + / - 1 % (Shift: ten times finer), K "I was here",
+//                                         L lock, Delete, Esc, Ctrl+Z / Ctrl+Y, hold C = compare with the saved route
 FocusScope {
     id: rp
-    property var route: ({})
-    property var view: ({})
-    property var pb: ({})         // bridge.playback when it belongs to this route
-    property var cursor: ({})     // bridge.playCursor
-    property var check: ({})      // bridge.checkPlacement for the current placement
-    property bool notPlaced: false
-    property real x0: 0
-    property real y0: 0
-    property real psi: 0
-    property real size: 1         // size of the route on the map (1 = as measured)
-    property var pins: []         // stops moved one by one: {t, what, x, y} in map metres
-    property var bender: null     // (x0, y0, psi, size, pins) -> {legs, pinned}
-    property real selT: -1        // trial time of the selected generator / gate stop, -1 = none
-    readonly property var bent: timed && pins.length && bender ? bender(x0, y0, psi, size, pins) : ({})
-    readonly property var legs: bent.legs || []
-    // pins are there but the timed route is not (loading, or a trial is running): the saved line, as it is - and
-    // nothing can be changed: an edit would move parts of the route the player cannot see moving
-    readonly property bool frozen: pins.length > 0 && !timed
-    readonly property var selStop: {
-        for (var i = 0; i < stopList.length; ++i)
-            if (stopList[i].movable === true && stopList[i].t === selT) return stopList[i]
-        return null
-    }
-    readonly property bool selPinned: selStop !== null && isPinned(selStop)
-    function isPinned(s) { return s.movable === true && (bent.pinned || []).indexOf(s.t) >= 0 }
-    function stopName(s) { return s.what === "exit_gate" ? "Exit gate" : "Generator " + (s.n || "") }
-    // pins of this stop, and of stops with no step between them (`knot`, route_bend.stop_groups: they move as one)
-    function pinsWithout(s) {
-        return pins.filter(p => {
-            for (var i = 0; i < stopList.length; ++i)
-                if (stopList[i].t === p.t && stopList[i].movable && stopList[i].knot === s.knot) return false
-            return Math.abs(p.t - s.t) > 0.005
-        })
-    }
-    function pinTo(s, x, y) {
-        var out = pinsWithout(s)
-        out.push({ t: s.t, what: s.what,
-                   x: Math.round(Math.min(Math.max(x, 0), base.mapW) * 100) / 100,
-                   y: Math.round(Math.min(Math.max(y, 0), base.mapH) * 100) / 100 })
-        pins = out
-        edited()
-    }
-    // "it was right here": the stop is the player's word without being moved
-    function pinHere(s) { mark(false); pinTo(s, mx(s.x, s.y, s.l), my(s.x, s.y, s.l)) }
-    function unpin(s) { mark(false); pins = pinsWithout(s); edited() }
-    function nudgeStop(dxm, dym) {
-        if (selStop === null) return
-        mark(true)
-        pinTo(selStop, mx(selStop.x, selStop.y, selStop.l) + dxm, my(selStop.x, selStop.y, selStop.l) + dym)
-    }
-    readonly property real sizeMin: 0.4
-    readonly property real sizeMax: 2.0
-    signal edited()
+    property var ev: ({})          // bridge.routeEdit(...) view
+    property var view: ({})        // bridge.routeMap(mapId)
+    property var pb: ({})          // bridge.playback when it belongs to this route
+    property var cursor: ({})      // bridge.playCursor
+    property string sel: ""        // "" | "route" | "piece:k" | "anchor:t" | "object:t0" | "issue:i"
+    property bool snapOn: true
+    // "Help me place it": while a question is open the route is hidden (the view has none) and a click on the map is the
+    // answer (`guidePick`, confirmed on the page); Enter confirms
+    readonly property bool asking: ready && !!ev.guide && ev.guide.blind === true && ev.guide.t >= 0
+    property var guidePick: null
+    signal guideConfirm()
+    signal editRequested(string op, var args, bool later)
     signal seekRequested(real t)
     signal playToggleRequested()
+    signal keyframeRequested()
+    signal compareRequested(bool on)
 
-    readonly property bool timed: !!pb && pb.state === "ready" && (pb.path || []).length > 1
-    readonly property var pts: timed ? pb.path : (route && route.route ? route.route : [])
-    readonly property var stopList: timed ? (pb.stops || []) : frozen ? [] : (route && route.stops ? route.stops : [])
+    // ---- what the bridge gave
+    readonly property bool hasMap: base.hasMap
+    readonly property bool ready: ev.ok === true
+    readonly property bool timed: ready && ev.timed === true && !!pb && pb.state === "ready" && (pb.path || []).length === (ev.xs || []).length
+    readonly property bool editable: ready && ev.compare !== true
+    readonly property var xs: ready ? ev.xs : []
+    readonly property var ys: ready ? ev.ys : []
+    readonly property var pieces: ready ? (ev.pieces || []) : []
+    readonly property var anchorList: ready ? (ev.anchors || []) : []
+    readonly property var objectList: ready ? (ev.objects || []) : []
+    readonly property var linkList: ready ? (ev.links || []) : []
+    readonly property var issueList: ready ? (ev.issues || []) : []
     readonly property var markList: timed ? (pb.marks || []) : []
-    // what the player did at places (session events): pallets dropped, vault spots, the basement area
     readonly property var placeList: timed ? (pb.places || []) : []
     readonly property var placeKinds: {
         var out = []
@@ -92,186 +55,153 @@ FocusScope {
             if (out.indexOf(placeList[i].kind) < 0) out.push(placeList[i].kind)
         return out
     }
-    readonly property bool hasCursor: timed && !!cursor && cursor.known === true
-    // "you" inside the drawn view (a route placed half off the map can carry "you" out of it)
-    readonly property bool youInView: hasCursor && ovl.inView(ovl.cux, ovl.cuy, 0)
-    readonly property real cx: route && route.centroid ? route.centroid.x : 0
-    readonly property real cy: route && route.centroid ? route.centroid.y : 0
-    // the turning pivot: "you" while watching back, else the route's middle
-    // (a bent route turns about its middle: "you" may be on a stretch the player has already put right)
-    readonly property real pvx: youInView && !pins.length ? cursor.x : cx
-    readonly property real pvy: youInView && !pins.length ? cursor.y : cy
-    readonly property real rad: psi * Math.PI / 180
-    readonly property real cosr: Math.cos(rad)
-    readonly property real sinr: Math.sin(rad)
-    // route point -> map. With moved stops, l (path length) says which leg of the bent route it is on.
-    function legAt(l) {
-        if (l === undefined || !legs.length) return null
-        var k = legs.length - 1
-        while (k > 0 && legs[k].l0 > l) --k
-        return legs[k]
-    }
-    function legU(g, l) { return Math.min(Math.max((l - g.l0) / Math.max(g.l1 - g.l0, 1e-9), 0), 1) }
-    function mx(x, y, l) {
-        var g = legAt(l)
-        return g ? g.a * x - g.b * y + g.tx + legU(g, l) * g.ex : size * (cosr * x - sinr * y) + x0
-    }
-    function my(x, y, l) {
-        var g = legAt(l)
-        return g ? g.b * x + g.a * y + g.ty + legU(g, l) * g.ey : size * (sinr * x + cosr * y) + y0
-    }
-    readonly property real cmx: mx(cx, cy)
-    readonly property real cmy: my(cx, cy)
-    // the route's reach from the pivot (route metres): sizes the turn handle's arm
-    readonly property real reach: {
-        var r = 0
-        for (var i = 0; i < pts.length; ++i)
-            r = Math.max(r, Math.hypot(pts[i].x - pvx, pts[i].y - pvy))
-        return r
-    }
-    readonly property bool hasMap: base.hasMap
+    readonly property var placement: ready ? ev.placement : ({ x0: 0, y0: 0, psi: 0, scale: 1 })
+    // kept for the tests and the page: the whole route's numbers as the editor has them
+    readonly property real x0: placement.x0
+    readonly property real y0: placement.y0
+    readonly property real psi: placement.psi
+    readonly property real size: placement.scale
+    readonly property bool canUndo: ready && ev.canUndo === true
+    readonly property bool canRedo: ready && ev.canRedo === true
 
-    // ---- undo / redo: one entry per gesture (a drag, a button, a burst of keys)
-    property var undoStack: []
-    property var redoStack: []
-    property double lastMark: 0
-    readonly property bool canUndo: undoStack.length > 0
-    readonly property bool canRedo: redoStack.length > 0
-    function snapshot() { return { x0: x0, y0: y0, psi: psi, size: size, pins: pins } }
-    function mark(coalesce) {
-        if (frozen) return
-        var now = Date.now()
-        if (coalesce && now - lastMark < 700) { lastMark = now; return }
-        lastMark = now
-        var u = undoStack.slice()
-        u.push(snapshot())
-        if (u.length > 100) u.shift()
-        undoStack = u
-        redoStack = []
+    // ---- the selection
+    readonly property string target: sel === "" || sel.indexOf("issue:") === 0 ? "" : sel
+    readonly property int selPiece: target.indexOf("piece:") === 0 ? Number(target.split(":")[1]) : -1
+    readonly property var selAnchor: {
+        if (target.indexOf("anchor:") !== 0) return null
+        var t = Number(target.split(":")[1])
+        for (var i = 0; i < anchorList.length; ++i) if (Math.abs(anchorList[i].t - t) < 0.005) return anchorList[i]
+        return null
     }
-    function restore(s) { x0 = s.x0; y0 = s.y0; psi = s.psi; size = s.size; pins = s.pins; edited() }
-    function undo() {
-        if (frozen || !undoStack.length) return
-        var u = undoStack.slice(), r = redoStack.slice()
-        r.push(snapshot())
-        var s = u.pop()
-        undoStack = u; redoStack = r; lastMark = 0
-        restore(s)
+    readonly property var selObject: {
+        if (target.indexOf("object:") !== 0) return null
+        var t = Number(target.split(":")[1])
+        for (var i = 0; i < objectList.length; ++i)
+            if (objectList[i].visits.some(v => Math.abs(v - t) < 0.005)) return objectList[i]
+        return null
     }
-    function redo() {
-        if (frozen || !redoStack.length) return
-        var u = undoStack.slice(), r = redoStack.slice()
-        u.push(snapshot())
-        var s = r.pop()
-        undoStack = u; redoStack = r; lastMark = 0
-        restore(s)
-    }
+    readonly property var selIssue: sel.indexOf("issue:") === 0 ? (issueList[Number(sel.split(":")[1])] || null) : null
+    // a selection that went away (undo, a merge) is nothing selected
+    onAnchorListChanged: if (target.indexOf("anchor:") === 0 && selAnchor === null) sel = ""
+    onObjectListChanged: if (target.indexOf("object:") === 0 && selObject === null) sel = ""
+    onPiecesChanged: if (selPiece >= pieces.length) sel = ""
 
-    // `fresh`: not the player's own placement - its middle is kept on the map. `middle` is the NEW route's: this runs
-    // from the page's selection change, when `route` (and cx / cy) may still be the route shown before. Clamping
-    // with that one moved saved routes on opening (28 m on Greenville Square, 2026-12-15).
-    function place(start, fresh, middle) {
-        x0 = start ? start.x0 : 0
-        y0 = start ? start.y0 : 0
-        psi = start ? start.psi : 0
-        size = start && start.scale > 0 ? start.scale : 1
-        pins = start && start.pins ? start.pins : []
-        if (fresh && middle && base.hasMap) {
-            var c = Math.cos(psi * Math.PI / 180), s = Math.sin(psi * Math.PI / 180)
-            var px = size * (c * middle.x - s * middle.y) + x0, py = size * (s * middle.x + c * middle.y) + y0
-            x0 += Math.min(Math.max(px, 0), base.mapW) - px
-            y0 += Math.min(Math.max(py, 0), base.mapH) - py
+    // the cursor ("you") on the map: between the drawn vertices around the playhead
+    readonly property bool hasCursor: timed && !!cursor && cursor.known === true && cursor.i >= 0
+    readonly property real youX: hasCursor ? lerp(xs, cursor.i, cursor.t) : 0
+    readonly property real youY: hasCursor ? lerp(ys, cursor.i, cursor.t) : 0
+    function lerp(arr, i, t) {
+        var p = pb.path || [], j = Math.min(i + 1, arr.length - 1)
+        if (i < 0 || j < 0 || i >= arr.length || j >= p.length || i >= p.length) return 0  // (a view being replaced)
+        if (j === i || p[j].t <= p[i].t) return arr[i]
+        var f = Math.min(Math.max((t - p[i].t) / (p[j].t - p[i].t), 0), 1)
+        return arr[i] + f * (arr[j] - arr[i])
+    }
+    function pieceAt(t) {
+        for (var k = 0; k < pieces.length; ++k) if (t <= pieces[k].t1 + 1e-6) return pieces[k]
+        return pieces.length ? pieces[pieces.length - 1] : null
+    }
+    readonly property bool youInView: hasCursor && ovl.inView(base.px(youX), base.py(youY), 0)
+
+    // ---- the pivot: one the player dragged (for this selection), else the editor's choice for it
+    property var customPivot: null    // {x, y, target}
+    onTargetChanged: customPivot = null
+    readonly property var pivot: {
+        if (customPivot !== null && customPivot.target === target) return { x: customPivot.x, y: customPivot.y, why: "about the point you chose" }
+        if (selAnchor !== null) return { x: selAnchor.x, y: selAnchor.y, why: "" }
+        if (selObject !== null) return { x: selObject.x, y: selObject.y, why: "" }
+        if (selPiece >= 0 && pieces[selPiece]) return { x: pieces[selPiece].px, y: pieces[selPiece].py, why: pieces[selPiece].pivotWhy }
+        var rp0 = ready ? ev.routePivot : ({ x: 0, y: 0, why: "" })
+        if (rp0.why !== "about the locked keyframe" && youInView) return { x: youX, y: youY, why: "about you (the video's moment)" }
+        return rp0
+    }
+    // the selection's own "up" (the turn grip's arm): the route's turn, or the piece's
+    readonly property real targetTurn: selPiece >= 0 && pieces[selPiece] ? pieces[selPiece].turn : psi
+    readonly property bool canTurn: target === "route" || selPiece >= 0
+    readonly property bool hasGrips: editable && hasMap && canTurn && xs.length > 1
+
+    // ---- requests (the page sends them to the bridge; `later` = coalesced to one per frame)
+    function send(op, args) { editRequested(op, args || ({}), false) }
+    function sendLater(op, args) { editRequested(op, args || ({}), true) }
+    function fmt(t) { var s = Math.max(0, Math.floor(t)); return Math.floor(s / 60) + ":" + (s % 60 < 10 ? "0" : "") + (s % 60) }
+    // keys and buttons: one undo step per burst (the editor coalesces equal words)
+    function nudge(dxm, dym) {
+        if (!editable) return
+        if (selAnchor !== null) send("transform", { target: target, dx: dxm, dy: dym })
+        else if (selObject !== null) send("transform", { target: "object:" + selObject.id, dx: dxm, dy: dym })
+        else if (target !== "") send("transform", { target: target, dx: dxm, dy: dym, px: pivot.x, py: pivot.y })
+        else panBy(-dxm * base.s, -dym * base.s)
+    }
+    function nudgeTurn(d) { if (editable && canTurn) send("transform", { target: target, dpsi: d, px: pivot.x, py: pivot.y }) }
+    function nudgeSize(d) {
+        if (!editable) return
+        send("transform", { target: "route", k: Math.max(0.01, (size + d) / size), px: pivot.x, py: pivot.y })
+    }
+    function turnTo(deg) { nudgeTurn(((deg - targetTurn) % 360 + 540) % 360 - 180) }
+    function sizeTo(k) { if (editable && k > 0) send("transform", { target: "route", k: k / size, px: pivot.x, py: pivot.y }) }
+
+    // ---- zoom and pan (MapCanvas recomputes the view: never a bitmap zoom)
+    readonly property real zoomMax: 8
+    function zoomAt(f, px, py) {
+        var z0 = base.userZoom, z1 = Math.min(Math.max(z0 * f, 1), zoomMax)
+        if (z1 === z0) return
+        var mx = (px - base.ox) / base.s, my = (py - base.oy) / base.sy
+        var cx = z0 > 1 ? base.userCX : base.mapW / 2, cy = z0 > 1 ? base.userCY : base.mapH / 2
+        base.userCX = Math.min(Math.max(mx + (cx - mx) * z0 / z1, 0), base.mapW)
+        base.userCY = Math.min(Math.max(my + (cy - my) * z0 / z1, 0), base.mapH)
+        base.userZoom = z1
+    }
+    function panBy(dxp, dyp) {
+        if (base.userZoom <= 1) return
+        base.userCX = Math.min(Math.max(base.userCX - dxp / base.s, 0), base.mapW)
+        base.userCY = Math.min(Math.max(base.userCY - dyp / base.sy, 0), base.mapH)
+    }
+    function fit() { base.userZoom = 1; base.userCX = base.mapW / 2; base.userCY = base.mapH / 2 }
+    // bring a map point into view (a keyframe picked in the list)
+    function show(x, y) {
+        var px = base.px(x), py = base.py(y)
+        if (px < 24 || py < 24 || px > ovl.width - 24 || py > ovl.height - 24) {
+            if (base.userZoom > 1) { base.userCX = x; base.userCY = y }
         }
-        undoStack = []
-        redoStack = []
     }
-    // a starting point picked by the player (a suggestion): undoable, never saved by itself
-    function setPlacement(s) {
-        if (frozen) return
-        mark(false)
-        x0 = s.x0; y0 = s.y0; psi = ((s.psi % 360) + 360) % 360
-        size = 1  // suggestions are made at the measured size
-        clampCentroid()
-        edited()
-    }
-    function clampCentroid() {
-        if (!base.hasMap) return
-        var nx = Math.min(Math.max(cmx, 0), base.mapW), ny = Math.min(Math.max(cmy, 0), base.mapH)
-        x0 += nx - cmx
-        y0 += ny - cmy
-    }
-    function turnTo(deg) {
-        if (frozen) return
-        var Px = mx(pvx, pvy), Py = my(pvx, pvy)
-        var p = Math.round((((deg % 360) + 360) % 360) * 10) / 10
-        var c = Math.cos(p * Math.PI / 180), s = Math.sin(p * Math.PI / 180)
-        x0 = Px - size * (c * pvx - s * pvy)
-        y0 = Py - size * (s * pvx + c * pvy)
-        psi = p
-        clampCentroid()
-        edited()
-    }
-    // the size, about the same pivot as a turn: what "you" stand on stays under "you"
-    function sizeTo(k) {
-        if (frozen) return
-        var Px = mx(pvx, pvy), Py = my(pvx, pvy)
-        var n = Math.min(Math.max(Math.round(k * 100) / 100, sizeMin), sizeMax)
-        x0 = Px - n * (cosr * pvx - sinr * pvy)
-        y0 = Py - n * (sinr * pvx + cosr * pvy)
-        size = n
-        clampCentroid()
-        edited()
-    }
-    function turnBy(d) { turnTo(psi + d) }
-    function moveBy(dxm, dym) {
-        if (frozen) return
-        x0 += dxm
-        y0 += dym
-        clampCentroid()
-        edited()
-    }
-    // buttons and keys: one undo step per gesture
-    function nudge(dxm, dym) { mark(true); moveBy(dxm, dym) }
-    function nudgeTurn(d) { mark(true); turnBy(d) }
-    function nudgeSize(d) { mark(true); sizeTo(size + d) }
 
     activeFocusOnTab: true
     clip: true
     Accessible.role: Accessible.Graphic
-    Accessible.name: "Route on the map. Arrow keys move it, Q and E turn it, plus and minus change its size, Control Z undoes. Click a generator to select it, Alt and arrow keys move only that one."
-    function arrow(e, dx, dy) {
-        var k = e.modifiers & Qt.ShiftModifier ? 5 : 1
-        if (e.modifiers & Qt.AltModifier) nudgeStop(dx * k, dy * k)
-        else nudge(dx * k, dy * k)
-    }
-    Keys.onLeftPressed: (e) => arrow(e, -1, 0)
-    Keys.onRightPressed: (e) => arrow(e, 1, 0)
-    Keys.onUpPressed: (e) => arrow(e, 0, -1)
-    Keys.onDownPressed: (e) => arrow(e, 0, 1)
-    // Alt + arrows move the selected generator (a plain arrow still moves the whole route)
-    Keys.onShortcutOverride: (e) => { if (e.modifiers & Qt.AltModifier && selStop !== null) e.accepted = true }
+    Accessible.name: "Route on the map. Click a keyframe, a generator or a piece number to select it. Arrow keys move the selection, Q and E turn it, plus and minus size the route, K adds a keyframe at the video's moment, Control Z undoes."
     Keys.onPressed: (e) => {
-        var big = (e.modifiers & Qt.ShiftModifier) !== 0
+        var fine = (e.modifiers & Qt.ShiftModifier) !== 0
         var ctrl = (e.modifiers & Qt.ControlModifier) !== 0
-        if (ctrl && e.key === Qt.Key_Z) { if (big) redo(); else undo(); e.accepted = true }
-        else if (ctrl && e.key === Qt.Key_Y) { redo(); e.accepted = true }
-        else if (e.key === Qt.Key_Q) { nudgeTurn(big ? -5 : -1); e.accepted = true }
-        else if (e.key === Qt.Key_E) { nudgeTurn(big ? 5 : 1); e.accepted = true }
-        else if (e.key === Qt.Key_BracketLeft) { nudgeTurn(-5); e.accepted = true }
-        else if (e.key === Qt.Key_BracketRight) { nudgeTurn(5); e.accepted = true }
-        else if (e.key === Qt.Key_Plus || e.key === Qt.Key_Equal) { nudgeSize(big ? 0.1 : 0.01); e.accepted = true }
-        else if (e.key === Qt.Key_Minus || e.key === Qt.Key_Underscore) { nudgeSize(big ? -0.1 : -0.01); e.accepted = true }
-        else if (e.key === Qt.Key_Delete && selPinned) { unpin(selStop); e.accepted = true }
-        else if (e.key === Qt.Key_Escape && selStop !== null) { selT = -1; e.accepted = true }
+        var step = fine ? 0.1 : 1
+        if (e.key === Qt.Key_C && !e.isAutoRepeat && !ctrl) { compareRequested(true); e.accepted = true; return }
+        if (ctrl && e.key === Qt.Key_Z) { send(fine ? "redo" : "undo"); e.accepted = true }
+        else if (ctrl && e.key === Qt.Key_Y) { send("redo"); e.accepted = true }
+        else if (e.key === Qt.Key_Left) { nudge(-step, 0); e.accepted = true }
+        else if (e.key === Qt.Key_Right) { nudge(step, 0); e.accepted = true }
+        else if (e.key === Qt.Key_Up) { nudge(0, -step); e.accepted = true }
+        else if (e.key === Qt.Key_Down) { nudge(0, step); e.accepted = true }
+        else if (e.key === Qt.Key_Q) { nudgeTurn(-step); e.accepted = true }
+        else if (e.key === Qt.Key_E) { nudgeTurn(step); e.accepted = true }
+        else if (e.key === Qt.Key_Plus || e.key === Qt.Key_Equal) { nudgeSize(fine ? 0.001 : 0.01); e.accepted = true }
+        else if (e.key === Qt.Key_Minus || e.key === Qt.Key_Underscore) { nudgeSize(fine ? -0.001 : -0.01); e.accepted = true }
+        else if (e.key === Qt.Key_K) { keyframeRequested(); e.accepted = true }
+        else if (e.key === Qt.Key_L && selAnchor !== null) { send("set_anchor", { t: selAnchor.t, locked: !selAnchor.locked }); e.accepted = true }
+        else if (e.key === Qt.Key_Delete && selAnchor !== null) { send("delete_anchor", { t: selAnchor.t }); e.accepted = true }
+        else if (e.key === Qt.Key_Delete && selObject !== null && selObject.anchored) { send("object_reset", { t: selObject.id }); e.accepted = true }
+        else if (e.key === Qt.Key_Escape) { if (mover.mode >= 4) mover.cancel(); else sel = ""; e.accepted = true }
+        else if (e.key === Qt.Key_F || e.key === Qt.Key_Home) { fit(); e.accepted = true }
         else if (e.key === Qt.Key_Space) { playToggleRequested(); e.accepted = true }
+        else if ((e.key === Qt.Key_Return || e.key === Qt.Key_Enter) && asking && guidePick !== null) { guideConfirm(); e.accepted = true }
     }
+    Keys.onReleased: (e) => { if (e.key === Qt.Key_C && !e.isAutoRepeat) { compareRequested(false); e.accepted = true } }
+    onActiveFocusChanged: if (!activeFocus && ev.compare === true) compareRequested(false)
 
     Rectangle {
         anchors.fill: parent
         radius: theme.radiusSmall
         color: theme.bg
         border.width: rp.activeFocus ? 2 : 1
-        border.color: rp.activeFocus ? theme.focusRing : theme.hairline
+        border.color: rp.activeFocus ? theme.focusRing : rp.ev.compare === true ? theme.warn : theme.hairline
     }
 
     MapCanvas {
@@ -289,41 +219,76 @@ FocusScope {
         id: ovl
         anchors.fill: base
         visible: base.hasMap
-        function toX(x, y, l) { return base.px(rp.mx(x, y, l)) }
-        // markers are drawn only inside the view (never over the rest of the page)
         function inView(x, y, m) { return x >= -m && y >= -m && x <= width + m && y <= height + m }
-        function toY(x, y, l) { return base.py(rp.my(x, y, l)) }
 
-        // canvas pixels of every drawn route point (one pass per change of placement or route)
+        // canvas pixels of every drawn vertex (one pass per new solve or view change)
         readonly property var routePath: {
-            var out = [], i
-            if (rp.frozen) {
-                var line = rp.route && rp.route.onMap ? rp.route.onMap : []
-                for (i = 0; i < line.length; ++i) out.push(Qt.point(base.px(line[i].x), base.py(line[i].y)))
-                return out
-            }
-            for (i = 0; i < rp.pts.length; ++i) {
-                var p = rp.pts[i]
-                out.push(Qt.point(toX(p.x, p.y, p.l), toY(p.x, p.y, p.l)))
+            var out = [], xs = rp.xs, ys = rp.ys
+            for (var i = 0; i < xs.length; ++i) out.push(Qt.point(base.px(xs[i]), base.py(ys[i])))
+            return out
+        }
+        readonly property int ci: rp.hasCursor ? Math.min(rp.cursor.i, routePath.length - 1) : routePath.length - 1
+        // the walked line in pieces (a carry is never drawn as walked path: its link is dashed)
+        function piecesOf(lo, hi) {   // vertex range [lo, hi] cut into the pieces
+            var out = []
+            if (!rp.pieces.length) { if (hi - lo >= 1) out.push(routePath.slice(lo, hi + 1)); return out }
+            for (var k = 0; k < rp.pieces.length; ++k) {
+                var a = Math.max(rp.pieces[k].i0, lo), b = Math.min(rp.pieces[k].i1 - 1, hi)
+                if (b - a >= 1) out.push(routePath.slice(a, b + 1))
             }
             return out
         }
-        // "you" on the canvas
-        readonly property real cux: rp.hasCursor ? toX(rp.cursor.x, rp.cursor.y, rp.cursor.l) : 0
-        readonly property real cuy: rp.hasCursor ? toY(rp.cursor.x, rp.cursor.y, rp.cursor.l) : 0
-        readonly property int ci: rp.hasCursor ? Math.min(Math.max(rp.cursor.i, 0), routePath.length - 1) : routePath.length - 1
-        // walked up to "you" in full ink, the rest dim; without a cursor the whole line is drawn as walked
-        readonly property var walkedPath: {
-            if (!rp.hasCursor) return routePath
-            var out = routePath.slice(0, ci + 1)
-            out.push(Qt.point(cux, cuy))
-            return out
+        readonly property var walkedPaths: {
+            var out = piecesOf(0, ci)
+            if (rp.hasCursor && out.length) out[out.length - 1].push(Qt.point(base.px(rp.youX), base.py(rp.youY)))
+            return clipAll(out)
         }
-        readonly property var restPath: {
-            if (!rp.hasCursor) return []
-            var out = [Qt.point(cux, cuy)]
-            return out.concat(routePath.slice(ci + 1))
+        readonly property var restPaths: rp.hasCursor ? clipAll(piecesOf(ci, routePath.length - 1)) : []
+        readonly property var allPaths: clipAll(piecesOf(0, routePath.length - 1))
+        readonly property var selPath: rp.selPiece >= 0 && rp.pieces[rp.selPiece]
+            ? clipAll([routePath.slice(rp.pieces[rp.selPiece].i0, rp.pieces[rp.selPiece].i1)]) : []
+        // strain: a band under the line - wider where the shape cannot be right (readable without colour)
+        function runPaths(level) {
+            var runs = rp.ready ? (rp.ev.strainRuns || []) : [], out = []
+            for (var r = 0; r < runs.length; ++r)
+                if (runs[r].level === level) out.push(routePath.slice(runs[r].i0, runs[r].i1 + 1))
+            return clipAll(out)
         }
+        readonly property var bentPaths: runPaths(1)
+        readonly property var wrongPaths: runPaths(2)
+        readonly property var outsidePaths: {
+            var runs = rp.ready && rp.ev.check ? (rp.ev.check.outside || []) : [], out = []
+            for (var r = 0; r < runs.length; ++r) {
+                var seg = routePath.slice(Math.max(runs[r][0], 0), Math.min(runs[r][1], routePath.length - 1) + 1)
+                if (seg.length > 1) out.push(seg)
+            }
+            return clipAll(out)
+        }
+        // the line as it was when the gesture began: the change is previewed against it
+        property var ghost: []
+        // object spokes: from each visit's place on the route to the one marker (the route re-tethers to it)
+        readonly property var spokePaths: {
+            var out = []
+            for (var i = 0; i < rp.objectList.length; ++i) {
+                var o = rp.objectList[i]
+                for (var j = 0; j < (o.spokes || []).length; ++j) {
+                    var sp = o.spokes[j]
+                    if (Math.hypot(sp.x - o.x, sp.y - o.y) * base.s >= 3)
+                        out.push([Qt.point(base.px(sp.x), base.py(sp.y)), Qt.point(base.px(o.x), base.py(o.y))])
+                }
+            }
+            return clipAll(out)
+        }
+        // how far the route misses a keyframe: a hairline from it to where the route is at its moment
+        readonly property var missPaths: {
+            var out = []
+            for (var i = 0; i < rp.anchorList.length; ++i) {
+                var a = rp.anchorList[i]
+                if (a.miss >= 1 && !a.object) out.push([Qt.point(base.px(a.rx), base.py(a.ry)), Qt.point(base.px(a.x), base.py(a.y))])
+            }
+            return clipAll(out)
+        }
+
         // a segment cut to the view (Liang-Barsky): nothing is ever drawn outside the map box
         function cut(x1, y1, x2, y2) {
             var t0 = 0, t1 = 1, dx = x2 - x1, dy = y2 - y1
@@ -336,8 +301,6 @@ FocusScope {
             }
             return { x1: x1 + t0 * dx, y1: y1 + t0 * dy, x2: x1 + t1 * dx, y2: y1 + t1 * dy }
         }
-        // a polyline cut to the view: the pieces inside it (a route placed half off the map is drawn
-        // only where the map is - never over the rest of the page, whatever the scene graph backend)
         function clip(pts) {
             var out = [], cur = []
             for (var i = 0; i + 1 < pts.length; ++i) {
@@ -355,134 +318,168 @@ FocusScope {
             for (var k = 0; k < list.length; ++k) out = out.concat(clip(list[k]))
             return out
         }
-        readonly property var routeClip: clip(routePath)
-        readonly property var walkedClip: clip(walkedPath)
-        readonly property var restClip: clip(restPath)
-        // parts of the line outside the outline (bridge.checkPlacement index runs into the drawn path)
-        readonly property var outsidePaths: {
-            var runs = rp.check && rp.check.outside ? rp.check.outside : []
-            var out = []
-            for (var r = 0; r < runs.length; ++r) {
-                var seg = routePath.slice(Math.max(runs[r][0], 0), Math.min(runs[r][1], routePath.length - 1) + 1)
-                if (seg.length > 1) out.push(seg)
-            }
-            return clipAll(out)
-        }
         function nearest(x, y) {
-            var best = -1, bd = 1e9
+            var best = -1, bd = 1e18
             for (var i = 0; i < routePath.length; ++i) {
-                var dx = routePath[i].x - x, dy = routePath[i].y - y
-                var d = dx * dx + dy * dy
+                var dx = routePath[i].x - x, dy = routePath[i].y - y, d = dx * dx + dy * dy
                 if (d < bd) { bd = d; best = i }
             }
             return { i: best, d: Math.sqrt(bd) }
         }
-        // a generator / exit-gate stop under the pointer (the ones that can be moved), else null
-        function hitStop(x, y) {
-            if (!rp.timed) return null
-            var best = null, bd = 10
-            for (var i = 0; i < rp.stopList.length; ++i) {
-                var s = rp.stopList[i]
-                if (s.movable !== true) continue
-                var d = Math.hypot(toX(s.x, s.y, s.l) - x, toY(s.x, s.y, s.l) - y)
-                if (d < bd) { bd = d; best = s }
+        // what lies under the pointer, the most specific first; grab areas are larger than the marks
+        function hit(x, y) {
+            var i, best = null, bd = 13
+            for (i = 0; i < rp.anchorList.length; ++i) {
+                var a = rp.anchorList[i]
+                if (a.object) continue
+                var d = Math.hypot(base.px(a.x) - x, base.py(a.y) - y)
+                if (d < bd) { bd = d; best = { what: "anchor", t: a.t, x: a.x, y: a.y } }
             }
-            return best
+            if (best) return best
+            bd = 14
+            for (i = 0; i < rp.objectList.length; ++i) {
+                var o = rp.objectList[i]
+                if (o.static) continue
+                if (o.question) {   // a question: its parts and its "?" select it; nothing of it is dragged
+                    var pts = o.parts.concat([{ x: o.x, y: o.y }])
+                    for (var j = 0; j < pts.length; ++j)
+                        if (Math.hypot(base.px(pts[j].x) - x, base.py(pts[j].y) - y) < 12) return { what: "question", t: o.id }
+                    continue
+                }
+                var dd = Math.hypot(base.px(o.x) - x, base.py(o.y) - y)
+                if (dd < bd) { bd = dd; best = { what: "object", t: o.id, x: o.x, y: o.y, kind: o.kind } }
+            }
+            if (best) return best
+            for (i = 0; i < rp.issueList.length; ++i) {
+                var s = rp.issueList[i]
+                if (Math.hypot(base.px(s.x) + 12 - x, base.py(s.y) - 12 - y) < 10) return { what: "issue", i: i, t: s.t }
+            }
+            if (rp.pieces.length > 1) {
+                for (i = 0; i < rp.pieces.length; ++i) {
+                    var pc = rp.pieces[i], v = routePath[pc.i0]
+                    if (v && Math.abs(v.x - 12 - x) <= 10 && Math.abs(v.y - 12 - y) <= 10) return { what: "piece", k: i }
+                }
+            }
+            if (rp.youInView && Math.hypot(x - base.px(rp.youX), y - base.py(rp.youY)) <= 12) return { what: "you" }
+            for (i = 0; i < rp.markList.length; ++i) {
+                var m = rp.markList[i], mi = Math.min(Math.max(timeIndex(m.t), 0), routePath.length - 1)
+                if (routePath[mi] && Math.hypot(routePath[mi].x - x, routePath[mi].y - 14 - y) < 10) return { what: "moment", t: m.t }
+            }
+            if (rp.timed) {
+                var n = nearest(x, y)
+                if (n.d <= 7) return { what: "line", t: rp.pb.path[n.i].t }
+            }
+            return { what: "" }
         }
-        // a stop or a mark under the pointer: its trial time, else -1
-        function hitMoment(x, y) {
-            if (!rp.timed) return -1
-            var best = -1, bd = 9
-            for (var i = 0; i < rp.stopList.length; ++i) {
-                var s = rp.stopList[i], d = Math.hypot(toX(s.x, s.y, s.l) - x, toY(s.x, s.y, s.l) - y)
-                if (d < bd) { bd = d; best = s.t }
+        function timeIndex(t) {
+            var p = rp.pb.path || [], lo = 0, hi = p.length - 1
+            while (lo < hi) { var mid = (lo + hi + 1) >> 1; if (p[mid].t <= t) lo = mid; else hi = mid - 1 }
+            return lo
+        }
+        // where the objects were when the drag began: what the player aims at (one keyframe moves its whole piece,
+        // so the others may move away while one is dragged)
+        property var frozenObjects: []
+        function sameKindObjectAt(x, y, kind, notId) {
+            for (var i = 0; i < frozenObjects.length; ++i) {
+                var o = frozenObjects[i]
+                if (o.kind === kind && o.id !== notId && !o.static && Math.hypot(base.px(o.x) - x, base.py(o.y) - y) < 16) return o
             }
-            for (var j = 0; j < rp.markList.length; ++j) {
-                var m = rp.markList[j], dm = Math.hypot(toX(m.x, m.y, m.l) - x, toY(m.x, m.y, m.l) - 12 - y)
-                if (dm < bd) { bd = dm; best = m.t }
-            }
-            for (var p = 0; p < rp.placeList.length; ++p) {  // a pallet / vault marker (the basement is an area)
-                var pl = rp.placeList[p]
-                if (pl.kind === "basement") continue
-                var dp = Math.hypot(toX(pl.x, pl.y, pl.l) - x, toY(pl.x, pl.y, pl.l) - y)
-                if (dp < bd) { bd = dp; best = pl.t }
-            }
-            return best
+            return null
         }
 
-        // drag to move, click the line / a stop / a mark to watch from there, drag "you" to scrub
         MouseArea {
             id: mover
+            objectName: "routeMover"
             anchors.fill: parent
             hoverEnabled: true
-            property real lx: 0
-            property real ly: 0
+            acceptedButtons: Qt.LeftButton
             property real px0: 0
             property real py0: 0
-            property int mode: 0      // 0 idle, 1 moving, 2 scrubbing, 3 click-to-seek (until it moves), 4 moving one stop
-            property var grab: null   // the stop pressed on, and where it was then (map metres)
-            property real gx: 0
-            property real gy: 0
-            property real pendingT: -1
-            property string over: ""  // what the pointer is over: "stop" | "you" | "moment" | "line" | ""
-            cursorShape: mode === 1 || mode === 4 ? Qt.ClosedHandCursor
-                       : over === "you" || over === "stop" ? Qt.SizeAllCursor
-                       : over !== "" ? Qt.PointingHandCursor : Qt.OpenHandCursor
-            function hoverAt(x, y) {
-                if (ovl.hitStop(x, y) !== null) return "stop"  // before "you": paused at a generator, "you" stand on it
-                if (rp.hasCursor && Math.hypot(x - ovl.cux, y - ovl.cuy) <= 12) return "you"
-                if (ovl.hitMoment(x, y) >= 0) return "moment"
-                if (rp.timed && ovl.nearest(x, y).d <= 6) return "line"
-                return ""
-            }
+            property real lx: 0
+            property real ly: 0
+            // 0 idle, 1 pending click, 2 panning, 3 scrubbing, 4 dragging a keyframe, 5 dragging an object, 6 moving the selection
+            property int mode: 0
+            property var grab: null
+            property var join: null      // a same-kind object under a dragged one: dropping joins them
+            property string over: ""
+            cursorShape: mode >= 4 ? Qt.ClosedHandCursor : mode === 2 ? Qt.ClosedHandCursor
+                       : over === "anchor" || over === "object" || over === "you" ? Qt.SizeAllCursor
+                       : rp.asking ? Qt.CrossCursor
+                       : over !== "" ? Qt.PointingHandCursor : base.userZoom > 1 ? Qt.OpenHandCursor : Qt.ArrowCursor
+            function cancel() { rp.send("cancel"); mode = 0; join = null; ovl.ghost = [] }
             onPressed: (m) => {
                 rp.forceActiveFocus()
-                lx = m.x; ly = m.y; px0 = m.x; py0 = m.y
-                var what = hoverAt(m.x, m.y)
-                grab = null
-                if (what === "stop") {
-                    grab = ovl.hitStop(m.x, m.y)
-                    rp.selT = grab.t
-                    gx = rp.mx(grab.x, grab.y, grab.l); gy = rp.my(grab.x, grab.y, grab.l)
-                    pendingT = grab.t; mode = 3
-                    return
-                }
-                if (what === "you") { mode = 2; return }
-                if (what === "moment") { pendingT = ovl.hitMoment(m.x, m.y); mode = 3; return }
-                if (what === "line") { pendingT = rp.pts[ovl.nearest(m.x, m.y).i].t; mode = 3; return }
-                pendingT = -1
-                mode = 3  // a plain click on the map only deselects; a drag moves
+                px0 = lx = m.x; py0 = ly = m.y
+                grab = rp.asking ? { what: "" } : ovl.hit(m.x, m.y)
+                join = null
+                if (grab.what === "you") { mode = 3; return }
+                if ((m.modifiers & Qt.ControlModifier) && rp.target !== "" && rp.editable) { mode = 6; return }
+                mode = 1
             }
             onPositionChanged: (m) => {
-                if (!pressed) { over = hoverAt(m.x, m.y); return }
-                if (mode === 2) {
+                if (!pressed) { over = ovl.hit(m.x, m.y).what; return }
+                var far = Math.hypot(m.x - px0, m.y - py0) > 4
+                if (mode === 3) {
                     var n = ovl.nearest(m.x, m.y)
-                    if (n.i >= 0) rp.seekRequested(rp.pts[n.i].t)
+                    if (n.i >= 0) rp.seekRequested(rp.pb.path[n.i].t)
                     return
                 }
-                if (mode === 3 && Math.hypot(m.x - px0, m.y - py0) > 4) { rp.mark(false); mode = grab !== null ? 4 : 1 }
-                if (mode === 4) {  // by as much as the pointer moved: the marker does not jump under it
-                    rp.pinTo(grab, gx + (m.x - px0) / base.s, gy + (m.y - py0) / base.s)
+                if (mode === 1 && far) {
+                    if (grab.what === "anchor" && rp.editable) {
+                        rp.sel = "anchor:" + grab.t
+                        ovl.ghost = ovl.allPaths
+                        rp.send("begin", { words: "move the keyframe at " + rp.fmt(grab.t) })
+                        mode = 4
+                    } else if (grab.what === "object" && rp.editable) {
+                        rp.sel = "object:" + grab.t
+                        ovl.ghost = ovl.allPaths
+                        ovl.frozenObjects = rp.objectList
+                        rp.send("begin", { words: "move " + (grab.kind === "exit_gate" ? "the exit gate" : "the generator") })
+                        mode = 5
+                    } else mode = 2
                 }
-                if (mode === 1) {
-                    rp.moveBy((m.x - lx) / base.s, (m.y - ly) / base.s)
-                    lx = m.x; ly = m.y
+                var dxm = (m.x - px0) / base.s, dym = (m.y - py0) / base.sy
+                if (mode === 4)
+                    rp.sendLater("move_anchor", { t: grab.t, x: grab.x + dxm, y: grab.y + dym, rel: "gesture",
+                                                  snap: rp.snapOn && !(m.modifiers & Qt.AltModifier), snapM: 10 / base.s })
+                else if (mode === 5) {
+                    join = grab.kind === "generator" || grab.kind === "exit_gate" ? ovl.sameKindObjectAt(m.x, m.y, grab.kind, grab.t) : null
+                    rp.sendLater("object_move", { t: grab.t, x: grab.x + dxm, y: grab.y + dym, rel: "gesture",
+                                                  snap: rp.snapOn && !(m.modifiers & Qt.AltModifier), snapM: 10 / base.s })
+                } else if (mode === 6 && far) {
+                    if (ovl.ghost.length === 0) { ovl.ghost = ovl.allPaths; rp.send("begin", { words: "" }) }
+                    rp.sendLater("transform", { target: rp.target, dx: dxm, dy: dym, px: rp.pivot.x, py: rp.pivot.y, rel: "gesture" })
+                } else if (mode === 2) {
+                    rp.panBy(m.x - lx, m.y - ly)
                 }
+                lx = m.x; ly = m.y
             }
-            onReleased: {
-                if (mode === 3 && pendingT >= 0) rp.seekRequested(pendingT)
-                else if (mode === 3) rp.selT = -1
-                mode = 0
+            onReleased: (m) => {
+                if (mode === 1 && rp.asking) {   // the answer to "where were you here?"
+                    rp.guidePick = { x: (m.x - base.ox) / base.s, y: (m.y - base.oy) / base.sy }
+                } else if (mode === 1) {   // a click: select and watch from that moment
+                    if (grab.what === "anchor") { rp.sel = "anchor:" + grab.t; rp.seekRequested(grab.t) }
+                    else if (grab.what === "object") { rp.sel = "object:" + grab.t; rp.seekRequested(grab.t) }
+                    else if (grab.what === "issue") { rp.sel = "issue:" + grab.i; rp.seekRequested(grab.t) }
+                    else if (grab.what === "piece") rp.sel = "piece:" + grab.k
+                    else if (grab.what === "question") rp.sel = "object:" + grab.t
+                    else if (grab.what === "moment" || grab.what === "line") rp.seekRequested(grab.t)
+                    else rp.sel = ""
+                } else if (mode === 5 && join !== null) {
+                    rp.send("cancel")   // the drag is undone and the drop is ONE step: "join generator 2 and 5"
+                    rp.send("merge", { a: grab.t, b: join.id })
+                    rp.sel = "object:" + join.id
+                } else if (mode >= 4) {
+                    rp.send("end")
+                }
+                mode = 0; join = null; ovl.ghost = []
             }
+            onCanceled: if (mode >= 4) cancel(); else mode = 0
             onExited: over = ""
-            onWheel: (w) => {
-                var up = w.angleDelta.y > 0 ? 1 : -1
-                if (w.modifiers & Qt.ControlModifier) rp.nudgeSize(up * 0.02)
-                else rp.nudgeTurn(up * (w.modifiers & Qt.ShiftModifier ? 1 : 5))
-            }
+            onWheel: (w) => rp.zoomAt(w.angleDelta.y > 0 ? 1.25 : 0.8, w.x, w.y)
         }
 
-        // the map's own candidate spots (hollow, faint): a well-placed route's stops sit on them
+        // the map's own candidate spots (hollow, faint)
         Repeater {
             model: rp.view && rp.view.gens ? rp.view.gens : []
             GenMarker {
@@ -493,18 +490,45 @@ FocusScope {
                 opacity: 0.7
             }
         }
-        Repeater {
-            model: rp.view && rp.view.gates ? rp.view.gates : []
-            GateMarker {
-                visible: ovl.inView(x, y, 0)
-                x: Math.round(base.px(modelData.x)); y: Math.round(base.py(modelData.y))
-                gateState: "candidate"
-                facing: modelData.facing
-                calm: true
+
+        // the line before the change (while dragging): a dim dashed ghost
+        Shape {
+            anchors.fill: parent
+            visible: ovl.ghost.length > 0
+            preferredRendererType: Shape.CurveRenderer
+            ShapePath {
+                strokeColor: theme.textMute
+                strokeWidth: 1
+                fillColor: "transparent"
+                strokeStyle: ShapePath.DashLine
+                dashPattern: [3, 3]
+                PathMultiline { paths: ovl.ghost }
             }
         }
-
-        // the route: a dark keyline under all of it, the rest dim, the walked part in full ink
+        // strain bands (under the line): 6 px = bent to fit, 10 px = cannot be right
+        Shape {
+            objectName: "strainBands"
+            anchors.fill: parent
+            visible: ovl.bentPaths.length + ovl.wrongPaths.length > 0
+            preferredRendererType: Shape.CurveRenderer
+            ShapePath {
+                strokeColor: theme.warnEdge
+                strokeWidth: 6
+                fillColor: "transparent"
+                capStyle: ShapePath.FlatCap
+                joinStyle: ShapePath.RoundJoin
+                PathMultiline { paths: ovl.bentPaths }
+            }
+            ShapePath {
+                strokeColor: theme.downEdge
+                strokeWidth: 10
+                fillColor: "transparent"
+                capStyle: ShapePath.FlatCap
+                joinStyle: ShapePath.RoundJoin
+                PathMultiline { paths: ovl.wrongPaths }
+            }
+        }
+        // the route: a dark keyline under all of it, the rest dim, the walked part in full ink, the selected piece bold
         Shape {
             anchors.fill: parent
             preferredRendererType: Shape.CurveRenderer
@@ -514,7 +538,7 @@ FocusScope {
                 fillColor: "transparent"
                 capStyle: ShapePath.RoundCap
                 joinStyle: ShapePath.RoundJoin
-                PathMultiline { paths: ovl.routeClip }
+                PathMultiline { paths: ovl.allPaths }
             }
             ShapePath {
                 strokeColor: theme.trail
@@ -522,7 +546,7 @@ FocusScope {
                 fillColor: "transparent"
                 capStyle: ShapePath.RoundCap
                 joinStyle: ShapePath.RoundJoin
-                PathMultiline { paths: ovl.restClip }
+                PathMultiline { paths: ovl.restPaths }
             }
             ShapePath {
                 strokeColor: rp.hasCursor ? theme.player : theme.route
@@ -530,10 +554,18 @@ FocusScope {
                 fillColor: "transparent"
                 capStyle: ShapePath.RoundCap
                 joinStyle: ShapePath.RoundJoin
-                PathMultiline { paths: ovl.walkedClip }
+                PathMultiline { paths: ovl.walkedPaths }
+            }
+            ShapePath {
+                strokeColor: theme.selection
+                strokeWidth: 3
+                fillColor: "transparent"
+                capStyle: ShapePath.RoundCap
+                joinStyle: ShapePath.RoundJoin
+                PathMultiline { paths: ovl.selPath }
             }
         }
-        // where the line leaves the outline: dashed amber over it (and named in the summary line)
+        // where the line leaves the outline: dashed amber over it
         Shape {
             objectName: "routeOutside"
             anchors.fill: parent
@@ -549,58 +581,74 @@ FocusScope {
                 PathMultiline { paths: ovl.outsidePaths }
             }
         }
-
-        // spawn (route origin): a hollow ring in `player`
-        Rectangle {
-            visible: rp.pts.length > 0 && !rp.frozen && ovl.inView(x + 6, y + 6, 0)
-            width: 12; height: 12; radius: 6
-            x: Math.round(ovl.toX(0, 0, 0) - 6); y: Math.round(ovl.toY(0, 0, 0) - 6)
-            color: theme.onLight
-            border.color: theme.player
-            border.width: 2
-        }
-
-        // an exit-gate mark that is not at the outer wall: an amber ring and a dashed line to the wall
-        readonly property var gate: rp.check && rp.check.gate ? rp.check.gate : ({})
-        readonly property bool gateOff: gate.d !== undefined && gate.atWall === false
-        readonly property var gateSeg: gateOff ? cut(base.px(gate.x || 0), base.py(gate.y || 0), base.px(gate.wx || 0), base.py(gate.wy || 0)) : null
+        // spokes and misses: hairlines (a visit's place -> its object; a keyframe -> the route at its moment)
         Shape {
             anchors.fill: parent
-            visible: ovl.gateSeg !== null
+            visible: ovl.spokePaths.length + ovl.missPaths.length > 0
+            preferredRendererType: Shape.CurveRenderer
             ShapePath {
-                strokeColor: theme.warn
+                strokeColor: theme.gen
                 strokeWidth: 1
-                strokeStyle: ShapePath.DashLine
-                dashPattern: [3, 3]
                 fillColor: "transparent"
-                startX: ovl.gateSeg ? ovl.gateSeg.x1 : 0; startY: ovl.gateSeg ? ovl.gateSeg.y1 : 0
-                PathLine { x: ovl.gateSeg ? ovl.gateSeg.x2 : 0; y: ovl.gateSeg ? ovl.gateSeg.y2 : 0 }
+                strokeStyle: ShapePath.DashLine
+                dashPattern: [1, 2]
+                PathMultiline { paths: ovl.spokePaths }
+            }
+            ShapePath {
+                strokeColor: theme.player
+                strokeWidth: 1
+                fillColor: "transparent"
+                strokeStyle: ShapePath.DashLine
+                dashPattern: [2, 2]
+                PathMultiline { paths: ovl.missPaths }
             }
         }
-        Rectangle {
-            objectName: "gateWallHint"
-            visible: ovl.gateOff && ovl.inView(x + 12, y + 12, 0)
-            width: 24; height: 24; radius: 12
-            x: Math.round(base.px(ovl.gate.x || 0) - 12)
-            y: Math.round(base.py(ovl.gate.y || 0) - 12)
-            color: "transparent"
-            border.color: theme.warn
-            border.width: 1.5
+
+        // carries / hooks: a dashed straight link, never walked path; the time and the metres on it; amber + a word
+        // when the killer cannot have walked that far
+        Repeater {
+            objectName: "routeLinks"
+            model: rp.linkList
+            Item {
+                anchors.fill: parent
+                readonly property var seg: ovl.cut(base.px(modelData.ax), base.py(modelData.ay), base.px(modelData.bx), base.py(modelData.by))
+                Shape {
+                    anchors.fill: parent
+                    visible: parent.seg !== null
+                    ShapePath {
+                        strokeColor: modelData.ok ? theme.textDim : theme.warn
+                        strokeWidth: modelData.ok ? 1.5 : 2
+                        fillColor: "transparent"
+                        strokeStyle: ShapePath.DashLine
+                        dashPattern: [4, 3]
+                        startX: parent.parent.seg ? parent.parent.seg.x1 : 0; startY: parent.parent.seg ? parent.parent.seg.y1 : 0
+                        PathLine { x: parent.parent.seg ? parent.parent.seg.x2 : 0; y: parent.parent.seg ? parent.parent.seg.y2 : 0 }
+                    }
+                }
+                MapLabel {
+                    readonly property real mx: (base.px(modelData.ax) + base.px(modelData.bx)) / 2
+                    readonly property real my: (base.py(modelData.ay) + base.py(modelData.by)) / 2
+                    visible: ovl.inView(mx, my, -20)
+                    x: Math.round(Math.min(Math.max(mx - width / 2, 2), ovl.width - width - 2)); y: Math.round(my - height - 3)
+                    text: (modelData.ok ? "" : "! ") + modelData.label
+                    px: 10
+                    ink: modelData.ok ? theme.textDim : theme.warn
+                }
+            }
         }
 
-        // what the player did at places, in the pane's own marker language (under the stops): a pallet they
-        // dropped, a vault spot (window or pallet - unknown), the basement as an area. One that happens AFTER
-        // the playhead is dim: the pallet was still standing at that moment of the video.
+        // what the player did at places (under everything that can be dragged)
         Repeater {
             objectName: "routePlaces"
             model: rp.placeList
             DiscoveredMarker {
-                // the basement's 15 m, never past the view's edge (nothing is drawn outside the map box)
+                readonly property int vi: Math.min(Math.max(ovl.timeIndex(modelData.t), 0), ovl.routePath.length - 1)
                 readonly property real rpx: modelData.kind === "basement"
                                             ? Math.max(10, Math.min(15 * rp.size * base.s, 0.35 * Math.min(ovl.width, ovl.height),
                                                                     x, y, ovl.width - x, ovl.height - y)) : 0
-                visible: ovl.inView(x, y, -6)
-                x: Math.round(ovl.toX(modelData.x, modelData.y, modelData.l)); y: Math.round(ovl.toY(modelData.x, modelData.y, modelData.l))
+                visible: ovl.routePath.length > 0 && ovl.inView(x, y, -6)
+                x: ovl.routePath.length ? Math.round(ovl.routePath[vi].x) : 0
+                y: ovl.routePath.length ? Math.round(ovl.routePath[vi].y) : 0
                 kind: modelData.kind
                 discState: modelData.kind === "pallet" ? "dropped" : "seen"
                 approx: modelData.kind === "basement"
@@ -610,68 +658,14 @@ FocusScope {
                 opacity: rp.hasCursor && modelData.t > rp.cursor.t + 0.05 ? 0.35 : 1.0
             }
         }
-
-        // stops, in the marker language (generator = diamond, exit gate = bar, others = small dot);
-        // generator stops carry their visit order
-        Repeater {
-            model: rp.stopList
-            Item {
-                visible: ovl.inView(x, y, 0)
-                x: Math.round(ovl.toX(modelData.x, modelData.y, modelData.l)); y: Math.round(ovl.toY(modelData.x, modelData.y, modelData.l))
-                readonly property bool mine: rp.isPinned(modelData)
-                // selected: a ring; moved by the player: the pane's white "yours" keyline
-                Rectangle {
-                    visible: modelData.movable === true && modelData.t === rp.selT
-                    x: -14; y: -14; width: 28; height: 28; radius: 14
-                    color: "transparent"
-                    border.color: theme.focusRing
-                    border.width: 1.5
-                }
-                Rectangle {
-                    objectName: "pinnedStop"
-                    visible: parent.mine
-                    x: -8; y: -8; width: 16; height: 16
-                    rotation: modelData.what === "generator" ? 45 : 0
-                    color: theme.onLight
-                    border.color: theme.player
-                    border.width: 1.5
-                    antialiasing: true
-                }
-                GenMarker {
-                    visible: modelData.what === "generator"
-                    size: 12
-                    x: -6; y: -6
-                    genState: "spawned"
-                }
-                GateMarker {
-                    visible: modelData.what === "exit_gate"
-                    gateState: "found"
-                    calm: true
-                }
-                Rectangle {
-                    visible: modelData.what !== "generator" && modelData.what !== "exit_gate"
-                    x: -3; y: -3; width: 6; height: 6; radius: 3
-                    color: theme.minor
-                    border.color: theme.onLight
-                    border.width: 1
-                }
-                MapLabel {
-                    visible: (modelData.n || 0) > 0
-                    x: parent.mine || modelData.t === rp.selT ? 15 : 11; y: -9
-                    text: modelData.n || ""
-                    px: 10
-                    bold: true
-                    badge: true
-                    ink: theme.text
-                }
-            }
-        }
-        // the player's own hotkey marks: a pin (pole + glyph on a dark badge) standing on the spot
+        // the player's hotkey marks: a pin standing on the route at its moment
         Repeater {
             model: rp.markList
             Item {
-                visible: ovl.inView(x, y - 22, 0) && ovl.inView(x, y, 0)
-                x: Math.round(ovl.toX(modelData.x, modelData.y, modelData.l)); y: Math.round(ovl.toY(modelData.x, modelData.y, modelData.l))
+                readonly property int vi: Math.min(Math.max(ovl.timeIndex(modelData.t), 0), ovl.routePath.length - 1)
+                visible: ovl.routePath.length > 0 && ovl.inView(x, y - 22, 0) && ovl.inView(x, y, 0)
+                x: ovl.routePath.length ? Math.round(ovl.routePath[vi].x) : 0
+                y: ovl.routePath.length ? Math.round(ovl.routePath[vi].y) : 0
                 Rectangle { x: 0; y: -8; width: 1; height: 8; color: theme.player }
                 Rectangle {
                     x: -8; y: -22; width: 16; height: 16; radius: 8
@@ -683,23 +677,343 @@ FocusScope {
             }
         }
 
-        // turn handle: an arm from the pivot to a round grip, pointing along the route's "up"
-        // (shortened where needed so the grip never leaves the view)
-        readonly property real pivX: base.px(rp.mx(rp.pvx, rp.pvy))
-        readonly property real pivY: base.py(rp.my(rp.pvx, rp.pvy))
-        readonly property real armPx: {
-            var want = Math.min(Math.max(rp.reach * rp.size * base.s * 0.6 + 20, 56), 140)
-            var cx = pivX, cy = pivY, dx = Math.sin(rp.rad), dy = -Math.cos(rp.rad), m = 16
-            var t = want
-            if (dx > 1e-6) t = Math.min(t, (width - m - cx) / dx)
-            else if (dx < -1e-6) t = Math.min(t, (m - cx) / dx)
-            if (dy > 1e-6) t = Math.min(t, (height - m - cy) / dy)
-            else if (dy < -1e-6) t = Math.min(t, (m - cy) / dy)
-            return Math.max(28, t)
+        // piece numbers (only with more than one piece): a square tab at each piece's start - click selects the piece
+        Repeater {
+            objectName: "pieceTabs"
+            model: rp.pieces.length > 1 ? rp.pieces : []
+            Rectangle {
+                readonly property var v: ovl.routePath[modelData.i0]
+                visible: !!v && ovl.inView(v.x - 12, v.y - 12, -10)
+                x: v ? Math.round(v.x - 22) : 0; y: v ? Math.round(v.y - 22) : 0
+                width: 20; height: 20; radius: 3
+                color: rp.selPiece === index ? theme.selection : theme.mapLabelBack
+                border.color: rp.selPiece === index ? theme.onLight : theme.hairlineStrong
+                border.width: 1
+                Text {
+                    anchors.centerIn: parent
+                    text: index + 1
+                    color: rp.selPiece === index ? theme.onLight : theme.text
+                    font.family: theme.font
+                    font.pixelSize: 11
+                    font.weight: Font.DemiBold
+                }
+            }
         }
-        readonly property real hx: pivX + Math.sin(rp.rad) * armPx
-        readonly property real hy: pivY - Math.cos(rp.rad) * armPx
-        readonly property var armSeg: width > 0 && height > 0 ? cut(pivX, pivY, hx, hy) : null
+
+        // generators and gates: ONE marker per object, its visits on its label; "yours" keyline when the player put it;
+        // a dashed ring and "?" when the grouping is a guess
+        Repeater {
+            objectName: "routeObjects"
+            model: rp.objectList
+            Item {
+                id: om
+                visible: !modelData.question && ovl.inView(x, y, 0)
+                x: Math.round(base.px(modelData.x)); y: Math.round(base.py(modelData.y))
+                readonly property bool picked: rp.selObject !== null && rp.selObject.id === modelData.id
+                readonly property bool joinTarget: false
+                Rectangle {
+                    visible: om.picked || om.joinTarget
+                    x: -15; y: -15; width: 30; height: 30; radius: 15
+                    color: "transparent"
+                    border.color: om.joinTarget ? theme.ok : theme.focusRing
+                    border.width: om.joinTarget ? 2.5 : 1.5
+                }
+                Rectangle {
+                    objectName: "pinnedStop"
+                    visible: modelData.anchored
+                    x: -8; y: -8; width: 16; height: 16
+                    rotation: modelData.kind === "generator" ? 45 : 0
+                    color: theme.onLight
+                    border.color: theme.player
+                    border.width: 1.5
+                    antialiasing: true
+                }
+                Rectangle {   // the grouping is a guess: a dashed-looking ring of four arcs is too busy; a hollow ring
+                    visible: modelData.sure < 1
+                    x: -11; y: -11; width: 22; height: 22; radius: 11
+                    color: "transparent"
+                    border.color: theme.warn
+                    border.width: 1
+                }
+                GenMarker { visible: modelData.kind === "generator"; size: 12; x: -6; y: -6; genState: "spawned" }
+                GateMarker { visible: modelData.kind === "exit_gate"; gateState: "found"; calm: true }
+                Rectangle {
+                    visible: modelData.kind !== "generator" && modelData.kind !== "exit_gate"
+                    x: -3; y: -3; width: 6; height: 6; radius: 3
+                    color: theme.minor
+                    border.color: theme.onLight
+                    border.width: 1
+                }
+                MapLabel {
+                    visible: (modelData.n || 0) > 0 || modelData.count > 1
+                    x: modelData.anchored || om.picked ? 15 : 11; y: -9
+                    text: (modelData.n || "") + (modelData.count > 1 ? " · " + modelData.count + "×" : "") + (modelData.sure < 1 ? " ?" : "")
+                    px: 10
+                    bold: true
+                    badge: true
+                    ink: modelData.sure < 1 ? theme.warn : theme.text
+                }
+                // an exit gate off the wall: a dashed line to the nearest wall
+                Shape {
+                    visible: modelData.atWall === false
+                    ShapePath {
+                        strokeColor: theme.warn
+                        strokeWidth: 1
+                        strokeStyle: ShapePath.DashLine
+                        dashPattern: [3, 3]
+                        fillColor: "transparent"
+                        startX: 0; startY: 0
+                        PathLine { x: base.px(modelData.wx || 0) - om.x; y: base.py(modelData.wy || 0) - om.y }
+                    }
+                }
+            }
+        }
+
+        // a grouping the evidence does not decide: its visits apart, joined by a dashed line, and the question at the
+        // middle ("Same generator?  Yes / No" when it is selected; Yes joins, No keeps them apart - both undo)
+        Repeater {
+            objectName: "routeQuestions"
+            model: rp.objectList.filter(o => o.question)
+            Item {
+                id: qo
+                anchors.fill: parent
+                readonly property var obj: modelData
+                readonly property bool picked: rp.selObject !== null && rp.selObject.id === modelData.id
+                readonly property var seg: modelData.parts.length > 1
+                    ? ovl.clip(modelData.parts.map(p => Qt.point(base.px(p.x), base.py(p.y)))) : []
+                Shape {
+                    anchors.fill: parent
+                    ShapePath {
+                        strokeColor: theme.warn
+                        strokeWidth: qo.picked ? 2 : 1
+                        fillColor: "transparent"
+                        strokeStyle: ShapePath.DashLine
+                        dashPattern: [3, 3]
+                        PathMultiline { paths: qo.seg }
+                    }
+                }
+                Repeater {
+                    model: modelData.parts
+                    Item {
+                        visible: ovl.inView(x, y, 0)
+                        x: Math.round(base.px(modelData.x)); y: Math.round(base.py(modelData.y))
+                        GenMarker { visible: qo.obj.kind === "generator"; size: 12; x: -6; y: -6; genState: "spawned" }
+                        GateMarker { visible: qo.obj.kind === "exit_gate"; gateState: "found"; calm: true }
+                        Rectangle {
+                            visible: qo.picked
+                            x: -12; y: -12; width: 24; height: 24; radius: 12
+                            color: "transparent"; border.color: theme.focusRing; border.width: 1.5
+                        }
+                    }
+                }
+                // the "?" at the middle; selected, the question with its two answers
+                Rectangle {
+                    visible: !qo.picked && ovl.inView(x + 9, y + 9, 0)
+                    x: Math.round(base.px(modelData.x) - 9); y: Math.round(base.py(modelData.y) - 9)
+                    width: 18; height: 18; radius: 9
+                    color: theme.mapLabelBack
+                    border.color: theme.warn
+                    border.width: 1.5
+                    Text { anchors.centerIn: parent; text: "?"; color: theme.warn; font.family: theme.font; font.pixelSize: 12; font.weight: Font.Bold }
+                }
+                Rectangle {
+                    objectName: "sameQuestion"
+                    visible: qo.picked && mover.mode < 4 && ovl.width >= 200
+                    readonly property real ax: base.px(modelData.x)
+                    readonly property real ay: base.py(modelData.y)
+                    width: askRow.width + 16
+                    height: askRow.height + 12
+                    radius: theme.radiusSmall
+                    x: Math.round(Math.min(Math.max(ax - width / 2, 4), ovl.width - width - 4))
+                    y: Math.round(ay + 16 + height < ovl.height - 4 ? ay + 16 : Math.max(ay - 16 - height, 4))
+                    color: theme.surface2
+                    border.color: theme.hairlineStrong
+                    border.width: 1
+                    Row {
+                        id: askRow
+                        x: 8; y: 6
+                        spacing: 6
+                        Text { height: 24; verticalAlignment: Text.AlignVCenter; text: modelData.ask; color: theme.text; font.family: theme.font; font.pixelSize: 12; font.weight: Font.DemiBold }
+                        ActionButton { objectName: "sameYes"; text: "Yes"; pad: 16; height: 24; onClicked: rp.send("join", { t: modelData.id }) }
+                        ActionButton { objectName: "sameNo"; text: "No"; pad: 16; height: 24; onClicked: rp.send("keep_apart", { t: modelData.id }) }
+                    }
+                }
+            }
+        }
+
+        // dropping here joins the dragged generator / gate with this one: a bold ring where it was when the drag began
+        Item {
+            objectName: "joinRing"
+            visible: mover.join !== null
+            x: mover.join !== null ? Math.round(base.px(mover.join.x)) : 0
+            y: mover.join !== null ? Math.round(base.py(mover.join.y)) : 0
+            Rectangle { x: -16; y: -16; width: 32; height: 32; radius: 16; color: "transparent"; border.color: theme.onLight; border.width: 5 }
+            Rectangle { x: -16; y: -16; width: 32; height: 32; radius: 16; color: "transparent"; border.color: theme.ok; border.width: 2.5 }
+            MapLabel { x: 18; y: -9; text: "Join"; px: 10; bold: true; badge: true; ink: theme.ok }
+        }
+
+        // keyframes: a target ring (any moment) or an L bracket (a corner); exact = solid, "about here" = a dashed
+        // circle of its size in metres; locked = a bar under it; the player's colour, a guess's points dashed and dim
+        Repeater {
+            objectName: "routeKeyframes"
+            model: rp.anchorList
+            Item {
+                id: kf
+                visible: !modelData.object && ovl.inView(x, y, 0)
+                x: Math.round(base.px(modelData.x)); y: Math.round(base.py(modelData.y))
+                readonly property bool picked: rp.selAnchor !== null && rp.selAnchor.t === modelData.t
+                readonly property real rad: Math.min(Math.max(modelData.sigma * base.s, 8), 60)
+                opacity: modelData.source === "auto" ? 0.6 : 1
+                Rectangle {
+                    visible: !modelData.exact
+                    x: -kf.rad; y: -kf.rad; width: 2 * kf.rad; height: 2 * kf.rad; radius: kf.rad
+                    color: "transparent"
+                    border.color: theme.player
+                    border.width: 1
+                    opacity: 0.6
+                }
+                Rectangle {
+                    visible: kf.picked
+                    x: -14; y: -14; width: 28; height: 28; radius: 14
+                    color: "transparent"
+                    border.color: theme.focusRing
+                    border.width: 1.5
+                }
+                Rectangle {   // target ring
+                    visible: modelData.kind !== "corner"
+                    x: -6; y: -6; width: 12; height: 12; radius: 6
+                    color: theme.onLight
+                    border.color: modelData.handle ? theme.textDim : theme.player
+                    border.width: 2
+                    Rectangle { anchors.centerIn: parent; width: 2; height: 2; color: modelData.handle ? theme.textDim : theme.player }
+                }
+                Shape {   // corner bracket: the corner sits at its inside point (0, 0)
+                    visible: modelData.kind === "corner"
+                    preferredRendererType: Shape.CurveRenderer
+                    ShapePath {
+                        strokeColor: theme.onLight
+                        strokeWidth: 5
+                        fillColor: "transparent"
+                        capStyle: ShapePath.SquareCap
+                        startX: -9; startY: 0
+                        PathLine { x: 0; y: 0 }
+                        PathLine { x: 0; y: -9 }
+                    }
+                    ShapePath {
+                        strokeColor: theme.player
+                        strokeWidth: 2
+                        fillColor: "transparent"
+                        capStyle: ShapePath.SquareCap
+                        startX: -9; startY: 0
+                        PathLine { x: 0; y: 0 }
+                        PathLine { x: 0; y: -9 }
+                    }
+                }
+                Rectangle {   // locked: a solid bar under the mark (shape, not colour)
+                    visible: modelData.locked
+                    x: -6; y: 9; width: 12; height: 3
+                    color: theme.text
+                    border.color: theme.onLight
+                    border.width: 1
+                }
+                MapLabel {
+                    visible: kf.picked || modelData.miss >= 3
+                    x: 10; y: -20
+                    text: rp.fmt(modelData.t) + (modelData.miss >= 1 ? " · " + modelData.missWord : "")
+                    px: 10
+                    ink: modelData.miss >= 3 ? theme.warn : theme.textDim
+                }
+            }
+        }
+
+        // issues at their place: a warning triangle beside the spot (shape + colour), click = read it
+        Repeater {
+            objectName: "routeIssues"
+            model: rp.issueList
+            Item {
+                visible: ovl.inView(x + 12, y - 12, 0)
+                x: Math.round(base.px(modelData.x)); y: Math.round(base.py(modelData.y))
+                Shape {
+                    x: 4; y: -21
+                    width: 16; height: 15
+                    preferredRendererType: Shape.CurveRenderer
+                    ShapePath {
+                        strokeColor: theme.onLight
+                        strokeWidth: 1.5
+                        fillColor: rp.selIssue === modelData ? theme.white : theme.warn
+                        joinStyle: ShapePath.RoundJoin
+                        startX: 8; startY: 0.5
+                        PathLine { x: 15.5; y: 14.5 }
+                        PathLine { x: 0.5; y: 14.5 }
+                        PathLine { x: 8; y: 0.5 }
+                    }
+                }
+                Rectangle { x: 11; y: -16; width: 2; height: 5; color: theme.onLight }
+                Rectangle { x: 11; y: -10; width: 2; height: 2; color: theme.onLight }
+            }
+        }
+
+        // the answer being given: a target the player can click again to move
+        Item {
+            objectName: "guidePick"
+            visible: rp.asking && rp.guidePick !== null
+            x: rp.guidePick ? Math.round(base.px(rp.guidePick.x)) : 0
+            y: rp.guidePick ? Math.round(base.py(rp.guidePick.y)) : 0
+            Rectangle { x: -11; y: -11; width: 22; height: 22; radius: 11; color: "transparent"; border.color: theme.onLight; border.width: 4 }
+            Rectangle { x: -11; y: -11; width: 22; height: 22; radius: 11; color: "transparent"; border.color: theme.player; border.width: 2 }
+            Rectangle { x: -16; y: 0; width: 9; height: 1; color: theme.player }
+            Rectangle { x: 8; y: 0; width: 9; height: 1; color: theme.player }
+            Rectangle { x: 0; y: -16; width: 1; height: 9; color: theme.player }
+            Rectangle { x: 0; y: 8; width: 1; height: 9; color: theme.player }
+        }
+
+        // a snap: a ring on the corner / a tick on the wall where the point landed (while it holds)
+        Rectangle {
+            objectName: "snapMark"
+            readonly property var sn: rp.ready ? (rp.ev.snap || ({})) : ({})
+            visible: mover.mode >= 4 && sn.what !== undefined && sn.what !== ""
+            x: Math.round(base.px(sn.x || 0) - 9); y: Math.round(base.py(sn.y || 0) - 9)
+            width: 18; height: 18
+            radius: sn.what === "corner" ? 2 : 9
+            color: "transparent"
+            border.color: theme.ok
+            border.width: 2
+        }
+
+        // "you" at the playhead, with the camera's heading turned by its piece's turn
+        PlayerMarker {
+            id: you
+            objectName: "playbackYou"
+            visible: rp.youInView
+            x: base.px(rp.youX); y: base.py(rp.youY)
+            readonly property var pc: rp.hasCursor ? rp.pieceAt(rp.cursor.t) : null
+            heading: rp.hasCursor && rp.cursor.heading >= 0 ? (rp.cursor.heading + (pc ? pc.turn : rp.psi) + 720) % 360 : -1
+            sigmaPx: 0
+            poseStatus: "locked"
+        }
+        MapLabel {
+            visible: rp.youInView && (rp.cursor.note || "") !== "" && ovl.inView(x, y, 0)
+            x: Math.round(you.x); y: Math.round(you.y - 20)
+            text: (rp.cursor.note || "") + " — heading unknown"
+            px: 10
+            ink: theme.text
+        }
+
+        // ---- the selection's grips: pivot (crosshair, draggable), move (four arrows), turn (round grip on an arm)
+        readonly property real pivX: base.px(rp.pivot.x)
+        readonly property real pivY: base.py(rp.pivot.y)
+        readonly property real rad: rp.targetTurn * Math.PI / 180
+        readonly property real armPx: {
+            var want = 70, dx = Math.sin(rad), dy = -Math.cos(rad), m = 16, t = want
+            if (dx > 1e-6) t = Math.min(t, (width - m - pivX) / dx)
+            else if (dx < -1e-6) t = Math.min(t, (m - pivX) / dx)
+            if (dy > 1e-6) t = Math.min(t, (height - m - pivY) / dy)
+            else if (dy < -1e-6) t = Math.min(t, (m - pivY) / dy)
+            return Math.max(30, t)
+        }
+        readonly property real hx: pivX + Math.sin(rad) * armPx
+        readonly property real hy: pivY - Math.cos(rad) * armPx
+        readonly property var armSeg: rp.hasGrips && width > 0 ? cut(pivX, pivY, hx, hy) : null
         Shape {
             anchors.fill: parent
             visible: ovl.armSeg !== null
@@ -713,43 +1027,72 @@ FocusScope {
                 PathLine { x: ovl.armSeg ? ovl.armSeg.x2 : 0; y: ovl.armSeg ? ovl.armSeg.y2 : 0 }
             }
         }
+        Item {
+            id: pivotMark
+            objectName: "routePivot"
+            visible: rp.hasGrips && ovl.inView(ovl.pivX, ovl.pivY, 0)
+            x: Math.round(ovl.pivX); y: Math.round(ovl.pivY)
+            Rectangle { x: -7; y: 0; width: 15; height: 1; color: theme.text }
+            Rectangle { x: 0; y: -7; width: 1; height: 15; color: theme.text }
+            Rectangle { x: -4; y: -4; width: 9; height: 9; radius: 4.5; color: "transparent"; border.color: theme.text; border.width: 1 }
+            MouseArea {
+                x: -10; y: -10; width: 21; height: 21
+                cursorShape: Qt.CrossCursor
+                preventStealing: true
+                onPositionChanged: (m) => {
+                    if (!pressed) return
+                    var p = mapToItem(ovl, m.x, m.y)
+                    rp.customPivot = { x: (p.x - base.ox) / base.s, y: (p.y - base.oy) / base.sy, target: rp.target }
+                }
+            }
+        }
+        // move grip: below the pivot
         Rectangle {
-            visible: !rp.youInView && ovl.inView(ovl.pivX, ovl.pivY, 0)
-            x: Math.round(ovl.pivX - 3); y: Math.round(ovl.pivY - 3)
-            width: 6; height: 6; radius: 3
-            color: theme.textDim
+            id: moveGrip
+            objectName: "routeMoveHandle"
+            visible: rp.hasGrips && ovl.inView(ovl.pivX, ovl.pivY + 30, 0)
+            width: 22; height: 22; radius: 4
+            x: Math.round(ovl.pivX - 11); y: Math.round(ovl.pivY + 19)
+            color: moverGrip.pressed ? theme.pressed : moverGrip.containsMouse ? theme.white : theme.player
+            border.color: theme.onLight
+            border.width: 2
+            Rectangle { anchors.centerIn: parent; width: 12; height: 2; color: theme.onLight }
+            Rectangle { anchors.centerIn: parent; width: 2; height: 12; color: theme.onLight }
+            MouseArea {
+                id: moverGrip
+                anchors.fill: parent
+                anchors.margins: -6
+                hoverEnabled: true
+                cursorShape: Qt.SizeAllCursor
+                preventStealing: true
+                property real px0: 0
+                property real py0: 0
+                onPressed: (m) => {
+                    rp.forceActiveFocus()
+                    var p = mapToItem(ovl, m.x, m.y)
+                    px0 = p.x; py0 = p.y
+                    ovl.ghost = ovl.allPaths
+                    rp.send("begin", { words: "move " + (rp.target === "route" ? "the whole route" : "piece " + (rp.selPiece + 1)) })
+                }
+                onPositionChanged: (m) => {
+                    if (!pressed) return
+                    var p = mapToItem(ovl, m.x, m.y)
+                    rp.sendLater("transform", { target: rp.target, dx: (p.x - px0) / base.s, dy: (p.y - py0) / base.sy,
+                                                px: rp.pivot.x, py: rp.pivot.y, rel: "gesture" })
+                }
+                onReleased: { rp.send("end"); ovl.ghost = [] }
+                onCanceled: { rp.send("cancel"); ovl.ghost = [] }
+            }
         }
-
-        // "you" at the playhead: the pane's player marker with the camera's heading. Downed / carried /
-        // hooked: no cone (the camera is not the player's) and a word saying so instead of a guess.
-        PlayerMarker {
-            id: you
-            objectName: "playbackYou"
-            visible: rp.youInView
-            x: ovl.cux; y: ovl.cuy
-            readonly property var leg: rp.hasCursor ? rp.legAt(rp.cursor.l) : null
-            heading: rp.hasCursor && rp.cursor.heading >= 0 ? (rp.cursor.heading + rp.psi + (leg ? leg.turn : 0) + 720) % 360 : -1
-            sigmaPx: 0
-            poseStatus: "locked"
-        }
-        MapLabel {
-            visible: rp.youInView && (rp.cursor.note || "") !== "" && ovl.inView(x, y, 0)
-            x: Math.round(ovl.cux); y: Math.round(ovl.cuy - 20)
-            text: (rp.cursor.note || "") + " — heading unknown"
-            px: 10
-            ink: theme.text
-        }
-
         Rectangle {
             id: grip
             objectName: "routeTurnHandle"
-            visible: ovl.inView(ovl.hx, ovl.hy, 0) && ovl.width > 0
+            visible: rp.hasGrips && ovl.inView(ovl.hx, ovl.hy, 0)
             width: 22; height: 22; radius: 11
             x: Math.round(ovl.hx - 11); y: Math.round(ovl.hy - 11)
             color: turner.pressed ? theme.pressed : turner.containsMouse ? theme.white : theme.player
             border.color: theme.onLight
             border.width: 2
-            // two arrow heads on a ring: "turn"
             Shape {
                 anchors.centerIn: parent
                 width: 12; height: 12
@@ -769,35 +1112,155 @@ FocusScope {
                 hoverEnabled: true
                 cursorShape: Qt.SizeAllCursor
                 preventStealing: true
+                property real a0: 0
+                property real pvx: 0
+                property real pvy: 0
                 onPressed: (m) => {
+                    rp.forceActiveFocus()
                     var p = mapToItem(ovl, m.x, m.y)
-                    // a generator under the handle wins: the press goes to the map below
-                    if (ovl.hitStop(p.x, p.y) !== null) { m.accepted = false; return }
-                    rp.forceActiveFocus(); rp.mark(false)
+                    pvx = ovl.pivX; pvy = ovl.pivY
+                    a0 = Math.atan2(p.x - pvx, -(p.y - pvy)) * 180 / Math.PI
+                    ovl.ghost = ovl.allPaths
+                    rp.send("begin", { words: "turn " + (rp.target === "route" ? "the whole route" : "piece " + (rp.selPiece + 1)) })
                 }
                 onPositionChanged: (m) => {
                     if (!pressed) return
                     var p = mapToItem(ovl, m.x, m.y)
-                    var dx = p.x - ovl.pivX, dy = p.y - ovl.pivY
-                    if (Math.hypot(dx, dy) < 8) return
-                    rp.turnTo(Math.atan2(dx, -dy) * 180 / Math.PI)
+                    if (Math.hypot(p.x - pvx, p.y - pvy) < 8) return
+                    var a = Math.atan2(p.x - pvx, -(p.y - pvy)) * 180 / Math.PI
+                    var d = ((a - a0) % 360 + 540) % 360 - 180
+                    if (m.modifiers & Qt.ShiftModifier) d = Math.round(d)
+                    rp.sendLater("transform", { target: rp.target, dpsi: d, px: rp.pivot.x, py: rp.pivot.y, rel: "gesture" })
                 }
+                onReleased: { rp.send("end"); ovl.ghost = [] }
+                onCanceled: { rp.send("cancel"); ovl.ghost = [] }
             }
         }
 
-        // not placed yet: the route is only where it starts (suggestion or middle), say so
+        // ---- the loupe: while a point is dragged, the map around it 4x larger (vector, re-laid out - never a bitmap zoom)
         Rectangle {
-            visible: rp.notPlaced
-            x: 8; y: 8
+            id: loupe
+            objectName: "routeLoupe"
+            readonly property bool on: (mover.mode === 4 || mover.mode === 5) && ovl.width >= 240
+            readonly property var at: {
+                if (!on) return null
+                if (mover.mode === 4 && rp.selAnchor !== null) return { x: rp.selAnchor.x, y: rp.selAnchor.y }
+                if (mover.mode === 5 && rp.selObject !== null) return { x: rp.selObject.x, y: rp.selObject.y }
+                return null
+            }
+            visible: at !== null
+            width: 128; height: 128
+            radius: theme.radiusSmall
+            // in the corner away from the dragged point
+            x: at !== null && base.px(at.x) < ovl.width / 2 ? ovl.width - width - 8 : 8
+            y: 8
+            color: theme.bg
+            border.color: theme.hairlineStrong
+            border.width: 1
+            clip: true
+            MapCanvas {
+                id: lens
+                anchors.fill: parent
+                anchors.margins: 1
+                live: false
+                glass: 1.0
+                visible: loupe.visible
+                mapData: base.mapData
+                under: ({})
+                callouts: "off"
+                tiles: false
+                userZoom: loupe.at !== null ? Math.min(base.userZoom * 4, 32) : 1
+                userCX: loupe.at !== null ? loupe.at.x : base.mapW / 2
+                userCY: loupe.at !== null ? loupe.at.y : base.mapH / 2
+            }
+            Shape {
+                anchors.fill: lens
+                visible: loupe.visible
+                preferredRendererType: Shape.CurveRenderer
+                ShapePath {
+                    strokeColor: theme.route
+                    strokeWidth: 2
+                    fillColor: "transparent"
+                    capStyle: ShapePath.RoundCap
+                    joinStyle: ShapePath.RoundJoin
+                    PathMultiline {
+                        paths: {
+                            if (loupe.at === null) return []
+                            var out = [], cur = [], r = 64 / lens.s + 2
+                            for (var i = 0; i < rp.xs.length; ++i) {
+                                if (Math.abs(rp.xs[i] - loupe.at.x) < r && Math.abs(rp.ys[i] - loupe.at.y) < r)
+                                    cur.push(Qt.point(lens.px(rp.xs[i]), lens.py(rp.ys[i])))
+                                else if (cur.length) { if (cur.length > 1) out.push(cur); cur = [] }
+                            }
+                            if (cur.length > 1) out.push(cur)
+                            return out
+                        }
+                    }
+                }
+            }
+            Rectangle { x: 63; y: 52; width: 1; height: 24; color: theme.focusRing }
+            Rectangle { x: 52; y: 63; width: 24; height: 1; color: theme.focusRing }
+        }
+
+        // the wall question after a snap: at the point, one click answers, never blocking, never answered by default
+        Rectangle {
+            id: wallAsk
+            objectName: "wallQuestion"
+            readonly property var a: rp.selAnchor !== null && rp.selAnchor.askWall === true && mover.mode < 4 ? rp.selAnchor : null
+            visible: a !== null && ovl.width >= 200
+            readonly property real ax: a !== null ? base.px(a.x) : 0
+            readonly property real ay: a !== null ? base.py(a.y) : 0
+            width: wallRow.width + 16
+            height: 34 + wallQ.height
+            radius: theme.radiusSmall
+            x: Math.round(Math.min(Math.max(ax - width / 2, 4), ovl.width - width - 4))
+            y: Math.round(ay + 18 + height < ovl.height - 4 ? ay + 18 : Math.max(ay - 18 - height, 4))
+            color: theme.surface2
+            border.color: theme.hairlineStrong
+            border.width: 1
+            Text {
+                id: wallQ
+                x: 8; y: 6
+                text: "Is this the outer wall?"
+                color: theme.text
+                font.family: theme.font
+                font.pixelSize: 12
+                font.weight: Font.DemiBold
+            }
+            Row {
+                id: wallRow
+                x: 8; y: wallQ.y + wallQ.height + 4
+                spacing: 4
+                ActionButton { objectName: "wallOuter"; text: "Outer wall"; pad: 14; height: 24; onClicked: rp.send("set_anchor", { t: wallAsk.a.t, wall: "outer" }) }
+                ActionButton { objectName: "wallInner"; text: "Inside the level"; pad: 14; height: 24; onClicked: rp.send("set_anchor", { t: wallAsk.a.t, wall: "inner" }) }
+                ActionButton { text: "Not now"; pad: 12; height: 24; onClicked: rp.send("wall_later", { t: wallAsk.a.t }) }
+            }
+        }
+
+        // zoom buttons (top right) and the snap switch
+        Column {
+            objectName: "zoomButtons"
+            x: ovl.width - width - 6; y: 6
+            spacing: 4
+            visible: ovl.width >= 160
+            IconButton { objectName: "zoomIn"; glyph: "plus"; label: "Zoom in"; width: 28; height: 28; onClicked: rp.zoomAt(1.5, ovl.width / 2, ovl.height / 2) }
+            IconButton { objectName: "zoomOut"; glyph: "minus"; label: "Zoom out"; width: 28; height: 28; enabledLook: base.userZoom > 1; onClicked: rp.zoomAt(1 / 1.5, ovl.width / 2, ovl.height / 2) }
+            IconButton { objectName: "zoomFit"; glyph: "fit"; label: "Show the whole map (F)"; width: 28; height: 28; enabledLook: base.userZoom > 1; onClicked: rp.fit() }
+        }
+
+        // compare: what is shown is the SAVED route
+        Rectangle {
+            visible: rp.ev.compare === true
+            x: 8; y: ovl.height - height - 8
             height: 22
-            width: npTxt.implicitWidth + 16
+            width: cmpTxt.implicitWidth + 16
             radius: theme.radiusTiny
             color: theme.mapLabelBack
             Text {
-                id: npTxt
+                id: cmpTxt
                 anchors.centerIn: parent
-                text: "Not placed on the map yet"
-                color: theme.textDim
+                text: "The saved route — let go to see your changes"
+                color: theme.warn
                 font.family: theme.font
                 font.pixelSize: 11
             }
