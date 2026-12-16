@@ -62,6 +62,8 @@ class RouteInput:
     # (N,) SIGNED cumulative counted camera heading (deg, route frame; counts made while hooked dropped). A wrong turn
     # rate is an error of k x this; None = not known (a solver then bends by distance).
     yaw: F64 | None = None
+    counter: tuple[tuple[float, int], ...] = ()  # HUD generator counter readings (t, remaining): what is done, and when
+    marks: tuple[tuple[float, str], ...] = ()  # the player's own F9 / F10 presses (t, "generator" | "exit_gate")
 
     @property
     def pieces(self) -> list[tuple[int, int]]:
