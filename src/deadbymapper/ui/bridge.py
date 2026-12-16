@@ -741,6 +741,20 @@ class RoutesJob:
         except Exception:
             return None
 
+    def _reviews(self, r: Any) -> dict[str, Any]:
+        """What the digest found out about the stretches between the generators the player moved."""
+        out: dict[str, Any] = {"reviews": [], "reviewPending": False}
+        if len(getattr(r, "pins", ()) or ()) < 2:
+            return out
+        try:
+            from ..learning.learners.leg_review import leg_reviews, leg_reviews_pending
+
+            out["reviews"] = review_lines(leg_reviews(self.knowledge, r.session, r.trial))
+            out["reviewPending"] = leg_reviews_pending(self.knowledge, r.session, r.trial)
+        except Exception:  # never the route list's problem
+            log.exception("could not read why %s#%s was off", r.session, r.trial)
+        return out
+
     def run(self, action: Any) -> None:
         detail = ""
         if action is not None:
@@ -756,7 +770,7 @@ class RoutesJob:
             from ..learning import placement
 
             routes = placement.trial_routes(self.knowledge, self.registry, limit=ROUTES_LIMIT)
-            items = [route_view(r, self._map(r.map_id)) for r in routes]
+            items = [{**route_view(r, self._map(r.map_id)), **self._reviews(r)} for r in routes]
             result: dict[str, Any] = {
                 "state": "ready",
                 "items": items,
@@ -776,6 +790,14 @@ class RoutesJob:
             self._busy = False
             if action is not None:
                 self._acting = max(0, self._acting - 1)
+
+
+def review_lines(legs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The checked stretches for the page: trial seconds of both ends, cause and one sentence."""
+    return [
+        {"t0": _f(g.get("t0")), "t1": _f(g.get("t1")), "cause": str(g.get("cause", "")), "text": str(g.get("text", ""))}
+        for g in legs
+    ]
 
 
 def route_view(r: Any, mp: MapData | None, *, now: float | None = None) -> dict[str, Any]:
@@ -1014,6 +1036,7 @@ class AppBridge(QObject):
         self._pane_toggles_seen = app.snapshot().pane_toggles  # in-game minimap key: act on NEW presses only
         self._prev_mode = "idle"
         self._routes = RoutesJob(app.knowledge, app.registry)
+        self._was_digesting = False
         # Watching a trial back: plain objects only (workers never hold this QObject). The decoder runs
         # only while the Routes page is visible, a trial is loaded and no trial is being played.
         self.frame_store = FrameStore()
@@ -1132,6 +1155,11 @@ class AppBridge(QObject):
             self.activityChanged,
         )
         self._set("calibration", calibration_view_dict(snap.calibration), self.calibrationChanged)
+        # a digest just ended: it may have found out why a moved generator was off (and learned spots)
+        digesting = snap.learn.digest_state == "digesting"
+        if self._was_digesting and not digesting and self._s["routes"].get("state") in ("ready", "error"):
+            self._routes_job(None)
+        self._was_digesting = digesting
         routes = self._routes.take()
         if routes is not None:
             self._check_geo.clear()  # the placement check reads the routes' stops
@@ -1762,6 +1790,7 @@ class AppBridge(QObject):
             dpc = self._pb_data.dpc  # the timed line is the one drawn; the list may be newer (a digest)
 
         knowledge = self._app.knowledge  # the closure runs on a worker thread: no reference to self
+        digest = getattr(self._app, "digest", None)
         moved = pins_from(_plain(pins))
         more: dict[str, Any] = {"pins": moved} if moved else {}
 
@@ -1769,6 +1798,8 @@ class AppBridge(QObject):
             from ..learning import placement
 
             placement.place_trial(knowledge, session, int(trial), *vals, scale=size, dpc=dpc, **more)
+            if moved and digest is not None:
+                digest.request()  # look at the stretches between them now, not at the next poll
 
         self._routes_job(place)
 

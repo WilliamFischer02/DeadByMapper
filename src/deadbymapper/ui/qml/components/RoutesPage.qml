@@ -35,6 +35,7 @@ Item {
         if (sig === loaded) return
         if (loaded.split("|")[0] !== sel.key) {
             view = bridge.routeMap(sel.mapId)
+            placer.selT = -1  // (kept when the same route comes back from a save)
             sugIdx = -1
         }
         loaded = sig
@@ -75,6 +76,28 @@ Item {
     }
 
     readonly property string mapLearned: sel ? ((page.rs.progress || {})[sel.mapId] || "") : ""
+
+    // why the path was off around the selected generator, or how many stretches were looked at: what the app
+    // found in the recording once generators were moved and saved (learning/learners/leg_review.py)
+    readonly property string reviewLine: {
+        if (!sel || changed) return ""
+        var rv = sel.reviews || [], i
+        if (sel.reviewPending === true)
+            return bridge.learn && bridge.learn.auto === false ? "" : "Looking for why the path was off between the generators you moved…"
+        if (!rv.length) return ""
+        if (placer.selT >= 0) {
+            for (i = 0; i < rv.length; ++i) if (Math.abs(rv[i].t1 - placer.selT) < 0.05) return rv[i].text
+            for (i = 0; i < rv.length; ++i) if (Math.abs(rv[i].t0 - placer.selT) < 0.05) return rv[i].text
+        }
+        var right = 0, unsure = 0
+        for (i = 0; i < rv.length; ++i) {
+            if (rv[i].cause === "ok") ++right
+            else if (rv[i].cause === "unknown" || rv[i].cause === "too_short") ++unsure
+        }
+        var found = rv.length - right - unsure
+        return rv.length + (rv.length === 1 ? " stretch" : " stretches") + " between moved generators checked: "
+            + right + " right, " + found + " explained, " + unsure + " unclear. Click a generator to read why."
+    }
 
     function fmt(t) { var s = Math.max(0, Math.floor(t)); return Math.floor(s / 60) + ":" + (s % 60 < 10 ? "0" : "") + (s % 60) }
     function originLine() {
@@ -228,7 +251,9 @@ Item {
             id: body
             anchors.fill: parent
             readonly property int gap: 16
-            readonly property int bottomH: 18 + 8 + 32
+            // two lines once generators were moved: the reason a stretch was off is a whole sentence
+            readonly property int summaryH: page.sel !== null && (page.sel.start.pins || []).length > 1 ? 32 : 18
+            readonly property int bottomH: summaryH + 8 + 32
             readonly property int mainH: height - bottomH - 12
             // side by side down to the smallest window (568 px here): stacked, the map would be a strip
             readonly property bool wide: width >= 540
@@ -358,14 +383,18 @@ Item {
                 visible: page.sel !== null
                 y: body.mainH + 12
                 width: parent.width
-                height: 18
+                height: body.summaryH
                 verticalAlignment: Text.AlignVCenter
+                wrapMode: Text.WordWrap
+                maximumLineCount: body.summaryH > 18 ? 2 : 1
                 elide: Text.ElideRight
                 text: page.busy ? "Saving and re-learning the map…"
                     : (page.rs.detail || "") !== "" ? page.rs.detail
+                    : page.reviewLine !== "" ? page.reviewLine
                     : (page.check.line || "") !== "" ? page.check.line
                     : "Move the route inside the outline; this line tells you how it sits."
                 color: (page.rs.detail || "") !== "" && !page.busy ? theme.warn
+                     : page.reviewLine !== "" ? theme.text
                      : page.check.level === "warn" ? theme.warn : theme.textDim
                 font.family: theme.font
                 font.pixelSize: 12

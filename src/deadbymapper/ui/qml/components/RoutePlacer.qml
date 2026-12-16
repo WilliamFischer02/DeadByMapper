@@ -171,7 +171,6 @@ FocusScope {
         psi = start ? start.psi : 0
         size = start && start.scale > 0 ? start.scale : 1
         pins = start && start.pins ? start.pins : []
-        selT = -1
         clampCentroid()
         undoStack = []
         redoStack = []

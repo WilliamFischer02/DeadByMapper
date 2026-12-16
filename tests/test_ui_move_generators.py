@@ -23,13 +23,26 @@ from test_ui_routes_playback import (
 )
 
 
-def _write_two_generators(store) -> None:
+def _two_generators() -> dict:
     """Generators at 10 s and 34 s, an exit gate at 52 s."""
     item = _track_item()
     item["stops"].insert(1, {"t0_s": 34.0, "t1_s": 39.0, "what": "generator", "conf": 0.9})
     item["dpc_used"] = DPC
+    return item
+
+
+def _write_two_generators(store) -> None:
+    item = _two_generators()
     store.write_evidence("trial_tracks", SID, 3, [item])
     store.write_evidence("trial_timeline", SID, 3, [{"kind": "state", "t_ns": 1, "state": "in_match", "conf": 0.9}])
+
+
+def _review_like_the_digest_does(store, session_dir) -> None:
+    from deadbymapper.learning.learners.leg_review import NAME, LegReviewLearner, review_session
+    from deadbymapper.learning.session import SessionData
+
+    items = review_session(store, SessionData(session_dir), [_two_generators()])
+    store.write_evidence(NAME, SID, LegReviewLearner.version, items)
 
 
 @pytest.mark.gui
@@ -147,6 +160,17 @@ def test_a_generator_is_dragged_the_path_follows_and_it_is_saved(qt, live):  # n
         spots = live.knowledge.section("map_layout")["by_map"][ARENA]["generators"]
         assert any(math.hypot(g["x"] - put[0], g["y"] - put[1]) < 0.1 and g["weight"] == 1.0 for g in spots)
         assert save.property("enabledLook") is False  # nothing left to save
+        # ... and once the digest has looked at the stretch between the two, the page says what it found
+        page = js("page")
+        assert bridge.routes["items"][0]["reviewPending"] is True
+        assert page.property("reviewLine").startswith("Looking for why")
+        _review_like_the_digest_does(live.knowledge, recordings_dir() / SID)
+        bridge.refreshRoutes()
+        assert _wait(qt, bridge, lambda: len(bridge.routes["items"][0]["reviews"]) == 1)
+        _pump(qt, bridge, 2)
+        text = bridge.routes["items"][0]["reviews"][0]["text"]
+        assert text.startswith("Between generator 1 and generator 2 ")
+        assert dash.findChild(QObject, "placementSummary").property("text") == text  # generator 1 is selected
         # "put back": the stop returns to the recorded route
         x, y = where(34.0)
         QTest.mouseClick(dash, Qt.LeftButton, Qt.NoModifier, pixel(x, y))
