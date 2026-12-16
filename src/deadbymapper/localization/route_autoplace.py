@@ -99,7 +99,7 @@ EXACT_SHARES = 3  # proposals whose share is computed exactly (a restricted pass
 MINOR_MODEL_W = 0.15  # below: that reading of the list borrows the main reading's restricted pass (cost)
 LIST_TRUST = 0.7  # prior that the list of places holds for this trial at all (else it says nothing)
 SHARE_CAL_A, SHARE_CAL_B = 1.15, -0.7  # share calibration: sigma(A logit(share) + B); 0.5 -> 0.33, 0.9 -> 0.86
-TEMPER = 1.0  # all evidence x 1/TEMPER: 1.5 / 2.2 calibrated better but placed worse (seeds 9000-9049) - the map above instead
+TEMPER = 1.0  # all evidence x 1/TEMPER: 1.5 or 2.2 placed worse (seeds 9000-9049); the map above instead
 
 # ------------------------------------------------------------------------------------------------- the answer
 SAME_M = 8.0  # two placements are the same within 8 m at a piece's centre ...
