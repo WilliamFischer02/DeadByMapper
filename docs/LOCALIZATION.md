@@ -1447,8 +1447,9 @@ second, stronger word above 0.5.
 Also in round 2: at most `MAX_SEGMENTS` = 14 segments per trial (a long real trial gets longer segments: the 3 s cases);
 `ask_next` logs and RAISES a failure (None only means "nothing left to ask"), `showable` may be a callable or (t0, t1)
 windows; proposals hand out plain floats; only `source == "player"` anchors are evidence ("hold" / "draft" are where
-the program drew the route). Cost (one thread, simulator seeds 9000-9009): p50 447 ms before round 2, about the same
-with the kept heading off; with it on +10-25 % (pool 650 -> 710 ms p50, two threads, loaded machine).
+the program drew the route). Cost: the shipped path is the round-1 code plus the segment cap and the map (one thread p50
+447 ms measured before round 2; not re-measured, the owner was playing); with the kept heading on +10-25 % (pool 650 ->
+710 ms p50, two threads, loaded machine). The 3 s real trials were not re-timed either.
 
 ## Route solver (2026-12-16, M16 lane `solver`, `localization/route_solve.py`, entry `route_edit.solve`)
 
