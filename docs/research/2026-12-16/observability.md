@@ -199,7 +199,53 @@ nothing to recognise.
 
 ### 2.6 Learning spots from play (the coordinator's question)
 
-@@LEARN@@
+`uv run python tools/study_observability.py --learn-spots --maps thompson_house --seeds 100 --seed0 30000` (MEASURED,
+Thompson House outline only, 100 repetitions x 20 trials per cell; the Azarov run was stopped for time). Model:
+generator places = N fixed points (14 or 24, >= 12 m apart); per trial 7 of them spawn and the player repairs 4; each
+placed trial puts its stops on the map with 3 m noise if the placement is right, and with probability p the whole
+trial is placed WRONG - either "random" (an arbitrary rotation + 15 m shift: errors that do not repeat) or "twin"
+(the outline's own 180 deg alternative: the SAME wrong answer every time - what a symmetric or near-symmetric outline
+produces; round 5's first marked Thompson trial still fit four ways). A spot = stops of >= 2 trials within 5 m.
+Score = expected log2 likelihood ratio of a repair AT A TRUE PLACE against the learned list (an honest mixture with
+"not on the list"); a perfect list of all places scores **6.65 bits (N 14) / 5.88 (N 24)** on this scale (it is
+not the filter's bits of section 2.1: it is taken at the exact place). "Twin" = the same score at the true place's
+180 deg twin: when it equals the first, the list cannot tell the map from its mirror; when it is larger, the list
+points to the WRONG side.
+
+| N places | error | p wrong | score after 5 / 10 / 20 placed trials | twin score after 20 | false spots after 20 |
+|---|---|---|---|---|---|
+| 14 | - | 0.0 | 0.98 / 3.38 / 5.65 | 1.09 | 13 % |
+| 14 | random | 0.3 | 0.59 / 2.06 / 5.10 | 1.12 | 22 % |
+| 14 | random | 0.5 | 0.36 / 1.29 / 4.32 | 1.10 | 31 % |
+| 14 | random | 0.7 | 0.24 / 0.77 / 3.06 | 0.98 | 48 % |
+| 14 | twin | 0.3 | 0.65 / 2.27 / 4.91 | 2.60 | 32 % |
+| 14 | twin | 0.5 | 0.39 / 1.58 / 3.91 | **4.03** | 52 % |
+| 14 | twin | 0.7 | 0.26 / 1.00 / 2.58 | **4.89** | 71 % |
+| 24 | - | 0.0 | 0.31 / 1.04 / 3.81 | 1.15 | 10 % |
+| 24 | random | 0.5 | 0.12 / 0.45 / 1.74 | 0.57 | 29 % |
+| 24 | twin | 0.5 | 0.15 / 0.52 / 2.22 | **2.17** | 46 % |
+| 24 | twin | 0.7 | 0.10 / 0.37 / 1.60 | **2.80** | 66 % |
+(N 24 random 0.3 / 0.7: 2.41 / 1.11 after 20; twin 0.3: 2.76 vs twin 1.56.)
+
+What it means (numbers MEASURED, conclusions GUESS):
+- **How many trials until a list helps.** A place becomes a spot only after two correct visits; with 4 repairs per
+  trial that is ~2N / (4 (1 - p)) trials per map: 7 trials (N 14, all placements right), 14 (p 0.5), 24 (N 24, p 0.5).
+  The measured curve agrees: half of the perfect score after ~10 placed trials (N 14, p 0), ~15 (p 0.5), ~20 (p 0.7);
+  N 24 needs ~20 trials at p 0. Maps arrive at random from 47, so that is 10-20 PLACED trials per map, ~500-900 in
+  all - and every one of them needs a placement the owner can make.
+- **Random errors wash out; systematic ones do not.** With "random" wrong placements the list still converges (the
+  wrong stops rarely agree with each other; the false-spot share grows, the twin score stays at its 1.1 baseline).
+  With "twin" errors at p >= 0.5 the learned list is SYMMETRIC (p 0.5: 3.91 vs 4.03) or points to the wrong side (p
+  0.7: 2.58 vs 4.89) - and more trials make it surer, not righter: the error is the same every time.
+- **The owner's placements** agree between trials no better than chance on 3 of 5 maps. If a placement is right with
+  probability 1 - p, two of them agree about (1 - p)^2 of the time plus chance: "at chance" means p is large on those
+  maps, and the errors of a hand placement on a near-symmetric outline are the twin kind. **On those maps a list
+  learned from the owner's placements can never reach a correct lock: it converges to the mirror, or to a symmetric
+  list that no estimator can break.** Only placements that come with ground truth (section 4: the corner protocol;
+  or the unique main building / shack seen in the trial) can teach a map.
+- And the model above is the OPTIMISTIC one: it assumes N fixed generator places. If generators stand on random
+  tiles in fixed slots (section 3), there are no fixed places to learn - stops of one slot spread over the tile
+  variants and rotations, and the learned list converges to slot-level sigma (~5 m, ~1 bit per repair at best).
 
 ---------------------------------------------------------------------------------------------------------
 
@@ -213,17 +259,36 @@ even main buildings move on some maps (9.3.0). Nothing published says whether a 
 anchor or to a tile that moves. Nobody in this repo has ever measured a generator spot twice (no map has two placed
 trials).
 
+The coordinator's reading of the published sources for this milestone (relayed to this lane; READ by the
+coordinator, not re-checked here): **fixed per trial** - the outline, the main building and the shack (position;
+possibly rotated), the tile CATEGORY of each slot; **random per trial** - which tile fills a slot, its rotation, and
+where the exit gates sit on the outer wall. Published generator spot lists exist only as wiki sentences / tile
+categories: 0-10 spots per map, sigma 4-16 m, and against 92 hand-placed stops they are hardly better than chance (17
+within 8 m vs 13.3 expected, p 0.17). The owner's own hand placements of one map agree between trials no better than
+chance on 3 of 5 maps.
+
+What that does to the evidence (GUESS from the rule, numbers MEASURED in section 2):
+- A generator stands on a RANDOM tile in a fixed slot. The best any list can say about it is the slot: a point
+  uniform in a 16 m slot has a per-axis sigma of 16 / sqrt(12) = 4.6 m, and tile variants x rotations make it
+  multi-modal on top. **The sigma 2 m rows are therefore out of reach for generators on any map whose generators live
+  on minor tiles**; the sigma 5 m rows (R6, C1, C3, C10, K2-K6) are the ceiling. A checkpoint is then worth ~1 bit.
+- The main building and the shack are the only objects that are both FIXED and UNIQUE (no association ambiguity:
+  seeing "the shack" is not "one of 14 generator places"). Rows K1-K6 put them in.
+- An exit gate says "on the outer wall", nothing more (the repo already treats it so).
+
 **What is invariant, and therefore lockable, per trial:**
 | frame | defined by | lockable? |
 |---|---|---|
 | A. the outline frame | the outer wall (8 m posts), exit gates (on the wall), fixed major tiles (if verified) | yes in principle - but the outline alone gives ~0 bits in 3 minutes (rows R0-R3) and is exactly symmetric on some maps (Azarov 180 deg, Badham 90 deg: section 2.3) |
-| B. the published-layout frame | generator / pallet / building positions from diagrams or learned lists | only as far as the layout is fixed; a spot that moved one tile (16 m) with the list claiming 2 m is the M1 / M2 / H6 rows: **this is where wrong locks come from** |
+| B1. the fixed-structure frame | main building, shack (fixed position, possibly rotated), slot categories | yes - the only unique fixed landmarks; but their positions in our map files are `fixed: false` diagram boxes until verified, and a box 10 m off is row K6 |
+| B2. the random-tile frame | generators, pallets, tile walls (which tile, which rotation: random) | only to slot level (sigma ~5 m); a spot that moved one tile (16 m) with the list claiming 2 m is the M1 / M2 / M3 / H6 rows: **this is where wrong locks come from** |
 | C. this trial's own frame | the generators found so far, dropped pallets, the route itself | always (it is relative): a local map, no placement claim |
 
 **Proposed definition of "locked" for randomised maps (GUESS, to be benched):**
 LOCKED = the pose in frame A is unique (>= 0.9 of the posterior inside 5 m and 20 deg) AND confirmed by evidence
-that does NOT depend on the randomised layout, collected at least 10 m after the placement became heaviest (the
-existing `_hold` rule). Layout-dependent evidence (frame B: listed spots of minor tiles, pallets, tile walls) may
+that does NOT depend on the randomised layout (frames A and B1: outline, main building, shack), collected at least
+10 m after the placement became heaviest (the existing `_hold` rule). Layout-dependent evidence (frame B2: listed
+spots on random tiles, pallets, tile walls) may
 CONFIRM a placement that layout-free evidence already leads with, never create one, and each such spot carries a
 per-map "moved" probability learned from the trials that disagreed with it (start at 0.3 until two placed trials
 agree). Frame-C state is shown always (trail + finds as an ego-centric local map, north = the first heading, no
@@ -299,8 +364,9 @@ Ideas in the brief (docs/../BRIEF of M14, the owner's list) that will not delive
 
 1. **"Try every detected generator against every expected generator place, with drift and slight bending, live and
    offline."** There is no list of expected generator places for any map (CLAUDE.md section 1: "No generator / gate /
-   hook spots - they are learned from play"); the wiki tile diagrams are `fixed: false`, unknown sigma. With a list of
-   sigma 10 m a repair is worth 0.3 bits, with 5 m 1 bit (section 2.1); a pose needs ~11. Bending makes it worse, not
+   hook spots - they are learned from play"); the published lists are wiki sentences at chance level (section 3), and
+   the P rows (a list of that quality) give @@PROWS@@. With a list of sigma 10 m a repair is worth 0.3 bits, with 5 m
+   1 bit (section 2.1); a unique pose needs ~7, and generators on random tiles cap any list near sigma 5 m. Bending makes it worse, not
    better: every bend is a degree of freedom that absorbs exactly the misfit that would reject a wrong placement, and
    identical generators make the association all-to-all (section 1.3). It is the right OFFLINE tool once a list with
    sigma <= 3 m exists, and it must keep every competing fit (the M rows show what one wrong list entry does).
@@ -314,14 +380,18 @@ Ideas in the brief (docs/../BRIEF of M14, the owner's list) that will not delive
    2-6 m of false travel per push), but as POSITION evidence it is weak on outline maps: most blocks are against
    things that are not in the map (row R4, `q` = 0.3 of blocks at the outer wall, an assumption; docs/research/
    2026-12-14/3 table row 3: "~80 % of blocks").
-4. **Pallets, vaults, shack / main building recognised as landmarks.** Pallets are re-randomised per trial (9.3.0,
-   READ in the 2026-12-14 survey) - no absolute information, only revisits. The shack and main buildings are the only
-   UNIQUE objects; but their placement is `fixed: false` and even main buildings move on some maps (9.3.0). They become
-   evidence once two placed trials agree on where they stand - which needs ground truth first (section 4).
+4. **Pallets, vaults, tile walls recognised as landmarks.** Pallets are re-randomised per trial (9.3.0, READ in the
+   2026-12-14 survey) and tiles are random in their slot - no absolute information, only revisits. The exception is
+   the brief's own "shack / main building": fixed per trial (section 3) and UNIQUE. That one is NOT on this list - it
+   is the best buy in section 2.5 - with two conditions: their positions in our files are `fixed: false` diagram
+   boxes (a box 10 m off is row K6: @@K6@@), and "possibly rotated" means the detector must say WHICH building,
+   not which side of it.
 5. **"Unlisted maps learned" / "how far until this map is good".** Learning needs placed trials; automatic placement
    has never fired on a real or simulated trial (round 6: 0/60). The map improves only through the owner's placements
-   or a ground-truth protocol (section 4). A "map quality" number is honest only if it is the expected bits per repair
-   of its spot list (section 2.1) - and today that number is 0 for every map.
+   or a ground-truth protocol (section 4) - and the owner's placements of one map do not agree between trials better
+   than chance on 3 of 5 maps (section 3), so they are not yet a teacher (section 2.6 for what a wrong-placement share
+   does to a learned list). A "map quality" number is honest only if it is the expected bits per repair of its spot
+   list (section 2.1) - and today that number is 0 for every map.
 6. **Visual odometry for heading** helps only in combination: heading 5 or 1 deg/min with the outline alone is still
    ~0 bits (rows R2, R3, H1). Its value appears only next to precise spots or a spawn prior (compare C2 / H2 with R7).
 7. **Revisits / place recognition** give no absolute bits (placement-invariant); their only value is drift removal,
