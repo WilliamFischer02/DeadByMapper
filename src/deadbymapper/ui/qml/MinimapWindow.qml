@@ -50,7 +50,8 @@ Window {
     readonly property var hud: bridge.hud
     readonly property var terror: bridge.terror
     readonly property var quality: bridge.quality || ({})
-    readonly property bool qualityShown: !loading && !over && !idle
+    // (not in "around you": the bars rate the MAP position, which that view does not claim - the inset says it in words)
+    readonly property bool qualityShown: !loading && !over && !idle && !aroundOn
     // the pane's short form of what the position rests on: "2 checkpoints · 1 min ago · map learning"
     function qualityLine() {
         var n = quality.checkpoints || 0
@@ -98,7 +99,11 @@ Window {
     // "around you" (docs/UI_DESIGN.md): in a trial without a LOCKED dot the view centres on the player in the route
     // frame and the published map shrinks to an inset in the bottom-right corner (hysteresis in the bridge)
     readonly property bool aroundOn: bridge.aroundOn === true && !loading && !over && !idle
-    readonly property int insetW: 2 * Math.round(0.21 * Math.min(vw, vh * 1.15))
+    // the inset is small while it has nothing to say but the outline ("no position yet": ~60 %), normal with an area
+    readonly property string insetCaption: disp === "area" ? "rough area" : (disp === "dot" || disp === "") && st !== "no_fix" && st !== "no_map" ? "estimate" : "no position yet"
+    readonly property real insetFrac: insetCaption === "no position yet" ? 0.13 : 0.21
+    readonly property int insetW: 2 * Math.round(Math.max(insetFrac * Math.min(vw, vh * 1.15), (insetCapMetrics.width + u(14)) / 2))
+    TextMetrics { id: insetCapMetrics; font.family: theme.font; font.pixelSize: pane.tu(10); text: pane.insetCaption }
     readonly property int insetMapH: 2 * Math.round(insetW * 0.4)
     readonly property int insetCapH: u(16)
     readonly property int insetM: u(6)
@@ -355,7 +360,7 @@ Window {
                 height: pane.insetCapH
                 verticalAlignment: Text.AlignVCenter
                 elide: Text.ElideRight
-                text: pane.disp === "area" ? "rough area" : (pane.disp === "dot" || pane.disp === "") && pane.st !== "no_fix" && pane.st !== "no_map" ? "estimate" : "no position yet"
+                text: pane.insetCaption
                 color: theme.textMute
                 font.family: theme.font
                 font.pixelSize: pane.tu(10)

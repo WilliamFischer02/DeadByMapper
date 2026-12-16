@@ -87,6 +87,7 @@ OKABE_ITO = {
     "gateCandidate": "#6156B4E9",  # possible (unconfirmed) gate spot, 38 %
     "playerHalo": "#38F2F5F8",  # uncertainty halo centre, 22 %
     "playerCone": "#73F2F5F8",  # heading cone base, 45 %
+    "playerConeStrong": "#C7F2F5F8",  # "around you": the cone of the strongest mark on the pane, 78 %
     "playerClear": "#00F2F5F8",  # gradient end: same hue at 0 % (no grey fringe)
     "badgeVerified": "#2E009E73",
     "badgePartial": "#29F5B83D",

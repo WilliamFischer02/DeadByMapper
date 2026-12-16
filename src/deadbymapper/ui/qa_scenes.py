@@ -864,6 +864,16 @@ def _grab(qapp: Any, out: Path, scene: str, windows: tuple[str, ...]) -> list[Pa
     for win in qapp.topLevelWindows():
         name = names.get(win.title())
         if name in windows and isinstance(win, QQuickWindow) and win.isVisible():
+            # the software scene graph repaints only what changed, and its grab returns that backing store: a shape
+            # once drawn past its clip at 200 % (a software-only fault; the RHI backends clip) stayed in the PNG
+            # scenes later. A 1 px resize round trip gives a new, cleared backing store and repaints the whole
+            # window from the scene as it is now.
+            w0, h0 = win.width(), win.height()
+            win.resize(w0 + 1, h0)
+            qapp.processEvents()
+            win.resize(w0, h0)
+            for _ in range(3):
+                qapp.processEvents()
             img = win.grabWindow()
             path = out / f"{scene}_{name}.png"
             img.save(str(path))

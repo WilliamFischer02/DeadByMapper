@@ -23,7 +23,7 @@ Item {
     // layer at 1:1 does (as the inset and PageScroll); the hardware backends clip by themselves
     // (and as the pane's inset: its soft area reaches past the small box). A software layer has no alpha: the inset gets
     // an opaque backing in the inset frame's colour there (offscreen QA only)
-    readonly property bool softLayer: (zt > 0 || inset) && GraphicsInfo.api === GraphicsInfo.Software && Screen.devicePixelRatio === 1
+    readonly property bool softLayer: GraphicsInfo.api === GraphicsInfo.Software && (inset || zt > 0) && Screen.devicePixelRatio === 1
     layer.enabled: softLayer
 
     property bool live: true

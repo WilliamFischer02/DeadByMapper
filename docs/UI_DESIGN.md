@@ -619,8 +619,9 @@ LOCKED, the pane centres on the player (`AroundView.qml`, `ui/around.py`, `bridg
 
 - A sharp dot with its cone in the middle, always (from the first second; before any pose at the route's origin). The
   world moves under it (one translation, nothing rebuilt per frame). Status word AROUND YOU; the hint says what it
-  is ("Around you — your own trail", "... since the hook") or, with an unfinished generator outside the view,
-  "Your own trail — generator ~30 m". The pip stays hollow: this is not LOCKED.
+  is ("Around you — your own trail", "Your own trail since the hook") or, with an unfinished generator outside the
+  view, the answer first: "Generator ~30 m — your own trail". The pip stays hollow: this is not LOCKED. Before any
+  turn is counted the cone points up (up IS the start look).
 - The route frame: up = the way the player looked at the start of the trial. Never north, no clock numbers, no map
   callouts, no conversion between the route frame and the map frame (`route_pose` reads `rel_xy`, never x / y).
 - This SEGMENT's trail (closed 20 m pieces, each fading as a whole, plus the open piece to the dot) and finds
@@ -649,6 +650,12 @@ radius err90 (the region style: uncertainty is spatial). A visit refreshes it: i
 at the LAST visit (`DiscoveredView.lx/ly`), sharp again. A carry, a hook or an unhook (the killer moved the player)
 starts a new segment (`MatchSnapshot.segment`; 9 revisits across one were 18-85 m off): finds and trail of earlier
 segments are never drawn and never merged with new ones; the footer tally counts them ("◆◆◆ before the hook").
+An unhook ends the hook and is worded as the hook ("since the hook", "before the hook").
+
+QA: `around_start` (the first second), `around_2d` / `around_3d` (a 150 m walk: three generators, a pallet, a gate,
+pointers, fading), `around_area_3d` (the inset under a rough area), `around_hook_2d` (after a hook). Offscreen the
+software scene graph does not clip Shapes: at 1:1 the view (and the inset) is one layer with an opaque backing in
+the pane's colour; at 150 / 200 % shapes may spill over the frame in the PNGs only (as MapCanvas there).
 
 ## Visual QA workflow for agents
 ```

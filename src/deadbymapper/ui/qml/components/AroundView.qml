@@ -7,17 +7,18 @@ import QtQuick.Window
 // at the start; never north, never the map's clock. A sharp dot with its cone, always; this segment's trail and
 // finds around it (2-D glyphs, or models on a tilted ground in 3-D), a light ground grid that moves under the dot,
 // pointers at the edge for the generators and gates outside the view, a scale bar (the only text).
-// Honesty: everything is dead-reckoned - a find fades and gets a widening soft base with the length WALKED since
-// the player was last there (measured: ui/around.py); earlier segments (before a carry / hook) are not drawn.
+// Honesty: everything is dead-reckoned - a find (and a trail piece) fades with the length WALKED since the player
+// was last there (one calm fade, measured: ui/around.py); earlier segments (before a carry / hook) are not drawn.
 // Static layers are NOT rebuilt per frame: the world moves under the dot (one translation); the trail's closed
 // pieces and the finds change only when they change; fades are bindings on the walked length (1 m steps).
 Item {
     id: av
     clip: true
 
-    // The software scene graph (offscreen QA only) does not clip Shapes: there the view is one layer at 1:1, and a
-    // software layer has no alpha - so it gets an opaque backing in the viewport's own colour (`backing`). The
-    // hardware backends clip by themselves and keep the see-through glass.
+    // The software scene graph (offscreen QA only) does not clip Shapes: there the view is one layer at 1:1 (a
+    // software layer renders nothing at another pixel ratio), and a software layer has no alpha - so it gets an opaque
+    // backing in the viewport's own colour (`backing`). The RHI backends (the real pane; QA with --rhi) clip by
+    // themselves and keep the see-through glass.
     readonly property bool softClip: GraphicsInfo.api === GraphicsInfo.Software && Screen.devicePixelRatio === 1
     layer.enabled: visible && softClip
     property color backing: theme.paneBase
@@ -153,31 +154,23 @@ Item {
             }
         }
 
-        // this segment's finds, north first (the tilted view paints far to near): a widening soft base once the
-        // error outgrows a glyph, then the glyph (2-D) or the model (3-D)
+        // this segment's finds, north first (the tilted view paints far to near): the glyph (2-D) or the model (3-D,
+        // at 3/4 size: no find outweighs the player), faded by the length walked since the last visit
         Repeater {
             objectName: "aroundFinds"
             model: av.a.finds || []
             Item {
                 id: find
                 readonly property real since: av.walked - Number(modelData.w || 0)
-                readonly property real errPx: Math.min(av.err90(since) * av.s, 0.45 * Math.min(av.width, av.height))
                 readonly property bool asModel: av.models3d && (modelData.faces || []).length > 0
                 x: Math.round(modelData.x * av.s)
                 y: Math.round(modelData.y * av.sy)
                 opacity: av.fadeOf(Number(modelData.w || 0))
                 visible: opacity > 0
-                RegionMarker {
-                    visible: modelData.kind !== "basement" && av.err90(find.since) > Number(av.a.fadeSharp || 6)
-                    r: find.errPx
-                    squash: av.squash
-                    strength: 0.45
-                    hair: av.hair
-                }
                 Faces3D {
                     visible: find.asModel
                     faces: find.asModel ? modelData.faces : []
-                    s: av.s; sy: av.sy
+                    s: 0.75 * av.s; sy: 0.75 * av.sy
                 }
                 DiscoveredMarker {
                     visible: !find.asModel
@@ -204,16 +197,16 @@ Item {
     }
 
     // ------------------------------------------------------------ pointers: what is outside the view
-    // A dark disc on the edge where the line from the dot to the find leaves the view, the find's own glyph in it and
-    // a pointer towards it; the nearest unfinished generator first (full strength, ringed), the rest quieter. No
-    // numbers on the map: the first one's rough distance is in the hint line.
-    // where each pointer sits: where the line from the dot to its find leaves the view (inset by the disc and its
-    // pointer), then spread along the edge so no two overlap, and out of the inset's box (MinimapWindow keepOut)
+    // A pin on the inside of the border where the line from the dot to the find leaves the view: a dark disc with the
+    // find's own glyph, its point towards the find. Only for finds OUTSIDE the view (a find on screen is its own
+    // mark); pins that would overlap become one pin with a small count. The nearest unfinished generator's pin is
+    // ringed and full strength, the rest quieter. The first one's rough distance is in the hint line.
     readonly property int arrowR: Math.round(8 * k)
-    readonly property real arrowM: arrowR + Math.round(6 * k) + 2
-    readonly property var arrowSpots: {
-        var list = at.arrows || [], out = [], W = width - 2 * arrowM, H = height - 2 * arrowM
-        if (W <= 0 || H <= 0) return out
+    readonly property real arrowTip: Math.round(6 * k)
+    readonly property real arrowM: arrowR + arrowTip + 2
+    readonly property var arrowPins: {
+        var list = at.arrows || [], W = width - 2 * arrowM, H = height - 2 * arrowM
+        if (W <= 0 || H <= 0) return []
         var P = 2 * (W + H)
         function toP(x, y) {  // clockwise from the top-left corner of the inset rectangle
             x -= arrowM; y -= arrowM
@@ -239,69 +232,80 @@ Item {
         var rows = []
         for (var i = 0; i < list.length; ++i) {
             var fx = cx + (Number(list[i].x) - meX) * s, fy = cy + (Number(list[i].y) - meY) * sy
+            if (fx >= 0 && fx <= width && fy >= 0 && fy <= height) continue  // on screen: its own mark says it
             var dx = fx - cx, dy = fy - cy, tt = 1
-            var inside = fx > arrowM && fx < width - arrowM && fy > arrowM && fy < height - arrowM
             if (dx > 0) tt = Math.min(tt, (width - arrowM - cx) / dx)
             if (dx < 0) tt = Math.min(tt, (arrowM - cx) / dx)
             if (dy > 0) tt = Math.min(tt, (height - arrowM - cy) / dy)
             if (dy < 0) tt = Math.min(tt, (arrowM - cy) / dy)
             var p = toP(cx + Math.max(0, tt) * dx, cy + Math.max(0, tt) * dy)
             if (lo >= 0 && p > lo && p < hi) p = (p - lo < hi - p) ? lo : hi
-            rows.push({ i: i, p: p, inside: inside, ang: Math.atan2(dy, dx) })
+            rows.push({ p: p, ang: Math.atan2(dy, dx), kind: list[i].kind, first: list[i].first === true,
+                        a: Number(list[i].a || 1), n: 1 })
         }
-        var shown = rows.filter(function (r) { return !r.inside }).sort(function (a, b) { return a.p - b.p })
-        var gap = 2 * arrowR + 3
-        for (var j = 1; j < shown.length; ++j)
-            if (shown[j].p - shown[j - 1].p < gap) shown[j].p = shown[j - 1].p + gap
-        for (var q = 0; q < rows.length; ++q) {
-            var pt = fromP(rows[q].p)
-            out[rows[q].i] = { x: pt.x, y: pt.y, inside: rows[q].inside, ang: rows[q].ang }
+        // the server sorts the nearest unfinished generator first: a pin that overlaps an earlier one joins it
+        var pins = [], gap = 2 * arrowR + 3
+        for (var j = 0; j < rows.length; ++j) {
+            var host = null
+            for (var q = 0; q < pins.length && !host; ++q)
+                if (Math.abs(pins[q].p - rows[j].p) < gap || Math.abs(Math.abs(pins[q].p - rows[j].p) - P) < gap) host = pins[q]
+            if (host) host.n += 1
+            else pins.push(rows[j])
         }
-        return out
+        for (var m = 0; m < pins.length; ++m) {
+            var pt = fromP(pins[m].p)
+            pins[m].x = pt.x
+            pins[m].y = pt.y
+        }
+        return pins
     }
     Repeater {
         objectName: "aroundArrows"
-        model: av.at.arrows || []
+        model: av.arrowPins
         Item {
             id: arrow
-            readonly property var spot: av.arrowSpots[index] || ({ x: 0, y: 0, inside: true, ang: 0 })
             readonly property int r: av.arrowR
-            readonly property real tip: Math.round(6 * av.k)
-            readonly property real ang: spot.ang
-            visible: !spot.inside
-            opacity: (modelData.first ? 1.0 : 0.6) * Math.max(0.3, Number(modelData.a || 1))
-            x: Math.round(spot.x - r)
-            y: Math.round(spot.y - r)
+            readonly property real tip: av.arrowTip
+            readonly property color rim: modelData.first ? theme.player : theme.hairlineStrong
+            readonly property real a0: Math.PI * 38 / 180  // where the point leaves the disc
+            opacity: (modelData.first ? 1.0 : 0.6) * Math.max(0.3, modelData.a)
+            x: Math.round(modelData.x - r)
+            y: Math.round(modelData.y - r)
             width: 2 * r; height: 2 * r
-            Item {
+            // the pin: disc and point as ONE outline (a map pin lying on its side), pointing at the find
+            Shape {
                 anchors.fill: parent
-                rotation: arrow.ang * 180 / Math.PI
-                Shape {
-                    anchors.fill: parent
-                    preferredRendererType: Shape.CurveRenderer
-                    ShapePath {
-                        strokeColor: theme.bg
-                        strokeWidth: 1
-                        fillColor: modelData.first ? theme.player : theme.textDim
-                        joinStyle: ShapePath.MiterJoin
-                        startX: arrow.r * 2 - 2; startY: arrow.r - 4 * av.k
-                        PathLine { x: arrow.r * 2 + arrow.tip; y: arrow.r }
-                        PathLine { x: arrow.r * 2 - 2; y: arrow.r + 4 * av.k }
-                        PathLine { x: arrow.r * 2 - 2; y: arrow.r - 4 * av.k }
+                rotation: modelData.ang * 180 / Math.PI
+                preferredRendererType: Shape.CurveRenderer
+                ShapePath {
+                    strokeColor: arrow.rim
+                    strokeWidth: modelData.first ? 1.5 : 1
+                    fillColor: theme.bg
+                    joinStyle: ShapePath.MiterJoin
+                    startX: arrow.r + arrow.r * Math.cos(arrow.a0); startY: arrow.r - arrow.r * Math.sin(arrow.a0)
+                    PathLine { x: 2 * arrow.r + arrow.tip; y: arrow.r }
+                    PathLine { x: arrow.r + arrow.r * Math.cos(arrow.a0); y: arrow.r + arrow.r * Math.sin(arrow.a0) }
+                    PathArc {
+                        x: arrow.r + arrow.r * Math.cos(arrow.a0); y: arrow.r - arrow.r * Math.sin(arrow.a0)
+                        radiusX: arrow.r; radiusY: arrow.r
+                        useLargeArc: true
                     }
                 }
-            }
-            Rectangle {
-                anchors.fill: parent
-                radius: width / 2
-                color: theme.bg
-                border.width: modelData.first ? 1.5 : 1
-                border.color: modelData.first ? theme.player : theme.hairlineStrong
             }
             MarkGlyph {
                 anchors.centerIn: parent
                 kind: modelData.kind
                 g: modelData.kind === "exit_gate" ? Math.round(10 * av.k) : Math.round(8 * av.k)
+            }
+            Text {  // pins that overlapped: how many this one stands for
+                visible: modelData.n > 1
+                x: Math.round(arrow.r * 0.25); y: -Math.round(arrow.r * 0.9)
+                text: modelData.n
+                color: theme.text
+                style: Text.Outline; styleColor: theme.bg
+                font.family: theme.font
+                font.pixelSize: Math.max(9, Math.round(9 * av.k))
+                font.bold: true
             }
         }
     }
@@ -313,6 +317,8 @@ Item {
         heading: Number(av.at.heading === undefined ? -1 : av.at.heading)
         squash: av.squash
         poseStatus: "locked"
+        dot: 16; darkRing: 2.5; coneR: 44
+        coneColor: theme.playerConeStrong
         scale: av.k
     }
 
