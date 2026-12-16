@@ -195,9 +195,7 @@ def wrong_table(runs: list[dict]) -> None:
 
 
 def laws_table(runs: list[dict]) -> None:
-    print(
-        "\n| law (leave one anchor out, k=5 per piece) | hidden-anchor error median | p90 | by-turn beats it |"
-    )
+    print("\n| law (leave one anchor out, k=5 per piece) | hidden-anchor error median | p90 | by-turn beats it |")
     print("|---|---|---|---|")
     per_law: dict[str, list[float]] = {}
     trial_med: dict[str, list[float]] = {}

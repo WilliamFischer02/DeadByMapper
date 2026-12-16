@@ -682,6 +682,7 @@ def _rigid_points(td: TrialData, al: Alignment, *, weight: float = 1.0) -> list[
 
 
 ANCHOR_SAME_STOP_S = 1.0  # a keyframe this close to a stop's start is the player's word for that stop
+ANCHOR_EXACT_M = 2.0  # Anchor.sigma_m of an "exact" keyframe; what it says beyond that is doubt ("about here")
 
 
 def _placed_points(td: TrialData, al: Alignment) -> list[tuple[str, float, float, float, str]]:
@@ -694,11 +695,18 @@ def _placed_points(td: TrialData, al: Alignment) -> list[tuple[str, float, float
     return _solved_points(td, al, r, player)
 
 
+def _doubt2(a: Anchor) -> float:
+    """Variance (m^2) a keyframe admits beyond an exact one."""
+    return max(a.sigma_m**2 - ANCHOR_EXACT_M**2, 0.0)
+
+
 def _solved_points(
     td: TrialData, al: Alignment, r: Route, anchors: tuple[Anchor, ...]
 ) -> list[tuple[str, float, float, float, str]]:
     """Stops of a trial with keyframes, where the route solver (``route_solve``) puts them. A stop with a keyframe on
-    it is the player's word for that very stop: full weight, at the keyframe. The others drift from the nearest
+    it is the player's word for that very stop: at the keyframe, full weight when it is exact; an "about here" one
+    counts for what it says (6 m: below ``CONFIRM_MIN_WEIGHT``, it cannot confirm a spot). The others
+    drift from the nearest
     keyframe of their piece (along the path, STOP_DRIFT_FRAC), the farther that one had to be moved from the
     placement the less the route around it is worth (a stop beside one that was 40 m off is most likely off as well),
     a keyframe beyond a carry or hook counts CARRY_TRUST less per break, and where the route had to bend beyond what
@@ -724,8 +732,8 @@ def _solved_points(
     for i, kind, conf, ts in td.learn_stops(r):
         own = [k for k in keys if abs(k[0].t - ts) <= ANCHOR_SAME_STOP_S]
         if own:
-            a = own[0][0]
-            out.append((kind, a.x, a.y, 1.0, td.key))
+            a = min((k[0] for k in own), key=lambda v: (abs(v.t - ts), v.sigma_m))
+            out.append((kind, a.x, a.y, 1.0 / (1.0 + _doubt2(a) / 9.0), td.key))
             continue
         p = piece_of(ts)
         if p < 0:
@@ -733,7 +741,7 @@ def _solved_points(
         here = float(r.length[i])
         a, at, ap, off = min(keys, key=lambda k: (abs(k[2] - p), abs(k[1] - here)))
         x, y = sol.at(ts, t)
-        drift = math.hypot(STOP_DRIFT_FRAC * abs(at - here), off)
+        drift = math.sqrt((STOP_DRIFT_FRAC * (at - here)) ** 2 + off**2 + _doubt2(a))
         strain = max(float(sol.strain[i]), 1.0)
         w = conf * (CARRY_TRUST ** abs(ap - p)) / (1.0 + (drift / 3.0) ** 2) / strain**2
         out.append((kind, x, y, w, td.key))

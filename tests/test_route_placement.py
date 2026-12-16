@@ -99,3 +99,16 @@ def test_a_keyframe_on_a_stop_is_learned_at_full_weight_and_auto_ones_never(tmp_
     hit = [g for g in after if math.hypot(g["x"] - 71.0, g["y"] - 13.0) < 0.1]
     assert len(hit) == 1 and hit[0]["weight"] == pytest.approx(1.0)
     assert all(g["weight"] < 0.5 for g in after if g is not hit[0])  # beside a keyframe that was moved far
+
+
+def test_an_about_here_keyframe_teaches_less_than_an_exact_one_and_cannot_confirm_a_spot(tmp_path, arena):
+    """The player said "about here": learning must not turn that into a precise generator spot."""
+    from deadbymapper.localization.layout_learning import CONFIRM_MIN_WEIGHT
+
+    weight = {}
+    for name, sigma in (("exact", 2.0), ("about", 6.0)):
+        store, [(sid, item, _res)] = _store(tmp_path / name, arena)
+        t = next(float(s["t0_s"]) for s in item["stops"] if s["what"] == "generator")
+        place_trial(store, sid, 0, 40.0, 50.0, 0.0, anchors=[Anchor(t, "generator", 41.0, 52.0, sigma)])
+        weight[name] = next(w for x, y, w, _n in _spots(store, arena) if math.hypot(x - 41.0, y - 52.0) < 0.1)
+    assert weight["about"] < CONFIRM_MIN_WEIGHT < weight["exact"]
