@@ -55,6 +55,18 @@ from .playback import (
 )
 from .quality import checkpoints_of, quality_view
 from .views.common import _f, _i, _plain, _r
+from .views.pane import (
+    PANE_MODES,
+    PANE_OPACITY_MAX,
+    PANE_OPACITY_MIN,
+    clamp_opacity,
+    norm_map_callouts,
+    norm_map_view,
+    norm_pane_mode,
+    norm_pane_window,
+    pane_keys,
+    pane_visible,
+)
 
 log = logging.getLogger(__name__)
 
@@ -101,10 +113,6 @@ DISPLAY_LABEL = {
 }
 
 
-# Pane see-through range. Below 40 % the header text loses contrast over bright scenes (QA composites
-# over real game frames); 100 % is the old solid card.
-PANE_OPACITY_MIN = 0.4
-PANE_OPACITY_MAX = 1.0
 SETTINGS_SAVE_DELAY_MS = 600  # slider drags write settings.json once, after the hand stops
 ROUTE_POINTS = 360  # post-match route: enough for a smooth polyline, cheap for the scene graph
 MODE_BY_STATE = {
@@ -114,12 +122,6 @@ MODE_BY_STATE = {
 }
 
 
-# When the pane is shown (settings.ui.pane_mode) and how (settings.ui.pane_window).
-PANE_MODES = ("auto", "on", "off")
-PANE_WINDOWS = ("overlay", "window")
-# Map detail (settings.ui.map_callouts / map_tiles): which callout labels the map carries.
-MAP_CALLOUTS = ("clock", "zones", "off")
-AUTO_PANE_MODES = frozenset({"loading", "match", "review"})  # "auto": loading screen -> scoreboard
 # Mouse turn rate the player may type in (degrees of camera yaw per mouse count). Outside this the
 # number is a typo: 0.001 deg = 360 000 counts per turn, 2 deg = 180 counts per turn.
 DPC_MIN = 0.001
@@ -159,56 +161,6 @@ SNAP_GATE_M = 8.0
 # placement so far, shown from the first generator on (the player asked for it, 2026-11-10). What was
 # found and the recent route are drawn through it and move with it when it is corrected.
 MAPPED_STATUSES = (PoseStatus.LOCKED, PoseStatus.CONVERGING, PoseStatus.LOST, PoseStatus.SEARCHING)
-
-
-# The pane's key strip (lowest row): one cell per app key that has a glyph (MarkGlyph). There is no pallet
-# key - pallets are noticed by themselves.
-PANE_KEY_KINDS = ("floor_change", "minimap", "note", "generator", "exit_gate")
-
-
-def pane_keys(hotkeys: dict[int, str]) -> list[dict[str, str]]:
-    """The live keymap's own keys as strip cells, in key order: a rebound key moves, a removed one goes."""
-    from ..input.keymap import VK_NAME
-
-    return [
-        {"key": VK_NAME.get(vk, f"0x{vk:02X}"), "kind": kind}
-        for vk, kind in sorted(hotkeys.items())
-        if kind in PANE_KEY_KINDS
-    ]
-
-
-def clamp_opacity(v: float) -> float:
-    if not math.isfinite(v):
-        return PANE_OPACITY_MAX
-    return round(min(max(float(v), PANE_OPACITY_MIN), PANE_OPACITY_MAX), 2)
-
-
-def norm_pane_mode(v: Any) -> str:
-    return v if v in PANE_MODES else "auto"
-
-
-def norm_pane_window(v: Any) -> str:
-    return v if v in PANE_WINDOWS else "overlay"
-
-
-def norm_map_callouts(v: Any) -> str:
-    return v if v in MAP_CALLOUTS else "clock"
-
-
-MAP_VIEWS = ("2d", "3d")
-
-
-def norm_map_view(v: Any) -> str:
-    return v if v in MAP_VIEWS else "3d"
-
-
-def pane_visible(pane_mode: str, mode: str, *, dismissed: bool = False) -> bool:
-    """Is the minimap pane shown? "on"/"off" are the player's word; "auto" follows the trial."""
-    if pane_mode == "on":
-        return True
-    if pane_mode == "off":
-        return False
-    return mode in AUTO_PANE_MODES and not dismissed
 
 
 def parse_turn_rate(value: Any, unit: str) -> float | None:
