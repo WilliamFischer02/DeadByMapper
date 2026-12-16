@@ -54,6 +54,25 @@ also works.
   shortcuts (Desktop, and `%APPDATA%\Microsoft\Windows\Start Menu\Programs`). Your settings and
   recordings stay in `%LOCALAPPDATA%\DeadByMapper` until you delete that folder too.
 
+## Background recorder (records while the app is closed or being rebuilt)
+`DeadByMapper.exe --recorder` has no window. **It records even when Learn mode is OFF** (you start it on
+purpose), and ONLY while Dead by Daylight runs and the app is closed. It records
+your trials exactly like Learn mode (picture with the other players' names blacked out, the game's own
+sound only, your game keys and F9 / F10 / F8 / F6 marks, one session per trial, nothing under 5 GB free)
+into the normal recordings folder. Start the app and the recorder hands over in about a second (a trial in
+progress is split in two sessions; the app records the rest only if its own Learn mode is on); close the
+app and the recorder takes over again. It never learns by itself - the app digests its sessions later and
+applies its footage budget to them. It reads `settings.json` (capture and audio options) but never writes
+it, and records whatever the Learn mode switch there says.
+- Install / update / start / stop / status: `powershell -ExecutionPolicy Bypass -File scripts\recorder.ps1 <action>`.
+  It runs from its own copy (`%LOCALAPPDATA%\Programs\DeadByMapperRecorder\DeadByMapperRecorder.exe`), so
+  rebuilding the app never blocks it. `update` after a build: stop, copy, start again.
+- Stop is a request file (`%LOCALAPPDATA%\DeadByMapper\recorder.stop`): a clean exit, never a kill.
+- What it is doing: `recorder.ps1 status`, `%LOCALAPPDATA%\DeadByMapper\recorder.status.json`, its log
+  `logs\recorder.log`, and one line in the app's log at every app start (`background recorder: ...`).
+- It never deletes anything: above your footage budget + 10 GB it pauses until the app has tidied up.
+- No autostart, service, scheduled task or registry entry: after a sign-out or reboot, start it again.
+
 ## Fair play (read docs/FAIR_PLAY.md)
 DeadByMapper only observes what you already perceive:
 - your screen;

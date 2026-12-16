@@ -282,5 +282,131 @@
     ],
     "source": "clock and words: tools/final.json of ameljavaid/dbd-clock-overlay (MIT, github.com/ameljavaid/dbd-clock-overlay), positions following Hens' callout sheets (clock system: 12 = top middle of the sheet, then clockwise; hens333.com/callouts); zones: computed by tools/import_callouts.py - this frame's bbox cut in thirds, keypad numbering 7 8 9 / 4 5 6 / 1 2 3 (as on KaiserAleex's numbered-zone maps), each at the centroid of its playable part",
     "verified": false
+  },
+  "expected": {
+    "spots": [],
+    "main_building": "unknown",
+    "killer_shack": "unknown",
+    "tile_slots": "fixed",
+    "exit_gates": "varies",
+    "mirrored_or_rotated": "unknown",
+    "facts": [
+      {
+        "about": "layout",
+        "claim": "The outer walls never change between iterations of a map (8 m segments).",
+        "quote": "The Wiki measures Map Sizes based on the length and structure of the outer walls surrounding all outdoor Maps, as it was discovered that they are constructed from segments that are exactly 8 metres in length (column to column) and never change between different iterations of a Map.",
+        "source_url": "https://deadbydaylight.wiki.gg/wiki/Realms",
+        "accessed": "2026-12-15",
+        "status": "read"
+      },
+      {
+        "about": "tile_slots",
+        "claim": "Minor tiles are placed and rotated randomly; major tiles with large structures tend to stay in the same location.",
+        "quote": "The Trial Grounds in Dead by Daylight come in a variety of sizes and consists of Tiles that are placed semi-procedurally between different Trials on the same Map. Minor tiles can be placed and rotated randomly, whereas major tiles with large structures tend to remain in the same location. Most Map tiles come in one of three sizes: 16x16, 16x32, or 32x32 metres.",
+        "source_url": "https://deadbydaylight.wiki.gg/wiki/Realms",
+        "accessed": "2026-12-15",
+        "status": "read"
+      },
+      {
+        "about": "generators",
+        "claim": "7 generators per ranked trial in predetermined locations; more possible locations than generators.",
+        "quote": "A regular ranked Trial spawns a total of 7 Generators in predetermined locations throughout the environment. As there are more possible spawn locations than Generators, whether one spawns in a given location or not varies between Trials on the same Map.",
+        "source_url": "https://deadbydaylight.wiki.gg/wiki/Generators",
+        "accessed": "2026-12-15",
+        "status": "read"
+      },
+      {
+        "about": "exit_gates",
+        "claim": "2 exit gates, located randomly in the outer border wall (3 in 2v8); placement logic changed in 8.1.0.",
+        "quote": "All regular Maps spawn with 2 Exit Gates, which are located randomly in the outer border wall surrounding the perimeter of the Map.",
+        "source_url": "https://deadbydaylight.wiki.gg/wiki/Exit_Gates",
+        "accessed": "2026-12-15",
+        "status": "read"
+      },
+      {
+        "about": "tile_slots",
+        "claim": "Tile CATEGORY per slot is fixed per map; which tile of the category and its rotation are random (2023 guide, 7.4.0).",
+        "quote": "the category of tile will always be in the same spot every time you load into that specific map. What is random is which tile is generated within that category, and which way it is rotated.",
+        "source_url": "https://steamcommunity.com/sharedfiles/filedetails/?id=2904838739",
+        "accessed": "2026-12-15",
+        "status": "read"
+      },
+      {
+        "about": "main_building",
+        "claim": "Main building layout fixed per map, may be rotated; the killer shack is always the same except for orientation (2023 guide, 7.4.0).",
+        "quote": "will always have the same layout on its particular map ... They may also be rotated in different orientations ... many maps always have the main building in the same orientation. / [Killer Shack] is always the same, except for orientation.",
+        "source_url": "https://steamcommunity.com/sharedfiles/filedetails/?id=2904838739",
+        "accessed": "2026-12-15",
+        "status": "read"
+      },
+      {
+        "about": "layout",
+        "claim": "The environment has split into two distinct biomes. A rocky and bare area that will give players a more open space to explore. A destroyed vehicle encased on spiky rocks serves as a testament of a fie",
+        "quote": "The environment has split into two distinct biomes. A rocky and bare area that will give players a more open space to explore. A destroyed vehicle encased on spiky rocks serves as a testament of a fierce battle and can now serve as a landmark. On the opposite side of the map, a lush and busy jungle will give the players a claustrophobic feeling even outside.",
+        "source_url": "https://deadbydaylight.wiki.gg/wiki/Dvarka_Deepwood",
+        "accessed": "2026-12-15",
+        "status": "read"
+      },
+      {
+        "about": "other",
+        "claim": "The wreck of the Nostromo is a large single-story building potentially containing a staircase leading to the Basement on the outside.",
+        "quote": "The wreck of the Nostromo is a large single-story building potentially containing a staircase leading to the Basement on the outside.",
+        "source_url": "https://deadbydaylight.wiki.gg/wiki/Nostromo_Wreckage",
+        "accessed": "2026-12-15",
+        "status": "read"
+      },
+      {
+        "about": "tile_slots",
+        "claim": "The Narcissus Space Shuttle is a secondary landmark on the Nostromo Wreckage Map.",
+        "quote": "The Narcissus Space Shuttle is a secondary landmark on the Nostromo Wreckage Map.",
+        "source_url": "https://deadbydaylight.wiki.gg/wiki/Nostromo_Wreckage",
+        "accessed": "2026-12-15",
+        "status": "read"
+      },
+      {
+        "about": "tile_slots",
+        "claim": "The shuttle features four entrances and sits at the corner of the Map.",
+        "quote": "The shuttle features four entrances and sits at the corner of the Map.",
+        "source_url": "https://deadbydaylight.wiki.gg/wiki/Nostromo_Wreckage",
+        "accessed": "2026-12-15",
+        "status": "read"
+      },
+      {
+        "about": "other",
+        "claim": "The Space Shuttle potentially contains the entrance to the Basement.",
+        "quote": "The Space Shuttle potentially contains the entrance to the Basement.",
+        "source_url": "https://deadbydaylight.wiki.gg/wiki/Nostromo_Wreckage",
+        "accessed": "2026-12-15",
+        "status": "read"
+      },
+      {
+        "about": "other",
+        "claim": "The Nostromo Wreckage Map spawns the dead body of a cosmonaut in a random location.",
+        "quote": "The Nostromo Wreckage Map spawns the dead body of a cosmonaut in a random location.",
+        "source_url": "https://deadbydaylight.wiki.gg/wiki/Nostromo_Wreckage",
+        "accessed": "2026-12-15",
+        "status": "read"
+      },
+      {
+        "about": "exit_gates",
+        "claim": "The Exit Gates on the Nostromo Wreckage Map have largely predictable spawns (described from the Map outline's perspective with the main building at the top): One of them will spawn along the straight ",
+        "quote": "The Exit Gates on the Nostromo Wreckage Map have largely predictable spawns (described from the Map outline's perspective with the main building at the top): One of them will spawn along the straight wall segment on the left side of the Map. The other one will spawn along the top half of the long, straight wall segment on the right side of the Map.",
+        "source_url": "https://deadbydaylight.wiki.gg/wiki/Nostromo_Wreckage",
+        "accessed": "2026-12-15",
+        "status": "read"
+      }
+    ],
+    "checks": [
+      {
+        "kind": "generator",
+        "trials": 0,
+        "stops": 0,
+        "hit_m": 8.0,
+        "verdict": "too_few_stops",
+        "checked": "2026-12-15"
+      }
+    ],
+    "verified": false,
+    "imported": "2026-12-15"
   }
 }

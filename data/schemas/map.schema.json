@@ -322,6 +322,278 @@
       "title": "ExitGateCandidate",
       "type": "object"
     },
+    "ExpectedLayout": {
+      "additionalProperties": false,
+      "description": "Published possible spots and what is fixed on this map - public knowledge, ``verified`` is always false until\nan in-game check. The localizer does NOT read this; the fitter reads it through ``expected_spots``.",
+      "properties": {
+        "spots": {
+          "items": {
+            "$ref": "#/$defs/ExpectedSpot"
+          },
+          "title": "Spots",
+          "type": "array"
+        },
+        "main_building": {
+          "default": "unknown",
+          "enum": [
+            "fixed",
+            "varies",
+            "unknown"
+          ],
+          "title": "Main Building",
+          "type": "string"
+        },
+        "killer_shack": {
+          "default": "unknown",
+          "enum": [
+            "fixed",
+            "varies",
+            "unknown"
+          ],
+          "title": "Killer Shack",
+          "type": "string"
+        },
+        "tile_slots": {
+          "default": "unknown",
+          "enum": [
+            "fixed",
+            "varies",
+            "unknown"
+          ],
+          "title": "Tile Slots",
+          "type": "string"
+        },
+        "exit_gates": {
+          "default": "unknown",
+          "enum": [
+            "fixed",
+            "varies",
+            "unknown"
+          ],
+          "title": "Exit Gates",
+          "type": "string"
+        },
+        "mirrored_or_rotated": {
+          "default": "unknown",
+          "description": "Whether the whole layout is mirrored / turned between trials.",
+          "enum": [
+            "never",
+            "sometimes",
+            "unknown"
+          ],
+          "title": "Mirrored Or Rotated",
+          "type": "string"
+        },
+        "facts": {
+          "items": {
+            "$ref": "#/$defs/LayoutFact"
+          },
+          "title": "Facts",
+          "type": "array"
+        },
+        "checks": {
+          "items": {
+            "$ref": "#/$defs/SpotCheck"
+          },
+          "title": "Checks",
+          "type": "array"
+        },
+        "verified": {
+          "const": false,
+          "default": false,
+          "title": "Verified",
+          "type": "boolean"
+        },
+        "imported": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "ISO date tools/import_spots.py wrote this block.",
+          "title": "Imported"
+        }
+      },
+      "title": "ExpectedLayout",
+      "type": "object"
+    },
+    "ExpectedSpot": {
+      "additionalProperties": false,
+      "description": "A POSSIBLE place of an object, from PUBLIC map knowledge (a wiki sentence, a published layout diagram, a\ncallout sheet) registered into this map's frame. Never verified in game, never a candidate of the localizer's\n``generators`` / ``exit_gates`` lists: a fitter may try a detected object against it, nothing more.\n\n``stability`` says what can move it between trials:\n``fixed``    - the source says it is in the same place every trial (still unverified by us);\n``anchored`` - inside / at a building or landmark whose own position may differ between trials;\n``tile``     - somewhere inside a tile slot whose contents and rotation are random per trial\n               (``sigma_m`` then covers the tile, not a point);\n``unknown``  - nobody says.",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "generator",
+            "exit_gate",
+            "main_building",
+            "killer_shack",
+            "hook",
+            "totem",
+            "basement"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "pos_m": {
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Pos M",
+          "type": "array"
+        },
+        "floor": {
+          "default": "ground",
+          "title": "Floor",
+          "type": "string"
+        },
+        "sigma_m": {
+          "description": "1-sigma radius of the object around pos_m, incl. registration error.",
+          "exclusiveMinimum": 0,
+          "title": "Sigma M",
+          "type": "number"
+        },
+        "weight": {
+          "description": "Relative trust for a fitter (source quality x stability x measured check); not a spawn chance.",
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "title": "Weight",
+          "type": "number"
+        },
+        "p_present": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Chance that the object is at this spot in one 1v4 trial, if a source says so.",
+          "title": "P Present"
+        },
+        "stability": {
+          "default": "unknown",
+          "enum": [
+            "fixed",
+            "anchored",
+            "tile",
+            "unknown"
+          ],
+          "title": "Stability",
+          "type": "string"
+        },
+        "anchor": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Structure / tile-slot id or landmark name the spot derives from.",
+          "title": "Anchor"
+        },
+        "source": {
+          "description": "Attribution: who published it and what exactly was used.",
+          "minLength": 1,
+          "title": "Source",
+          "type": "string"
+        },
+        "source_url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Url"
+        },
+        "accessed": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "ISO date the source was read.",
+          "title": "Accessed"
+        },
+        "patch": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Game patch the source describes, if known.",
+          "title": "Patch"
+        },
+        "quote": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The source's own words, when the spot comes from text.",
+          "title": "Quote"
+        },
+        "note": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Note"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "pos_m",
+        "sigma_m",
+        "weight",
+        "source"
+      ],
+      "title": "ExpectedSpot",
+      "type": "object"
+    },
     "Floor": {
       "additionalProperties": false,
       "description": "One level of a map. ``MapData.floors`` lists them BOTTOM TO TOP, and every floor uses the map's one frame:\n(x, y) is the same place on every floor, so a staircase connects the same spot on both ends.\n\nThe per-floor fields are optional: a single-floor map keeps ``floors = [ground]`` and the map-level\n``bounds_polygon_m``. On a multi-floor map the map-level bounds are the FOOTPRINT (union of the floors) - the\nhonest 2-D outline for anything that does not know floors yet.",
@@ -432,6 +704,83 @@
         "name"
       ],
       "title": "Floor",
+      "type": "object"
+    },
+    "LayoutFact": {
+      "additionalProperties": false,
+      "description": "One sourced statement about what stays put on this map between trials.",
+      "properties": {
+        "about": {
+          "enum": [
+            "main_building",
+            "killer_shack",
+            "tile_slots",
+            "exit_gates",
+            "generators",
+            "layout",
+            "other"
+          ],
+          "title": "About",
+          "type": "string"
+        },
+        "claim": {
+          "minLength": 1,
+          "title": "Claim",
+          "type": "string"
+        },
+        "quote": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Quote"
+        },
+        "source_url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Url"
+        },
+        "accessed": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Accessed"
+        },
+        "status": {
+          "default": "read",
+          "description": "read = quoted from the source URL; measured = from the owner's trials; guess = inference.",
+          "enum": [
+            "read",
+            "measured",
+            "guess"
+          ],
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "about",
+        "claim"
+      ],
+      "title": "LayoutFact",
       "type": "object"
     },
     "Overlay": {
@@ -612,6 +961,153 @@
         "pos_m"
       ],
       "title": "SpawnCandidate",
+      "type": "object"
+    },
+    "SpotCheck": {
+      "additionalProperties": false,
+      "description": "How the published spots of one kind did against the stops the player placed by hand (tools/import_spots.py\n--check): distance from each placed stop to the nearest published spot vs. uniform random points in the outline.",
+      "properties": {
+        "kind": {
+          "default": "generator",
+          "enum": [
+            "generator",
+            "exit_gate",
+            "main_building",
+            "killer_shack",
+            "hook",
+            "totem",
+            "basement"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "trials": {
+          "minimum": 0,
+          "title": "Trials",
+          "type": "integer"
+        },
+        "stops": {
+          "minimum": 0,
+          "title": "Stops",
+          "type": "integer"
+        },
+        "median_m": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Median placed-stop -> nearest spot distance.",
+          "title": "Median M"
+        },
+        "chance_median_m": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Same for uniform random points inside the outline.",
+          "title": "Chance Median M"
+        },
+        "hit_rate": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Fraction of placed stops within HIT_M of a spot.",
+          "title": "Hit Rate"
+        },
+        "chance_hit_rate": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Chance Hit Rate"
+        },
+        "hit_m": {
+          "default": 8.0,
+          "title": "Hit M",
+          "type": "number"
+        },
+        "p_value": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Chance of a median this small from random stops.",
+          "title": "P Value"
+        },
+        "verdict": {
+          "enum": [
+            "better_than_chance",
+            "no_better_than_chance",
+            "too_few_stops"
+          ],
+          "title": "Verdict",
+          "type": "string"
+        },
+        "checked": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "ISO date of the check.",
+          "title": "Checked"
+        },
+        "note": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "How good the reference was (e.g. placed trials vs each other).",
+          "title": "Note"
+        }
+      },
+      "required": [
+        "trials",
+        "stops",
+        "verdict"
+      ],
+      "title": "SpotCheck",
       "type": "object"
     },
     "Structure": {
@@ -1085,6 +1581,18 @@
         }
       ],
       "default": null
+    },
+    "expected": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ExpectedLayout"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Published possible generator / gate / building spots (public knowledge, unverified). NOT read by the localizer; see expected_spots()."
     },
     "sources": {
       "items": {
