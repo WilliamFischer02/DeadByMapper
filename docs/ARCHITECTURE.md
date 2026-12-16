@@ -52,6 +52,7 @@
 | `sim` | path planner, scripted survivor/killer, demo driver | `run_gen_scenario` |
 | `ui` | view-model bridge, theme tokens, QML windows/components | `AppBridge` |
 | `app.py` | composition root per run mode (live / demo / replay) | `App` |
+| `learn_capture.py` | learn mode's recording of a live run: a session per trial (events + picture + sound), the idle trail, the stored-video name mask, the session context; wired by `App` | `LearnCapture` |
 
 ## Event catalogue (core/events.py is authoritative)
 | Group | Events | Producer -> consumer |
