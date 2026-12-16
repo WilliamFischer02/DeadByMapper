@@ -201,3 +201,28 @@ def test_nothing_is_cleared_when_nothing_is_shown(rig):
     rig.state(MatchState.LOBBY, 30)
     rig.state(MatchState.IN_MATCH, 60)
     assert rig.cleared == [] and rig.shown() is None
+
+
+def test_spectating_after_a_while_on_the_scoreboard_keeps_the_own_trials_map_and_finds(rig):
+    """Review 17, case A: 25 s on the scoreboard, then SPECTATE - "a trial began" cleared the map, and the finds of
+    the player's own trial with it."""
+    from deadbymapper.core.events import InteractionKind, InteractionObserved, PlayerStatus, PlayerStatusObserved
+
+    rig.trial(CT)
+    rig.bus.publish(InteractionObserved(ts_ns=rig.t + 1, kind=InteractionKind.GENERATOR, active=True))
+    rig.bus.publish(InteractionObserved(ts_ns=rig.t + 2, kind=InteractionKind.GENERATOR, active=False))
+    finds = rig.model.snapshot().discovered
+    rig.bus.publish(PlayerStatusObserved(ts_ns=rig.t + 3, status=PlayerStatus.DEAD))
+    rig.state(MatchState.POST_MATCH, 300)
+    rig.state(MatchState.IN_MATCH, 25)
+    assert rig.shown() == CT and rig.cleared == [] and rig.model.snapshot().discovered == finds
+    rig.state(MatchState.POST_MATCH, 60)
+    rig.trial(None)  # the next own trial: nothing of the old one is left
+    assert rig.shown() is None and len(rig.cleared) == 1 and rig.model.snapshot().own_trial
+
+
+def test_minutes_after_the_scoreboard_a_trial_is_a_new_one_even_without_lobby_and_loading(rig):
+    rig.trial(CT)
+    rig.state(MatchState.POST_MATCH, 300)
+    rig.state(MatchState.IN_MATCH, 180)
+    assert rig.shown() is None and len(rig.cleared) == 1

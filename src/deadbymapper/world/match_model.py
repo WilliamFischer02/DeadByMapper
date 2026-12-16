@@ -290,8 +290,8 @@ class MatchSnapshot:
     mark_kind: str = ""
     mark_find: int = -1
     # The route segment the player is in (0 from the trial's start; see SEGMENT_BREAKS), why the last one ended
-    # ("" | "carry" | "hook" | "unhook"), the length walked since the trial began (route frame, metres), and the
-    # current segment's trail: (route x, route y, walked_m at that point), oldest first.
+    # ("" | "carry" | "hook" | "unhook" | "screen": the route restarted), the length walked since the trial began
+    # (route frame, metres), and the current segment's trail: (route x, route y, walked_m at that point), oldest first.
     segment: int = 0
     segment_cause: str = ""
     walked_m: float = 0.0
@@ -310,13 +310,21 @@ class MatchSnapshot:
     seg_links: tuple[tuple[int, int, float, float, float, float], ...] = ()
 
 
-def spectating(left_the_trial: bool, outcome: str, manual: bool) -> bool:
-    """Is the trial being entered NOT the player's own? The player's own end (``outcome``: death / escape, from
-    their status or the result screen) came first, and neither a lobby nor a loading screen has been seen since
-    (``left_the_trial``): SPECTATE goes straight from the scoreboard into another camera. One of the two is
-    enough - a missed loading screen must not cost the player the dot for a whole trial of their own. A trial
-    started by hand is the player's word that it is theirs."""
-    return bool(outcome) and not left_the_trial and not manual
+# The scoreboard straight into a trial: SPECTATE, or a scoreboard misread in the middle of a trial. Longer than this and
+# both the lobby and the loading screen were missed: a new trial (blinding the player's own trial is the worse fault).
+SCOREBOARD_MAX_S = 120.0
+
+
+def reentry(prev: MatchState, left_the_trial: bool, away_s: float, outcome: str, manual: bool) -> str:
+    """What the trial being entered is: "new" (the player's own next trial), "spectate" (another player's camera) or
+    "same" (the trial that was running). Only the scoreboard leads into SPECTATE, so anything but a step straight from
+    it, with neither a lobby nor a loading screen since (``left_the_trial``), is a new trial; so is one started by
+    hand. From the scoreboard it is SPECTATE when the player's own end (``outcome``: death / escape) was read. When it
+    was not, nothing says the trial is over: it goes on and keeps what it has (recorded 2026-12-14: the third hook,
+    no "dead" read, scoreboard, 4 s of another camera - which emptied the whole trial)."""
+    if manual or left_the_trial or prev != MatchState.POST_MATCH or away_s > SCOREBOARD_MAX_S:
+        return "new"
+    return "spectate" if outcome else "same"
 
 
 def _turn(x: float, y: float, deg: float) -> tuple[float, float]:
@@ -356,6 +364,7 @@ class MatchModel:
         self._last_trail_t = 0
         self._active_gen: str | None = None
         self._left_trial = True  # a lobby or loading screen since the last trial (or no trial yet)
+        self._left_match_ns = 0  # when IN_MATCH was left last (see reentry)
         self._match_start_ns: int | None = None
         self._terror_ns: int | None = None
         self._gen_change_ns: int | None = None  # when gens_remaining last dropped (cue de-duplication)
@@ -454,13 +463,25 @@ class MatchModel:
             if not self._snap.own_trial:
                 self._publish(own_trial=True)
         entering = e.state == MatchState.IN_MATCH and self._snap.match_state != MatchState.IN_MATCH
-        if entering and spectating(self._left_trial, self._snap.outcome, e.manual):
+        if e.state != MatchState.IN_MATCH and self._snap.match_state == MatchState.IN_MATCH:
+            self._left_match_ns = e.ts_ns
+        what = ""
+        if entering:
+            away_s = ns_to_s(e.ts_ns - self._left_match_ns)
+            what = reentry(self._snap.match_state, self._left_trial, away_s, self._snap.outcome, e.manual)
+        if what == "spectate":
             # another player's camera after the own end: keep the own trial (outcome, finds, route) as it was
             self._active_discovery = self._let_go = self._done = None
             self._active_gen = None
             self._publish(own_trial=False, match_state=e.state, role=e.role, manual_trial=False)
             return
-        if entering:
+        if what == "same":
+            # The finds, the counter and the route stay - but the localizer starts its route at zero again: a break.
+            self._active_gen = None
+            self._rel_history.clear()
+            self._last_rel = None
+            self._break_segment("screen")
+        elif entering:
             self._left_trial = False
             self._match_start_ns = e.ts_ns
             self._trail.clear()
@@ -573,6 +594,23 @@ class MatchModel:
                 if xy is not None:
                     self._discovered[i] = replace(d, mx=round(xy[0], 2), my=round(xy[1], 2), pin=quality)
 
+    def _break_segment(self, cause: str) -> None:
+        """The route's frame is lost here (a carry, a hook, the route restarted): the next segment begins."""
+        if self._seg_trail:
+            self._past_trails[self._segment] = tuple(self._seg_trail)
+            self._trim_past_trails()
+        self._segment += 1
+        self._seg_trail.clear()
+        self._active_discovery = self._let_go = self._done = None
+        self._visited = {}
+        self._publish(
+            segment=self._segment,
+            segment_cause=cause,
+            seg_trail=(),
+            past_trails=tuple(sorted(self._past_trails.items())),
+        )
+        self._realign()
+
     def _on_status(self, e: PlayerStatusObserved) -> None:
         if not self._snap.own_trial:
             return  # the spectated player's portrait: not the player's own status, outcome or segments
@@ -584,20 +622,7 @@ class MatchModel:
         if not cause and prev == PlayerStatus.HOOKED and e.status not in (PlayerStatus.HOOKED, PlayerStatus.DEAD):
             cause = "unhook"
         if cause and self._snap.match_state == MatchState.IN_MATCH:
-            if self._seg_trail:
-                self._past_trails[self._segment] = tuple(self._seg_trail)
-                self._trim_past_trails()
-            self._segment += 1
-            self._seg_trail.clear()
-            self._active_discovery = self._let_go = self._done = None
-            self._visited = {}
-            self._publish(
-                segment=self._segment,
-                segment_cause=cause,
-                seg_trail=(),
-                past_trails=tuple(sorted(self._past_trails.items())),
-            )
-            self._realign()
+            self._break_segment(cause)
         self._publish(player_status=e.status, outcome=outcome)
 
     def _on_interaction(self, e: InteractionObserved) -> None:
@@ -726,6 +751,8 @@ class MatchModel:
         (never averaged). Returns "linked" | "kept" | "removed" | "refused". No event is wired to this yet."""
         a, b = int(seg_a), int(seg_b)
         if a == b or min(a, b) < 0 or max(a, b) > self._segment or not spread_m > 0:
+            return "refused"
+        if not all(math.isfinite(float(v)) for v in (turn_deg, shift_m[0], shift_m[1], spread_m)):
             return "refused"
         t = (float(turn_deg) % 360.0, float(shift_m[0]), float(shift_m[1]))
         if a > b:

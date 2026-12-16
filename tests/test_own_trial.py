@@ -14,6 +14,7 @@ from deadbymapper.core.events import (
     Role,
 )
 from deadbymapper.ui import around as ar
+from deadbymapper.world import match_model as mm
 from test_find_segments import S, _at, _cp, _feed, _model, _start, _status, _walk
 
 
@@ -91,3 +92,38 @@ def test_a_lobby_after_spectating_ends_it_too():
     bus.publish(MatchStateChanged(ts_ns=200 * S, state=MatchState.LOBBY))
     _feed(bus, [_start(210), _at(210.5, 0.0), _cp(211.0)])
     assert m.snapshot().own_trial and len(m.snapshot().discovered) == 1
+
+
+def test_an_unread_death_then_spectate_keeps_the_whole_trial():
+    """Recorded 2026-12-14_225434: the third hook, no "dead" read, the scoreboard, 4 s of another camera, the
+    scoreboard. The re-entry used to reset everything (review 17, case B)."""
+    m, bus = _model()
+    _feed(bus, [MatchStateChanged(ts_ns=0, state=MatchState.LOADING), _start(1), _at(1.1, 0.0), _cp(2.0)])
+    _feed(bus, _walk(3.0, 0.0, 30.0))
+    own = m.snapshot()
+    bus.publish(MatchStateChanged(ts_ns=130 * S, state=MatchState.POST_MATCH))
+    bus.publish(MatchStateChanged(ts_ns=134 * S, state=MatchState.IN_MATCH, role=Role.SURVIVOR))
+    s = m.snapshot()
+    assert s.own_trial and s.discovered == own.discovered and s.walked_m == own.walked_m
+    # the localizer's route starts at zero again there: another segment, never a jump drawn in the trail
+    assert s.segment == own.segment + 1 and s.segment_cause == "screen" and s.seg_trail == ()
+    assert dict(s.past_trails)[own.segment] == own.seg_trail
+    _feed(bus, [_at(134.5, 0.0), _cp(135.0)])
+    assert len(m.snapshot().discovered) == 2 and m.snapshot().discovered[1].segment == s.segment
+
+
+def test_the_rule_for_a_trial_that_is_entered():
+    post, menu = MatchState.POST_MATCH, MatchState.MENU
+    assert mm.reentry(post, False, 10.0, "dead", False) == "spectate"
+    assert mm.reentry(post, False, 10.0, "", False) == "same"
+    assert mm.reentry(post, True, 10.0, "dead", False) == "new"  # a lobby or loading screen since
+    assert mm.reentry(post, False, 10.0, "dead", True) == "new"  # by hand
+    assert mm.reentry(menu, False, 10.0, "dead", False) == "new"  # SPECTATE starts from the scoreboard only
+    assert mm.reentry(post, False, mm.SCOREBOARD_MAX_S + 1, "dead", False) == "new"  # lobby AND loading missed
+
+
+def test_relink_refuses_what_is_not_a_number():
+    m, bus = _own_trial_then_death()
+    nan = float("nan")
+    for args in ((nan, (0.0, 0.0), 1.0), (0.0, (nan, 0.0), 1.0), (0.0, (0.0, float("inf")), 1.0)):
+        assert m.relink(0, 1, *args) == "refused"
