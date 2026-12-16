@@ -13,14 +13,15 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
 from deadbymapper.config.settings import Settings  # noqa: E402
-from deadbymapper.world.map_model import MapData  # noqa: E402
+from deadbymapper.world.map_model import MapData, SpawnRules  # noqa: E402
 
 OUT = ROOT / "data" / "schemas"
 
 
 def main() -> int:
     OUT.mkdir(parents=True, exist_ok=True)
-    for name, model in (("map.schema.json", MapData), ("settings.schema.json", Settings)):
+    models = (("map.schema.json", MapData), ("settings.schema.json", Settings), ("spawn_rules.schema.json", SpawnRules))
+    for name, model in models:
         schema = model.model_json_schema()
         schema["$schema"] = "https://json-schema.org/draft/2020-12/schema"
         # newline="\n": on Windows the default text mode writes CRLF and dirties the repo after every build

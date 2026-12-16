@@ -479,5 +479,326 @@
     ],
     "source": "clock and words: tools/final.json of ameljavaid/dbd-clock-overlay (MIT, github.com/ameljavaid/dbd-clock-overlay), positions following Hens' callout sheets (clock system: 12 = top middle of the sheet, then clockwise; hens333.com/callouts); zones: computed by tools/import_callouts.py - this frame's bbox cut in thirds, keypad numbering 7 8 9 / 4 5 6 / 1 2 3 (as on KaiserAleex's numbered-zone maps), each at the centroid of its playable part",
     "verified": false
+  },
+  "expected": {
+    "spots": [
+      {
+        "id": "gen_text_1",
+        "kind": "generator",
+        "pos_m": [
+          56.0,
+          24.0
+        ],
+        "floor": "ground",
+        "sigma_m": 11.2,
+        "weight": 0.28,
+        "p_present": 1.0,
+        "stability": "anchored",
+        "anchor": "main_building:The Farmhouse (upper floor)",
+        "source": "Dead by Daylight Wiki, map page (The Farmhouse (upper floor) tied to the published main building box of the tile_grid)",
+        "source_url": "https://deadbydaylight.wiki.gg/wiki/The_Thompson_House",
+        "accessed": "2026-12-15",
+        "quote": "The Farmhouse contains a Generator on the Upper Floor."
+      },
+      {
+        "id": "main_building_1",
+        "kind": "main_building",
+        "pos_m": [
+          56.0,
+          24.0
+        ],
+        "floor": "ground",
+        "sigma_m": 11.2,
+        "weight": 0.5,
+        "stability": "anchored",
+        "anchor": "M",
+        "source": "Published layout: tile_grid",
+        "note": "box 32 x 32 m"
+      },
+      {
+        "id": "killer_shack_1",
+        "kind": "killer_shack",
+        "pos_m": [
+          80.0,
+          96.0
+        ],
+        "floor": "ground",
+        "sigma_m": 4.0,
+        "weight": 0.5,
+        "stability": "anchored",
+        "anchor": "S",
+        "source": "Published layout: tile_grid"
+      },
+      {
+        "id": "gen_shack_1",
+        "kind": "generator",
+        "pos_m": [
+          80.0,
+          96.0
+        ],
+        "floor": "ground",
+        "sigma_m": 4.0,
+        "weight": 0.08,
+        "stability": "anchored",
+        "anchor": "S",
+        "source": "Published layout (tile_grid); wiki Killer_Shack: the shack may hold a generator",
+        "source_url": "https://deadbydaylight.wiki.gg/wiki/Killer_Shack"
+      },
+      {
+        "id": "gen_tile_01",
+        "kind": "generator",
+        "pos_m": [
+          16.0,
+          16.0
+        ],
+        "floor": "ground",
+        "sigma_m": 6.6,
+        "weight": 0.12,
+        "stability": "tile",
+        "anchor": "m",
+        "source": "Published layout (tile_grid); wiki Maze_Tiles: most maze tiles can hold a generator, tile contents and rotation are random per trial",
+        "source_url": "https://deadbydaylight.wiki.gg/wiki/Maze_Tiles"
+      },
+      {
+        "id": "gen_tile_02",
+        "kind": "generator",
+        "pos_m": [
+          96.0,
+          32.0
+        ],
+        "floor": "ground",
+        "sigma_m": 6.6,
+        "weight": 0.12,
+        "stability": "tile",
+        "anchor": "m",
+        "source": "Published layout (tile_grid); wiki Maze_Tiles: most maze tiles can hold a generator, tile contents and rotation are random per trial",
+        "source_url": "https://deadbydaylight.wiki.gg/wiki/Maze_Tiles"
+      },
+      {
+        "id": "gen_tile_03",
+        "kind": "generator",
+        "pos_m": [
+          32.0,
+          48.0
+        ],
+        "floor": "ground",
+        "sigma_m": 6.6,
+        "weight": 0.12,
+        "stability": "tile",
+        "anchor": "m",
+        "source": "Published layout (tile_grid); wiki Maze_Tiles: most maze tiles can hold a generator, tile contents and rotation are random per trial",
+        "source_url": "https://deadbydaylight.wiki.gg/wiki/Maze_Tiles"
+      },
+      {
+        "id": "gen_tile_04",
+        "kind": "generator",
+        "pos_m": [
+          80.0,
+          64.0
+        ],
+        "floor": "ground",
+        "sigma_m": 6.6,
+        "weight": 0.12,
+        "stability": "tile",
+        "anchor": "m",
+        "source": "Published layout (tile_grid); wiki Maze_Tiles: most maze tiles can hold a generator, tile contents and rotation are random per trial",
+        "source_url": "https://deadbydaylight.wiki.gg/wiki/Maze_Tiles"
+      },
+      {
+        "id": "gen_landmark_1",
+        "kind": "generator",
+        "pos_m": [
+          48.0,
+          80.0
+        ],
+        "floor": "ground",
+        "sigma_m": 6.6,
+        "weight": 0.08,
+        "stability": "tile",
+        "anchor": "L",
+        "source": "Published layout (tile_grid); other landmark square - guess"
+      },
+      {
+        "id": "gate_1",
+        "kind": "exit_gate",
+        "pos_m": [
+          96.0,
+          63.2
+        ],
+        "floor": "ground",
+        "sigma_m": 5.0,
+        "weight": 0.5,
+        "stability": "unknown",
+        "anchor": "layout_gate_1",
+        "source": "BHVR layout diagram (wiki AltMapOutline), green exit bar (tools/extract_layout.py); patch 8.1.0 'updated the placement of the Exit Gates' - the diagram may predate it",
+        "note": "Green exit bar on the wiki layout diagram - not verified in game, not a candidate."
+      },
+      {
+        "id": "gate_2",
+        "kind": "exit_gate",
+        "pos_m": [
+          64.1,
+          0.0
+        ],
+        "floor": "ground",
+        "sigma_m": 5.0,
+        "weight": 0.5,
+        "stability": "unknown",
+        "anchor": "layout_gate_2",
+        "source": "BHVR layout diagram (wiki AltMapOutline), green exit bar (tools/extract_layout.py); patch 8.1.0 'updated the placement of the Exit Gates' - the diagram may predate it",
+        "note": "Green exit bar on the wiki layout diagram - not verified in game, not a candidate."
+      },
+      {
+        "id": "gate_3",
+        "kind": "exit_gate",
+        "pos_m": [
+          32.9,
+          96.0
+        ],
+        "floor": "ground",
+        "sigma_m": 5.0,
+        "weight": 0.5,
+        "stability": "unknown",
+        "anchor": "layout_gate_3",
+        "source": "BHVR layout diagram (wiki AltMapOutline), green exit bar (tools/extract_layout.py); patch 8.1.0 'updated the placement of the Exit Gates' - the diagram may predate it",
+        "note": "Green exit bar on the wiki layout diagram - not verified in game, not a candidate."
+      },
+      {
+        "id": "gate_4",
+        "kind": "exit_gate",
+        "pos_m": [
+          0.0,
+          32.2
+        ],
+        "floor": "ground",
+        "sigma_m": 5.0,
+        "weight": 0.5,
+        "stability": "unknown",
+        "anchor": "layout_gate_4",
+        "source": "BHVR layout diagram (wiki AltMapOutline), green exit bar (tools/extract_layout.py); patch 8.1.0 'updated the placement of the Exit Gates' - the diagram may predate it",
+        "note": "Green exit bar on the wiki layout diagram - not verified in game, not a candidate."
+      }
+    ],
+    "main_building": "fixed",
+    "killer_shack": "fixed",
+    "tile_slots": "fixed",
+    "exit_gates": "varies",
+    "mirrored_or_rotated": "unknown",
+    "facts": [
+      {
+        "about": "layout",
+        "claim": "The outer walls never change between iterations of a map (8 m segments).",
+        "quote": "The Wiki measures Map Sizes based on the length and structure of the outer walls surrounding all outdoor Maps, as it was discovered that they are constructed from segments that are exactly 8 metres in length (column to column) and never change between different iterations of a Map.",
+        "source_url": "https://deadbydaylight.wiki.gg/wiki/Realms",
+        "accessed": "2026-12-15",
+        "status": "read"
+      },
+      {
+        "about": "tile_slots",
+        "claim": "Minor tiles are placed and rotated randomly; major tiles with large structures tend to stay in the same location.",
+        "quote": "The Trial Grounds in Dead by Daylight come in a variety of sizes and consists of Tiles that are placed semi-procedurally between different Trials on the same Map. Minor tiles can be placed and rotated randomly, whereas major tiles with large structures tend to remain in the same location. Most Map tiles come in one of three sizes: 16x16, 16x32, or 32x32 metres.",
+        "source_url": "https://deadbydaylight.wiki.gg/wiki/Realms",
+        "accessed": "2026-12-15",
+        "status": "read"
+      },
+      {
+        "about": "generators",
+        "claim": "7 generators per ranked trial in predetermined locations; more possible locations than generators.",
+        "quote": "A regular ranked Trial spawns a total of 7 Generators in predetermined locations throughout the environment. As there are more possible spawn locations than Generators, whether one spawns in a given location or not varies between Trials on the same Map.",
+        "source_url": "https://deadbydaylight.wiki.gg/wiki/Generators",
+        "accessed": "2026-12-15",
+        "status": "read"
+      },
+      {
+        "about": "exit_gates",
+        "claim": "2 exit gates, located randomly in the outer border wall (3 in 2v8); placement logic changed in 8.1.0.",
+        "quote": "All regular Maps spawn with 2 Exit Gates, which are located randomly in the outer border wall surrounding the perimeter of the Map.",
+        "source_url": "https://deadbydaylight.wiki.gg/wiki/Exit_Gates",
+        "accessed": "2026-12-15",
+        "status": "read"
+      },
+      {
+        "about": "tile_slots",
+        "claim": "Tile CATEGORY per slot is fixed per map; which tile of the category and its rotation are random (2023 guide, 7.4.0).",
+        "quote": "the category of tile will always be in the same spot every time you load into that specific map. What is random is which tile is generated within that category, and which way it is rotated.",
+        "source_url": "https://steamcommunity.com/sharedfiles/filedetails/?id=2904838739",
+        "accessed": "2026-12-15",
+        "status": "read"
+      },
+      {
+        "about": "main_building",
+        "claim": "Main building layout fixed per map, may be rotated; the killer shack is always the same except for orientation (2023 guide, 7.4.0).",
+        "quote": "will always have the same layout on its particular map ... They may also be rotated in different orientations ... many maps always have the main building in the same orientation. / [Killer Shack] is always the same, except for orientation.",
+        "source_url": "https://steamcommunity.com/sharedfiles/filedetails/?id=2904838739",
+        "accessed": "2026-12-15",
+        "status": "read"
+      },
+      {
+        "about": "tile_slots",
+        "claim": "The Sacrificial Tree and the Harvester are structures that are featured throughout all Coldwind Farm Maps.",
+        "quote": "The Sacrificial Tree and the Harvester are structures that are featured throughout all Coldwind Farm Maps.",
+        "source_url": "https://deadbydaylight.wiki.gg/wiki/Coldwind_Farm",
+        "accessed": "2026-12-15",
+        "status": "read"
+      },
+      {
+        "about": "tile_slots",
+        "claim": "Quality of Life: added new Maze Tiles and updated existing ones with additional Lockers.",
+        "quote": "Quality of Life: added new Maze Tiles and updated existing ones with additional Lockers.",
+        "source_url": "https://deadbydaylight.wiki.gg/wiki/Coldwind_Farm",
+        "accessed": "2026-12-15",
+        "status": "read"
+      },
+      {
+        "about": "tile_slots",
+        "claim": "It also updated all Realms to draw from the same pool of available Maze Tile Layouts.",
+        "quote": "It also updated all Realms to draw from the same pool of available Maze Tile Layouts.",
+        "source_url": "https://deadbydaylight.wiki.gg/wiki/Coldwind_Farm",
+        "accessed": "2026-12-15",
+        "status": "read"
+      },
+      {
+        "about": "main_building",
+        "claim": "The Farmhouse is the main Landmark on the The Thompson House Map.",
+        "quote": "The Farmhouse is the main Landmark on the The Thompson House Map.",
+        "source_url": "https://deadbydaylight.wiki.gg/wiki/The_Thompson_House",
+        "accessed": "2026-12-15",
+        "status": "read"
+      },
+      {
+        "about": "other",
+        "claim": "The Farmhouse potentially contains the entrance to the Basement.",
+        "quote": "The Farmhouse potentially contains the entrance to the Basement.",
+        "source_url": "https://deadbydaylight.wiki.gg/wiki/The_Thompson_House",
+        "accessed": "2026-12-15",
+        "status": "read"
+      }
+    ],
+    "checks": [
+      {
+        "kind": "generator",
+        "trials": 2,
+        "stops": 15,
+        "median_m": 17.5,
+        "chance_median_m": 14.8,
+        "hit_rate": 0.13,
+        "chance_hit_rate": 0.15,
+        "hit_m": 8.0,
+        "p_value": 0.9263,
+        "verdict": "no_better_than_chance",
+        "checked": "2026-12-15",
+        "note": "control: the placed trials against each other (2 pairs): median 11.4 m vs chance 18.4 m, within 8 m 0.20 vs 0.12"
+      },
+      {
+        "kind": "exit_gate",
+        "trials": 2,
+        "stops": 2,
+        "hit_m": 8.0,
+        "verdict": "too_few_stops",
+        "checked": "2026-12-15"
+      }
+    ],
+    "verified": false,
+    "imported": "2026-12-15"
   }
 }

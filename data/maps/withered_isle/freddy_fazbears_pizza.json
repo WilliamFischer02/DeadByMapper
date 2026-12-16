@@ -334,5 +334,203 @@
     "words": [],
     "source": "clock and words: tools/final.json of ameljavaid/dbd-clock-overlay (MIT, github.com/ameljavaid/dbd-clock-overlay), positions following Hens' callout sheets (clock system: 12 = top middle of the sheet, then clockwise; hens333.com/callouts); zones: computed by tools/import_callouts.py - this frame's bbox cut in thirds, keypad numbering 7 8 9 / 4 5 6 / 1 2 3 (as on KaiserAleex's numbered-zone maps), each at the centroid of its playable part",
     "verified": false
+  },
+  "expected": {
+    "spots": [
+      {
+        "id": "main_building_1",
+        "kind": "main_building",
+        "pos_m": [
+          64.0,
+          32.0
+        ],
+        "floor": "ground",
+        "sigma_m": 15.9,
+        "weight": 0.5,
+        "stability": "anchored",
+        "anchor": "M",
+        "source": "Published layout: tile_grid",
+        "note": "box 48 x 48 m"
+      },
+      {
+        "id": "gen_main_1",
+        "kind": "generator",
+        "pos_m": [
+          64.0,
+          32.0
+        ],
+        "floor": "ground",
+        "sigma_m": 15.9,
+        "weight": 0.25,
+        "stability": "anchored",
+        "anchor": "M",
+        "source": "Published layout (tile_grid); no map-page sentence: main buildings usually hold a generator (wiki Generators: landmark-building generators are usually yellow) - guess"
+      },
+      {
+        "id": "killer_shack_1",
+        "kind": "killer_shack",
+        "pos_m": [
+          96.0,
+          80.0
+        ],
+        "floor": "ground",
+        "sigma_m": 4.0,
+        "weight": 0.5,
+        "stability": "anchored",
+        "anchor": "S",
+        "source": "Published layout: tile_grid"
+      },
+      {
+        "id": "gen_shack_1",
+        "kind": "generator",
+        "pos_m": [
+          96.0,
+          80.0
+        ],
+        "floor": "ground",
+        "sigma_m": 4.0,
+        "weight": 0.2,
+        "stability": "anchored",
+        "anchor": "S",
+        "source": "Published layout (tile_grid); wiki Killer_Shack: the shack may hold a generator",
+        "source_url": "https://deadbydaylight.wiki.gg/wiki/Killer_Shack"
+      },
+      {
+        "id": "gen_tile_01",
+        "kind": "generator",
+        "pos_m": [
+          16.0,
+          32.0
+        ],
+        "floor": "ground",
+        "sigma_m": 6.6,
+        "weight": 0.3,
+        "stability": "tile",
+        "anchor": "m",
+        "source": "Published layout (tile_grid); wiki Maze_Tiles: most maze tiles can hold a generator, tile contents and rotation are random per trial",
+        "source_url": "https://deadbydaylight.wiki.gg/wiki/Maze_Tiles"
+      },
+      {
+        "id": "gen_tile_02",
+        "kind": "generator",
+        "pos_m": [
+          32.0,
+          64.0
+        ],
+        "floor": "ground",
+        "sigma_m": 6.6,
+        "weight": 0.3,
+        "stability": "tile",
+        "anchor": "m",
+        "source": "Published layout (tile_grid); wiki Maze_Tiles: most maze tiles can hold a generator, tile contents and rotation are random per trial",
+        "source_url": "https://deadbydaylight.wiki.gg/wiki/Maze_Tiles"
+      },
+      {
+        "id": "gen_tile_03",
+        "kind": "generator",
+        "pos_m": [
+          64.0,
+          80.0
+        ],
+        "floor": "ground",
+        "sigma_m": 6.6,
+        "weight": 0.3,
+        "stability": "tile",
+        "anchor": "m",
+        "source": "Published layout (tile_grid); wiki Maze_Tiles: most maze tiles can hold a generator, tile contents and rotation are random per trial",
+        "source_url": "https://deadbydaylight.wiki.gg/wiki/Maze_Tiles"
+      }
+    ],
+    "main_building": "fixed",
+    "killer_shack": "fixed",
+    "tile_slots": "fixed",
+    "exit_gates": "varies",
+    "mirrored_or_rotated": "unknown",
+    "facts": [
+      {
+        "about": "layout",
+        "claim": "The outer walls never change between iterations of a map (8 m segments).",
+        "quote": "The Wiki measures Map Sizes based on the length and structure of the outer walls surrounding all outdoor Maps, as it was discovered that they are constructed from segments that are exactly 8 metres in length (column to column) and never change between different iterations of a Map.",
+        "source_url": "https://deadbydaylight.wiki.gg/wiki/Realms",
+        "accessed": "2026-12-15",
+        "status": "read"
+      },
+      {
+        "about": "tile_slots",
+        "claim": "Minor tiles are placed and rotated randomly; major tiles with large structures tend to stay in the same location.",
+        "quote": "The Trial Grounds in Dead by Daylight come in a variety of sizes and consists of Tiles that are placed semi-procedurally between different Trials on the same Map. Minor tiles can be placed and rotated randomly, whereas major tiles with large structures tend to remain in the same location. Most Map tiles come in one of three sizes: 16x16, 16x32, or 32x32 metres.",
+        "source_url": "https://deadbydaylight.wiki.gg/wiki/Realms",
+        "accessed": "2026-12-15",
+        "status": "read"
+      },
+      {
+        "about": "generators",
+        "claim": "7 generators per ranked trial in predetermined locations; more possible locations than generators.",
+        "quote": "A regular ranked Trial spawns a total of 7 Generators in predetermined locations throughout the environment. As there are more possible spawn locations than Generators, whether one spawns in a given location or not varies between Trials on the same Map.",
+        "source_url": "https://deadbydaylight.wiki.gg/wiki/Generators",
+        "accessed": "2026-12-15",
+        "status": "read"
+      },
+      {
+        "about": "exit_gates",
+        "claim": "2 exit gates, located randomly in the outer border wall (3 in 2v8); placement logic changed in 8.1.0.",
+        "quote": "All regular Maps spawn with 2 Exit Gates, which are located randomly in the outer border wall surrounding the perimeter of the Map.",
+        "source_url": "https://deadbydaylight.wiki.gg/wiki/Exit_Gates",
+        "accessed": "2026-12-15",
+        "status": "read"
+      },
+      {
+        "about": "tile_slots",
+        "claim": "Tile CATEGORY per slot is fixed per map; which tile of the category and its rotation are random (2023 guide, 7.4.0).",
+        "quote": "the category of tile will always be in the same spot every time you load into that specific map. What is random is which tile is generated within that category, and which way it is rotated.",
+        "source_url": "https://steamcommunity.com/sharedfiles/filedetails/?id=2904838739",
+        "accessed": "2026-12-15",
+        "status": "read"
+      },
+      {
+        "about": "main_building",
+        "claim": "Main building layout fixed per map, may be rotated; the killer shack is always the same except for orientation (2023 guide, 7.4.0).",
+        "quote": "will always have the same layout on its particular map ... They may also be rotated in different orientations ... many maps always have the main building in the same orientation. / [Killer Shack] is always the same, except for orientation.",
+        "source_url": "https://steamcommunity.com/sharedfiles/filedetails/?id=2904838739",
+        "accessed": "2026-12-15",
+        "status": "read"
+      },
+      {
+        "about": "tile_slots",
+        "claim": "It features a brand new set of tiles, including a new main building, The Theatre.",
+        "quote": "It features a brand new set of tiles, including a new main building, The Theatre.",
+        "source_url": "https://deadbydaylight.wiki.gg/wiki/Withered_Isle",
+        "accessed": "2026-12-15",
+        "status": "read"
+      },
+      {
+        "about": "main_building",
+        "claim": "The main landmark on Freddy Fazbear's Pizza is the Pizzeria.",
+        "quote": "The main landmark on Freddy Fazbear's Pizza is the Pizzeria.",
+        "source_url": "https://deadbydaylight.wiki.gg/wiki/Freddy_Fazbear%27s_Pizza",
+        "accessed": "2026-12-15",
+        "status": "read"
+      },
+      {
+        "about": "other",
+        "claim": "The ball-pit, which is located in the arcade section whenever the Basement is spawned over at the Killer Shack, is a reference to the game and Fazbear Frights story of the same name, \"Into the Pit\".",
+        "quote": "The ball-pit, which is located in the arcade section whenever the Basement is spawned over at the Killer Shack, is a reference to the game and Fazbear Frights story of the same name, \"Into the Pit\".",
+        "source_url": "https://deadbydaylight.wiki.gg/wiki/Freddy_Fazbear%27s_Pizza",
+        "accessed": "2026-12-15",
+        "status": "read"
+      }
+    ],
+    "checks": [
+      {
+        "kind": "generator",
+        "trials": 1,
+        "stops": 2,
+        "hit_m": 8.0,
+        "verdict": "too_few_stops",
+        "checked": "2026-12-15"
+      }
+    ],
+    "verified": false,
+    "imported": "2026-12-15"
   }
 }
