@@ -250,9 +250,7 @@ reads larger.
 - Zoomed, a marker whose box would cross the canvas edge is not drawn (a vector glyph is not clipped by
   every backend). The software scene graph (offscreen QA) still draws long structure / outline strokes past
   the canvas edge while zoomed; the GPU backend the app runs on clips them.
-- The setting: `ui.lock_zoom` (default on) is PROPOSED to the lead (config/settings.py is the lead's);
-  until the field exists the switch works for the running session and is not saved
-  (`bridge.lockZoomSaved` says which). QA: scene `locked_zoom` (`qa_scenes`), the demo zooms once its
+- The setting: `ui.lock_zoom` (default on, saved; Minimap card ZOOM "On lock" | "Off"). QA: scene `locked_zoom` (`qa_scenes`), the demo zooms once its
   lock has held.
 
 ### Data quality, at all times (`bridge.quality`, `ui/quality.py`)
@@ -483,8 +481,10 @@ come from breakpoints in `ui/theme.py`, read by every page:
 - **The window comes up fully visible** (`ui/dashboard_window.py`): never larger than its screen's
   available area (down to the minimum), pushed back onto a screen when it is partly off one, moved to the
   primary screen when its screen is unplugged, refitted when the screen's area changes. A window that
-  already fits is never touched. (The dashboard's size and place are not saved yet: that needs settings
-  fields - proposed to the lead.)
+  already fits is never touched. Where the PLAYER puts and sizes it is saved (`ui.dashboard_x/y/w/h`, not the
+  pane's `window_*`) and restored at the next start, fitted to the screens there are then; a geometry the
+  fitter set itself (its screen was gone) is never saved, so the spot on the side screen survives a start
+  without it. Maximised / minimised states are not saved.
 - The map picker's popup is never larger than the window.
 - **Checked by a machine, then by eye**: `ui/layout_audit.py` walks the rendered item tree and fails on
   text wider than its box, wrapped text taller than its box, text on text, a control on a control or a

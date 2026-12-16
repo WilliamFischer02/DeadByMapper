@@ -179,6 +179,13 @@ def norm_map_callouts(v: Any) -> str:
     return v if v in MAP_CALLOUTS else "clock"
 
 
+MAP_VIEWS = ("2d", "3d")
+
+
+def norm_map_view(v: Any) -> str:
+    return v if v in MAP_VIEWS else "2d"
+
+
 def pane_visible(pane_mode: str, mode: str, *, dismissed: bool = False) -> bool:
     """Is the minimap pane shown? "on"/"off" are the player's word; "auto" follows the trial."""
     if pane_mode == "on":
@@ -1079,9 +1086,10 @@ class AppBridge(QObject):
         self._pane_window = norm_pane_window(ui.pane_window)
         self._map_callouts = norm_map_callouts(ui.map_callouts)
         self._map_tiles = bool(ui.map_tiles)
-        # Zoom on lock (docs/UI_DESIGN.md "Zoom on lock"): on by default. `ui.lock_zoom` is a settings
-        # field proposed to the lead; until it exists the switch lives in memory for this run.
-        self._lock_zoom = bool(getattr(ui, "lock_zoom", True))
+        # Zoom on lock (docs/UI_DESIGN.md "Zoom on lock"): on by default, saved in `ui.lock_zoom`.
+        self._lock_zoom = bool(ui.lock_zoom)
+        # 2-D or 3-D map (docs/UI_DESIGN.md "3-D map"), saved in `ui.map_view`; anything else is 2-D.
+        self._map_view = norm_map_view(ui.map_view)
         self._map_cache: tuple[Any, dict[str, Any]] = (None, map_view(None))
         self._dismissed = False  # window mode closed by the player: hidden until the next trial
         # The in-game key's wish for NOW (True shown / False hidden / None: follow the mode). Never
@@ -1617,7 +1625,7 @@ class AppBridge(QObject):
     mapCallouts = Property(str, lambda self: self._map_callouts, notify=mapDetailChanged)  # clock | zones | off
     mapTiles = Property(bool, lambda self: self._map_tiles, notify=mapDetailChanged)
     lockZoom = Property(bool, lambda self: self._lock_zoom, notify=mapDetailChanged)
-    lockZoomSaved = Property(bool, lambda self: "lock_zoom" in type(self._app.settings.ui).model_fields, constant=True)
+    mapView = Property(str, lambda self: self._map_view, notify=mapDetailChanged)  # 2d | 3d
     quitting = Property(bool, lambda self: getattr(self, "_quitting", False), notify=quittingChanged)
     calibration = Property("QVariantMap", lambda self: self._s["calibration"], notify=calibrationChanged)
     discovered = Property("QVariantMap", lambda self: self._s["discovered"], notify=discoveredChanged)
@@ -1809,9 +1817,19 @@ class AppBridge(QObject):
         if v == self._lock_zoom:
             return
         self._lock_zoom = v
-        if "lock_zoom" in type(self._app.settings.ui).model_fields:
-            self._app.settings.ui.lock_zoom = v  # type: ignore[attr-defined]
-            self.request_save()
+        self._app.settings.ui.lock_zoom = v
+        self.request_save()
+        self.mapDetailChanged.emit()
+
+    @Slot(str)
+    def setMapView(self, view: str) -> None:
+        """The map drawn top-down ("2d") or oblique ("3d") on the Maps page and the pane."""
+        v = norm_map_view(view)
+        if v == self._map_view:
+            return
+        self._map_view = v
+        self._app.settings.ui.map_view = v
+        self.request_save()
         self.mapDetailChanged.emit()
 
     @Slot(bool)

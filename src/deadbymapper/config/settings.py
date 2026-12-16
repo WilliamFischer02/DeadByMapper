@@ -90,6 +90,18 @@ class UiSettings(_Base):
     # The 16 m tile lattice and the reference squares of the tile grid (main building M, shack S, maze
     # tiles): one published arrangement, drawn as reference (dashed, dim) - never as a claim about the trial.
     map_tiles: bool = True
+    # The pane zooms in (1.6x, centred on the dot) while a LOCKED dot is shown (docs/UI_DESIGN.md "Zoom on lock").
+    lock_zoom: bool = True
+    # How the map is drawn on the Maps page and the pane: "2d" (top-down) or "3d" (oblique, our own meshes,
+    # docs/UI_DESIGN.md "3-D map"). A plain string like pane_mode: an unknown value is "2d" in the UI and
+    # never invalidates the settings file.
+    map_view: str = "2d"
+    # The dashboard window's own geometry (logical px; None = not placed yet: Qt's default size, centred).
+    # Fitted to the screens on restore (ui/dashboard_window.py). Not the pane's window_x/y/w/h above.
+    dashboard_x: int | None = None
+    dashboard_y: int | None = None
+    dashboard_w: int | None = None
+    dashboard_h: int | None = None
 
 
 class LearnSettings(_Base):
