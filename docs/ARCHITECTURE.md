@@ -50,7 +50,7 @@
 | `world` | map data model + registry, live match model, generator strategy | `MapData`, `MatchModel` |
 | `recording` | session recorder / replayer | `SessionRecorder` |
 | `sim` | path planner, scripted survivor/killer, demo driver | `run_gen_scenario` |
-| `ui` | view-model bridge, theme tokens, QML windows/components | `AppBridge` |
+| `ui` | view-model bridge (`bridge.py`: the Qt surface - properties, signals, slots, the 30 Hz timer, change-only emits), pure view builders without Qt objects (`views/<topic>.py`: snapshot -> dicts for QML, one module per topic), theme tokens, QML windows/components | `AppBridge` |
 | `app.py` | composition root per run mode (live / demo / replay) | `App` |
 
 ## Event catalogue (core/events.py is authoritative)
