@@ -563,3 +563,30 @@ def test_a_killed_recorder_leaves_no_stuck_lock_and_a_second_one_is_refused(tmp_
         if rec.poll() is None:
             rec.kill()
             rec.wait(5)
+
+
+def test_a_pipeline_that_fails_to_start_frees_the_lock_and_is_not_retried_in_a_tight_loop(tmp_path):
+    events: list[str] = []
+    builds: list[int] = []
+
+    def broken(_gate):
+        builds.append(1)
+        raise RuntimeError("no capture device")
+
+    r = BackgroundRecorder(
+        tmp_path,
+        host_factory=broken,
+        is_game_running=lambda: True,
+        lock=_Lock(events),  # type: ignore[arg-type]
+        poll_idle_s=0.01,
+        poll_hold_s=0.01,
+    )
+    t = _start(r)
+    try:
+        assert _wait_for(lambda: (read_recorder_status(tmp_path) or {}).get("state") == "error")
+        time.sleep(0.3)
+        assert len(builds) == 1 and events == ["acquire", "release"] and not r.lock.held
+    finally:
+        r.request_stop()
+        t.join(5)
+    assert not t.is_alive()

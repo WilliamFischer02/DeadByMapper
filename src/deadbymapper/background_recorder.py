@@ -339,11 +339,20 @@ class BackgroundRecorder:
         tmp = path.with_suffix(f".{os.getpid()}.tmp")
         try:
             tmp.write_text(json.dumps(doc, indent=1), encoding="utf-8")
-            tmp.replace(path)  # whole or not at all: a reader never sees half a file
-            self._written = time.monotonic()
-        except OSError:  # somebody reads it this instant: the next write comes in a few seconds
-            with contextlib.suppress(OSError):
-                tmp.unlink()
+        except OSError:
+            return
+        # Whole or not at all: a reader never sees half a file. Windows refuses to replace a file that a
+        # reader holds open this instant (the app, the script, --status): a few quick tries, and if they
+        # all fail ``_written`` stays old, so the next state call writes again.
+        for attempt in range(10):
+            try:
+                tmp.replace(path)
+                self._written = time.monotonic()
+                return
+            except OSError:
+                time.sleep(0.01 * (attempt + 1))
+        with contextlib.suppress(OSError):
+            tmp.unlink()
 
     # ------------------------------------------------------------------ main loop
     def run(self) -> int:
@@ -413,6 +422,7 @@ class BackgroundRecorder:
             except Exception:
                 log.exception("the live pipeline failed to start")
                 self._begin_close("error")
+                self._set_state("error", force=True)
                 return "error"
             self.sessions_started += 1
             next_game = time.monotonic() + self.game_check_s
