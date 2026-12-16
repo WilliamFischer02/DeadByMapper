@@ -15,9 +15,11 @@ The label is ``{"kind": "alignment", "trial": i, "x0": m, "y0": m, "psi_deg": de
 the route's origin (the spawn) sits at (x0, y0) metres on the map and the route is turned clockwise
 by psi_deg.  map = R(psi_deg) @ route_point + (x0, y0),  with +y down and headings clockwise.
 
-Single stops can be moved on top of that: ``"pins": [{"t": trial second, "what": "generator", "x": m, "y": m}]`` in
-the same label, in MAP metres. The path before and after a moved stop bends to connect it to its neighbours
-(``localization/route_bend.py``), and a moved stop counts as the player's word for that very spot.
+Keyframes on top of that: ``"anchors": [Anchor.to_json()]`` (``localization/route_edit.py``: "I was HERE at t", map
+metres), with ``"joins": [[t, t, ...]]`` / ``"splits": [t, ...]`` for the stops the player said are one object or
+not. The route is solved through them (``localization/route_solve.py``); a keyframe on a stop is the player's word for
+that very spot, keyframes with source "auto" are never learned from. Old labels carry ``"pins": [{"t", "what", "x",
+"y"}]`` (moved stops): they are read as anchors where they still match a stop. An older app ignores the new keys.
 
 UI rules: placing happens OUTSIDE a trial (dashboard), never in the pane, and is always optional.
 """
@@ -28,6 +30,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from ..localization.route_bend import Pin
+from ..localization.route_edit import Anchor
 from ..world.map_registry import MapRegistry
 from .store import KnowledgeStore
 
@@ -62,7 +65,10 @@ class TrialRoute:
     dpc: float | None = None  # turn rate this route is drawn with; handed back with the placement
     pins: tuple[Pin, ...] = ()  # stops the player moved one by one (map metres)
     lost_pins: int = 0  # moved stops that match no stop any more (analysed again): not used, gone with the next save
-    on_map: tuple[tuple[float, float], ...] | None = None  # the bent line on the map; None = only placed as a whole
+    on_map: tuple[tuple[float, float], ...] | None = None  # the solved line on the map; None = only placed as a whole
+    anchors: tuple[Anchor, ...] = ()  # the player's keyframes (old pins arrive here too) - route_edit.RouteEdit
+    joins: tuple[tuple[float, ...], ...] = ()  # stop times the player said are one object
+    splits: tuple[float, ...] = ()  # ... and the ones they said are not
 
 
 def trial_routes(store: KnowledgeStore, registry: MapRegistry, *, limit: int = 20) -> list[TrialRoute]:
@@ -83,13 +89,17 @@ def place_trial(
     scale: float = 1.0,
     dpc: float | None = None,
     pins: Sequence[Pin] = (),
+    anchors: Sequence[Anchor] = (),
+    joins: Sequence[Sequence[float]] = (),
+    splits: Sequence[float] = (),
 ) -> None:
     """Record the player's placement and re-learn the map layout from all evidence."""
     from ..localization.layout_learning import apply_placement
 
     apply_placement(
-        store, session, trial, (float(x0), float(y0), float(psi_deg) % 360.0), scale=scale, dpc=dpc, pins=pins
-    )
+        store, session, trial, (float(x0), float(y0), float(psi_deg) % 360.0), scale=scale, dpc=dpc, pins=pins,
+        anchors=anchors, joins=joins, splits=splits,
+    )  # fmt: skip
 
 
 def unplace_trial(store: KnowledgeStore, session: str, trial: int) -> None:
