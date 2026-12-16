@@ -188,9 +188,15 @@ class _Prefix:
 
 
 # ================================================================================================= building the input
-def route_input_from(td: TrialData, dpc: float | None = None, route: Route | None = None) -> RouteInput:
+def route_input_from(
+    td: TrialData,
+    dpc: float | None = None,
+    route: Route | None = None,
+    marks: Sequence[tuple[float, str]] = (),
+) -> RouteInput:
     """THE one place that makes a ``RouteInput`` from a stored trial (``layout_learning.TrialData``): the route at
     ``dpc`` (default: the turn rate its alignment used), the gaps from the own statuses, the generator / gate stops,
+    the HUD generator counter, the player's F9 / F10 ``marks`` (they live in the session events: the caller has them),
     and the signed counted heading with the counts made while hooked dropped (``camera_owner.camera_counts``).
 
     The x / y come from ``track.integrate``, which drops the hooked counts only when
@@ -214,8 +220,10 @@ def route_input_from(td: TrialData, dpc: float | None = None, route: Route | Non
     raw = np.asarray(td.samples.yaw, np.float64)
     if len(raw) == len(t):
         yaw = camera_counts(raw, hooked_series(t, td.statuses)) * d
+    counter = tuple((float(c[0]), int(c[1])) for c in getattr(td, "counter", ()) or ())
+    mk = tuple((float(m[0]), str(m[1])) for m in marks if str(m[1]) in ("generator", "exit_gate"))
     return RouteInput(t, np.asarray(r.x, np.float64), np.asarray(r.y, np.float64), np.asarray(r.length, np.float64),
-                      gaps, stops, yaw)  # fmt: skip
+                      gaps, stops, yaw, counter, mk)  # fmt: skip
 
 
 # ================================================================================================= the solver
@@ -257,7 +265,10 @@ def solve_route(inp: RouteInput, edit: RouteEdit, outline: F64 | None = None, *,
         t_lo, t_hi = float(t[i0]), float(t[i1 - 1])
         mine = [a_ for a_ in anchors if t_lo <= a_.t <= t_hi]
         gap = _gap_before(inp.gaps, t, pieces, k)
-        pc = _make_piece(t, bx, by, inp.length, edit.scale, i0, i1, [a_.t for a_ in mine], inp.stops, yaw)
+        keep = [a_.t for a_ in mine] + [
+            v for g in objects for v in g.visits if t_lo <= v <= t_hi
+        ]  # any time, stop or not
+        pc = _make_piece(t, bx, by, inp.length, edit.scale, i0, i1, keep, inp.stops, yaw)
         follow = None  # no anchors: start where the piece before ended, as far from it as the recorded route says
         if prev_end is not None:
             j_end = pieces[k - 1][1] - 1

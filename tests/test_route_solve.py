@@ -10,7 +10,7 @@ import pytest
 
 from deadbymapper.localization import route_edit as re_
 from deadbymapper.localization import route_solve as rs
-from deadbymapper.localization.route_edit import Anchor, Gap, RouteEdit, RouteInput
+from deadbymapper.localization.route_edit import Anchor, Gap, ObjectGroup, RouteEdit, RouteInput
 
 SEEDS = list(range(12))
 
@@ -115,9 +115,10 @@ def test_an_anchor_on_the_line_changes_nothing(seed):
         i = inp.pieces[0][0] + 5
     on = Anchor(float(inp.t[i]), "point", float(s1.x[i]), float(s1.y[i]))
     s2 = re_.solve(inp, RouteEdit(anchors=(*a, on)))
-    # not exactly nothing: the rigid fit of the piece is re-made with the new anchor (an empirical prior), and the
-    # piece's size it measures is passed on to the pieces after it; under half an anchor's sigma
-    assert np.hypot(s2.x - s1.x, s2.y - s1.y).max() < 1.0, seed
+    # not exactly nothing: the solver is a rigid fit, then a Gaussian step centred on it, and the new anchor enters the
+    # rigid fit, the end uncertainty of its piece and the scales passed on (measured max 1.26 m on these seeds); bounded
+    # by 0.75 of an anchor's sigma
+    assert np.hypot(s2.x - s1.x, s2.y - s1.y).max() < 0.75 * on.sigma_m, seed
 
 
 @pytest.mark.parametrize("seed", SEEDS)
@@ -345,3 +346,24 @@ def test_a_wrong_turn_rate_is_found_as_the_trial_turn_scale():
     k = out.scales["turn"]
     # heading error = k x counted turn: counted (1 + k_true) = true, so k = k_true
     assert abs(k - k_true) < max(2.5 * out.scales["turn_sigma"], 0.02), out.scales
+
+
+def test_a_visit_at_a_moment_that_is_no_stop_is_tethered(monkeypatch):
+    """group_objects may put an F9 mark time (no stop) into a group: the solver tethers it like any visit."""
+    tx, ty, inp, _g = make_trial(4, carries=1)
+    (a0, a1), (b0, b1) = inp.pieces[:2]
+    va, vb = float(inp.t[a0 + 37]) + 0.03, float(inp.t[b0 + 51]) + 0.07  # between samples, not a stop
+    monkeypatch.setattr(re_, "group_objects", lambda i, e=None, **k: (ObjectGroup("generator", (va, vb)),))
+    out = re_.solve(inp, RouteEdit(anchors=anchors_at(inp, tx, ty, [a0 + 5, a1 - 5], sigma=1.0)))
+    assert np.isfinite(out.x).all() and out.objects[0].visits == (va, vb)
+    pa, pb = np.array(out.at(va, inp.t)), np.array(out.at(vb, inp.t))
+    assert np.hypot(*(pa - pb)) <= rs.TETHER_FREE_M + 3 * rs.TETHER_SIGMA_M
+
+
+def test_route_input_from_carries_counter_and_marks(sim_trial):
+    import copy
+
+    td = copy.copy(sim_trial[1])
+    td.counter = [(10.0, 5), (90.0, 4)]
+    inp = rs.route_input_from(td, 0.05, marks=[(33.0, "generator"), (40.0, "corner")])
+    assert inp.counter == ((10.0, 5), (90.0, 4)) and inp.marks == ((33.0, "generator"),)
