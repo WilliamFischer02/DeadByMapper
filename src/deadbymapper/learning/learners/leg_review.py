@@ -157,7 +157,7 @@ def review_session(store: KnowledgeStore, session: SessionData, tracks: list[dic
 
 class LegReviewLearner:
     name = NAME
-    version = 1
+    version = 2  # 2: generators numbered like the Routes page (no pins exist yet: free)
     requires: tuple[str, ...] = ("trial_tracks",)
     needs_media = False
     title = "Moved generators"

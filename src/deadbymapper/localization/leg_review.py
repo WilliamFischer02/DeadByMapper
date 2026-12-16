@@ -208,12 +208,15 @@ def _label(n_gen: int, what: str) -> str:
 
 
 def _knot_labels(bend: Bend, stops: Sequence[tuple[float, str]]) -> dict[float, str]:
+    """A knot's name as the Routes page numbers it (``ui.playback.load_playback``): generator N = the N-th
+    generator STOP in time order, counted at the knot's first moment. Two stops can share one knot
+    (``route_bend.SAME_STOP_M``): counting knots instead put every later number one off."""
     kinds = {round(float(t), 3): w for t, w in stops if w in KNOT_KINDS}
+    gens = sorted(float(t) for t, w in stops if w == "generator")
     out: dict[float, str] = {}
-    n = 0
     for k in bend.knots:
         what = kinds.get(round(k.t, 3), "generator")
-        n += what == "generator"
+        n = sum(1 for t in gens if t <= k.t + 1e-3)
         out[k.t] = _label(n, what)
     return out
 
