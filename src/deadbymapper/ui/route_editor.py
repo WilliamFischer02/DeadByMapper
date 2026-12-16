@@ -1559,7 +1559,10 @@ class EditSession:
             "looking": self.looking,
             "fitSeq": self.fit_seq,
             "interacted": self.interacted,
-            "canAccept": self.saved is None and self.origin == "proposal" and not self.dirty and not self.accepted
+            "canAccept": self.saved is None
+            and self.origin == "proposal"
+            and not self.dirty
+            and not self.accepted
             and not self.looking,
             "placed": self.saved is not None,
             "origin": self.origin,
