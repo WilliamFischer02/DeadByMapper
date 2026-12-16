@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -11,12 +12,21 @@ from ..core.bus import EventBus
 from ..core.clock import ManualClock
 from ..core.events import Event, MatchStateChanged, PoseEstimate, from_record
 
+log = logging.getLogger(__name__)
+
 
 def read_events(
-    session_dir: Path, *, skip_types: tuple[type, ...] = (PoseEstimate, MatchStateChanged)
+    session_dir: Path,
+    *,
+    skip_types: tuple[type, ...] = (PoseEstimate, MatchStateChanged),
+    skipped: dict[str, int] | None = None,
 ) -> Iterator[Event]:
     """Yield recorded events. Derived outputs (PoseEstimate and MatchStateChanged by default) are
-    skipped so the pipeline under test regenerates them (the state machine runs in every mode)."""
+    skipped so the pipeline under test regenerates them (the state machine runs in every mode).
+    A record this build cannot read - an unknown event type (KeyError) or an unknown enum value
+    (ValueError), both written by a newer app or recorder - is skipped and counted in ``skipped``
+    (``unknown_type`` / ``unknown_value``); the rest of the session is replayed."""
+    counts = skipped if skipped is not None else {}
     with (session_dir / "events.jsonl").open(encoding="utf-8") as f:
         for raw in f:
             line = raw.strip()
@@ -25,10 +35,16 @@ def read_events(
             rec = json.loads(line)
             try:
                 e = from_record(rec)
-            except KeyError:  # written by a newer app or recorder: skip that record, keep the rest of the session
+            except KeyError:
+                counts["unknown_type"] = counts.get("unknown_type", 0) + 1
+                continue
+            except ValueError:
+                counts["unknown_value"] = counts.get("unknown_value", 0) + 1
                 continue
             if not isinstance(e, skip_types):
                 yield e
+    if counts:
+        log.info("%s: skipped records this build cannot read: %s", session_dir.name, counts)
 
 
 def replay(session_dir: Path, bus: EventBus, clock: ManualClock, *, realtime: bool = False, speed: float = 1.0) -> int:

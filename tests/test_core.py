@@ -199,3 +199,23 @@ def test_records_written_before_round_4_still_load():
     assert pose.display == "" and pose.regions == () and pose.switch_seq == 0 and pose.reason == ""
     delta = ev.from_record({"type": "MouseDelta", "ts_ns": 6, "dx": 3, "dy": -1})
     assert delta.reports == 1
+
+
+def test_replay_skips_and_counts_records_this_build_cannot_read(tmp_path):
+    """m14/integrity: an unknown event type was skipped (KeyError), an unknown ENUM value (a newer build's
+    MatchState, PlayerStatus ...) raised ValueError and ended the whole replay."""
+    import json
+
+    from deadbymapper.core.events import MatchState, MatchStateChanged, Tick, to_record
+    from deadbymapper.recording.replayer import read_events
+
+    good = [Tick(ts_ns=1), Tick(ts_ns=4)]
+    rec_state = to_record(MatchStateChanged(ts_ns=2, state=MatchState.IN_MATCH))
+    rec_state["state"] = "a_state_from_a_newer_build"
+    lines = [to_record(good[0]), rec_state, {"type": "EventFromTheFuture", "ts_ns": 3}, to_record(good[1])]
+    (tmp_path / "events.jsonl").write_text("\n".join(json.dumps(r) for r in lines) + "\n", encoding="utf-8")
+    assert list(read_events(tmp_path, skip_types=())) == good  # the replay goes on past both records
+    skipped: dict[str, int] = {}
+    got = list(read_events(tmp_path, skip_types=(), skipped=skipped))
+    assert got == good
+    assert skipped == {"unknown_value": 1, "unknown_type": 1}
