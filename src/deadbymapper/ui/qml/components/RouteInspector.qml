@@ -19,7 +19,7 @@ Item {
     readonly property string what: !p || !ev.ok ? "" : p.selIssue !== null ? "issue" : p.selStretch !== null ? "stretch"
                                   : p.selAnchor !== null ? "anchor"
                                   : p.selObject !== null ? "object" : p.target === "route" ? "route" : p.selPiece >= 0 ? "piece" : ""
-    implicitHeight: 28 + 6 + body.height
+    implicitHeight: head.height + 6 + body.height
 
     function kindIndex(k) { return ["corner", "point", "generator", "exit_gate"].indexOf(k) }
 
@@ -27,12 +27,15 @@ Item {
     Item {
         id: head
         width: parent.width
-        height: 28
+        // a stretch's or an issue's words are a sentence with advice: the full width, wrapped, the chips below it
+        readonly property bool sentence: ins.what === "stretch" || ins.what === "issue"
+        height: sentence ? chips.y + 28 : 28
         Text {
             id: headTxt
-            width: parent.width - chips.width - 8
-            height: parent.height
-            verticalAlignment: Text.AlignVCenter
+            width: head.sentence ? parent.width : parent.width - chips.width - 8
+            y: head.sentence ? 2 : (28 - height) / 2
+            wrapMode: head.sentence ? Text.WordWrap : Text.NoWrap
+            maximumLineCount: 4
             elide: Text.ElideRight
             objectName: "inspectorTitle"
             text: {
@@ -59,6 +62,7 @@ Item {
         Row {
             id: chips
             x: parent.width - width
+            y: head.sentence ? Math.ceil(headTxt.height) + 8 : 0
             spacing: 4
             ActionButton {
                 objectName: "selectRoute"
