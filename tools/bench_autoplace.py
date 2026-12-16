@@ -64,6 +64,7 @@ from deadbymapper.world.map_model import ExitGateCandidate, MapData, SpawnCandid
 from deadbymapper.world.map_registry import MapRegistry  # noqa: E402
 
 DPC = 0.05
+REAL_TERMS = ap.DEFAULT_TERMS  # the real-trial rows (--baseline: round 1)
 KEPT_SIGMA_DEG = 14.0  # route_edit.KEPT_HEADING_SIGMA_DEG (lane carry)
 KEPT_OUTLIER = 0.1  # the kept worlds: a carry loses the heading this often
 SPEED_ERR = 0.04  # the route's size: uniform +-4 % per trial (haste 3-10 %, hindered, walk/crouch misread)
@@ -666,8 +667,8 @@ def real(args: argparse.Namespace) -> int:
         for td in map_trials(store, map_id):
             inp = route_input(td)
             t0 = time.perf_counter()
-            props = ap.propose_placed(inp, m, ap.learned_places(section.get(map_id, {}), exclude=td.key) or [], None,
-                                      5)  # fmt: skip
+            spots = ap.learned_places(section.get(map_id, {}), exclude=td.key) or []
+            props = ap.propose_placed(inp, m, spots, None, 5, terms=REAL_TERMS)
             ms = 1000 * (time.perf_counter() - t0)
             if m.is_multi_floor:
                 props = ()
@@ -728,7 +729,7 @@ def pinned(store: Any, reg: MapRegistry, args: argparse.Namespace) -> int:
             for shown in combinations(range(len(pins)), k_shown):
                 hidden = [i for i in range(len(pins)) if i not in shown]
                 edit = RouteEdit(anchors=tuple(pins[i] for i in shown)) if shown else None
-                pl = ap.propose_placed(inp, m, learned, edit, 5)
+                pl = ap.propose_placed(inp, m, learned, edit, 5, terms=REAL_TERMS)
                 if not pl:
                     continue
 
@@ -780,8 +781,13 @@ def main() -> int:
     q = sub.add_parser("real")
     q.add_argument("--knowledge", required=True)
     q.add_argument("--pinned", default="2026-12-15_221311#0")
+    q.add_argument("--baseline", action="store_true", help="round 1: a gap is a free turn, flat to the hard limit")
     args = ap_.parse_args()
     _below_normal()
+    if getattr(args, "cmd", "") == "real" and args.baseline:
+        global REAL_TERMS  # noqa: PLW0603 - a bench switch
+        REAL_TERMS = replace(ap.DEFAULT_TERMS, gap_heading=0.0)
+        ap.SOFT_RADIAL = False
     cmds = {"sim": sim, "report": report, "cost": cost, "real": real, "ask": ask, "ask-report": ask_report}
     return cmds[args.cmd](args)
 
