@@ -57,7 +57,8 @@ VISIT_GAP_S = 6.0  # no evidence for this long: the visit is over (a skill check
 MOVE_AWAY_S = 3.0
 MOVE_GAP_S = 2.5
 VISIT_LONG_S = 20.0
-DONE_WINDOW_S = 1.5  # a counter drop this close to the player's last REPAIR read ...
+DONE_WINDOW_S = 3.0  # a counter drop this close to the player's last REPAIR read ... (the counter VALUE the tracker
+# sees lags the repair stopping by up to 1.7 s: 2026-11-11_172957 256.3 -> 258.0 s; 1.5 s merged two generators there)
 DONE_PAUSE_S = 2.0  # ... and the next REPAIR after at least this pause: that generator was done, this is another
 CONF_LABEL = 0.9
 CONF_OFFER = 0.75
@@ -88,6 +89,7 @@ class _Visit:
     last_label_ns: int | None = None
     emitted: bool = False
     moved_ns: int = 0  # movement keys held since the last evidence
+    after_drop_ns: int | None = None  # first evidence after the pause that follows a counter drop
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,6 +126,7 @@ class CheckpointTracker:
         self._count = 0
         self._gens: int | None = None
         self._drop_ns: int | None = None  # the counter dropped then, while a generator visit was open
+        self._bar_foreign = False  # the last action label read was not a checkpoint's (HEAL ...): not our bar
         self._moves_known = False  # movement-key state has been handed in this trial
         self._moving = False
         self._last_ts: int | None = None
@@ -155,19 +158,24 @@ class CheckpointTracker:
 
     def _evidence(self, kind: CheckpointKind, ts_ns: int, source: str) -> None:
         v = self._open.get(kind)
+        start_ns = ts_ns
         if v is not None and kind == CheckpointKind.GENERATOR and self._drop_ns is not None:
-            done = (
-                v.last_label_ns is not None
-                and abs(self._drop_ns - v.last_label_ns) <= DONE_WINDOW_S * S
-                and ts_ns - v.last_ns >= DONE_PAUSE_S * S
-            )
-            if done:
-                # the counter dropped as the player's REPAIR stopped, and this REPAIR comes after a pause: the
-                # generator they were at is done (a done generator offers nothing) - this is another one
-                self._close(v, "done")
-                v = None
-            if done or ts_ns - self._drop_ns > DONE_WINDOW_S * S:
-                self._drop_ns = None  # (repairing on through the drop: a teammate's generator was done)
+            if v.last_label_ns is None or abs(self._drop_ns - v.last_label_ns) > DONE_WINDOW_S * S:
+                self._drop_ns = None  # the drop is not this repair stopping
+            elif ts_ns - v.last_label_ns >= DONE_PAUSE_S * S:
+                if v.after_drop_ns is None:
+                    v.after_drop_ns = ts_ns  # first evidence after the pause: where the next generator starts
+                if source == "label":
+                    # the counter dropped as the player's REPAIR stopped, and REPAIR is read again after a pause:
+                    # the generator they were at is done (a done generator offers nothing) - this is another one.
+                    # Offers / the bar right after the drop decide nothing (seen fading out: 2026-11-11_172957
+                    # 256-257 s, the next generator's REPAIR at 260 s was merged into the done one).
+                    start_ns = v.after_drop_ns
+                    self._close(v, "done")
+                    v = None
+                    self._drop_ns = None
+            elif source == "label":
+                self._drop_ns = None  # repairing on through the drop: a teammate's generator was done
         if v is not None and not self._over(v, ts_ns):
             v.last_ns = max(v.last_ns, ts_ns)
             v.moved_ns = 0
@@ -177,7 +185,7 @@ class CheckpointTracker:
             return
         if v is not None:
             self._close(v, "gap")
-        self._open[kind] = _Visit(kind, ts_ns, ts_ns, self._count, {source}, ts_ns if source == "label" else None)
+        self._open[kind] = _Visit(kind, start_ns, ts_ns, self._count, {source}, ts_ns if source == "label" else None)
         self._count += 1
 
     def _emit(self) -> list[Checkpoint]:
@@ -220,8 +228,15 @@ class CheckpointTracker:
         if gens is not None:
             if self._gens is not None and gens < self._gens and CheckpointKind.GENERATOR in self._open:
                 self._drop_ns = ts_ns
+                self._open[CheckpointKind.GENERATOR].after_drop_ns = None
             self._gens = gens
         self._expire(ts_ns)
+        label = tuple(label)
+        if label:
+            # whose bar is it: after HEAL / MEND / ... the bar belongs to that action until REPAIR (or another
+            # checkpoint label) is read again. A heal next to a generator kept a visit alive across 3.7 s of
+            # walking (2026-11-11_004523 895-906 s): OCR missed HEAL on most reads, the bar did not.
+            self._bar_foreign = not any(p in LABEL_KINDS for p in label)
         for p in label:
             k = LABEL_KINDS.get(p)
             if k is not None:
@@ -230,7 +245,7 @@ class CheckpointTracker:
             k = OFFER_KINDS.get(p)
             if k is not None:
                 self._evidence(k, ts_ns, "offer")
-        if bar:
+        if bar and not self._bar_foreign:
             for v in self._open.values():  # keeps an open visit alive; never opens one
                 if not self._over(v, ts_ns):
                     v.last_ns = ts_ns

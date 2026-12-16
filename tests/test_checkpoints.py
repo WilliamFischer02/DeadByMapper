@@ -319,3 +319,37 @@ def test_the_offline_timeline_replays_the_recorded_movement_keys():
     p2 = Pipe()
     list(_with_movement(Session([]), p2, iter(frames)))
     assert p2.moves == []  # no keys recorded: movement unknown, the tracker falls back to the time gap
+
+
+def test_offers_fading_out_after_a_done_generator_do_not_merge_the_next_one():
+    """2026-11-11_172957: REPAIR stopped at 256.3 s, the counter dropped at 256.9 s, the REPAIR offer was still
+    read until 257.5 s, the next generator's REPAIR came at 260 s - one visit before, two now."""
+
+    def script(t):
+        if t < 20.0:
+            return {"label": ("REPAIR",), "gens": 5}
+        if t < 21.5:
+            return {"offer": ("REPAIR",), "gens": 4 if t >= 20.5 else 5}
+        if 24.0 <= t < 30.0:
+            return {"label": ("REPAIR",), "gens": 4}
+        return {"gens": 4}
+
+    tr = CheckpointTracker()
+    got = _run(tr, script, 0.0, 40.0)
+    assert [c.ts_ns for c in got] == [_t(0.0), _t(24.0)]
+    assert tr.closed[0].why == "done"
+
+
+def test_a_heal_bar_does_not_keep_a_generator_visit_alive():
+    """2026-11-11_004523 895-906 s: the player healed beside a generator, then walked 3.7 s to another one."""
+
+    def script(t):
+        if t < 5.0:
+            return {"label": ("REPAIR",), "moving": False}
+        if t < 15.0:
+            heal = int(t * 4) % 8 == 0  # HEAL read now and then, the bar always
+            return {"label": ("HEAL",) if heal else (), "bar": not heal, "moving": 10.0 <= t < 14.0}
+        return {"label": ("REPAIR",) if t < 20.0 else (), "moving": False}
+
+    got = _run(CheckpointTracker(), script, 0.0, 30.0)
+    assert [c.ts_ns for c in got] == [_t(0.0), _t(15.0)]

@@ -212,12 +212,13 @@ class TimelineBuilder:
             self._open.clear()
             t = self._trial
             p = self._pipeline
-            if not t["map_id"] and p is not None:
-                unlisted = p.title.unlisted_id()
+            title = getattr(p, "title", None)
+            if not t["map_id"] and hasattr(title, "unlisted_id"):  # (a stand-in pipeline may have no title reader)
+                unlisted = title.unlisted_id()
                 if unlisted:
                     t["map_why"], t["map_unlisted"] = "unlisted", unlisted
                 else:
-                    t["map_why"] = "title unreadable" if p.title.title_seen else "title not seen"
+                    t["map_why"] = "title unreadable" if title.title_seen else "title not seen"
             if (t["end_ns"] - t["start_ns"]) / 1e9 < self.min_trial_s:
                 self.items.append(
                     {
