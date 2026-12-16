@@ -43,6 +43,7 @@ import numpy as np
 
 from ..capture.regions import HudLayout, Region, load_regions
 from ..core.events import (
+    CheckpointObserved,
     Event,
     InteractionObserved,
     MapCandidate,
@@ -449,6 +450,12 @@ class PerceptionPipeline:
                     out.extend(found)
                 # --- checkpoints: the player at a generator / gate switch / hook, one per visit
                 cps = self._timed("checkpoints", self._checkpoints, image_bgr, ts_ns, label_read)
+                out.extend(
+                    CheckpointObserved(
+                        ts_ns=c.ts_ns, kind=str(c.kind), visit=c.visit, confidence=c.confidence, source=c.source
+                    )
+                    for c in cps
+                )
                 # --- end-game collapse timer (an exit gate was opened)
                 if self.collapse is not None and ts_ns - self._last_collapse_ns >= 500_000_000:
                     self._last_collapse_ns = ts_ns

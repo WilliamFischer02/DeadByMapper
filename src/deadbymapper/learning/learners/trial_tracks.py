@@ -78,6 +78,9 @@ def track_windows(session: SessionData, ctx: LearnerContext) -> list[tuple[int, 
     return [(i, s, e) for i, s, e in wins if e - s >= int(MIN_TRIAL_S * 1e9)]
 
 
+CHECKPOINT_SLACK_NS = 1_000_000_000  # the prompt shows about a step before the player stands still
+
+
 def _label_stop(t0_ns: int, t1_ns: int, timeline: list[dict[str, Any]]) -> tuple[str, float, str] | None:
     best: tuple[str, float, str] | None = None
     best_overlap = 0
@@ -91,6 +94,19 @@ def _label_stop(t0_ns: int, t1_ns: int, timeline: list[dict[str, Any]]) -> tuple
             if what:
                 best = (what, float(it.get("conf", 0.8)), str(it.get("source", "timeline")))
                 best_overlap = max(overlap, 1)
+    if best is None:
+        # no action interval there, but the player stood at something (a one-second touch, an unreadable REPAIR):
+        # sessions digested since 2026-12-15 carry one checkpoint per visit (perception/checkpoints.py)
+        near = [
+            it
+            for it in timeline
+            if it.get("kind") == "checkpoint"
+            and it.get("what") in ("generator", "exit_gate")
+            and t0_ns - CHECKPOINT_SLACK_NS <= int(it.get("t_ns", -1)) <= t1_ns + CHECKPOINT_SLACK_NS
+        ]
+        if near:
+            it = min(near, key=lambda c: abs(int(c["t_ns"]) - t0_ns))
+            return str(it["what"]), float(it.get("conf", 0.75)), "checkpoint"
     return best
 
 

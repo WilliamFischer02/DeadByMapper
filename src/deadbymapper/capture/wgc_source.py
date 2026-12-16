@@ -86,6 +86,8 @@ class WgcFrameSource(Service):
             titles=(window_title,) if window_title else (), exclude_pids=frozenset({os.getpid()})
         )
         self._mailbox = FrameMailbox()
+        self._fresh_lock = threading.Lock()
+        self._fresh_from_ns = -(1 << 63)  # frames taken before the last detach are not handed out
         self.handoff = FrameHandoff()
         self.stats = CaptureStats()
         self._throttle = FrameThrottle(target_fps)
@@ -275,12 +277,12 @@ class WgcFrameSource(Service):
         try:
             self.stats.arrival()
             self.stats.cpu("wgc", threading.get_native_id(), time.thread_time_ns())
+            ts = self.clock.now_ns()  # before the check below: a frame of a detached session is always older
             if session.stopping:
                 control.stop()
                 return
             if not self._throttle.accept(t0):
                 return
-            ts = self.clock.now_ns()
             x0, y0, x1, y1 = client_crop(frame.width, frame.height, self._geom)
             self.handoff.copy_in(frame.frame_buffer[y0:y1, x0:x1], ts)
             t1 = time.perf_counter_ns()
@@ -300,7 +302,10 @@ class WgcFrameSource(Service):
                 t0 = time.perf_counter_ns()
                 h, w = buf.shape[:2]
                 img, scale = bgra_to_analysis(buf, (0, 0, w, h), self.analysis_width)
-                self._mailbox.put(Frame(ts, img, scale))
+                with self._fresh_lock:  # the window may have closed while this frame was being converted
+                    if ts < self._fresh_from_ns:
+                        continue
+                    self._mailbox.put(Frame(ts, img, scale))
                 t1 = time.perf_counter_ns()
                 self.stats.delivery(t1, t1 - t0, (w, h), (img.shape[1], img.shape[0]))
                 if t1 >= self._next_black_check:
@@ -335,7 +340,9 @@ class WgcFrameSource(Service):
                 log.debug("stopping WGC session failed", exc_info=True)
         _release(s)
         self.handoff.clear()
-        self._mailbox.clear()
+        with self._fresh_lock:
+            self._fresh_from_ns = self.clock.now_ns()
+            self._mailbox.clear()
         self._black.reset()
 
     def _report(self, status: str, detail: str) -> None:

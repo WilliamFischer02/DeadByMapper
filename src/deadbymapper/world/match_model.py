@@ -14,6 +14,7 @@ from dataclasses import dataclass, field, replace
 from ..core.bus import EventBus
 from ..core.clock import Clock, ns_to_s
 from ..core.events import (
+    CheckpointObserved,
     GenCounterObserved,
     InteractionKind,
     InteractionObserved,
@@ -73,6 +74,12 @@ MARKABLE = frozenset({"generator", "exit_gate"})  # F9 / F10 marks that are a fi
 # A mark made while the route has no position at all (no pose yet) cannot be merged by distance: presses
 # of the same key this close together are the same object (the owner pressed F10 five times in 1.3 s).
 UNLOCATED_MERGE_S = 10.0
+# Back at it after a short walk: the route says up to 8 m although it is the same generator (7.7 m after a 9 s
+# walk, checked on the picture, 2026-12-14_204348). A generator that is done is never merged this way.
+REVISIT_MERGE_M = 10.0
+REVISIT_S = 20.0
+SAME_VISIT_S = 6.0  # a checkpoint and the action label it is followed by are one visit
+DONE_LAG_S = 3.0  # the HUD counter drops up to 1.7 s after the player's REPAIR stops (2026-11-11_172957)
 # What the player did at a place (PlaceObserved). A window and a fallen pallet look the same to the detector,
 # so a vault is a "vault" spot - unless it is right at a pallet the player themselves dropped.
 PLACE_HISTORY_S = 20.0  # breadcrumb remembered for events that arrive after the act (they come 0.4-4 s late)
@@ -198,7 +205,7 @@ class DiscoveredView:
     kind: str
     rx: float
     ry: float
-    state: str  # "seen" | "touched" | "completed" (generators) | "dropped" (pallets)
+    state: str  # "seen" | "stood" (within arm's reach) | "touched" | "completed" (generators) | "dropped" (pallets)
     visits: int
     first_ns: int
     last_ns: int
@@ -271,6 +278,8 @@ class MatchModel:
         self._terror_obs: dict[TrSource, TerrorRadiusObserved] = {}  # latest observation per sensor
         self._discovered: list[DiscoveredView] = []
         self._active_discovery: int | None = None  # index of the generator being repaired right now
+        self._let_go: tuple[int, int] | None = None  # (index, when) the player last stopped repairing
+        self._visited: dict[str, tuple[int, int]] = {}  # per kind: (index, when) of the last visit
         self._rel_history: deque[tuple[int, float, float]] = deque()  # (ts, route x, y) of the last PLACE_HISTORY_S
 
     # ------------------------------------------------------------------ wiring
@@ -282,6 +291,7 @@ class MatchModel:
         bus.subscribe(PoseEstimate, self._on_pose)
         bus.subscribe(PlayerStatusObserved, self._on_status)
         bus.subscribe(InteractionObserved, self._on_interaction)
+        bus.subscribe(CheckpointObserved, self._on_checkpoint)
         bus.subscribe(GenCounterObserved, self._on_gen_counter)
         bus.subscribe(TerrorRadiusObserved, self._on_terror)
         bus.subscribe(TrialCueObserved, self._on_cue)
@@ -324,7 +334,8 @@ class MatchModel:
         self._full_path.clear()
         self._active_gen = None
         self._discovered = []  # the previous trial's finds were pinned on the map that just went
-        self._active_discovery = None
+        self._active_discovery = self._let_go = None
+        self._visited = {}
         self._publish(map=None, gens=(), gates=(), trail=(), strategy=None, discovered=())
 
     def _load_map(self, map_id: str) -> None:
@@ -358,7 +369,8 @@ class MatchModel:
             self._terror_obs = {}
             self._terror_ns = None
             self._discovered = []
-            self._active_discovery = None
+            self._active_discovery = self._let_go = None
+            self._visited = {}
             self._rel_history.clear()
             self._publish(
                 discovered=(),
@@ -435,9 +447,12 @@ class MatchModel:
             # coordinates, whether or not the map knows a candidate there.
             rel = self._rel_pose()
             if rel is not None:
-                self._active_discovery = self._discover(DISCOVERABLE[e.kind], rel[0], rel[1], e.ts_ns, "touched")
+                self._active_discovery = self._visit(DISCOVERABLE[e.kind], rel[0], rel[1], e.ts_ns, "touched")
         elif not e.active and e.kind == InteractionKind.GENERATOR:
-            self._active_discovery = None
+            i, self._active_discovery = self._active_discovery, None
+            if i is not None and i < len(self._discovered):
+                self._let_go = (i, e.ts_ns)
+                self._visited["generator"] = (i, e.ts_ns)
         if e.kind != InteractionKind.GENERATOR:
             if e.kind == InteractionKind.EXIT_GATE and e.active:
                 self._associate_gate()
@@ -446,6 +461,30 @@ class MatchModel:
             self._active_gen = None
             return
         self._active_gen = self._touch_nearest_gen()
+
+    def _on_checkpoint(self, e: CheckpointObserved) -> None:
+        """The player stands at a generator or an exit gate (no key needed): a find where they stand. It never
+        becomes the ACTIVE one - a checkpoint has no end, and a teammate's generator would complete it later."""
+        if e.kind not in MARKABLE:
+            return
+        rel = self._rel_pose()
+        if rel is not None:
+            self._visit(e.kind, rel[0], rel[1], e.ts_ns, "touched" if e.source == "label" else "stood")
+
+    def _visit(self, kind: str, rx: float, ry: float, ts_ns: int, how: str) -> int:
+        """``_discover`` for what perception saw the player DO: within REVISIT_S of the last visit the same
+        object may lie up to REVISIT_MERGE_M off, and two sensors reporting one visit count once."""
+        merge_m, same_visit = DISCOVERY_MERGE_M, False
+        last = self._visited.get(kind)
+        if last is not None and last[0] < len(self._discovered):
+            d, gap_s = self._discovered[last[0]], (ts_ns - last[1]) / 1e9
+            near = math.hypot(d.rx - rx, d.ry - ry)
+            if d.state != "completed" and gap_s < REVISIT_S and near < REVISIT_MERGE_M:
+                merge_m = max(merge_m, near + 0.01)
+                same_visit = gap_s < SAME_VISIT_S
+        i = self._discover(kind, rx, ry, ts_ns, how, merge_m=merge_m, again=not same_visit)
+        self._visited[kind] = (i, ts_ns)
+        return i
 
     def _on_object(self, e: ObjectSighted) -> None:
         """Something recognised on screen (vision): remember where it is so the player does not have
@@ -501,24 +540,44 @@ class MatchModel:
         return (p.rel_xy[0], p.rel_xy[1], heading)
 
     def _discover(
-        self, kind: str, rx: float, ry: float, ts_ns: int, how: str, *, merge_m: float = DISCOVERY_MERGE_M
+        self,
+        kind: str,
+        rx: float,
+        ry: float,
+        ts_ns: int,
+        how: str,
+        *,
+        merge_m: float = DISCOVERY_MERGE_M,
+        again: bool = True,
     ) -> int:
         """Add or refresh a discovered object; returns its index. Objects of one kind closer than
         ``merge_m`` are the same object seen again (a touch upgrades a sighting). ``how``: "seen"
-        (recognised on screen), "touched" (worked on) or "marked" (the player's F9 / F10: they stand at
-        it - drawn like a touch)."""
+        (recognised on screen), "stood" (its prompt showed: within arm's reach), "touched" (worked on) or
+        "marked" (the player's F9 / F10: they stand at it - drawn like a touch). ``again`` False: the same
+        visit reported by another sensor, not counted twice."""
         pose = self._snap.pose
         quality = pose_pin_quality(pose)
         xy = self._pin_point(rx, ry, pose) if quality else None
         marked = how == "marked"
         for i, d in enumerate(self._discovered):
             if d.located and d.kind == kind and math.hypot(d.rx - rx, d.ry - ry) < merge_m:
-                state = d.state if how == "seen" else ("completed" if d.state == "completed" else "touched")
-                again = replace(d, state=state, visits=d.visits + 1, last_ns=ts_ns, marked=d.marked or marked)
+                if how == "seen" or d.state == "completed":
+                    state = d.state
+                elif how == "stood":
+                    state = "stood" if d.state == "seen" else d.state
+                else:
+                    state = "touched"
+                hit = replace(
+                    d,
+                    state=state,
+                    visits=d.visits + int(again),
+                    last_ns=max(d.last_ns, ts_ns),
+                    marked=d.marked or marked,
+                )
                 if xy is not None and how != "seen" and quality >= d.pin:
                     # back at it: where the player stands now is the newest word on where it is
-                    again = replace(again, mx=round(xy[0], 2), my=round(xy[1], 2), pin=quality)
-                self._discovered[i] = again
+                    hit = replace(hit, mx=round(xy[0], 2), my=round(xy[1], 2), pin=quality)
+                self._discovered[i] = hit
                 self._publish(discovered=tuple(self._discovered))
                 return i
         pinned = (None, None, 0) if xy is None else (round(xy[0], 2), round(xy[1], 2), quality)
@@ -541,12 +600,14 @@ class MatchModel:
         self._publish(discovered=tuple(self._discovered))
         return len(self._discovered) - 1
 
-    def _complete_active_discovery(self) -> None:
+    def _complete_active_discovery(self, ts_ns: int) -> None:
         i = self._active_discovery
+        if i is None and self._let_go is not None and 0 <= ts_ns - self._let_go[1] <= DONE_LAG_S * 1e9:
+            i = self._let_go[0]  # the counter lags the player's repair stopping
         if i is not None and i < len(self._discovered) and self._discovered[i].kind == "generator":
             self._discovered[i] = replace(self._discovered[i], state="completed")
             self._publish(discovered=tuple(self._discovered))
-        self._active_discovery = None
+        self._active_discovery = self._let_go = None
 
     def _on_hotkey_mark(self, e: UserMark) -> None:
         # F9/F10: the player says "I'm at one". In a trial it is a FIND where they stand, like a generator
@@ -605,7 +666,7 @@ class MatchModel:
         prev = self._snap.gens_remaining
         if prev is not None and e.remaining < prev:
             self._gen_change_ns = e.ts_ns
-            self._complete_active_gen()
+            self._complete_active_gen(e.ts_ns)
         self._publish(gens_remaining=e.remaining, gens_counter_seen=True)
         if e.remaining == 0:
             self._power_gates()
@@ -642,7 +703,7 @@ class MatchModel:
             prev = self._snap.gens_remaining
             if not seen and prev is not None and prev > 0:  # the HUD counter has not counted this one yet
                 self._gen_change_ns = e.ts_ns
-                self._complete_active_gen()
+                self._complete_active_gen(e.ts_ns)
                 self._publish(gens_remaining=prev - 1)
                 if prev - 1 == 0:
                     self._power_gates()
@@ -653,8 +714,8 @@ class MatchModel:
         elif e.cue == TrialCue.SURVIVOR_SACRIFICED:
             self._publish(survivors_lost=min(self._snap.survivors_lost + 1, 4))
 
-    def _complete_active_gen(self) -> None:
-        self._complete_active_discovery()  # the generator being repaired when the count dropped is done
+    def _complete_active_gen(self, ts_ns: int) -> None:
+        self._complete_active_discovery(ts_ns)  # the generator being repaired when the count dropped is done
         if self._active_gen is None:
             return
         g = self._gens[self._active_gen]

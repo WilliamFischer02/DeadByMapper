@@ -262,6 +262,17 @@ class InteractionObserved(Event):
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
+class CheckpointObserved(Event):
+    """The player stands at a generator / exit-gate switch / hook (perception/checkpoints.py): ONE per visit,
+    at its first evidence, without any key. It has no end (``InteractionObserved`` has) and no position."""
+
+    kind: str = ""  # "generator" | "exit_gate" | "hook"
+    visit: int = 0  # 0, 1, ... per trial, all kinds together
+    confidence: float = 0.0
+    source: str = ""  # "label": working on it | "offer": only the prompt shows (within arm's reach)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
 class PlayerStatusObserved(Event):
     status: PlayerStatus
     confidence: float = 1.0
