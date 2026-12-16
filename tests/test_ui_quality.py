@@ -64,6 +64,7 @@ def test_checkpoints_are_located_generators_and_gates_only():
         SimpleNamespace(kind="exit_gate", located=True, last_ns=30 * S),
         SimpleNamespace(kind="generator", located=False, last_ns=50 * S),  # a mark before any position
         SimpleNamespace(kind="pallet", located=True, last_ns=60 * S),
+        SimpleNamespace(kind="generator", state="stood", located=True, last_ns=70 * S),  # only walked past
     ]
     assert checkpoints_of(items) == (2, 30 * S)
     assert checkpoints_of([]) == (0, 0)

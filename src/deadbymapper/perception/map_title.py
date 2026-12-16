@@ -34,7 +34,8 @@ REALM_MIN = 70.0  # rapidfuzz score below which a read realm line contradicts th
 # candidate of at least WEAK_READS reads (scoring >= WEAK_MIN, the registry's own floor), while no other map is
 # the only candidate of more than one read, is identified. A read with a close runner-up counts for nobody (the
 # three RPD maps), and a read that is a piece of the REALM name names nothing (the Gas Heaven trap, below).
-# Chosen on those two live misses only: GUESS until the bench on the other sessions (m14 report).
+# Chosen on those two live misses; on the recorded live reads of the 33 other trials it changes nothing (a no-harm
+# check, no further gain measured).
 WEAK_READS = 4
 WEAK_MIN = 60.0
 # An UNLISTED map (a map the registry does not know - a new release): the title is read clearly and the same way
@@ -147,6 +148,7 @@ class MapTitleReader:
         self._last_ns = -(10**18)
         self.reads: list[TitleRead] = []
         self._prefix_cache: dict[str, bool] = {}
+        self.may_be_unlisted = True  # the pipeline: only the intro of a trial that began on screen (not SPECTATE)
         self.reset()
 
     def reset(self) -> None:
@@ -217,7 +219,13 @@ class MapTitleReader:
         best: TitleRead | None = None
         matches = self.registry.match_title(title)
         norm = normalize_name(title)
-        if not matches and realm and sum(c.isalpha() for c in norm) >= UNLISTED_LETTERS and len(self._unmatched) < 64:
+        if (
+            self.may_be_unlisted
+            and not matches
+            and realm
+            and sum(c.isalpha() for c in norm) >= UNLISTED_LETTERS
+            and len(self._unmatched) < 64
+        ):
             self._unmatched.append(norm)
         for m in matches:
             if realm_fragment(self.registry, m.map_id, title, m.score):

@@ -150,9 +150,69 @@ def test_the_counter_lagging_the_repair_still_completes_the_players_generator():
 def test_a_stop_without_an_action_interval_takes_the_checkpoint():
     from deadbymapper.learning.learners.trial_tracks import _label_stop
 
-    cp = {"kind": "checkpoint", "t_ns": 99 * S + S // 2, "what": "generator", "visit": 0, "conf": 0.9}
+    cp = {
+        "kind": "checkpoint",
+        "t_ns": 99 * S + S // 2,
+        "what": "generator",
+        "visit": 0,
+        "conf": 0.9,
+        "source": "label",
+    }
     hook = {"kind": "checkpoint", "t_ns": 101 * S, "what": "hook", "visit": 1, "conf": 0.9}
     act = {"kind": "interaction", "t0_ns": 100 * S, "t1_ns": 104 * S, "what": "heal", "conf": 0.8}
-    assert _label_stop(100 * S, 105 * S, [hook, cp]) == ("generator", 0.9, "checkpoint")
+    assert _label_stop(100 * S, 105 * S, [hook, cp]) == ("generator", 0.7, "checkpoint")
     assert _label_stop(100 * S, 105 * S, [cp, act])[0] == "heal"  # what happened there wins
     assert _label_stop(110 * S, 115 * S, [cp]) is None
+
+
+def test_a_teammates_generator_just_after_letting_go_is_put_right_when_repair_shows_again():
+    """Review 15: let go at 80 s, a teammate finishes another one at 82 s."""
+    for source in ("label", "offer"):
+        model, bus = _model()
+        bus.publish(GenCounterObserved(ts_ns=10 * S, remaining=5))
+        _at(bus, 20, 5.0)
+        bus.publish(_work(20.0, True))
+        bus.publish(_work(80.0, False))
+        bus.publish(GenCounterObserved(ts_ns=82 * S, remaining=4))
+        bus.publish(_cp(83.0, source="offer", visit=1))  # its prompt may still be fading out: decides nothing
+        assert model.snapshot().discovered[0].state == "completed"
+        bus.publish(UserMark(ts_ns=90 * S, kind="generator"))  # a late F9 says where it is, not that it is open
+        assert model.snapshot().discovered[0].state == "completed"
+        bus.publish(_cp(120.0, source=source, visit=2))
+        (gen,) = model.snapshot().discovered
+        assert gen.state == "touched"
+
+
+def test_repairing_on_through_the_drop_means_a_teammate_finished_theirs():
+    for end_s, state in ((61.0, "completed"), (75.0, "touched")):
+        model, bus = _model()
+        bus.publish(GenCounterObserved(ts_ns=10 * S, remaining=5))
+        _at(bus, 20, 5.0)
+        bus.publish(_work(20.0, True))
+        bus.publish(GenCounterObserved(ts_ns=60 * S, remaining=4))
+        bus.publish(_work(end_s, False))
+        assert model.snapshot().discovered[0].state == state
+
+
+def test_a_session_of_a_newer_recorder_is_read_to_its_end(tmp_path):
+    """An unknown record used to end the session there: half a trial, and nothing complained."""
+    import json
+
+    from deadbymapper.learning.session import SessionData
+
+    rows = [to_record(_cp(1.0)), {"type": "FromTheFuture", "ts_ns": 2 * S}, to_record(_cp(3.0))]
+    (tmp_path / "events.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + '\n{"type": "Che', encoding="utf-8")
+    assert [e.ts_ns for e in SessionData(tmp_path).events] == [1 * S, 3 * S]
+
+
+def test_a_key_held_when_the_game_loses_the_focus_is_not_held_for_ever():
+    from deadbymapper.core.events import InputFocusChanged, KeyEvent
+    from deadbymapper.perception.service import PerceptionService
+
+    bus = EventBus(synchronous=True)
+    svc = PerceptionService(bus, ManualClock(), None, MapRegistry.load())
+    vk = next(iter(svc.move_vks))
+    bus.publish(KeyEvent(ts_ns=1, vk=vk, down=True))
+    assert svc._move_held == {vk}
+    bus.publish(InputFocusChanged(ts_ns=2, camera_control=False))
+    assert svc._move_held == set()

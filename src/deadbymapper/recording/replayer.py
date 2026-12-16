@@ -22,7 +22,11 @@ def read_events(
             line = raw.strip()
             if not line:
                 continue
-            e = from_record(json.loads(line))
+            rec = json.loads(line)
+            try:
+                e = from_record(rec)
+            except KeyError:  # written by a newer app or recorder: skip that record, keep the rest of the session
+                continue
             if not isinstance(e, skip_types):
                 yield e
 

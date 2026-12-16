@@ -409,6 +409,7 @@ class PerceptionPipeline:
             # misread frame could be a lobby or tally screen, whose bottom-left corner is the chat.
             title_frame = label == "intro" or (label == "in_match" and age_s <= TITLE_WINDOW_S)
             if title_frame and max(self._title_votes.values(), default=0) < 3:
+                self.title.may_be_unlisted = label == "intro" and self._cp_open
                 cands: list[MapCandidate] = self._timed("title_ocr", self.title.update, image_bgr, ts_ns)
                 # Only a read the identifier would believe is a vote. The realm line fades in BEFORE the
                 # map name: on Gas Heaven three fragments of "AUTOHAVEN WRECKERS" were read as the title,

@@ -41,7 +41,7 @@ from ..capture.base import FrameMailbox
 from ..capture.regions import CalibrationStore, calibration_file
 from ..core.bus import EventBus
 from ..core.clock import Clock
-from ..core.events import KeyEvent
+from ..core.events import InputFocusChanged, KeyEvent
 from ..core.lifecycle import Service
 from ..input.keymap import Action, KeyMap
 from ..world.map_registry import MapRegistry
@@ -109,6 +109,7 @@ class PerceptionService(Service):
         self._move_held: set[int] = set()
         self._presses: deque[int] = deque(maxlen=64)
         self._unsub = bus.subscribe(KeyEvent, self._on_key) if (self.act_vks or self.move_vks) else None
+        bus.subscribe(InputFocusChanged, self._on_focus)
 
     # ------------------------------------------------------------------ lifecycle
     def start(self) -> None:
@@ -128,6 +129,11 @@ class PerceptionService(Service):
         elif e.vk not in self._held:
             self._held.add(e.vk)
             self._presses.append(e.ts_ns)
+
+    def _on_focus(self, e: InputFocusChanged) -> None:
+        """The gate drops key-ups while the game is not in front: a W held across Alt-Tab would stay held."""
+        if not e.camera_control:
+            self._move_held.clear()
 
     def stop(self) -> None:
         self._stop.set()

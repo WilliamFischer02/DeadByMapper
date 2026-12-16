@@ -8,6 +8,9 @@ extract   one ``track`` item per survivor trial (trial windows from ``trial_time
           (downed / carried / hooked / dead: integration stops or crawls there, carries break the
           route); recorded optical-flow ``translating_prob`` when the session has it (stuck against a
           wall is not motion); the trial's map id. No media needed.
+stops take a ``checkpoint`` item's kind where no action interval lies (FORWARD-ONLY, no version bump,
+2026-12-15: sessions digested before have no such items and keep their labels).
+
 aggregate per map: trials, minutes, metres walked, interaction stops
 evaluate  counts only (map alignment quality is the map_layout learner's job)
 """
@@ -78,6 +81,7 @@ def track_windows(session: SessionData, ctx: LearnerContext) -> list[tuple[int, 
     return [(i, s, e) for i, s, e in wins if e - s >= int(MIN_TRIAL_S * 1e9)]
 
 
+CHECKPOINT_CONF = {"label": 0.7, "offer": 0.5}
 CHECKPOINT_SLACK_NS = 1_000_000_000  # the prompt shows about a step before the player stands still
 
 
@@ -106,7 +110,8 @@ def _label_stop(t0_ns: int, t1_ns: int, timeline: list[dict[str, Any]]) -> tuple
         ]
         if near:
             it = min(near, key=lambda c: abs(int(c["t_ns"]) - t0_ns))
-            return str(it["what"]), float(it.get("conf", 0.75)), "checkpoint"
+            # below layout_learning's 0.8: one undebounced read places a spot, it never registers two trials
+            return str(it["what"]), CHECKPOINT_CONF.get(str(it.get("source", "")), 0.5), "checkpoint"
     return best
 
 

@@ -29,10 +29,13 @@ def age_words(seconds: float) -> str:
 
 def checkpoints_of(items: Iterable[Any]) -> tuple[int, int]:
     """(how many, last_ns) of this trial's checkpoints: generators and exit gates the player worked on or
-    saw, with a place on the route (``located``). A mark made before the route had a position is not."""
+    marked, with a place on the route (``located``). Merely seen or stood at does not count: the position
+    does not rest on it. A mark made before the route had a position is not."""
     n, last = 0, 0
     for d in items:
         if getattr(d, "kind", "") not in CHECKPOINT_KINDS or not bool(getattr(d, "located", True)):
+            continue
+        if getattr(d, "state", "touched") not in ("touched", "completed"):
             continue
         n += 1
         last = max(last, int(getattr(d, "last_ns", 0) or 0))

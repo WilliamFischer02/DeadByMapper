@@ -190,3 +190,13 @@ def test_a_title_cut_off_by_the_box_is_read_again_through_a_wider_box(registry):
     ocr2.read = lambda img: calls.append(img.shape[1]) or orig(img)
     MapTitleReader(load_regions()["intro_map_title"], TextSpotter(ocr2), registry).update(intro_frame(), 1)
     assert len(calls) == 1
+
+
+def test_outside_the_intro_of_the_players_own_trial_nothing_becomes_an_unlisted_map(registry):
+    """Review 15: a "trial" entered from the scoreboard (SPECTATE) opens the title window too."""
+    ocr = MarkerOcr({MARK_TITLE: ["HOLLOWMERE SOUNDING STATION", "SOME NEW REALM"]})
+    rd = MapTitleReader(load_regions()["intro_map_title"], TextSpotter(ocr), registry)
+    rd.may_be_unlisted = False  # what the pipeline says there
+    for k in range(5):
+        rd.update(intro_frame(k), k * S)
+    assert rd.unlisted_id() is None

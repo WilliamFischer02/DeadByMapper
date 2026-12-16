@@ -22,7 +22,8 @@ One checkpoint per visit, emitted when the visit OPENS (the first read). A visit
 generator - when the HUD counter drops at the moment the player's REPAIR stops (that generator is done; the
 next REPAIR is another one). A later visit is a NEW checkpoint: whether it is the same object again is the
 route's question (the match model merges finds by distance), and ``revisit_of`` stays -1 here. The match
-model and the localizer de-duplicate a checkpoint against an F9 / F10 mark within 3 s, as for an interaction.
+model takes a checkpoint and the action label that follows it for one visit. The localizer does not use
+checkpoints (it needs its own false-LOCKED bench row first).
 """
 
 from __future__ import annotations
