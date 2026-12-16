@@ -24,7 +24,7 @@ Item {
         border.width: 1.5
         SequentialAnimation on opacity {
             running: g.emphasize
-            loops: Animation.Infinite
+            loops: 3  // nothing animates while nothing changes: a change pulses 3 times, then a still mark
             NumberAnimation { to: 0.28; duration: 1400; easing.type: Easing.InOutSine }
             NumberAnimation { to: 0.90; duration: 1400; easing.type: Easing.InOutSine }
         }
@@ -40,7 +40,9 @@ Item {
         border.width: 2
         SequentialAnimation {
             running: pulse.visible
-            loops: Animation.Infinite
+            loops: 3  // nothing animates while nothing changes: a change pulses 3 times, then a still mark
+            // then a still ring: "regressing" stays shown by shape, not by motion
+            onStopped: { pulse.scale = 1.6; pulse.opacity = 0.9 }
             ParallelAnimation {
                 NumberAnimation { target: pulse; property: "scale"; from: 1.0; to: 2.6; duration: 1100; easing.type: Easing.OutCubic }
                 NumberAnimation { target: pulse; property: "opacity"; from: 0.9; to: 0.0; duration: 1100 }

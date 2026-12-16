@@ -65,7 +65,7 @@ Rectangle {
                 color: ap.ink
                 SequentialAnimation on opacity {
                     running: ap.working && index === 2 && ap.visible
-                    loops: Animation.Infinite
+                    loops: 3  // nothing animates while nothing changes: a change pulses 3 times, then a still mark
                     onRunningChanged: if (!running) bar.opacity = 1
                     NumberAnimation { to: 0.25; duration: 900; easing.type: Easing.InOutSine }
                     NumberAnimation { to: 1.0; duration: 900; easing.type: Easing.InOutSine }
