@@ -65,7 +65,7 @@ def test_floor_defaults_keep_single_floor_maps_unchanged():
 
 def test_every_committed_map_file_loads_and_dumps_back_the_same_meaning():
     for path in sorted((ROOT / "data" / "maps").rglob("*.json")):
-        if path.name.startswith("_index"):
+        if path.name.startswith("_"):  # _index.json, _spawn_rules.json: metadata, as MapRegistry.load skips them
             continue
         raw = json.loads(path.read_text(encoding="utf-8"))
         m = MapData.model_validate(raw)
