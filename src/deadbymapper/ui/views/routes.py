@@ -21,7 +21,7 @@ ROUTES_LIMIT = 60  # every trial so far (24 on 2026-12-15, 1.4 s on a worker); 2
 def confidence_word(c: float) -> str:
     """How much to trust an automatic route placement, in words (never a percentage)."""
     c = _f(c)
-    return "likely" if c >= 0.7 else "a guess" if c >= 0.4 else "a wild guess"  # never "sure" (M16)
+    return "a guess" if c >= 0.4 else "a wild guess"  # never "sure" nor "likely" (M16: shares do not say that)
 
 
 def when_label(unix: float | None, now: float | None = None) -> str:

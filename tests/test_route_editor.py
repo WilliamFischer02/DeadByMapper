@@ -588,17 +588,24 @@ def test_a_saved_route_opens_as_saved_even_when_its_keyframes_would_size_it():
 
 
 def test_share_words_never_overclaim():
-    """Lane placer's bench on fresh seeds: 0.8-1 right 75 %, 0.5-0.8 about 40 %, below 0.4 under 10 %."""
-    assert [red.share_word(x) for x in (0.95, 0.8, 0.79, 0.5, 0.49, 0.1)] == [
-        "likely",
-        "likely",
-        "a guess",
-        "a guess",
-        "a wild guess",
-        "a wild guess",
-    ]
-    assert red.share_word(0.9, keys=True) == "fits your keyframes" and red.share_word(0.6, keys=True) == "a guess"
-    assert "sure" not in " ".join(red.share_word(x / 20, k) for x in range(21) for k in (False, True))
+    """Lane placer round 2, calibrated shares on 600 cases: below 0.2 right 3 %, 0.2-0.5 31 %, 0.5-0.8 75 %, 0.8 and
+    more 51 %: two words, never "likely" or "sure"; "fits your keyframes" only as a measured fact."""
+    assert [red.share_word(x) for x in (0.95, 0.8, 0.5, 0.49, 0.1)] == ["a guess"] * 3 + ["a wild guess"] * 2
+    assert red.share_word(0.1, 1.2) == "fits your keyframes within 2 m" and red.share_word(0.9, 8.0) == "a guess"
+    words = " ".join(red.share_word(x / 20, f) for x in range(21) for f in (None, 0.5, 9.0))
+    assert "sure" not in words and "likely" not in words
+
+
+def test_a_guess_that_passes_through_the_players_keyframes_says_so_as_a_fact():
+    s = _session()
+    key = Anchor(5.0, "point", 40.0, 30.0)
+    s.apply("add_key", {"t": 5.0})
+    far = Proposal(RouteEdit(70.0, 40.0, 90.0, 1.0, (key,)), 0.9)
+    s.set_proposals((far,))
+    fit = s.proposal_fit[0]
+    assert fit is not None
+    word = s.view()["proposals"][0]["word"]
+    assert word == (f"fits your keyframes within {max(1, math.ceil(fit))} m" if fit <= red.FITS_KEYS_M else "a guess")
 
 
 _LATE = (Proposal(RouteEdit(70.0, 40.0, 90.0), 0.85), Proposal(RouteEdit(20.0, 20.0, 0.0), 0.1))

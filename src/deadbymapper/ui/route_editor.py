@@ -450,16 +450,17 @@ class QuestionJob:
             return got
 
 
-# What a proposal's share is worth, measured on fresh seeds (lane placer, 2026-12-16): 0.8-1 right 75 % (few cases),
-# 0.6-0.8 40 %, 0.4-0.6 44 %, below 0.4 under 10 %; on the owner's real trials no share reached 0.5. Never "sure".
-SHARE_LIKELY, SHARE_GUESS = 0.8, 0.5
+# What a proposal's (calibrated) share is worth, lane placer round 2 on 600 cases with the player's anchors: below 0.2
+# right 3 %, 0.2-0.5 31 %, 0.5-0.8 75 %, 0.8 and more 51 %. Not monotonic and never sure: two words, no "likely".
+SHARE_GUESS = 0.5
+FITS_KEYS_M = 3.0  # a guess passes this close to every keyframe of the player's: "fits your keyframes" (a fact)
 
 
-def share_word(share: float, keys: bool = False) -> str:
-    """A proposal's share in words that do not overclaim; with the player's keyframes a high share says that it fits
-    THEM (what it measured), not that it is right."""
-    if share >= SHARE_LIKELY:
-        return "fits your keyframes" if keys else "likely"
+def share_word(share: float, fit_m: float | None = None) -> str:
+    """A proposal in words that do not overclaim. ``fit_m``: how far the guess passes from the player's keyframes at
+    worst (None: there were none) - "fits your keyframes" is a statement of that measurement, never a probability."""
+    if fit_m is not None and fit_m <= FITS_KEYS_M:
+        return f"fits your keyframes within {max(1, math.ceil(fit_m))} m"
     return "a guess" if share >= SHARE_GUESS else "a wild guess"
 
 
@@ -504,6 +505,7 @@ class EditSession:
     looking: bool = False  # the automatic placement is being worked out (the bridge's job)
     accepted: bool = False  # "This is right" on an untouched guess: only then (or after a change) may it be saved
     fit_seq: int = 0  # bumped when a placement landed by itself: the page fits the view once
+    proposal_fit: tuple[float | None, ...] = ()  # per proposal: worst distance to the player's keyframes (m)
     wall_dismissed: set[float] = field(default_factory=set)  # keyframes whose wall question was put away
     # "Help me place it" (docs/UI_DESIGN.md "Routes", outlook.md 4.1 / 4.2): one moment at a time, the route HIDDEN
     showable: tuple[tuple[float, float], ...] = ()  # trial-time windows whose picture may be shown
@@ -584,7 +586,9 @@ class EditSession:
         """Automatic placements, best first. A route nobody placed lands on the best one only while the player has not
         interacted with it at all; afterwards a late result fills the guess cards and moves nothing. True when the
         placement changed (the page fits the view once)."""
-        self.proposals = tuple(self._rigid_proposal(p) for p in proposals)
+        got = [self._rigid_proposal(p) for p in proposals]
+        self.proposals = tuple(p for p, _ in got)
+        self.proposal_fit = tuple(f for _, f in got)
         untouched = not self.interacted and self._gesture is None and not self.undo_stack and not self.dirty
         if not (self.proposals and self.saved is None and untouched):
             return False
@@ -595,16 +599,23 @@ class EditSession:
         self.fit_seq += 1
         return True
 
-    def _rigid_proposal(self, p: Proposal) -> Proposal:
+    def _rigid_proposal(self, p: Proposal) -> tuple[Proposal, float | None]:
         """A guess reduced to ONE rigid pose per piece (a fit of its drawn line at the trial's size) and two points on
-        it; its elastic bends are not evidence worth keeping."""
-        if not self.timed or not self.inp.pieces or not any(a.source == "auto" for a in p.edit.anchors):
-            return p
+        it; its elastic bends are not evidence worth keeping. With it: how far its line passes from the player's own
+        keyframes at worst (None: none went in)."""
+        if not self.timed or not self.inp.pieces:
+            return p, None
         try:
             sol = re_.solve(self.inp, p.edit, None)
         except Exception:
             log.exception("a guess could not be solved: kept as it came")
-            return p
+            return p, None
+        keys = [a for a in p.edit.anchors if a.source == PLAYER]
+        fit = (
+            max(math.dist(sol.at(a.t, self.inp.t), (a.x, a.y)) for a in keys) if keys else None
+        )  # fmt: skip
+        if not any(a.source == "auto" for a in p.edit.anchors):
+            return p, fit
         mine = tuple(a for a in p.edit.anchors if a.source != "auto")
         pts: list[Anchor] = []
         for i0, i1 in self.inp.pieces:
@@ -616,7 +627,7 @@ class EditSession:
                 for i in idx[:: max(1, len(idx) // 40)]
             ]
             pts += _rigid_guess(self.inp, fake, p.edit.scale, None, at=(i0, i1))
-        return replace(p, edit=replace(p.edit, anchors=tuple(sorted(mine + tuple(pts), key=lambda a: a.t))))
+        return replace(p, edit=replace(p.edit, anchors=tuple(sorted(mine + tuple(pts), key=lambda a: a.t)))), fit
 
     def mark_saved(self) -> None:
         self.saved = self.state.edit
@@ -1707,7 +1718,7 @@ class EditSession:
                 {
                     "i": i,
                     "share": round(float(p.share), 3),
-                    "word": share_word(p.share, keys=any(x.source == "player" for x in p.edit.anchors)),
+                    "word": share_word(p.share, self.proposal_fit[i] if i < len(self.proposal_fit) else None),
                     "reasons": [str(r) for r in p.reasons],
                     "why": (str(p.reasons[0]) if p.reasons else ""),
                     "active": i == self.proposal_idx,

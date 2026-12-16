@@ -760,7 +760,7 @@ def load_playback(store: Any, recordings_root: Path, session: str, trial: int) -
 
 
 def suggestion_word(mass: float) -> str:
-    return "likely" if mass >= 0.5 else "a guess" if mass >= 0.15 else "a wild guess"  # never "sure" (M16)
+    return "a guess" if mass >= 0.15 else "a wild guess"  # never "sure" nor "likely" (M16: shares do not say that)
 
 
 def playback_view(data: PlaybackData) -> dict[str, Any]:

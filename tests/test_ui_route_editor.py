@@ -535,7 +535,7 @@ def test_an_untouched_route_takes_the_late_placement_with_nothing_to_undo_and_sa
         ev = page.ev()
         assert ev["placement"]["x0"] == 70.0 and ev["fitSeq"] == 1 and page.canvas.property("userZoom") == 1
         assert not ev["canUndo"] and page.sess().undo_stack == []
-        assert ev["proposals"][0]["word"] == "likely"
+        assert ev["proposals"][0]["word"] == "a guess"  # 0.85: right about half the time - never "likely"
         # our own guess is not saved with one click: "This is right" first
         assert save.property("enabledLook") is False and page.find("acceptGuess").property("visible") is True
         page.bridge.saveRoute(KEY)
