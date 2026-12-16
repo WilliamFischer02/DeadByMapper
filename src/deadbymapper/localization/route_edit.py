@@ -104,6 +104,11 @@ class Anchor:
     heading: float | None = None  # camera heading on the map at that moment, if the player gave one
     source: str = "player"  # "player" | "auto" (a proposal nobody confirmed: never learned from)
     locked: bool = False  # the page does not move it by accident; the solver treats it like any other
+    wall: str = (
+        ""  # the PLAYER's word only: "outer" (the map's outer wall) | "inner" (inside the level) | "" (not said)
+    )
+    snapped: bool = False  # the page put it onto the published outline: says nothing about where the real wall is
+    blind: bool = False  # placed with the program's route hidden: only these may score the program (outlook.md 4.2)
 
     def to_json(self) -> dict[str, Any]:
         d: dict[str, Any] = {
@@ -114,6 +119,12 @@ class Anchor:
             d["heading"] = round(self.heading % 360.0, 1)
         if self.locked:
             d["locked"] = True
+        if self.wall:
+            d["wall"] = self.wall
+        if self.snapped:
+            d["snapped"] = True
+        if self.blind:
+            d["blind"] = True
         return d
 
 
@@ -136,6 +147,9 @@ def anchors_from(items: Any) -> tuple[Anchor, ...]:
                 None if h is None else float(h),
                 str(it.get("source", "player")),
                 it.get("locked") is True,
+                it["wall"] if it.get("wall") in ("outer", "inner") else "",
+                it.get("snapped") is True,
+                it.get("blind") is True,
             )
         except (KeyError, TypeError, ValueError):
             continue
@@ -216,6 +230,15 @@ class Proposal:
     edit: RouteEdit  # its anchors have source "auto"
     share: float  # share of the evidence among ALL placements tried (0..1): the honest confidence
     reasons: tuple[str, ...] = ()  # plain sentences: "5 of 6 generators on known places", "the gate is at the wall"
+
+
+@dataclass(frozen=True, slots=True)
+class Question:
+    """The one moment whose place would help most ("where were you here?"). Optional for the player, always."""
+
+    t: float
+    why: str  # one plain sentence for the page
+    spread_m: float  # how far apart the remaining placements are at that moment
 
 
 # --------------------------------------------------------------------- entry points (reference versions until merged)
