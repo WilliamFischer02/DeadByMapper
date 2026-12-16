@@ -112,3 +112,25 @@ def test_an_about_here_keyframe_teaches_less_than_an_exact_one_and_cannot_confir
         place_trial(store, sid, 0, 40.0, 50.0, 0.0, anchors=[Anchor(t, "generator", 41.0, 52.0, sigma)])
         weight[name] = next(w for x, y, w, _n in _spots(store, arena) if math.hypot(x - 41.0, y - 52.0) < 0.1)
     assert weight["about"] < CONFIRM_MIN_WEIGHT < weight["exact"]
+
+
+def test_only_the_players_own_keyframes_teach_spots(tmp_path, arena):
+    """A hold, an unconfirmed keyframe and a guess lie where the PROGRAM drew the route: on a stop nobody touched they
+    must not become an exact spot (review of M16, the BLOCK). The player's own one still does."""
+    for source in ("hold", "draft", "auto"):
+        store, [(sid, item, _res)] = _store(tmp_path / source, arena)
+        gens = [float(s["t0_s"]) for s in item["stops"] if s["what"] == "generator"]
+        place_trial(store, sid, 0, 40.0, 50.0, 0.0, anchors=[
+            Anchor(gens[0], "generator", 41.0, 52.0),
+            Anchor(gens[1], "point", 70.0, 20.0, 1.5, source=source),
+        ])  # fmt: skip
+        spots = _spots(store, arena)
+        assert any(math.hypot(x - 41.0, y - 52.0) < 0.1 and w > 0.8 for x, y, w, _n in spots), source
+        assert not any(math.hypot(x - 70.0, y - 20.0) < 1.0 and w > 0.8 for x, y, w, _n in spots), source
+
+
+def test_an_unknown_source_is_never_the_players_word():
+    from deadbymapper.localization.route_edit import anchors_from
+
+    raw = [{"t": 1.0, "kind": "point", "x": 0, "y": 0, "source": "from a newer version"}]
+    assert anchors_from(raw)[0].source == "auto"

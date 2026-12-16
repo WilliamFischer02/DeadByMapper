@@ -10,6 +10,9 @@ import math
 import threading
 from collections import deque
 from dataclasses import dataclass, field, replace
+from itertools import chain
+
+import numpy as np
 
 from ..core.bus import EventBus
 from ..core.clock import Clock, ns_to_s
@@ -718,22 +721,20 @@ class MatchModel:
     def _retether(self, i: int, rx: float, ry: float) -> None:
         """Back at find ``i`` of this segment: move the drawn past onto the present (see RETETHER_SPREAD)."""
         d = self._discovered[i]
-        # the drift since the LAST visit's recorded place (a touch also draws the find there, `_discover`): a later
-        # revisit corrects only what drifted after it, never an earlier offset again
-        px, py, _t = self._visit_at.get(i, (d.rx, d.ry, d.last_ns))
+        # from where it is DRAWN now: a revisit of another find in between may have moved it and its stretch of the
+        # trail already, and that part of the drift must not be corrected a second time (review of M16, finding 6)
+        px, py = (d.lx, d.ly) if d.lx is not None and d.ly is not None else (d.rx, d.ry)
         w_a, w_b = d.last_walked_m, self._walked
         share = route_objects.drift_share(w_b - w_a, d.kind)
         sx, sy = (rx - px) * share, (ry - py) * share
         if math.hypot(sx, sy) < 0.05 or w_b <= w_a:
             return
         if self._seg_trail:
-            pts = list(self._seg_trail)
-            fx, fy = route_objects.spread([p[2] for p in pts], w_a, w_b, sx, sy)
-            self._seg_trail.clear()
-            self._seg_trail.extend(
-                (round(p[0] + float(ax), 2), round(p[1] + float(ay), 2), p[2])
-                for p, ax, ay in zip(pts, fx, fy, strict=True)
-            )
+            # runs in an event handler, up to SEG_TRAIL_POINTS points: one array pass, no per-point Python
+            pts = np.fromiter(chain.from_iterable(self._seg_trail), np.float64, 3 * len(self._seg_trail)).reshape(-1, 3)
+            fx, fy = route_objects.spread(pts[:, 2], w_a, w_b, sx, sy)
+            xs, ys = np.round(pts[:, 0] + fx, 2).tolist(), np.round(pts[:, 1] + fy, 2).tolist()
+            self._seg_trail = deque(zip(xs, ys, pts[:, 2].tolist(), strict=True), maxlen=SEG_TRAIL_POINTS)
         for j, f in enumerate(self._discovered):
             if not f.located or f.segment != self._segment or f.merged_into >= 0:
                 continue
