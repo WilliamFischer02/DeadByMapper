@@ -11,7 +11,76 @@ desktop sessions of 2026-11 and the 2560x1600 laptop sessions of 2026-12 (stored
 sessions (2026-11-10_183932, 224642, 231840) are left out of every rate. Times: seconds since the session's first event.
 Frames were looked at only in the lane's scratch folder, portraits / name column blacked out; nothing of them is in git.
 
-<!-- SECTION 1 -->
+## 1. Is the player moving, and how? (`perception/body_motion.py`)
+
+**Method.** Per pair of analysed frames at 160 px (the 16:9 trial box; the 16:10 letterbox is cropped): the camera's
+yaw from the band above the character (`motion_flow.yaw_shift`), the picture re-projected to a cylinder so that a yaw
+is a pure shift, Farneback flow initialised with that shift, and from the residual: parallax beside the character,
+ground flow below it, radial expansion and vertical divergence, texture (quality). A logistic on these (log1p, with
+turn-rate interactions; 18 inputs) says "the body translates". Labels without annotation: keys held vs no keys, own
+status healthy / injured, no interaction running, not the first 12 s (intro). Decision: no keys = STANDING (the orbit
+makes parallax when the mouse moves; that is not walking); HUD carried / hooked / interaction = that mode (the picture
+does not re-decide the HUD); keys held = the keyed gait (running / walking / crouching / crawling when downed), or
+BLOCKED when the smoothed P stays < 0.2 for 0.8 s after 0.3 s of settling with quality >= 0.35, ended at P > 0.5.
+Constants chosen on the development set only and frozen before the held-out runs.
+
+**Data.** 31 non-starved trials with video, 2026-11-09 .. 2026-12-15_204706 (later sessions of tonight left alone:
+the owner's app was recording). Development: 14 trials (5 desktop, 9 laptop). Held out: 17 trials (5 desktop, 12
+laptop), 178 trial-minutes. 2026-12-15_203427 has no digested timeline: status / interactions from its live events.
+
+| MEASURED | development (14) | held out (17) |
+|---|---|---|
+| AUC keys-held vs none, all frames | 0.970 | 0.950 (per trial 0.84-0.95, median 0.90) |
+| frames that also have the live `MotionObserved.translating_prob` (sessions from 2026-11-10 on): live / new / new smoothed (tau 0.4 s) | 0.92 / 0.952 / 0.964 | 0.878 / 0.921 / 0.938 |
+| AUC while the camera turns >= 10 / >= 60 deg/s | 0.84 / 0.65 | 0.82 / 0.65 |
+
+The turning rows are the honest limit: while the camera turns, the orbit parallax looks like walking, so the model
+says "translating" for a standing player who turns (FPR 0.93 at P 0.5) - harmless for "standing" (decided by the keys),
+but it means a key held into a wall WHILE TURNING cannot be called blocked from these features.
+
+**Blocked: how often does it happen, and what does it cost?** (the priority number)
+
+| MEASURED | result |
+|---|---|
+| strict detector (the shipped constants), development, 58 trial-min | 0.3 s claimed: a locker exit (animation lock, S+D held) |
+| strict detector, held out, 178 trial-min | 0.3 s claimed (1 run, 0.17 s, 2026-12-15_203427 at 517.9 s): eye check - downed, the killer picking the player up; keys held, no translation, not a wall |
+| loose (P < 0.5 for 0.5 s), held out | 7 runs, 8 s, 20 m of phantom route if credited at the keyed speed (0.1 m per trial-minute). Eye check of every run: killer pulling the player out of a locker (201801 264 s), inside a locker (204348 410 s), crawling while downed (213709 654 s, slow - moving), dark interior while running (195329 559 s, texture 2.4 - false), hit stagger right after an action (202354 556 s), running past a wall close to the camera (203427 263 s - false) |
+| lowest-P keys-held windows, development, eye check | crouch-walking backward along a wall, crouched at a rock, backing off a generator, backing away, running in fog / grass, walking on a plank - all moving |
+| injected test (forward + sprint keys put over standing spans >= 2 s, held out) | 52 of 76 spans found (68 %), latency median 1.9 s, 50 % of the injected seconds called blocked |
+
+**Result: no case of the player held against a wall was found in 236 trial-minutes (31 trials).** The detector does
+find blocked movement when it is there (68 % of injected spans, at 0.3 s of false claims in 178 minutes), so a
+wall habit costing more than a few seconds per trial would have shown. The "keys but no translation" moments that do
+exist are lockers, killer grabs / pickups, staggers and animation locks - things the HUD and the action labels
+already mark or can mark. Phantom route from blocked movement: < 0.1 m per trial-minute on the evidence, about 1 m
+per trial. **Priority: low.** It does not explain the owner's placement scales (0.7 .. 1.72 across 17 placed trials).
+
+**Speed / gait (MEASURED, negative).** The keyed gait's speed ratio is expected at walk / run 0.565 and crouch / run
+0.283. Forward-only frames with a nearly still camera, per trial: vertical divergence walk / run median 0.87 (IQR
+0.79-1.18, 15 trials), crouch / run 0.84 (3 trials); the best proxy (residual) 0.71 and 0.38; per-frame run-vs-walk
+AUC 0.54-0.73. The flow's scale is set by scene depth far more than by speed. The speed factor is therefore built and
+tested on drawn pictures but OFF (`SPEED_FACTOR_ENABLED = False`, publishes `None`). Not resolved: whether the owner's
+"walk" (no sprint key) frames are really slower - GUESS, the walk frames are short taps and corrections. The depth lane's
+camera geometry (pitch 12.8 / 14.4 deg, height 1.64-1.73 m, forward motion along the centre column) would allow a
+metric ground-plane speed from the flow below the character; that is the next try, not done here.
+
+**Cost (MEASURED, one thread, 1280x720 stored frames, this laptop, game closed).** `update` 6.2 ms median from the
+pipeline's grey picture (7.0 ms with the conversion, p90 9.0 ms), against 5.4-5.6 ms for today's `motion_flow` on the
+same frames: at 15 fps, 9-10 % of one core. Both compute the same band yaw and Farneback flow - one should replace
+the other (section 4), then the increment is ~1 ms per frame.
+
+**Route replay (MEASURED, `track.integrate` on all 31 trials, the same keys, statuses, interactions and turn rate).**
+Route length with keys only / gated by today's live `translating_prob` (< 0.35 = no step) / gated by BodyMotion
+BLOCKED: per trial the BodyMotion gate removes 0-1 m (0.0-0.5 s); today's live gate removes 3-11 % (e.g. 165507:
+1670 -> 1548 m, 195329: 1713 -> 1526 m) - whether those were real stops was not checked frame by frame (GUESS from the
+development eye checks: mostly real movement in grass, fog and dark rooms, where the old features read low). Closure
+error at the 17 labelled same-place stop pairs (4 desktop trials): median 7.0 m, mean 22.6 m with keys only, 22.3 m
+with the live gate, 22.6 m with the BodyMotion gate - no change. The owner's placements are alignments (heading,
+scale, offset) with NO pinned stops, so "error at each generator stop before / after" cannot be measured; the scales
+(0.7-1.72) stay unexplained by blocked movement.
+
+**Not verified:** the killer role, other HUD scales, a recording at 30 fps analysis, any live run (the module is not
+wired), and the route replay below uses the blocked gate only.
 
 ## 2. Visual odometry / SLAM: what exists, what may ship, what runs here
 
