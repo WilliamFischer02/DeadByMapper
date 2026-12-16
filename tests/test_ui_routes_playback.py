@@ -479,7 +479,9 @@ def test_an_escape_may_leave_the_map_through_the_outer_wall():
     far = np.array([[x, 40.0] for x in range(40, 161, 5)], dtype=float)
     assert check(far, 8)["level"] == "warn"  # 60 m past the wall is a wrong placement
     back = np.vstack([path, [[60.0, 40.0]]])
-    assert check(back, 8)["level"] == "warn"  # outside and back in again: not an escape
+    # out through an open gate's passage and back in: allowed from exit_t on (RouteInput.exit_t, the M16 contract)
+    assert check(back, 8)["outside"] == []
+    assert check(back, -1)["level"] == "warn"  # ... but not before the gates had power
     assert check(path + np.array([200.0, 0.0]), 0)["level"] == "warn"  # never inside at all
 
     drawn = [(float(i), 0.0, float(i)) for i in range(10)]

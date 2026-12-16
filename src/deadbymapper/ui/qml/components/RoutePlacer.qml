@@ -43,6 +43,13 @@ FocusScope {
     readonly property var xs: ready ? ev.xs : []
     readonly property var ys: ready ? ev.ys : []
     readonly property var pieces: ready ? (ev.pieces || []) : []
+    // the piece under the pointer (its number tab and its carry labels show then; otherwise only the selected one's)
+    property int hoverPiece: -1
+    function pieceIndexAt(t) {
+        for (var i = 0; i < pieces.length; ++i) if (t <= pieces[i].t1 + 1e-6) return i
+        return pieces.length - 1
+    }
+    function pieceShown(k) { return k >= 0 && (k === selPiece || k === hoverPiece) }
     readonly property var anchorList: ready ? (ev.anchors || []) : []
     readonly property var objectList: ready ? (ev.objects || []) : []
     readonly property var linkList: ready ? (ev.links || []) : []
@@ -357,7 +364,7 @@ FocusScope {
             if (rp.pieces.length > 1) {
                 for (i = 0; i < rp.pieces.length; ++i) {
                     var pc = rp.pieces[i], v = routePath[pc.i0]
-                    if (v && Math.abs(v.x - 12 - x) <= 10 && Math.abs(v.y - 12 - y) <= 10) return { what: "piece", k: i }
+                    if (v && rp.pieceShown(i) && Math.abs(v.x - 12 - x) <= 10 && Math.abs(v.y - 12 - y) <= 10) return { what: "piece", k: i }
                 }
             }
             if (rp.youInView && Math.hypot(x - base.px(rp.youX), y - base.py(rp.youY)) <= 12) return { what: "you" }
@@ -375,6 +382,46 @@ FocusScope {
             var p = rp.pb.path || [], lo = 0, hi = p.length - 1
             while (lo < hi) { var mid = (lo + hi + 1) >> 1; if (p[mid].t <= t) lo = mid; else hi = mid - 1 }
             return lo
+        }
+        // where each generator / gate label goes: right of its marker, else left, above or below - never over another
+        // label or marker; a label with no free place is left out (least important first: not selected, not placed by
+        // the player, visited once, later in the trial). Width estimated from the text (10 px bold).
+        readonly property var labelSpots: {
+            var out = {}, rects = [], objs = rp.objectList.filter(o => !o.question && !o.static)
+            var i
+            for (i = 0; i < objs.length; ++i) {
+                var cx = Math.round(base.px(objs[i].x)), cy = Math.round(base.py(objs[i].y))
+                rects.push({ x: cx - 8, y: cy - 8, w: 16, h: 16 })
+            }
+            function rank(o) {
+                var picked = rp.selObject !== null && rp.selObject.id === o.id
+                return (picked ? 0 : 1000) + (o.anchored ? 0 : 100) + (o.count > 1 ? 0 : 10) + (o.n || 0) * 0.01
+            }
+            var order = objs.slice().sort((a, b) => rank(a) - rank(b))
+            for (i = 0; i < order.length; ++i) {
+                var o = order[i]
+                var picked = rp.selObject !== null && rp.selObject.id === o.id
+                var txt = (o.n || "") + (o.count > 1 ? " · " + o.count + "×" : "") + (o.sure < 1 ? " ?" : "")
+                var w = 8 + txt.length * 6.5, hh = 16, gapx = o.anchored || picked ? 15 : 11
+                var ox = Math.round(base.px(o.x)), oy = Math.round(base.py(o.y))
+                var tries = [[gapx, -9], [-gapx - w, -9], [-w / 2, -12 - hh], [-w / 2, 12]]
+                var put = null
+                for (var j = 0; j < tries.length && put === null; ++j) {
+                    var r = { x: ox + tries[j][0], y: oy + tries[j][1], w: w, h: hh }, free = true
+                    for (var k = 0; k < rects.length && free; ++k) {
+                        var q = rects[k]
+                        if (Math.abs(q.x - ox + 8) < 0.5 && Math.abs(q.y - oy + 8) < 0.5) continue  // its own marker
+                        free = !(r.x < q.x + q.w && q.x < r.x + r.w && r.y < q.y + q.h && q.y < r.y + r.h)
+                    }
+                    if (free) put = r
+                }
+                if (put === null && picked) put = { x: ox + gapx, y: oy - 9, w: w, h: hh }
+                if (put !== null) {
+                    rects.push(put)
+                    out[o.id] = { dx: Math.round(put.x - ox), dy: Math.round(put.y - oy) }
+                }
+            }
+            return out
         }
         // where the objects were when the drag began: what the player aims at (one keyframe moves its whole piece,
         // so the others may move away while one is dragged)
@@ -417,7 +464,12 @@ FocusScope {
                 mode = 1
             }
             onPositionChanged: (m) => {
-                if (!pressed) { over = ovl.hit(m.x, m.y).what; return }
+                if (!pressed) {
+                    var h = ovl.hit(m.x, m.y)
+                    over = h.what
+                    rp.hoverPiece = h.what === "piece" ? h.k : h.what === "line" ? rp.pieceIndexAt(h.t) : -1
+                    return
+                }
                 var far = Math.hypot(m.x - px0, m.y - py0) > 4
                 if (mode === 3) {
                     var n = ovl.nearest(m.x, m.y)
@@ -475,7 +527,7 @@ FocusScope {
                 mode = 0; join = null; ovl.ghost = []
             }
             onCanceled: if (mode >= 4) cancel(); else mode = 0
-            onExited: over = ""
+            onExited: { over = ""; rp.hoverPiece = -1 }
             onWheel: (w) => rp.zoomAt(w.angleDelta.y > 0 ? 1.25 : 0.8, w.x, w.y)
         }
 
@@ -604,13 +656,27 @@ FocusScope {
             }
         }
 
-        // carries / hooks: a dashed straight link, never walked path; the time and the metres on it; amber + a word
-        // when the killer cannot have walked that far
+        // carries / hooks: a dashed straight link, never walked path, a small neutral mark at its middle; the words
+        // ("Carried 23 s", metres only between two pieces the player placed) only for the selected / hovered piece;
+        // amber + a word when the killer cannot have walked that far
         Repeater {
             objectName: "routeLinks"
             model: rp.linkList
             Item {
+                id: lki
                 anchors.fill: parent
+                readonly property bool said: rp.pieceShown(modelData.pieceA) || rp.pieceShown(modelData.pieceB)
+                readonly property real mx: (base.px(modelData.ax) + base.px(modelData.bx)) / 2
+                readonly property real my: (base.py(modelData.ay) + base.py(modelData.by)) / 2
+                Rectangle {
+                    visible: !lki.said && ovl.inView(lki.mx, lki.my, -4)
+                    x: Math.round(lki.mx) - 3; y: Math.round(lki.my) - 3; width: 6; height: 6
+                    rotation: 45
+                    antialiasing: true
+                    color: theme.mapLabelBack
+                    border.color: modelData.ok ? theme.textDim : theme.warn
+                    border.width: 1
+                }
                 readonly property var seg: ovl.cut(base.px(modelData.ax), base.py(modelData.ay), base.px(modelData.bx), base.py(modelData.by))
                 Shape {
                     anchors.fill: parent
@@ -626,9 +692,10 @@ FocusScope {
                     }
                 }
                 MapLabel {
-                    readonly property real mx: (base.px(modelData.ax) + base.px(modelData.bx)) / 2
-                    readonly property real my: (base.py(modelData.ay) + base.py(modelData.by)) / 2
-                    visible: ovl.inView(mx, my, -20)
+                    objectName: "linkLabel"
+                    readonly property real mx: lki.mx
+                    readonly property real my: lki.my
+                    visible: lki.said && ovl.inView(mx, my, -20)
                     x: Math.round(Math.min(Math.max(mx - width / 2, 2), ovl.width - width - 2)); y: Math.round(my - height - 3)
                     text: (modelData.ok ? "" : "! ") + modelData.label
                     px: 10
@@ -683,7 +750,8 @@ FocusScope {
             model: rp.pieces.length > 1 ? rp.pieces : []
             Rectangle {
                 readonly property var v: ovl.routePath[modelData.i0]
-                visible: !!v && ovl.inView(v.x - 12, v.y - 12, -10)
+                // piece numbers belong to the piece selector: on the map only for the selected / hovered piece
+                visible: !!v && rp.pieceShown(index) && ovl.inView(v.x - 12, v.y - 12, -10)
                 x: v ? Math.round(v.x - 22) : 0; y: v ? Math.round(v.y - 22) : 0
                 width: 20; height: 20; radius: 3
                 color: rp.selPiece === index ? theme.selection : theme.mapLabelBack
@@ -745,8 +813,10 @@ FocusScope {
                     border.width: 1
                 }
                 MapLabel {
-                    visible: (modelData.n || 0) > 0 || modelData.count > 1
-                    x: modelData.anchored || om.picked ? 15 : 11; y: -9
+                    objectName: "objectLabel"
+                    readonly property var spot: ovl.labelSpots[modelData.id] || null
+                    visible: ((modelData.n || 0) > 0 || modelData.count > 1) && spot !== null
+                    x: spot ? spot.dx : 11; y: spot ? spot.dy : -9
                     text: (modelData.n || "") + (modelData.count > 1 ? " · " + modelData.count + "×" : "") + (modelData.sure < 1 ? " ?" : "")
                     px: 10
                     bold: true

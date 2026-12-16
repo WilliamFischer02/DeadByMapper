@@ -415,3 +415,81 @@ def test_no_picture_no_questions_and_the_counted_yaw_drops_the_hook():
     assert yaw[3] - yaw[2] == pytest.approx(195.0, abs=1.0)  # signed, unwrapped past 360
     frames = [(0, 0, 10**9 + int(v * 1e9)) for v in (*np.arange(0, 5, 0.1), *np.arange(8, 12, 0.1))]
     assert red.showable_from(SimpleNamespace(frames=frames, start_ns=10**9)) == ((0.0, 4.9), (8.0, 11.9))
+
+
+def test_a_guess_is_one_calm_line_until_the_player_touches_a_piece_then_only_its_issues_worst_first():
+    """Coordinator, after the renders: a guess opened with four warnings nobody had earned."""
+    data = _data(carry=(12.0, 15.0), stops=((3.0, 2.0, "exit_gate"), (30.0, 2.0, "exit_gate")))
+    s = _session(data)  # nobody placed it: it opens where it starts (a guess)
+    s.set_opening(RouteEdit(80.0, 70.0, 0.0, 1.0))  # half of it off the map
+    v = s.view()
+    assert v["issues"] == [] and v["guessLine"].startswith("A guess. Put two keyframes on each piece")
+    assert v["links"][0]["label"] == "Carried 3 s"  # no metres: the pieces lie where they happen to lie
+    assert v["links"][0]["ok"] is True and v["links"][0]["known"] is False
+    s.apply("add_key", {"t": 20.0})  # a keyframe in piece 2
+    v = s.view()
+    assert v["guessLine"] == "" and v["issues"] and {i["piece"] for i in v["issues"]} == {1}
+    ranks = [red.ISSUE_RANK.get(i["kind"], 9) for i in v["issues"]]
+    assert ranks == sorted(ranks)
+    s.apply("add_key", {"t": 5.0})  # and one in piece 1: now the carry's metres mean something
+    lk = s.view()["links"][0]
+    assert lk["known"] is True and lk["label"].startswith("Carried 3 s · ") and lk["label"].endswith(" m")
+    s.apply("undo")
+    s.apply("undo")
+    s.apply(
+        "transform", {"target": "route", "dx": 5.0, "dy": 0.0}
+    )  # the whole route moved by hand: all of it is theirs
+    v = s.view()
+    assert v["guessLine"] == "" and v["touched"] == [-1] and v["issues"]
+
+
+def test_the_route_input_says_when_it_may_leave_the_map_and_whether_the_trial_was_escaped():
+    data = _data()
+    data.statuses = [(0.5, "healthy"), (25.0, "escaped")]
+    data.ticks = [{"t": 10.0, "kind": "gates_powered"}]
+    data.counter = [(0.0, 5), (9.0, 0)]
+    inp = red.input_from_playback(data)
+    assert inp.escaped is True
+    from deadbymapper.localization.exit_tail import exit_from_ticks
+
+    assert inp.exit_t == exit_from_ticks(data.ticks, data.statuses, data.counter)
+
+
+def test_the_placer_contract_is_called_with_exclude_and_a_type_error_is_not_swallowed(monkeypatch):
+    """propose(inp, map, learned, edit, 5, exclude=) / ask_next(..., showable=, exclude=): a trial placed before may not
+    vote for its own placement; another signature is a broken contract (logged, raised for tests)."""
+    import sys
+    import types
+
+    seen = {}
+
+    def propose(inp, mp, learned, edit, limit, *, exclude=None):
+        seen["propose"] = (edit, limit, exclude)
+        return []
+
+    def ask_next(inp, mp, learned, edit, proposals, *, showable=(), exclude=None):
+        seen["ask"] = exclude
+
+    mod = types.ModuleType("deadbymapper.localization.route_autoplace")
+    mod.propose, mod.ask_next = propose, ask_next
+    monkeypatch.setitem(sys.modules, "deadbymapper.localization.route_autoplace", mod)
+    import deadbymapper.localization as loc
+
+    monkeypatch.setattr(loc, "route_autoplace", mod, raising=False)
+    inp = red.input_from_playback(_data())
+    assert red.placer_proposals(inp, None, {}, ("s", 7), strict=True) == ()
+    assert seen["propose"] == (None, 5, ("s", 7))
+    red.next_question(inp, None, {}, RouteEdit(0.0, 0.0, 0.0, 1.0), (), ((0.0, 9.0),), ("s", 7))
+    assert seen["ask"] == ("s", 7)
+    mod.propose = lambda inp, mp, learned, edit=None, limit=5: []  # the old signature: no exclude
+    with pytest.raises(TypeError):
+        red.placer_proposals(inp, None, {}, ("s", 7), strict=True)
+
+
+def test_the_real_placer_takes_the_contract():
+    """Once lane placer is merged: its propose / ask_next take exactly what the page passes (no silent fallback)."""
+    ap = pytest.importorskip("deadbymapper.localization.route_autoplace")
+    import inspect
+
+    assert "exclude" in inspect.signature(ap.propose).parameters
+    assert {"showable", "exclude"} <= set(inspect.signature(ap.ask_next).parameters)

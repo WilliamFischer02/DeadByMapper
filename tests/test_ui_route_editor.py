@@ -48,6 +48,13 @@ class Page:
         self.engine = QQmlApplicationEngine()
         self.warnings: list[str] = []
         self.engine.warnings.connect(lambda ws: self.warnings.extend(w.toString() for w in ws))
+        from PySide6.QtCore import qInstallMessageHandler
+
+        def _messages(mode, ctx, msg):  # binding loops do not come through engine.warnings
+            if "Binding loop" in msg or "binding loop" in msg:
+                self.warnings.append(msg)
+
+        self._old_handler = qInstallMessageHandler(_messages)
         self.engine.rootContext().setContextProperty("bridge", self.bridge)
         self.engine.rootContext().setContextProperty("theme", theme())
         self.bridge.install_frame_provider(self.engine)
@@ -60,6 +67,9 @@ class Page:
         assert self.wait(lambda: self.placer.property("timed") and self.placer.property("hasMap"))
 
     def close(self):
+        from PySide6.QtCore import qInstallMessageHandler
+
+        qInstallMessageHandler(self._old_handler)
         self.bridge.flush()
         del self.engine
 
@@ -318,6 +328,62 @@ def test_unsaved_work_survives_a_list_reload_and_another_trial_and_is_tagged(pag
 
 
 @pytest.mark.gui
+def test_closing_with_an_unsaved_route_asks_once_and_a_request_to_quit_keeps_it_as_a_draft(page):
+    """The X asks "Save 1 changed route?" in the page's own style; quit.request / the recorder never wait: the edit
+    is kept as a draft and offered again at the next start."""
+    from deadbymapper.config.paths import user_dir
+    from deadbymapper.ui.route_editor import DRAFTS_FILE, read_drafts
+
+    ended = []
+    page.bridge._end_app = lambda: ended.append(1)
+    page.js("sel = 'route'")
+    page.pump()
+    page.js("nudge(7, 0)")
+    assert page.wait(lambda: page.ev()["dirty"])
+    x0 = page.ev()["placement"]["x0"]
+    page.bridge.requestQuit()
+    assert page.bridge.quitAsk == 1 and not ended
+    bar = page.find("quitQuestion")
+    assert page.wait(lambda: bar.property("visible") is True)
+    page.bridge.answerQuit("keep")
+    assert page.bridge.quitAsk == 0 and not ended and page.ev()["dirty"]
+    page.bridge.quitNow()  # the quit.request file / the recorder's hand-over: no question
+    assert ended == [1] and KEY in read_drafts(user_dir())
+    # the next start: the draft comes back, unsaved, with words, and the list tags it until then
+    item = next(r for r in page.bridge.routes["items"] if r["key"] == KEY)
+    page.bridge._editors.clear()
+    page.bridge._drafts = read_drafts(user_dir())
+    assert KEY in page.bridge.editDirty
+    ev = page.bridge.routeEdit(KEY, "open", item)
+    assert ev["dirty"] and ev["placement"]["x0"] == pytest.approx(x0, abs=0.01)
+    assert ev["message"].startswith("Your unsaved changes from last time")
+    page.bridge.saveRoute(KEY)  # saved: the draft is gone from the disk
+    assert not (user_dir() / DRAFTS_FILE).exists()
+    assert page.warnings == []
+
+
+@pytest.mark.gui
+def test_a_trial_nobody_placed_offers_help_first_and_save_is_bright_only_with_a_change(qt, live):  # noqa: F811
+    page = Page(qt, live, placed=None)
+    try:
+        top, bottom, save = page.find("helpMePlaceTop"), page.find("helpMePlace"), page.find("placeRoute")
+        assert page.wait(lambda: top.property("visible") is True)
+        assert top.property("primary") is True and bottom.property("visible") is False
+        assert save.property("primary") is False
+        ev = page.ev()
+        assert ev["issues"] == [] and ev["guessLine"].startswith("A guess.")
+        assert all(lk["label"].endswith(" s") for lk in ev["links"])  # no metres between pieces nobody placed
+        page.bridge.seekPlayback(5.0)
+        assert page.wait(lambda: abs(page.bridge.playPos - 5.0) < 0.01)
+        page.click("iWasHere")
+        assert page.wait(lambda: page.ev()["dirty"])
+        assert page.wait(lambda: save.property("primary") is True and top.property("visible") is False)
+        assert page.warnings == []
+    finally:
+        page.close()
+
+
+@pytest.mark.gui
 def test_nothing_is_edited_while_a_trial_runs(page):
     page.bridge._poll_playback("match")
     out = page.bridge.routeEdit(KEY, "add_key", {"t": 5.0})
@@ -330,3 +396,17 @@ def _alt():
     from PySide6.QtCore import Qt
 
     return Qt.AltModifier
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize("page", [{"video": True}], indirect=True)
+def test_the_video_fits_its_box_without_a_binding_loop(page):
+    """The installed build logged a binding loop on TrialPlayback's fitW (the Image's implicit size fed its width)."""
+    frame = page.find("playbackFrame")
+    page.bridge.seekPlayback(3.0)
+    assert page.wait(lambda: page.bridge.playFrame > 0 and frame.property("visible"))
+    for w, h in ((1280, 800), (900, 600), (1600, 1000), (1000, 700)):
+        page.dash.resize(w, h)
+        page.pump(6)
+        assert frame.property("width") > 0
+    assert page.warnings == []

@@ -18,12 +18,15 @@ Safety (docs/UI_DESIGN.md "Routes: the editor"):
 from __future__ import annotations
 
 import inspect
+import json
 import logging
 import math
+import os
 import threading
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -66,6 +69,19 @@ ISSUE_ADVICE = {
     "too_many_gens": "A trial has seven generators: drag one onto another that is the same.",
     "solve_failed": "The last change could not be drawn; undo it.",
 }
+
+
+# worst first: what makes the route impossible, then what is off the map, then what counting says
+ISSUE_RANK = {
+    "solve_failed": 0,
+    "gap_too_long": 1,
+    "anchor_conflict": 2,
+    "outside": 3,
+    "third_gate": 4,
+    "too_many_gens": 5,
+    "gate_off_wall": 6,
+}
+GUESS_LINE = "A guess. Put two keyframes on each piece, or use Help me place it."
 
 
 def fmt_t(t: float) -> str:
@@ -218,7 +234,16 @@ def input_from_playback(data: Any) -> RouteInput:
         for m in (getattr(data, "marks", ()) or ())
         if m.get("kind") in ("generator", "exit_gate")
     )  # the player's own F9 / F10: a generator / gate visit like a stop (ObjectGroup.visits may hold their times)
-    return RouteInput(t, x, y, length, gaps, stops, yaw=_counted_yaw(data, t), counter=counter, marks=marks)
+    from ..localization.exit_tail import exit_from_ticks
+
+    # from when the route MAY run on past the outer wall (the gates have power), and whether the trial was escaped
+    statuses = list(getattr(data, "statuses", ()) or ())
+    exit_t = exit_from_ticks(list(getattr(data, "ticks", []) or []), statuses, list(counter))
+    escaped = any(str(s) == "escaped" for _t, s in statuses)
+    return RouteInput(
+        t, x, y, length, gaps, stops, yaw=_counted_yaw(data, t), counter=counter, marks=marks,
+        exit_t=None if exit_t is None else float(exit_t), escaped=escaped,
+    )  # fmt: skip
 
 
 def _counted_yaw(data: Any, at: np.ndarray) -> np.ndarray | None:
@@ -315,21 +340,45 @@ def proposals_from_suggestions(suggestions: Sequence[dict[str, Any]]) -> tuple[P
     return tuple(sorted(out, key=lambda p: -p.share))
 
 
-def placer_proposals(inp: RouteInput, mp: Any, learned: Any) -> tuple[Proposal, ...] | None:
-    """Lane ``placer``'s ``propose`` when it is there; None otherwise (the caller falls back to the suggestions)."""
+def placer_proposals(
+    inp: RouteInput, mp: Any, learned: Any, exclude: tuple[str, int] | None = None, *, strict: bool = False
+) -> tuple[Proposal, ...] | None:
+    """Lane ``placer``'s ``propose`` when it is there; None otherwise (the caller falls back to the suggestions).
+    ``exclude`` = (session, trial start_ns): a trial placed before must not vote for its own placement. A TypeError
+    is a broken contract, not a reason to fall back quietly: logged as an error, raised with ``strict`` (tests)."""
     try:
         from ..localization import route_autoplace  # type: ignore[attr-defined]
     except ImportError:
         return None
     try:
-        got = route_autoplace.propose(inp, mp, learned, edit=None, limit=5)
+        got = route_autoplace.propose(inp, mp, learned, None, 5, exclude=exclude)
     except TypeError:
-        log.warning("route_autoplace.propose has another signature: the page uses the suggestions")
+        log.exception("route_autoplace.propose does not take (inp, map, learned, edit, limit, exclude=)")
+        if strict:
+            raise
         return None
     except Exception:
         log.exception("automatic placement failed")
         return None
     return tuple(p for p in got if isinstance(p, Proposal))
+
+
+def next_question(
+    inp: RouteInput, mp: Any, learned: Any, edit: RouteEdit, proposals: tuple[Proposal, ...],
+    showable: tuple[tuple[float, float], ...], exclude: tuple[str, int] | None = None,
+) -> Question | None:  # fmt: skip
+    """Lane ``placer``'s ``ask_next`` (raises when it is missing or fails: the caller asks in its own order). A
+    TypeError (another signature) is logged as an error of its own."""
+    from ..localization import route_autoplace  # type: ignore[attr-defined]
+
+    try:
+        got = route_autoplace.ask_next(inp, mp, learned, edit, proposals, showable=showable, exclude=exclude)
+    except TypeError:
+        log.exception(
+            "route_autoplace.ask_next does not take (inp, map, learned, edit, proposals, showable=, exclude=)"
+        )
+        raise
+    return got if isinstance(got, Question) else None
 
 
 class ProposalJob:
@@ -340,8 +389,8 @@ class ProposalJob:
         self._lock = threading.Lock()
         self._result: tuple[str, tuple[Proposal, ...]] | None = None
 
-    def run(self, key: str, inp: RouteInput, mp: Any, learned: Any) -> None:
-        props = placer_proposals(inp, mp, learned) or ()
+    def run(self, key: str, inp: RouteInput, mp: Any, learned: Any, exclude: tuple[str, int] | None = None) -> None:
+        props = placer_proposals(inp, mp, learned, exclude) or ()
         with self._lock:
             self._result = (key, tuple(props))
 
@@ -368,13 +417,11 @@ class QuestionJob:
         self._result: tuple[str, int, Question | None, bool] | None = None
 
     def run(self, key: str, seq: int, inp: RouteInput, mp: Any, learned: Any, edit: RouteEdit,
-            proposals: tuple[Proposal, ...], showable: tuple[tuple[float, float], ...]) -> None:  # fmt: skip
+            proposals: tuple[Proposal, ...], showable: tuple[tuple[float, float], ...],
+            exclude: tuple[str, int] | None = None) -> None:  # fmt: skip
         ok, q = True, None
         try:
-            from ..localization import route_autoplace  # type: ignore[attr-defined]
-
-            got = route_autoplace.ask_next(inp, mp, learned, edit, proposals, showable=showable)
-            q = got if isinstance(got, Question) else None
+            q = next_question(inp, mp, learned, edit, proposals, showable, exclude)
         except Exception:
             log.exception("choosing the next question failed: the page asks in its own order")
             ok = False
@@ -440,6 +487,9 @@ class EditSession:
     wall_dismissed: set[float] = field(default_factory=set)  # keyframes whose wall question was put away
     # "Help me place it" (docs/UI_DESIGN.md "Routes", outlook.md 4.1 / 4.2): one moment at a time, the route HIDDEN
     showable: tuple[tuple[float, float], ...] = ()  # trial-time windows whose picture may be shown
+    exclude: tuple[str, int] | None = (
+        None  # (session, trial start_ns): its own placement does not vote (route_autoplace)
+    )
     external_asker: bool = False  # lane placer's ask_next chooses the questions (the bridge runs it off the Qt thread)
     guide_on: bool = False
     guide_q: Question | None = None
@@ -491,6 +541,19 @@ class EditSession:
     def set_opening(self, edit: RouteEdit) -> None:
         """Where a route nobody placed starts (the suggestion, or the middle of the map): no change of the player's."""
         self.state = self.opened = self._normal(replace(self.state, edit=edit))
+
+    def restore_draft(self, edit: RouteEdit, when: str = "") -> None:
+        """Unsaved work of an earlier run (the app was ended without asking): back as it was, unsaved, one undo step
+        from the opening state."""
+        before = self.state
+        st = self._normal(replace(self.state, edit=edit))
+        if st.edit == before.edit:
+            return
+        self.undo_stack.append(("bring back the unsaved changes", before))
+        self.state = st
+        self._cache = None
+        day = f" ({when[:10]} {when[11:16]})" if len(when) >= 16 else ""
+        self.message = f"Your unsaved changes from last time{day} are back. Save them, or Reset."
 
     def set_proposals(self, proposals: Sequence[Proposal]) -> None:
         """Automatic placements, best first. A route nobody placed and nobody touched opens on the best one."""
@@ -1223,6 +1286,21 @@ class EditSession:
     def solved(self) -> Solved:
         return self._solve(self.edit)[0]
 
+    def _touched(self, st: State) -> set[int] | None:
+        """The pieces the player has put somewhere (None: all of them). A saved placement is the player's; a guess is
+        nobody's until a keyframe is made, an object or a piece is moved, or the whole route is moved by hand."""
+        if self.origin == "placed" or not self.timed:
+            return None
+        e = st.edit
+
+        def spot(r: RouteEdit) -> tuple[float, ...]:
+            return (round(r.x0, 3), round(r.y0, 3), round(r.psi % 360.0, 2), round(r.scale, 4))
+
+        guesses = {spot(self.opened.edit), *(spot(_with_proposal(e, p.edit)) for p in self.proposals)}
+        if spot(e) not in guesses:
+            return None
+        return {piece_index(self.inp, x.t) for x in e.anchors if x.source != "auto"}
+
     # ------------------------------------------------------------------------------------------------ view
     def view(self) -> dict[str, Any]:
         """Everything the page draws, plain types only. Indices run into the DRAWN polyline (``pb.path``)."""
@@ -1265,11 +1343,15 @@ class EditSession:
         else:
             rp, rwhy = (float(xs.mean()), float(ys.mean())) if len(xs) else (0.0, 0.0), "about its middle"
         links = []
+        mine_k = {piece_index(inp, x.t) for x in edit.anchors if x.source != "auto"}
         for lk in sol.links:
             dist = math.hypot(lk.bx - lk.ax, lk.by - lk.ay)
             word = WHY_WORD.get(lk.why, lk.why.capitalize())
-            label = f"{word} {lk.t1 - lk.t0:.0f} s · {dist:.0f} m"
-            if not lk.ok:
+            ka, kb = piece_index(inp, lk.t0), piece_index(inp, lk.t1)
+            # a distance only between two pieces the PLAYER put somewhere: otherwise it is where they happen to lie
+            known = ka in mine_k and kb in mine_k
+            label = f"{word} {lk.t1 - lk.t0:.0f} s" + (f" · {dist:.0f} m" if known else "")
+            if known and not lk.ok:
                 label += f" (the killer walks {lk.limit_m:.0f} m at most)"
             links.append(
                 {
@@ -1282,8 +1364,11 @@ class EditSession:
                     "why": lk.why,
                     "limit": round(lk.limit_m, 1),
                     "dist": round(dist, 1),
-                    "ok": bool(lk.ok),
+                    "known": known,
+                    "ok": bool(lk.ok) or not known,
                     "label": label,
+                    "pieceA": ka,
+                    "pieceB": kb,
                 }
             )
         objects, gens_xy, gates_xy = self._objects_view(st, sol)
@@ -1323,7 +1408,10 @@ class EditSession:
         level = np.where(strain >= STRAIN_WRONG, 2, np.where(strain >= STRAIN_BENT, 1, 0))
         runs = _level_runs(level)
         check = self._check(sol, gens_xy, gates_xy)
-        issues = self._issues(st, sol, objects, check)
+        touched = self._touched(st)
+        issues = [i for i in self._issues(st, sol, objects, check) if touched is None or i["piece"] in touched]
+        issues.sort(key=lambda i: (ISSUE_RANK.get(i["kind"], 9), i["t"]))
+        guess_line = GUESS_LINE if touched is not None and not touched and self.timed else ""
         sz = edit.scale
         size_word = (
             "from your keyframes"
@@ -1342,6 +1430,8 @@ class EditSession:
             "objects": objects,
             "anchors": anchors,
             "issues": issues,
+            "guessLine": guess_line,
+            "touched": sorted(touched) if touched is not None else [-1],
             "strainRuns": runs,
             "placement": {
                 "x0": round(edit.x0, 3),
@@ -1530,6 +1620,7 @@ class EditSession:
                     "advice": ISSUE_ADVICE.get(kind, ""),
                     "x": round(x, 2),
                     "y": round(y, 2),
+                    "piece": piece_index(self.inp, t) if self.timed else 0,
                     "action": action or {},
                 }
             )
@@ -1736,7 +1827,7 @@ def _blind(out: dict[str, Any]) -> None:
     out.update(
         xs=[], ys=[], links=[], objects=[], issues=[], strainRuns=[], proposals=[], check={}, snap={},
         routePivot={"x": 0.0, "y": 0.0, "why": ""}, placement={"x0": 0.0, "y0": 0.0, "psi": 0.0, "scale": 1.0},
-        scaleWords="",
+        scaleWords="", guessLine="",
     )  # fmt: skip
     out["pieces"] = [{**p, "px": 0.0, "py": 0.0, "turn": 0.0} for p in out["pieces"]]
     out["anchors"] = [
@@ -1794,3 +1885,74 @@ def _rigid_solved(inp: RouteInput, edit: RouteEdit) -> Solved:
     n = len(inp.t)
     issue = re_.Issue(float(inp.t[0]) if n else 0.0, "solve_failed", "The route could not be fitted to your keyframes.")
     return Solved(x, y, np.full(n, edit.psi), np.zeros(n), (), (), (issue,), {})
+
+
+# ------------------------------------------------------------------------------------------------ drafts
+# Unsaved routes when the app is ended without asking (the quit.request file, the recorder's hand-over): kept on disk
+# as drafts and offered again at the next start. Never knowledge: a draft teaches nothing until the player saves it.
+DRAFTS_FILE = "route_drafts.json"
+
+
+def draft_of(sess: EditSession) -> dict[str, Any]:
+    """The session's edit as plain JSON (the list item's ``start`` shape, so ``edit_from_start`` reads it back)."""
+    e = sess.edit
+    return {
+        "x0": e.x0,
+        "y0": e.y0,
+        "psi": e.psi % 360.0,
+        "scale": e.scale,
+        "anchors": [x.to_json() for x in e.anchors],
+        "joins": [list(j) for j in e.joins],
+        "splits": list(e.splits),
+        "saved_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+    }
+
+
+def save_args_of_draft(draft: dict[str, Any]) -> dict[str, Any]:
+    """What ``place_trial`` gets for a draft whose session was never opened in this run (``EditSession.save_args``)."""
+    from ..localization.route_bend import Pin
+
+    e = edit_from_start(draft)
+    return {
+        "x0": e.x0,
+        "y0": e.y0,
+        "psi": e.psi % 360.0,
+        "scale": e.scale,
+        "pins": [
+            Pin(x.t, x.kind, x.x, x.y)
+            for x in e.anchors
+            if x.source == "player" and x.kind in ("generator", "exit_gate")
+        ],
+        "anchors": [x.to_json() for x in e.anchors],
+        "joins": [list(j) for j in e.joins],
+        "splits": list(e.splits),
+    }
+
+
+def read_drafts(folder: Path) -> dict[str, dict[str, Any]]:
+    """The drafts on disk; a file that cannot be read is no drafts (logged), never an error for the page."""
+    path = folder / DRAFTS_FILE
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError):
+        log.exception("could not read the route drafts")
+        return {}
+    return (
+        {str(k): v for k, v in data.items() if isinstance(v, dict) and "#" in str(k)} if isinstance(data, dict) else {}
+    )
+
+
+def write_drafts(folder: Path, drafts: dict[str, dict[str, Any]]) -> None:
+    """Replace the drafts file as a whole (or remove it when there is nothing left)."""
+    path = folder / DRAFTS_FILE
+    try:
+        if not drafts:
+            path.unlink(missing_ok=True)
+            return
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(drafts, indent=1), encoding="utf-8")
+        os.replace(tmp, path)
+    except OSError:
+        log.exception("could not write the route drafts")
