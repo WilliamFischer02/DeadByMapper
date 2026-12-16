@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import math
 import time
+from dataclasses import replace
 from itertools import pairwise
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
+from deadbymapper.localization import route_edit as re_
 from deadbymapper.localization.route_edit import Anchor, Proposal, RouteEdit
 from deadbymapper.ui import route_editor as red
 
@@ -662,10 +664,116 @@ def test_placements_that_agree_do_not_end_the_questions_while_a_piece_has_no_poi
 
 
 def test_a_guesss_own_points_are_not_keyframes_and_the_players_word_replaces_one():
-    auto = tuple(Anchor(float(t), "point", 10.0 + t, 20.0, 4.0, None, "auto") for t in (5.0, 20.0))
+    auto = tuple(Anchor(float(t), "point", 10.0 + t, 20.0, 4.0, None, "auto") for t in (5.0, 12.0, 20.0, 28.0))
     s = _session()
     assert s.set_proposals((Proposal(RouteEdit(30.0, 20.0, 0.0, 1.0, anchors=auto), 0.3),))
     v = s.view()
-    assert [a["hidden"] for a in v["anchors"]] == [True, True] and v["playerKeys"] == 0
-    s.apply("add_key", {"t": 5.0})  # on the guess's own point: the player's keyframe replaces it
-    assert [(a.t, a.source) for a in s.edit.anchors] == [(5.0, "player"), (20.0, "auto")]
+    autos = [a for a in v["anchors"] if a["source"] == "auto"]
+    assert autos and all(a["hidden"] for a in autos) and v["playerKeys"] == 0
+    t = autos[0]["t"]
+    s.apply("add_key", {"t": t})  # on the guess's own point: the player's keyframe replaces it
+    assert [a.source for a in s.edit.anchors if abs(a.t - t) < 0.01] == ["player"]
+
+
+# ---- a guess never argues with the player (lead, 2026-12-16: 30 hidden points held a wrong guess 150 m off two perfect
+# keyframes on a 300 m piece, strain 0.6, no warning)
+def _wander(carry: tuple[float, float] | None = None):
+    rng = np.random.default_rng(3)
+    n = 1200
+    t = np.arange(n) * 0.25
+    h = np.cumsum(rng.normal(0, 4, n))
+    x, y = np.cumsum(np.sin(np.radians(h))), np.cumsum(-np.cos(np.radians(h)))
+    gaps = (re_.Gap(carry[0], carry[1], "carry", 40.0),) if carry else ()
+    return re_.RouteInput(t, x, y, np.arange(n) * 1.0, gaps)
+
+
+def _turned(inp, psi, x0, y0):
+    c, s = math.cos(math.radians(psi)), math.sin(math.radians(psi))
+    return c * inp.x - s * inp.y + x0, s * inp.x + c * inp.y + y0
+
+
+_BIG = np.array([(-600, -600), (900, -600), (900, 900), (-600, 900)], float)
+
+
+def _wrong_guess(inp):
+    gx, gy = _turned(inp, 25, 80, 20)
+    idx = np.linspace(60, len(inp.t) - 60, 30).astype(int)
+    auto = tuple(Anchor(round(float(inp.t[i]), 2), "point", float(gx[i]), float(gy[i]), 4.0, None, "auto") for i in idx)
+    s = red.EditSession("w#0", inp, True, _BIG, None, origin="centre")
+    assert s.set_proposals((Proposal(RouteEdit(80.0, 20.0, 25.0, 1.0, auto), 0.3),))
+    return s
+
+
+@pytest.mark.parametrize("k", [2, 3])
+def test_two_keyframes_at_the_truth_win_over_a_wrong_guess(k):
+    inp = _wander()
+    s = _wrong_guess(inp)
+    tx, ty = _turned(inp, 0, 50, 50)
+    for i in (100, 600, 1100) if k == 3 else (400, 800):
+        t = round(float(inp.t[i]), 2)
+        s.apply("add_key", {"t": t})
+        s.apply("move_anchor", {"t": t, "x": float(tx[i]), "y": float(ty[i]), "snap": False})
+    sol = s.solved()
+    assert float(np.median(np.hypot(sol.x - tx, sol.y - ty))) < 1.0  # 150 m before
+
+
+def test_keyframes_where_the_route_is_drawn_move_nothing():
+    inp = _wander(carry=(140.0, 150.0))
+    s = _wrong_guess(inp)
+    first = s.solved()
+    for t in (40.0, 100.0, 200.0):  # 1, 2 (piece 1), 3 (one in piece 2)
+        s.apply("add_key", {"t": t})
+        sol = s.solved()
+        assert float(np.max(np.hypot(sol.x - first.x, sol.y - first.y))) <= 0.5, t
+
+
+def test_the_only_keyframe_of_a_piece_dragged_10_m_moves_that_piece_10_m_and_nothing_else():
+    inp = _wander(carry=(140.0, 150.0))
+    s = _wrong_guess(inp)
+    (a0, a1), (b0, b1) = inp.pieces
+    s.apply("add_key", {"t": 200.0})
+    before = s.solved()
+    k = next(a for a in s.edit.anchors if a.source == "player")
+    s.apply("move_anchor", {"t": k.t, "x": k.x + 10.0, "y": k.y, "snap": False})
+    sol = s.solved()
+    dx, dy = sol.x[b0:b1] - before.x[b0:b1], sol.y[b0:b1] - before.y[b0:b1]
+    assert np.allclose(dx, 10.0, atol=0.5) and np.allclose(dy, 0.0, atol=0.5)  # translated, its turn unchanged
+    assert float(np.max(np.hypot(sol.x[a0:a1] - before.x[a0:a1], sol.y[a0:a1] - before.y[a0:a1]))) <= 0.5
+
+
+def test_removing_a_keyframe_or_undo_gives_the_state_before():
+    inp = _wander(carry=(140.0, 150.0))
+    s = _wrong_guess(inp)
+    first = s.solved()
+    s.apply("add_key", {"t": 200.0})
+    k = next(a for a in s.edit.anchors if a.source == "player")
+    s.apply("move_anchor", {"t": k.t, "x": k.x + 25.0, "y": k.y - 10.0, "snap": False})
+    s.apply("delete_anchor", {"t": k.t})
+    assert np.array_equal(s.solved().x, first.x) and np.array_equal(s.solved().y, first.y)
+    s.apply("undo")
+    s.apply("undo")
+    s.apply("undo")
+    assert np.array_equal(s.solved().x, first.x) and not s.undo_stack
+
+
+def test_holds_never_outvote_two_keyframes_after_many_generator_drags():
+    """The page's holds (generator drags in a touched piece) are dropped in a piece the player has put two keyframes
+    in, and saved as source "auto" (a hold on a stop must never be learned as the player's word for that spot)."""
+    inp = _wander()
+    s = _wrong_guess(inp)
+    tx, ty = _turned(inp, 0, 50, 50)
+    st = s.state
+    holds = tuple(
+        Anchor(round(float(inp.t[i]), 2), "point", float(s.solved().x[i]), float(s.solved().y[i]), red.SIGMA_HOLD)
+        for i in range(50, 1150, 60)
+    )
+    s.state = replace(st, edit=replace(st.edit, anchors=st.edit.anchors + holds), handles=frozenset(h.t for h in holds))
+    s._cache = None
+    for i in (400, 800):
+        t = round(float(inp.t[i]), 2)
+        s.apply("add_key", {"t": t})
+        s.apply("move_anchor", {"t": t, "x": float(tx[i]), "y": float(ty[i]), "snap": False})
+    sol = s.solved()
+    assert float(np.median(np.hypot(sol.x - tx, sol.y - ty))) < 1.0
+    saved = s.save_args()["anchors"]
+    assert all(a.get("source") == "auto" for a in saved if round(a["t"], 2) in s.state.handles)

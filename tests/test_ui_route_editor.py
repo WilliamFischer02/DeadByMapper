@@ -544,3 +544,40 @@ def test_an_untouched_route_takes_the_late_placement_with_nothing_to_undo_and_sa
     finally:
         gate.set()
         page.close()
+
+
+@pytest.mark.gui
+def test_on_the_real_placer_two_keyframes_put_the_piece_where_they_say(qt, live):  # noqa: F811
+    """The real route_autoplace guess lands on a trial nobody placed; two keyframes dragged to known places (the guess's
+    first piece turned 8 degrees and moved 5 m towards the middle) put that piece there - the guess's own points never
+    argue with them."""
+    page = Page(qt, live, placed=None)
+    try:
+        assert page.ev()["origin"] == "proposal"
+        path_t = np.array([p["t"] for p in page.bridge.playback["path"]])
+        ev = page.ev()
+        before = np.array([ev["xs"], ev["ys"]]).T
+        piece = path_t < 39.5
+        mid = before[piece].mean(axis=0)
+        c = np.array([page.canvas.property("mapW"), page.canvas.property("mapH")], float) / 2.0
+        off = (c - mid) / max(float(np.hypot(*(c - mid))), 1e-6) * 5.0
+        r = math.radians(8.0)
+        rot = np.array([[math.cos(r), -math.sin(r)], [math.sin(r), math.cos(r)]])
+        truth = (before - mid) @ rot.T + mid + off  # a rigid pose the guess did not have
+        for t in (5.0, 35.0):
+            page.bridge.seekPlayback(t)
+            assert page.wait(lambda t=t: abs(page.bridge.playPos - t) < 0.01)
+            page.click("iWasHere")
+            assert page.wait(lambda t=t: page.anchor(t) is not None)
+            a = page.anchor(t)
+            gx, gy = (float(np.interp(t, path_t, truth[:, k])) for k in (0, 1))
+            page.drag(page.pixel(a["x"], a["y"]), page.pixel(gx, gy), mods=_alt())
+            b = page.anchor(t)
+            assert math.dist((b["x"], b["y"]), (gx, gy)) < 1.0
+        ev = page.ev()
+        after = np.array([ev["xs"], ev["ys"]]).T
+        err = np.hypot(*(after[piece] - truth[piece]).T)
+        assert float(np.median(err)) < 1.0, float(np.median(err))
+        assert page.warnings == []
+    finally:
+        page.close()
