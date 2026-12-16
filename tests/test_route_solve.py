@@ -269,3 +269,79 @@ def test_strain_is_low_for_true_anchors_and_high_for_impossible_ones():
     far = (Anchor(float(inp.t[i]), "point", float(tx[i]), float(ty[i])), Anchor(float(inp.t[j]), "point", fx, fy))
     s2 = re_.solve(inp, RouteEdit(anchors=far))
     assert s2.strain.max() > 1.0
+
+
+# ------------------------------------------------------------------------- a stored trial -> RouteInput (simulator)
+@pytest.fixture(scope="module")
+def sim_trial():
+    from deadbymapper.sim.learning_sim import track_from_sim
+    from deadbymapper.sim.simulator import Realism, TrialPlan, run_trial_scenario
+    from deadbymapper.world.map_registry import MapRegistry
+
+    m = MapRegistry.load().get("test_realm.test_arena")
+    res = run_trial_scenario(m, seed=11, plan=TrialPlan(duration_s=200.0, carry_at_s=80.0),
+                             realism=Realism(carry_turn=True))  # fmt: skip
+    td = track_from_sim(res, 0.05, "s11").data
+    return res, td
+
+
+def test_route_input_from_a_trial_has_gaps_stops_and_a_yaw_that_agrees_with_the_route(sim_trial):
+    from deadbymapper.localization.track import K_BACK, K_CONTROL, K_FWD, K_LEFT, K_RIGHT
+
+    _res, td = sim_trial
+    inp = rs.route_input_from(td, 0.05)
+    assert inp.yaw is not None and len(inp.yaw) == len(inp.t)
+    assert inp.gaps and inp.gaps[0].why == "carry" and inp.gaps[0].limit_m > 0
+    assert any(s[2] == "generator" for s in inp.stops)
+    keys = np.asarray(td.samples.keys)
+    fwd_only = (keys & (K_FWD | K_BACK | K_LEFT | K_RIGHT | K_CONTROL)) == (K_FWD | K_CONTROL)
+    checked = 0
+    for i0, i1 in inp.pieces:  # on every walked sample the counted heading IS the route's direction (up to one offset)
+        dx, dy = np.diff(inp.x[i0:i1]), np.diff(inp.y[i0:i1])
+        ok = (np.hypot(dx, dy) > 0.05) & fwd_only[i0 : i1 - 1]
+        if ok.sum() < 20:
+            continue
+        h = np.degrees(np.arctan2(dx[ok], -dy[ok]))
+        off = (h - inp.yaw[i0 : i1 - 1][ok] + 180.0) % 360.0 - 180.0
+        ref = off[0]
+        assert np.abs((off - ref + 180.0) % 360.0 - 180.0).max() < 0.5
+        checked += 1
+    assert checked == len(inp.pieces) >= 2
+
+
+def test_without_a_counted_heading_the_route_bends_by_distance(sim_trial):
+    res, td = sim_trial
+    inp = rs.route_input_from(td, 0.05)
+    bare = RouteInput(inp.t, inp.x, inp.y, inp.length, inp.gaps, inp.stops)
+    tt = np.array([v[0] for v in res.truth])
+    tx, ty = np.array([v[1] for v in res.truth]), np.array([v[2] for v in res.truth])
+    idx = [int(np.searchsorted(inp.t, v)) for v in (10.0, 40.0, 70.0, 120.0, 150.0, 190.0)]
+    an = tuple(Anchor(float(inp.t[i]), "point", float(np.interp(inp.t[i], tt, tx)), float(np.interp(inp.t[i], tt, ty)))
+               for i in idx)  # fmt: skip
+    a = re_.solve(bare, RouteEdit(anchors=an))
+    b = rs.solve_route(bare, RouteEdit(anchors=an), law="distance")
+    assert np.array_equal(a.x, b.x) and "turn" not in a.scales
+    c = re_.solve(inp, RouteEdit(anchors=an))  # with the counted heading: a turn scale is fitted and returned
+    assert "turn" in c.scales and np.isfinite(c.x).all()
+    for s in (a, c):
+        err = np.hypot(s.x - np.interp(inp.t, tt, tx), s.y - np.interp(inp.t, tt, ty))
+        assert np.median(err) < 3.0
+
+
+def test_a_wrong_turn_rate_is_found_as_the_trial_turn_scale():
+    """The record counts turns 8 % short; anchors along a long winding piece recover k within its sigma."""
+    tx, ty, inp, _g = make_trial(21, carries=0, dur=300.0, drift=False)
+    hd = np.unwrap(np.arctan2(np.diff(ty, prepend=ty[0]), np.diff(tx, prepend=tx[0])))
+    k_true = 0.08
+    counted = hd / (1.0 + k_true)  # what a too-small turn rate counts
+    err = counted - hd
+    st = np.stack([np.diff(tx, prepend=tx[0]), np.diff(ty, prepend=ty[0])], 1)
+    c, s = np.cos(err), np.sin(err)
+    rsx, rsy = c * st[:, 0] - s * st[:, 1], s * st[:, 0] + c * st[:, 1]
+    rec = RouteInput(inp.t, np.cumsum(rsx), np.cumsum(rsy), np.cumsum(np.hypot(rsx, rsy)),
+                     yaw=np.degrees(counted))  # fmt: skip
+    idx = list(range(100, 3000, 300))
+    out = re_.solve(rec, RouteEdit(anchors=anchors_at(rec, tx, ty, idx, sigma=1.0)))
+    k = out.scales["turn"]
+    # heading error = k x counted turn: counted (1 + k_true) = true, so k = k_true
+    assert abs(k - k_true) < max(2.5 * out.scales["turn_sigma"], 0.02), out.scales
