@@ -22,6 +22,7 @@ HOP = 160  # 10 ms hop -> 100 frames/s
 N_BANDS = 24
 F_LO, F_HI = 60.0, 7000.0
 FLOOR_DB = -120.0
+LOG_BANDS_BLOCK = 2048  # frames per block in ``log_bands`` (2048 x 1024 float64 = 16 MB)
 
 
 def band_edges(n_bands: int = N_BANDS, f_lo: float = F_LO, f_hi: float = F_HI) -> np.ndarray:
@@ -63,8 +64,12 @@ def log_bands(y: np.ndarray) -> np.ndarray:
     if y.size < FRAME:
         return np.zeros((0, N_BANDS))
     n = 1 + (y.size - FRAME) // HOP
-    frames = sliding_window_view(y, FRAME)[::HOP][:n]
-    return power_to_db(band_power(frames))
+    frames = sliding_window_view(y, FRAME)[::HOP][:n]  # a view: nothing copied yet
+    # in blocks of rows (each frame is computed on its own): a whole trial at once took ~1 GB of float64
+    out = np.empty((n, N_BANDS), dtype=np.float64)
+    for i in range(0, n, LOG_BANDS_BLOCK):
+        out[i : i + LOG_BANDS_BLOCK] = power_to_db(band_power(frames[i : i + LOG_BANDS_BLOCK]))
+    return out
 
 
 @dataclass

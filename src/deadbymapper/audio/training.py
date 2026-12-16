@@ -131,6 +131,7 @@ def terror_intervals(timeline: list[dict[str, Any]], spans: list[tuple[int, int]
 
 MAX_GAP_S = 0.05  # recorded audio blocks further apart than this are not one continuous piece of sound
 MIN_COVERAGE = 0.97
+RESAMPLE_BLOCK_S = 10.0  # input fed to the resampler this much at a time (bounded memory)
 
 
 def audio16k(session: Any, start_ns: int, end_ns: int) -> tuple[np.ndarray, int] | None:
@@ -146,7 +147,13 @@ def audio16k(session: Any, start_ns: int, end_ns: int) -> tuple[np.ndarray, int]
     want_s = (end_ns - max(start_ns, first)) / 1e9
     if want_s > 0 and x.size / sr < MIN_COVERAGE * want_s - MAX_GAP_S:
         return None
-    y = MonoResampler16k(sr).process(x)
+    # in blocks, as the live pipeline feeds it (filter state and phase carry across): one call on a whole trial
+    # asked for 2+ GB of float64 at once and died with a MemoryError on a busy PC (2026-12-15, 197 MiB array)
+    rs = MonoResampler16k(sr)
+    block = max(1, int(RESAMPLE_BLOCK_S * sr))
+    parts = [rs.process(x[i : i + block]) for i in range(0, x.size, block)]
+    y = np.concatenate(parts) if parts else np.zeros(0, np.float32)
+    del parts
     # ``audio`` starts at the first sample of the first overlapping block: trim to the request
     skip = max(0, int((start_ns - first) * 16000 // 1_000_000_000))
     first += int(skip * 1e9 / 16000)
