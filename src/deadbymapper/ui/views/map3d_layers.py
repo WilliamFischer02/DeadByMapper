@@ -3,6 +3,7 @@ may carry it (ui/map3d/live.py builds the layers; this side only chooses what go
 
 from __future__ import annotations
 
+import time
 from typing import Any
 
 from ...core.events import PoseStatus
@@ -98,3 +99,59 @@ def _inside(p: tuple[float, float], poly: Any) -> bool:
     from ..map3d.scene import point_in_polygon
 
     return point_in_polygon(p, poly)
+
+
+def page_map3d(mp: Any, th: dict[str, object], level: int, yaw: float, t0: float) -> dict[str, Any]:
+    """The Maps page's 3-D map of ``mp`` (which has floors): its reference layout and the spots learned from the
+    player's trials, turned by ``yaw``. ``t0``: ``time.perf_counter()`` when the build began (for ``ms``)."""
+    from ..map3d import live
+
+    lvl = int(level) if int(level) >= 0 and mp.is_multi_floor else None
+    spots = [
+        live.Spot(
+            g.id,
+            "generator",
+            _f(g.pos_m[0]),
+            _f(g.pos_m[1]),
+            "learned",
+            live.spot_conf(_f(g.sigma_m, 4.0)),
+            floor=g.floor,
+        )
+        for g in mp.generators
+        if str(g.id).startswith("learned_")
+    ] + [
+        live.Spot(
+            e.id,
+            "exit_gate",
+            _f(e.pos_m[0]),
+            _f(e.pos_m[1]),
+            "learned",
+            live.spot_conf(_f(e.sigma_m, 4.0)),
+            facing=_f(getattr(e, "facing_deg", None), -1.0),
+            floor=getattr(e, "floor", "ground"),
+        )
+        for e in mp.exit_gates
+        if str(e.id).startswith("learned_")
+    ]
+    turn = live.Turn.of(mp, float(yaw))
+    base = live.base_layer(mp, th, level=lvl, reference=True, turn=turn)
+    objects = live.object_layer(mp, th, spots, [], turn=turn)
+    return {
+        "on": True,
+        "id": mp.id,
+        "base": base,
+        "objects": objects,
+        "models": [sp.id for sp in spots if sp.kind == "generator"],
+        "walls": [],
+        "inset": [],
+        "wallsAt": "",
+        "zReserve": live.z_reserve(mp),
+        **live.view_params(),
+        "yaw": round(float(yaw) % 360.0, 2),
+        "w": turn.w if turn is not None else float(mp.width_m or 96.0),
+        "h": turn.h if turn is not None else float(mp.height_m or 96.0),
+        "floors": live.floors_of(mp),
+        "level": -1 if lvl is None else lvl,
+        "learned": len(spots),
+        "ms": round((time.perf_counter() - t0) * 1000.0, 2),
+    }

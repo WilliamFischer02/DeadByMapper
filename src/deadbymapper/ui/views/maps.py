@@ -295,3 +295,18 @@ def overlay_view(mp: MapData | None, folder: Path) -> dict[str, Any]:
         "calibrated": bool(getattr(ov, "calibrated", True)),
         "source": str(getattr(ov, "source", None) or ""),
     }
+
+
+def route_map_view(mp: MapData | None, folder: Path) -> dict[str, Any]:
+    """Outline, structures and the reference underlay of any map (the selected route's, Routes page)."""
+    # the map's own candidate spots: the stops of a well-placed route sit on them
+    gens = [
+        {"x": _f(g.pos_m[0]), "y": _f(g.pos_m[1])}
+        for g in (getattr(mp, "generators", None) or [])
+        if getattr(g, "floor", "ground") == "ground"
+    ]
+    gates = [
+        {"x": _f(g.pos_m[0]), "y": _f(g.pos_m[1]), "facing": _f(getattr(g, "facing_deg", None), -1.0)}
+        for g in (getattr(mp, "exit_gates", None) or [])
+    ]
+    return {"map": map_view(mp), "underlay": overlay_view(mp, folder), "gens": gens, "gates": gates}

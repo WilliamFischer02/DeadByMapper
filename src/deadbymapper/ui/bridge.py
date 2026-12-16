@@ -81,8 +81,17 @@ from .views.map3d_layers import (
     map3d_dot,
     map3d_finds,
     map3d_spots,
+    page_map3d,
 )
-from .views.maps import EMPTY_MAP_VIEW, clip_to_polygon, map_view, overlay_view, tile_view, zone_dividers
+from .views.maps import (
+    EMPTY_MAP_VIEW,
+    clip_to_polygon,
+    map_view,
+    overlay_view,
+    route_map_view,
+    tile_view,
+    zone_dividers,
+)
 from .views.pane import (
     PANE_MODES,
     PANE_OPACITY_MAX,
@@ -716,8 +725,6 @@ class AppBridge(QObject):
         """The 3-D map of any map for the Maps page: the map with its reference layout and the spots learned from
         the player's trials. ``level``: the floor shown on a two-floor map (-1 = not chosen: every floor a ghost).
         ``yaw``: the page's turn (degrees; dragging turns the model, a double-click resets it to 0)."""
-        from .map3d import live
-
         reg = getattr(self._app, "maps", None) or self._app.registry
         try:
             mp = reg.get(map_id) if map_id and map_id in reg else None
@@ -727,55 +734,7 @@ class AppBridge(QObject):
             return dict(EMPTY_MAP3D)
         th = self._theme3d()
         t0 = time.perf_counter()
-        lvl = int(level) if int(level) >= 0 and mp.is_multi_floor else None
-        spots = [
-            live.Spot(
-                g.id,
-                "generator",
-                _f(g.pos_m[0]),
-                _f(g.pos_m[1]),
-                "learned",
-                live.spot_conf(_f(g.sigma_m, 4.0)),
-                floor=g.floor,
-            )
-            for g in mp.generators
-            if str(g.id).startswith("learned_")
-        ] + [
-            live.Spot(
-                e.id,
-                "exit_gate",
-                _f(e.pos_m[0]),
-                _f(e.pos_m[1]),
-                "learned",
-                live.spot_conf(_f(e.sigma_m, 4.0)),
-                facing=_f(getattr(e, "facing_deg", None), -1.0),
-                floor=getattr(e, "floor", "ground"),
-            )
-            for e in mp.exit_gates
-            if str(e.id).startswith("learned_")
-        ]
-        turn = live.Turn.of(mp, float(yaw))
-        base = live.base_layer(mp, th, level=lvl, reference=True, turn=turn)
-        objects = live.object_layer(mp, th, spots, [], turn=turn)
-        return {
-            "on": True,
-            "id": mp.id,
-            "base": base,
-            "objects": objects,
-            "models": [sp.id for sp in spots if sp.kind == "generator"],
-            "walls": [],
-            "inset": [],
-            "wallsAt": "",
-            "zReserve": live.z_reserve(mp),
-            **live.view_params(),
-            "yaw": round(float(yaw) % 360.0, 2),
-            "w": turn.w if turn is not None else float(mp.width_m or 96.0),
-            "h": turn.h if turn is not None else float(mp.height_m or 96.0),
-            "floors": live.floors_of(mp),
-            "level": -1 if lvl is None else lvl,
-            "learned": len(spots),
-            "ms": round((time.perf_counter() - t0) * 1000.0, 2),
-        }
+        return page_map3d(mp, th, level, yaw, t0)
 
     def _registry_map(self, map_id: str) -> MapData | None:
         reg = self._app.registry
@@ -1188,18 +1147,7 @@ class AppBridge(QObject):
     @Slot(str, result="QVariantMap")
     def routeMap(self, map_id: str) -> dict[str, Any]:
         """Outline, structures and the reference underlay of any map (the selected route's)."""
-        mp = self._registry_map(map_id)
-        # the map's own candidate spots: the stops of a well-placed route sit on them
-        gens = [
-            {"x": _f(g.pos_m[0]), "y": _f(g.pos_m[1])}
-            for g in (getattr(mp, "generators", None) or [])
-            if getattr(g, "floor", "ground") == "ground"
-        ]
-        gates = [
-            {"x": _f(g.pos_m[0]), "y": _f(g.pos_m[1]), "facing": _f(getattr(g, "facing_deg", None), -1.0)}
-            for g in (getattr(mp, "exit_gates", None) or [])
-        ]
-        return {"map": map_view(mp), "underlay": overlay_view(mp, overlays_dir()), "gens": gens, "gates": gates}
+        return route_map_view(self._registry_map(map_id), overlays_dir())
 
     # ---- watching a trial back (Routes page). Loading and decoding run off the Qt thread in plain
     # objects; this side only polls them (refresh) and forwards the player's wishes.
