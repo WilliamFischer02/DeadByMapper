@@ -261,6 +261,15 @@ def leg_reviews(store: KnowledgeStore, session: str, trial: int) -> list[dict[st
         and it.get("trial") == int(trial)
         and it.get("stamp") == stamp
     ]
+    from .leg_footage import picture_cause, pictures
+
+    pics = pictures(store, session, int(trial))
+    for lg in legs:
+        pic = pics.get((round(float(lg.get("t0") or 0.0), 2), round(float(lg.get("t1") or 0.0), 2)))
+        if pic is not None:  # the footage check of this stretch (learners/leg_footage.py)
+            lg["picture"] = pic.get("picture")
+            lg["picture_text"] = pic.get("text")
+            picture_cause(lg)
     return sorted(legs, key=lambda d: float(d.get("t0") or 0.0))
 
 

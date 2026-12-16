@@ -131,6 +131,7 @@ The sensors label each other. One sensor that is certain about a moment labels t
 | Repair progress bar / long holds (vision + input) | "the player stood at a generator here" | `trial_tracks`, `map_layout` | generator spots per map, hence how fast the dot locks |
 | Developer or player ground truth (`knowledge/labels/`) | anything | all | scoring detectors against truth |
 | Generators the player moved on the Routes page (pins) | the counted path between two of them | `leg_review` | why a route went wrong (shown per stretch); turn rate / speed / carry loss stored, not used |
+| The stretches `leg_review` found wrong | the stored picture around and along them | `leg_footage` | when the counted direction left the picture (evidence beside the review; 150 s budget per session) |
 
 Every learner follows one contract (`learning/learner.py`): `extract(session) -> evidence`,
 `aggregate(all evidence) -> knowledge`, `evaluate -> metrics`, `describe -> player-facing words`.
