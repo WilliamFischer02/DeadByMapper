@@ -155,10 +155,10 @@ MODE_BY_STATE = {
 }
 
 
+# The bridge's own timings stay in this module: AppBridge reads them as module globals and tests set them here
+# (monkeypatch on ui.bridge) - moved to ui/views they would no longer reach the bridge.
 # F9 / F10 / F8: how long the pane confirms a press ("Generator noted"), long enough for one glance.
 MARK_FLASH_S = 2.0
-
-
 AROUND_FADE_S = 0.3  # the "around you" view's fade-out (250 ms in QML) and a little: its content stays that long
 
 
