@@ -394,6 +394,8 @@ def test_sacrifices_outcome_and_reset_on_the_next_trial():
     assert snap.survivors_lost == 2 and snap.outcome == "dead"
     bus.publish(MatchStateChanged(ts_ns=70 * S, state=MatchState.POST_MATCH))
     assert model.snapshot().outcome == "dead"  # still shown on the end screen
+    # (without a lobby or loading screen between, this would be SPECTATE: tests/test_own_trial.py)
+    bus.publish(MatchStateChanged(ts_ns=90 * S, state=MatchState.LOADING))
     bus.publish(MatchStateChanged(ts_ns=100 * S, state=MatchState.IN_MATCH, role=Role.SURVIVOR))
     snap = model.snapshot()
     assert (snap.survivors_lost, snap.outcome, snap.gens_remaining, snap.cues) == (0, "", 5, ())
