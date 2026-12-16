@@ -103,7 +103,7 @@ TETHER_HUBER = 2.0
 # ---- numerics
 SOLVE_HZ = 2.0  # the elastic step runs on the route thinned to this rate (anchor moments are kept exactly)
 GN_ITERS = 8
-GN_TOL_M = 0.01  # Gauss-Newton stops when no measured point moved more than this (3 iterations on the bench)
+GN_TOL_M = 0.05  # Gauss-Newton stops when no measured point moved more than this (below one drawn pixel)
 # ---- reports
 STRAIN_Z = 3.0  # strain 1 = this many sigmas of the error model
 STRAIN_WINDOW_S = 20.0  # heading strain: the bend within this window against the heading walk over it
@@ -597,10 +597,11 @@ def _elastic(
     sig = np.array([ms.sigma for ms in meas])
     huber = np.array([ms.huber for ms in meas])
     hinge = np.array([ms.hinge for ms in meas])
-    ii, jj = (v.ravel() for v in np.meshgrid(np.arange(n_p), np.arange(n_p), indexing="ij"))
+    ii, jj = np.triu_indices(n_p)  # the kernel is symmetric: half the pairs
     use_k = pc.yaw is not None and kvar > 0.0
     q_moved = False
     a_mat, z, zhat = np.eye(2 * n_m), np.zeros(2 * n_m), np.zeros(2 * n_m)
+    lin: tuple[F64, F64, F64, F64, F64] | None = None
     jumps = 0
     max_jumps = int(float(pc.dt.sum()) / JUMP_EVERY_S) + 1 if JUMP_EVERY_S > 0.0 else 0
     last: F64 | None = None
@@ -630,7 +631,10 @@ def _elastic(
         mq_ = pre.pair(nn, mp[ii], mp[jj], 0)
         mr_ = pre.pair(nn, mp[ii], mp[jj], 1)
         kq = np.stack([np.stack([mq_[:, 1, 1], -mq_[:, 1, 0]], -1), np.stack([-mq_[:, 0, 1], mq_[:, 0, 0]], -1)], -2)
-        kk = (kq + mr_ + sc2 * np.eye(2)[None]).reshape(n_p, n_p, 2, 2).transpose(0, 2, 1, 3).reshape(2 * n_p, 2 * n_p)
+        blk = np.empty((n_p, n_p, 2, 2))
+        blk[ii, jj] = kq + mr_ + sc2 * np.eye(2)[None]
+        blk[jj, ii] = blk[ii, jj].transpose(0, 2, 1)
+        kk = blk.transpose(0, 2, 1, 3).reshape(2 * n_p, 2 * n_p)
         if use_k:
             kk = kk + kvar * np.outer(gk.ravel(), gk.ravel())
         kmat = lmat @ kk @ lmat.T
@@ -661,18 +665,21 @@ def _elastic(
                    c0 + sc2 * nu.sum(0), kbar, kvar)  # fmt: skip
         if use_k:
             new.k = kbar + kvar * float((nu * gk).sum())
-            # what this piece says about k with its turn and size as free as they really are: the rigid fit's room
-            # widened to the full sigmas, two rank-1 terms (a turn / size change about the piece start)
-            u = (lmat @ _perp(mp - m[0]).ravel(), lmat @ (mp - m[0]).ravel())
-            a_w = a_mat + wide_q * np.outer(u[0], u[0]) + wide_r * np.outer(u[1], u[1])
-            gm = lmat @ gk.ravel()
-            try:
-                sw = np.linalg.solve(a_w, np.stack([gm, z - zhat], axis=1))
-                new.k_pass = kbar + kvar * float(sw[:, 1] @ gm)
-                new.k_var = max(kvar - kvar**2 * float(gm @ sw[:, 0]), 1e-8)
-            except np.linalg.LinAlgError:
-                new.k_pass, new.k_var = kbar, kvar
         sol = new
+        lin = (a_mat, z - zhat, gk, mp, m)
+    if use_k and lin is not None:
+        # what this piece says about k with its turn and size as free as they really are: the rigid fit's room
+        # widened to the full sigmas, two rank-1 terms (a turn / size change about the piece start)
+        a_l, r_l, gk_l, mp_l, m_l = lin
+        u = (lmat @ _perp(mp_l - m_l[0]).ravel(), lmat @ (mp_l - m_l[0]).ravel())
+        a_w = a_l + wide_q * np.outer(u[0], u[0]) + wide_r * np.outer(u[1], u[1])
+        gm = lmat @ gk_l.ravel()
+        try:
+            sw = np.linalg.solve(a_w, np.stack([gm, r_l], axis=1))
+            sol.k_pass = kbar + kvar * float(sw[:, 1] @ gm)
+            sol.k_var = max(kvar - kvar**2 * float(gm @ sw[:, 0]), 1e-8)
+        except np.linalg.LinAlgError:
+            sol.k_pass, sol.k_var = kbar, kvar
     return sol
 
 
