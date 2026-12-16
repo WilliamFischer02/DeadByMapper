@@ -195,7 +195,8 @@ def recorder_holds_lock(user_dir: Path, *, now: float | None = None) -> bool:
         age = (time.time() if now is None else now) - float(doc.get("updated_unix", 0.0))
     except (TypeError, ValueError):
         return False
-    return 0.0 <= age <= RECORDER_STATUS_FRESH_S
+    # a little in the future is fresh too: the recorder rounds the time it writes (and clocks are adjusted)
+    return -2.0 <= age <= RECORDER_STATUS_FRESH_S
 
 
 def second_launch(user_dir: Path, lock: InstanceLock, *, timeout_s: float | None = None, poll_s: float = 0.1) -> str:
