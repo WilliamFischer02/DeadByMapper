@@ -228,3 +228,81 @@ def test_a_saved_route_opens_exactly_where_it_was_saved(qt, live, monkeypatch): 
     finally:
         bridge.flush()
         del engine
+
+
+@pytest.mark.gui
+def test_a_digest_that_ends_never_undoes_unsaved_work_nor_reads_during_a_trial(qt, live, monkeypatch):  # noqa: F811
+    """Review 12: the list is read again when a digest ENDS, only for a page on screen and never when a loading
+    trial merely holds the digest - and what the player moved and has not saved stays."""
+    import dataclasses
+
+    from PySide6.QtCore import QObject, QUrl
+    from PySide6.QtQml import QQmlApplicationEngine, QQmlExpression, qmlContext
+
+    from deadbymapper.config.paths import qml_dir
+    from deadbymapper.learning import placement
+    from deadbymapper.ui.bridge import AppBridge
+    from deadbymapper.ui.theme import theme
+
+    first = dataclasses.replace(_route_item(), placed=None, suggestion=(30.0, 60.0, 0.0), suggestion_confidence=0.3)
+    listed = [first]
+    monkeypatch.setattr(placement, "trial_routes", lambda _s, _r, *, limit=20: list(listed))
+    bridge = AppBridge(live)
+    engine = QQmlApplicationEngine()
+    engine.rootContext().setContextProperty("bridge", bridge)
+    engine.rootContext().setContextProperty("theme", theme())
+    bridge.install_frame_provider(engine)
+    engine.load(QUrl.fromLocalFile(str(qml_dir() / "Main.qml")))
+    try:
+        dash = _window(qt, "DeadByMapper")
+        dash.setProperty("page", "routes")
+        placer = dash.findChild(QObject, "routePlacer")
+        assert _wait(qt, bridge, lambda: bridge.routes.get("items") and placer.property("hasMap"))
+        assert _wait(qt, bridge, lambda: bridge._pb_active)
+        _pump(qt, bridge, 5)
+
+        def js(code):
+            return QQmlExpression(qmlContext(placer), placer, code).evaluate()
+
+        jobs = []
+        monkeypatch.setattr(bridge, "_routes_job", jobs.append)
+        for state in ("digesting", "waiting", "digesting", "waiting"):  # held by a trial: not the end of it
+            bridge._refresh_after_digest(state)
+        assert jobs == []
+        bridge._refresh_after_digest("idle")
+        assert jobs == [None]
+        bridge._refresh_after_digest("idle")
+        assert jobs == [None]  # once per digest
+        for attr in ("_pb_active", "_play_allowed"):
+            bridge._refresh_after_digest("digesting")
+            monkeypatch.setattr(bridge, attr, False)
+            bridge._refresh_after_digest("idle")
+            monkeypatch.setattr(bridge, attr, True)
+        assert jobs == [None]
+        monkeypatch.undo()
+        monkeypatch.setattr(placement, "trial_routes", lambda _s, _r, *, limit=20: list(listed))
+
+        # the player moves the route (not saved); the digest comes back with another opinion and a newer trial
+        js("nudge(7, 0)")
+        _pump(qt, bridge, 2)
+        mine = (placer.property("x0"), placer.property("y0"))
+        assert mine == pytest.approx((37.0, 60.0))
+        listed[:] = [
+            dataclasses.replace(first, trial=1),
+            dataclasses.replace(first, suggestion=(80.0, 20.0, 90.0), suggestion_confidence=0.6),
+        ]
+        bridge.refreshRoutes()
+        assert _wait(qt, bridge, lambda: len(bridge.routes["items"]) == 2)
+        _pump(qt, bridge, 5)
+        assert (placer.property("x0"), placer.property("y0"), placer.property("psi")) == (*mine, 0.0)
+        # moved generators whose path is not there: the saved line, and nothing on it can be changed
+        js("(function(){ pins = [{t: 10, what: 'generator', x: 1, y: 2}] })()")
+        assert placer.property("frozen") is True
+        before = [placer.property(k) for k in ("x0", "y0", "psi", "size")]
+        js("(function(){ nudge(5, 5); nudgeTurn(5); nudgeSize(0.1); setPlacement({x0: 1, y0: 1, psi: 1}); undo() })()")
+        _pump(qt, bridge, 2)
+        assert [placer.property(k) for k in ("x0", "y0", "psi", "size")] == before
+        assert dash.findChild(QObject, "placeRoute").property("enabledLook") is False
+    finally:
+        bridge.flush()
+        del engine

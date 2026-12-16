@@ -23,6 +23,8 @@ Item {
     }
     property var view: ({})
     property string loaded: ""   // key + start + state the placer was last set from
+    property var loadedStart: null  // ... and that start: what "not saved yet" is measured against on a refresh
+    property bool discard: false // the player asked for the route to be taken off the map: their edits go too
     readonly property var pb: bridge.playback || ({})
     readonly property bool pbMine: sel !== null && pb.key === sel.key
     readonly property var pbSel: pbMine ? pb : ({})
@@ -33,12 +35,23 @@ Item {
         if (!sel) { loaded = ""; return }
         var sig = sel.key + "|" + JSON.stringify(sel.start) + "|" + sel.state
         if (sig === loaded) return
+        // the list was read again (a digest ended, another route was saved) while this route is being worked on:
+        // what the player did and has not saved stays, whatever the app thinks of the route now (review 12)
+        if (loaded.split("|")[0] === sel.key && !discard && differs(loadedStart) && differs(sel.start)) {
+            loaded = sig
+            loadedStart = sel.start
+            bridge.openPlayback(sel.session, sel.trial)
+            checkTimer.restart()
+            return
+        }
+        discard = false
         if (loaded.split("|")[0] !== sel.key) {
             view = bridge.routeMap(sel.mapId)
             placer.selT = -1  // (kept when the same route comes back from a save)
             sugIdx = -1
         }
         loaded = sig
+        loadedStart = sel.start
         placer.place(sel.start, sel.state !== "placed", sel.centroid)
         bridge.openPlayback(sel.session, sel.trial)
         checkTimer.restart()
@@ -48,17 +61,22 @@ Item {
     // decoded for a dashboard nobody can see
     readonly property bool onScreen: visible && Window.visibility !== Window.Hidden
                                      && Window.visibility !== Window.Minimized
-    onVisibleChanged: if (visible) bridge.refreshRoutes()
-    onOnScreenChanged: bridge.setPlaybackActive(onScreen)
+    onOnScreenChanged: { bridge.setPlaybackActive(onScreen); if (onScreen) bridge.refreshRoutes() }
     Component.onCompleted: bridge.setPlaybackActive(onScreen)
     onPbSelChanged: checkTimer.restart()  // the timed route (and the marks) arrived: re-check
 
     function angleDiff(a, b) { var d = Math.abs(((a - b) % 360 + 540) % 360 - 180); return d }
-    readonly property bool changed: sel !== null && (Math.abs(placer.x0 - sel.start.x0) > 0.05
-                                                     || Math.abs(placer.y0 - sel.start.y0) > 0.05
-                                                     || angleDiff(placer.psi, sel.start.psi) > 0.05
-                                                     || Math.abs(placer.size - sel.start.scale) > 0.002
-                                                     || pinSig(placer.pins) !== pinSig(sel.start.pins))
+    function differs(start) {
+        return !!start && (Math.abs(placer.x0 - start.x0) > 0.05 || Math.abs(placer.y0 - start.y0) > 0.05
+                           || angleDiff(placer.psi, start.psi) > 0.05 || Math.abs(placer.size - start.scale) > 0.002
+                           || pinSig(placer.pins) !== pinSig(start.pins))
+    }
+    readonly property bool changed: sel !== null && differs(sel.start)
+    // moved generators the app could not find again (the trial was analysed anew): said once, gone with the next save
+    readonly property int lost: sel !== null && sel.lostPins > 0 ? sel.lostPins : 0
+    readonly property string lostLine: lost === 0 || changed ? ""
+        : (lost === 1 ? "One generator you moved is" : lost + " generators you moved are")
+          + " back on the recorded path, because this trial was analysed again. Move it again if it is wrong, or just save."
     function pinSig(pins) {
         return (pins || []).map(p => [p.t, p.what, p.x, p.y].join()).sort().join(";")
     }
@@ -82,8 +100,12 @@ Item {
     readonly property string reviewLine: {
         if (!sel || changed) return ""
         var rv = sel.reviews || [], i
-        if (sel.reviewPending === true)
-            return bridge.learn && bridge.learn.auto === false ? "" : "Looking for why the path was off between the generators you moved…"
+        if (sel.reviewPending === true) {
+            // only while the app is at it or about to be: a deleted recording is never looked at again
+            var lv = bridge.learn || ({})
+            return lv.auto !== false && (lv.pending > 0 || lv.digestState === "digesting" || lv.digestState === "waiting")
+                ? "Looking for why the path was off between the generators you moved…" : ""
+        }
         if (!rv.length) return ""
         if (placer.selT >= 0) {
             for (i = 0; i < rv.length; ++i) if (Math.abs(rv[i].t1 - placer.selT) < 0.05) return rv[i].text
@@ -252,7 +274,7 @@ Item {
             anchors.fill: parent
             readonly property int gap: 16
             // two lines once generators were moved: the reason a stretch was off is a whole sentence
-            readonly property int summaryH: page.sel !== null && (page.sel.start.pins || []).length > 1 ? 32 : 18
+            readonly property int summaryH: page.sel !== null && ((page.sel.start.pins || []).length > 1 || page.lost > 0) ? 32 : 18
             readonly property int bottomH: summaryH + 8 + 32
             readonly property int mainH: height - bottomH - 12
             // side by side down to the smallest window (568 px here): stacked, the map would be a strip
@@ -293,7 +315,13 @@ Item {
                     check: page.check
                     bender: (x0, y0, psi, size, pins) => bridge.bendRoute(page.sel ? page.sel.key : "", x0, y0, psi, size, pins)
                     notPlaced: page.sel !== null && page.sel.state === "waiting" && !page.changed
-                    onEdited: checkTimer.restart()
+                    onEdited: {
+                        // the first route of the list was picked by nobody: from now on this one is, even if a
+                        // newer trial comes in above it
+                        if (page.selKey === "" && page.sel) page.selKey = page.sel.key
+                        page.discard = false
+                        checkTimer.restart()
+                    }
                     onSeekRequested: (t) => bridge.seekPlayback(t)
                     onPlayToggleRequested: bridge.togglePlaying()
                 }
@@ -307,7 +335,8 @@ Item {
                     verticalAlignment: Text.AlignVCenter
                     elide: Text.ElideRight
                     readonly property var cu: page.pbMine ? bridge.playCursor : ({})
-                    text: !page.pbMine || page.pb.state !== "ready" ? page.originLine()
+                    text: placer.frozen ? "Your placement as saved. It can be changed once the recorded path is loaded."
+                        : !page.pbMine || page.pb.state !== "ready" ? page.originLine()
                         : page.fmt(bridge.playPos) + " · " + (cu.known === true && !placer.youInView
                             ? "You are off the map at this moment — move the route"
                             : (cu.note || "") !== ""
@@ -325,7 +354,7 @@ Item {
                     y: caption.y + caption.height + 8
                     width: parent.width
                     height: 72
-                    readonly property bool on: page.sel !== null && placer.hasMap && !page.busy
+                    readonly property bool on: page.sel !== null && placer.hasMap && !page.busy && !placer.frozen
                     // size: the second row, with the value beside the buttons that change it
                     Row {
                         objectName: "sizeRow"
@@ -390,10 +419,12 @@ Item {
                 elide: Text.ElideRight
                 text: page.busy ? "Saving and re-learning the map…"
                     : (page.rs.detail || "") !== "" ? page.rs.detail
+                    : page.lostLine !== "" ? page.lostLine
                     : page.reviewLine !== "" ? page.reviewLine
                     : (page.check.line || "") !== "" ? page.check.line
                     : "Move the route inside the outline; this line tells you how it sits."
                 color: (page.rs.detail || "") !== "" && !page.busy ? theme.warn
+                     : page.lostLine !== "" ? theme.warn
                      : page.reviewLine !== "" ? theme.text
                      : page.check.level === "warn" ? theme.warn : theme.textDim
                 font.family: theme.font
@@ -408,6 +439,7 @@ Item {
                 width: parent.width
                 height: 32
                 readonly property bool on: page.sel !== null && placer.hasMap && !page.busy
+                readonly property bool editable: on && !placer.frozen
                 readonly property var sugs: page.pbSel.state === "ready" ? (page.pbSel.suggestions || []) : []
                 Row {
                     id: leftActs
@@ -418,12 +450,12 @@ Item {
                         visible: page.sel !== null && page.sel.state === "placed"
                         text: "Remove placement"
                         enabledLook: actionsRow.on
-                        onClicked: bridge.unplaceRoute(page.sel.session, page.sel.trial)
+                        onClicked: { page.discard = true; bridge.unplaceRoute(page.sel.session, page.sel.trial) }
                     }
                     ActionButton {
                         objectName: "resetPlacement"
                         text: "Reset"
-                        enabledLook: actionsRow.on && page.changed
+                        enabledLook: actionsRow.editable && page.changed
                         Accessible.name: "Back to where it started"
                         onClicked: { placer.mark(false); placer.place(page.sel.start, page.sel.state !== "placed", page.sel.centroid); page.sugIdx = -1; checkTimer.restart() }
                     }
@@ -448,7 +480,7 @@ Item {
                         objectName: "stopPin"
                         pad: 16
                         text: placer.selPinned ? "Put back" : "It is right here"
-                        enabledLook: actionsRow.on
+                        enabledLook: actionsRow.editable
                         Accessible.name: placer.selPinned ? "Put this stop back on the recorded route" : "This stop is already in the right place"
                         onClicked: placer.selPinned ? placer.unpin(placer.selStop) : placer.pinHere(placer.selStop)
                     }
@@ -462,7 +494,7 @@ Item {
                     spacing: 4
                     IconButton {
                         glyph: "left"; label: "Previous suggestion"
-                        enabledLook: actionsRow.on
+                        enabledLook: actionsRow.editable
                         onClicked: {
                             var n = actionsRow.sugs.length
                             page.sugIdx = page.sugIdx <= 0 ? n - 1 : page.sugIdx - 1
@@ -480,7 +512,7 @@ Item {
                     }
                     IconButton {
                         glyph: "right"; label: "Next suggestion"
-                        enabledLook: actionsRow.on
+                        enabledLook: actionsRow.editable
                         onClicked: {
                             page.sugIdx = (page.sugIdx + 1) % actionsRow.sugs.length
                             placer.setPlacement(actionsRow.sugs[page.sugIdx])
@@ -494,7 +526,7 @@ Item {
                     text: page.sel !== null && page.sel.state === "placed" ? "Save placement" : "Place route here"
                     primary: true
                     minWidth: 140
-                    enabledLook: actionsRow.on && (page.changed || page.sel.state !== "placed")
+                    enabledLook: actionsRow.editable && (page.changed || page.lost > 0 || page.sel.state !== "placed")
                     onClicked: bridge.placeRoute(page.sel.session, page.sel.trial, placer.x0, placer.y0, placer.psi, placer.size, placer.pins)
                 }
             }

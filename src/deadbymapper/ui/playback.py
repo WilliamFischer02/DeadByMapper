@@ -44,7 +44,7 @@ from typing import Any
 import numpy as np
 
 from ..localization.exit_tail import exit_from_ticks, trailing_exit
-from ..localization.route_bend import KNOT_KINDS, Bend, pins_from
+from ..localization.route_bend import KNOT_KINDS, Bend, pins_from, stop_groups
 
 log = logging.getLogger(__name__)
 
@@ -640,7 +640,8 @@ def load_playback(store: Any, recordings_root: Path, session: str, trial: int) -
             continue
         t0 = float(s.get("t0_s", 0.0))
         secs = max(float(s.get("t1_s", t0)) - t0, 0.0)
-        px, py = at(t0)
+        # between the samples, like the bend's knots: "it is right here" must not move the stop (review 12)
+        px, py = (round(float(np.interp(t0, t, v)), 2) if len(t) else 0.0 for v in (x, y))
         n = 0
         if what == "generator":
             n_gen += 1
@@ -769,6 +770,10 @@ def suggestion_word(mass: float) -> str:
 
 def playback_view(data: PlaybackData) -> dict[str, Any]:
     """The QML side of a loaded trial (plain types only)."""
+    # stops the bend treats as one place (no step between them) carry the same number: the page moves them together
+    movable = sorted({float(s["t"]) for s in data.stops if s["what"] in KNOT_KINDS})
+    walked = [float(np.interp(t, data.t, data.length)) if len(data.length) else 0.0 for t in movable]
+    knot = dict(zip(movable, stop_groups(walked), strict=True))
     return {
         "state": "ready",
         "key": data.key,
@@ -778,7 +783,10 @@ def playback_view(data: PlaybackData) -> dict[str, Any]:
         "aspect": round(data.frame_h / data.frame_w, 4) if data.frame_w > 0 and data.frame_h > 0 else 0.625,
         # l = path length walked: says which leg of a bent route the point is on (localization/route_bend.py)
         "path": [{"x": p[0], "y": p[1], "t": p[2], "l": data.l_at(p[2])} for p in data.path],
-        "stops": [{**s, "l": data.l_at(s["t"]), "movable": s["what"] in KNOT_KINDS} for s in data.stops],
+        "stops": [
+            {**s, "l": data.l_at(s["t"]), "movable": s["what"] in KNOT_KINDS, "knot": knot.get(s["t"], -1)}
+            for s in data.stops
+        ],
         "marks": [{**m, "l": data.l_at(m["t"])} for m in data.marks],
         # drawing order: the basement area under everything, then vault spots, then pallets
         "places": [

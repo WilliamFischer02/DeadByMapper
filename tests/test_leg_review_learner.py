@@ -191,3 +191,31 @@ def test_pins_moved_during_the_digest_are_redone_not_given_up(tmp_path, track, m
     assert dg.needs_digest(sess, store, learners) and lrl.leg_reviews(store, SID, 0) == []
     assert svc.step() is True
     assert not dg.needs_digest(sess, store, learners) and lrl.leg_reviews(store, SID, 0)
+
+
+def test_put_back_generators_leave_the_section_even_when_the_worker_is_ended(tmp_path, track, monkeypatch):
+    """Every moved generator put back, the worker ended before the (empty) evidence was written: the session is not
+    pending any more, so the section has to be owed or it keeps the removed reviews for good (review 12)."""
+    store, sess, _tracks, learners = _setup(tmp_path, track)
+    place_trial(store, SID, 0, 40.0, 50.0, 0.0, pins=_pins(track, dx=6.0))
+    dg.digest_session(sess, store, learners)
+    assert store.section("leg_review")["legs"] > 0
+    place_trial(store, SID, 0, 40.0, 50.0, 0.0)
+    real = store.write_evidence
+
+    def ended(name: str, *a: Any, **k: Any) -> Any:
+        if name == "leg_review":
+            raise Killed
+        return real(name, *a, **k)
+
+    monkeypatch.setattr(store, "write_evidence", ended)
+    with pytest.raises(Killed):
+        dg.digest_session(sess, store, learners)
+    monkeypatch.setattr(store, "write_evidence", real)
+    assert dg.needs_digest(sess, store, learners) or dg.aggregates_owed(store) == ["leg_review"]
+    if dg.needs_digest(sess, store, learners):
+        dg.digest_session(sess, store, learners)
+    else:
+        dg.finish_aggregates(store, learners)
+    assert store.section("leg_review")["legs"] == 0
+    assert not dg.needs_digest(sess, store, learners) and not dg.aggregates_owed(store)

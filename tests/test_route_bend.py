@@ -133,3 +133,97 @@ def test_a_moved_generator_is_saved_and_becomes_the_spot(tmp_path):
     unplace_trial(store, sid, 0)
     route = trial_routes(store, registry)[0]
     assert route.pins == () and route.on_map is None
+
+
+def _two_trials(tmp_path, map_id=None):
+    """One recorded trial, stored as two sessions (the same routes, so two placements can agree)."""
+    registry = MapRegistry.load()
+    arena = registry.get("test_realm.test_arena")
+    store = KnowledgeStore(tmp_path / "kb")
+    res = run_gen_scenario(arena, n_visits=3, seed=7100, deg_per_count_true=DPC)
+    sids = ("2026-11-09_100000", "2026-11-09_110000")
+    for sid in sids:
+        item = _track_item(res, 0, map_id or arena.id)
+        store.write_evidence("trial_tracks", sid, 2, [item])
+    gens = [float(s["t0_s"]) for s in item["stops"] if s["what"] == "generator"]
+    return registry, store, sids, gens, map_id or arena.id
+
+
+def test_a_moved_stop_that_is_no_stop_any_more_neither_blocks_saving_nor_empties_the_map(tmp_path):
+    """The trial was analysed again and its stops shifted: saving raised, and the digest dropped every learned spot
+    of the map (review 12)."""
+    from deadbymapper.learning.learner import LearnerContext
+    from deadbymapper.learning.learners.map_layout import MapLayoutLearner
+
+    registry, store, (sid, _), gens, map_id = _two_trials(tmp_path)
+    place_trial(store, sid, 0, 40.0, 50.0, 0.0)
+    plain = store.section("map_layout")["by_map"][map_id]["generators"]
+    place_trial(store, sid, 0, 40.0, 50.0, 0.0, pins=[Pin(gens[1] + 5.0, "generator", 71.0, 13.0)])
+    assert store.section("map_layout")["by_map"][map_id]["generators"] == plain  # it says nothing
+    built = MapLayoutLearner().aggregate([], LearnerContext(store))["by_map"]
+    assert built[map_id]["generators"] == plain
+    route = trial_routes(store, registry)[-1]
+    assert route.session == sid and route.pins == () and route.on_map is None and route.lost_pins == 1
+
+
+def test_one_odd_trial_never_empties_what_was_known_of_a_map(tmp_path, monkeypatch):
+    from deadbymapper.learning.learner import LearnerContext
+    from deadbymapper.learning.learners import map_layout as ml
+
+    _registry, store, (sid, _), _gens, map_id = _two_trials(tmp_path)
+    place_trial(store, sid, 0, 40.0, 50.0, 0.0)
+    known = store.section("map_layout")["by_map"][map_id]
+    assert known["generators"]
+
+    def breaks(*_a, **_k):
+        raise ValueError("odd trial")
+
+    monkeypatch.setattr(ml, "layout_entry", breaks)
+    assert ml.MapLayoutLearner().aggregate([], LearnerContext(store))["by_map"][map_id] == known
+
+
+def test_only_a_stop_the_trial_is_sure_of_confirms_a_spot_for_the_live_map(tmp_path):
+    """One trial's moved generator stays off the live map, and an untouched stop beside one that was 40 m off does
+    not count as the second trial (it lies there by chance)."""
+    from deadbymapper.learning.learners.map_layout import learned_map
+    from deadbymapper.localization.layout_learning import CONFIRM_MIN_WEIGHT, cluster_stops
+
+    registry, store, (a, b), gens, map_id = _two_trials(tmp_path)
+    arena = registry.get(map_id)
+
+    def live_at(x, y):
+        near = [c for c in cluster_like(store, map_id) if math.hypot(c["x"] - x, c["y"] - y) < 1.0]
+        return near[0]["trials"] if near else 0
+
+    def cluster_like(st, mid):
+        return st.section("map_layout")["by_map"][mid]["generators"]
+
+    place_trial(store, a, 0, 40.0, 50.0, 0.0, pins=[Pin(gens[1], "generator", 71.0, 13.0)])
+    assert live_at(71.0, 13.0) == 1  # one trial, however sure
+    place_trial(store, b, 0, 40.0, 50.0, 0.0, pins=[Pin(gens[1], "generator", 71.5, 13.0)])
+    assert live_at(71.25, 13.0) == 2  # both moved it there: confirmed
+    assert learned_map(store, arena) is not None
+    strong, weak = ("generator", 10.0, 10.0, 1.0, "a#0"), ("generator", 11.0, 10.0, 0.005, "b#0")
+    assert cluster_stops([strong, weak])[0].trials == 1 and cluster_stops([strong, weak])[0].visits == 2
+    enough = ("generator", 11.0, 10.0, CONFIRM_MIN_WEIGHT + 0.01, "b#0")
+    assert cluster_stops([strong, enough])[0].trials == 2
+
+
+def test_saving_a_placement_teaches_nothing_on_a_two_floor_map(tmp_path):
+    """The digest wrote no spots there, every save did (review 12)."""
+    from deadbymapper.learning.learners.map_layout import learned_map
+
+    midwich = next(m for m in MapRegistry.load().all() if m.is_multi_floor and m.has_geometry)
+    _registry, store, sids, gens, map_id = _two_trials(tmp_path, midwich.id)
+    for sid in sids:
+        place_trial(store, sid, 0, 30.0, 30.0, 0.0, pins=[Pin(gens[0], "generator", 40.0, 40.0)])
+    entry = store.section("map_layout")["by_map"][map_id]
+    assert entry == {"trials": 2, "waiting_for": "floors", "generators": [], "exit_gates": []}
+    assert not [g for g in learned_map(store, midwich).generators if g.id.startswith("learned_")]
+
+
+def test_a_chain_of_close_stops_is_one_place():
+    from deadbymapper.localization.route_bend import stop_groups
+
+    assert stop_groups([]) == [] and stop_groups([3.0]) == [0]
+    assert stop_groups([0.0, 1.2, 2.4, 10.0]) == [0, 0, 0, 1]  # first and last of the chain are 2.4 m apart

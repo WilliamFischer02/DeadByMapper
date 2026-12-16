@@ -841,6 +841,7 @@ def route_view(r: Any, mp: MapData | None, *, now: float | None = None) -> dict[
         },
         # the bent line on the map, drawn until the timed route is loaded (the bend needs its times)
         "onMap": [{"x": x, "y": y} for x, y in (r.on_map or ())],
+        "lostPins": _i(r.lost_pins),  # moved stops the route has no stop for any more
         "dpc": _f(r.dpc) if r.dpc else 0.0,
         "origin": origin,
         "confidence": round(min(max(_f(r.suggestion_confidence), 0.0), 1.0), 2),
@@ -894,6 +895,7 @@ def learn_view_dict(lv: LearnView) -> dict[str, Any]:
         "pending": lv.sessions_pending,
         "trials": lv.trials_learned,
         "digestState": lv.digest_state,
+        "auto": lv.auto,  # False: recordings are not learned from by themselves
         "digestDetail": lv.digest_detail,
         "topics": [
             {
@@ -1036,7 +1038,7 @@ class AppBridge(QObject):
         self._pane_toggles_seen = app.snapshot().pane_toggles  # in-game minimap key: act on NEW presses only
         self._prev_mode = "idle"
         self._routes = RoutesJob(app.knowledge, app.registry)
-        self._was_digesting = False
+        self._digest_ran = False
         # Watching a trial back: plain objects only (workers never hold this QObject). The decoder runs
         # only while the Routes page is visible, a trial is loaded and no trial is being played.
         self.frame_store = FrameStore()
@@ -1155,16 +1157,12 @@ class AppBridge(QObject):
             self.activityChanged,
         )
         self._set("calibration", calibration_view_dict(snap.calibration), self.calibrationChanged)
-        # a digest just ended: it may have found out why a moved generator was off (and learned spots)
-        digesting = snap.learn.digest_state == "digesting"
-        if self._was_digesting and not digesting and self._s["routes"].get("state") in ("ready", "error"):
-            self._routes_job(None)
-        self._was_digesting = digesting
         routes = self._routes.take()
         if routes is not None:
             self._check_geo.clear()  # the placement check reads the routes' stops
             self._set("routes", routes, self.routesChanged)
         self._poll_playback(mode)
+        self._refresh_after_digest(snap.learn.digest_state)
         self._set("link", self._link(snap), self.linkChanged)
         self._set("chips", self._chips(snap), self.chipsChanged)
         self._set("map", self._map(snap), self.mapChanged)
@@ -1910,7 +1908,6 @@ class AppBridge(QObject):
         if t is not None:
             self.seekPlayback(t)
 
-    @Slot(str, float, float, float, result="QVariantMap")
     @Slot(str, float, float, float, float, "QVariantList", result="QVariantMap")
     def bendRoute(self, key: str, x0: float, y0: float, psi: float, scale: float, pins: Any) -> dict[str, Any]:
         """The placement with single stops moved (``pins``: {t, what, x, y} in map metres): the legs the page
@@ -1923,6 +1920,7 @@ class AppBridge(QObject):
         movable = [float(s["t"]) for s in data.stops if s["what"] in KNOT_KINDS]
         return {"legs": [g.to_json() for g in bend.legs], "pinned": [t for t in movable if bend.pinned_near(t)[0]]}
 
+    @Slot(str, float, float, float, result="QVariantMap")
     @Slot(str, float, float, float, float, result="QVariantMap")
     @Slot(str, float, float, float, float, "QVariantList", result="QVariantMap")
     def checkPlacement(
@@ -1981,6 +1979,17 @@ class AppBridge(QObject):
         elif not want and self._trial_player.is_open:
             self._trial_player.close()
         self._poll_player()
+
+    def _refresh_after_digest(self, state: str) -> None:
+        """A digest ENDED: it may have found out why a moved generator was off (and learned spots). Only for a page
+        the player is looking at, and never around a trial: a digest held by a loading trial is "waiting", not
+        ended, and reading every route then would cost the app its first seconds of it (review 12)."""
+        if state == "digesting":
+            self._digest_ran = True
+        elif state == "idle" and self._digest_ran:
+            self._digest_ran = False  # (a page that is not shown asks by itself when it is)
+            if self._pb_active and self._play_allowed and self._s["routes"].get("state") in ("ready", "error"):
+                self._routes_job(None)
 
     def _poll_playback(self, mode: str) -> None:
         if self._pb_key and self._pb_data is None:

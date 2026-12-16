@@ -48,6 +48,10 @@ F64 = NDArray[np.float64]
 
 ALIGN_MIN_CONF = 0.75  # best-mode mass needed to use a trial's stops (0.45 let wrong alignments form spots)
 CLUSTER_RADIUS_M = 5.0
+# A spot is CONFIRMED by a trial only where that trial knows its stop better than the cluster is wide: weight
+# 1 / (1 + (drift / 3)^2) at a drift of CLUSTER_RADIUS_M. A stop that may be 40 m off and lies within 5 m of
+# another trial's does so by chance (review 12: a near-zero weight used to count as a whole second trial).
+CONFIRM_MIN_WEIGHT = 1.0 / (1.0 + (CLUSTER_RADIUS_M / 3.0) ** 2)
 COREG_TOL_M = 3.0  # stops of two trials at the same spawn spot agree within this after registration
 COREG_MIN_INLIERS = 3  # two points always fit a rigid transform; three shared spots are evidence
 JOINT_PAIR_MIN_CONF = 0.85  # a lone pair (no loop to check) must be confirmed this strongly by the outline
@@ -263,6 +267,7 @@ def cluster_stops(
                 else 3.0
             )
             trials = {keys[j] for j in np.flatnonzero(members)}
+            sure = {keys[j] for j in np.flatnonzero(members) if w[j] >= CONFIRM_MIN_WEIGHT}
             out.append(
                 Candidate(
                     kind,
@@ -270,7 +275,7 @@ def cluster_stops(
                     float(c[1]),
                     max(spread, MIN_SIGMA_M),
                     int(members.sum()),
-                    len(trials),
+                    max(len(sure), 1),
                     float(ww.sum()),
                     sorted(trials),
                 )
@@ -676,6 +681,8 @@ def _placed_points(td: TrialData, al: Alignment) -> list[tuple[str, float, float
     r = td.route(al.dpc or td.dpc)
     bend = td.bend(r, (al.x0, al.y0, al.psi, al.scale))
     fixed = [(k.l, k.moved_m) for k in bend.knots if k.pinned]
+    if not fixed:  # analysed again since: no moved stop is where a stop is now (review 12)
+        return _rigid_points(td, al)
     out = []
     for i, kind, conf, t in td.learn_stops(r):
         x, y = bend.at(t)
@@ -1201,8 +1208,9 @@ def routes_for_placement(store: KnowledgeStore, registry: MapRegistry, *, limit:
                 auto_placed=auto,
                 scale=td.manual_scale if td.manual is not None else 1.0,
                 dpc=dpc,
-                pins=td.pins,
-                on_map=_bent_view(r, bend) if bend is not None else None,
+                pins=bend.used if bend is not None else (),
+                lost_pins=len(td.pins) - len(bend.used) if bend is not None else 0,
+                on_map=_bent_view(r, bend) if bend is not None and bend.used else None,
             )
         )
     return out
@@ -1275,6 +1283,12 @@ def apply_placement(
         relearn_map(store, map_id)
 
 
+def floors_entry(n_trials: int) -> dict[str, Any]:
+    """What is known of a map with more than one floor: nothing is learned there until the localizer has a floor
+    state (its outline is the footprint of all floors) - neither by the digest nor by saving a placement."""
+    return {"trials": n_trials, "waiting_for": "floors", "generators": [], "exit_gates": []}
+
+
 def relearn_map(store: KnowledgeStore, map_id: str) -> None:
     """Re-aggregate the ``map_layout`` knowledge of one map now (other maps untouched)."""
     from ..world.map_registry import MapRegistry
@@ -1284,7 +1298,12 @@ def relearn_map(store: KnowledgeStore, map_id: str) -> None:
         return
     section = store.section("map_layout")
     by_map = dict(section.get("by_map", {}))
-    by_map[map_id] = layout_entry(registry.get(map_id), map_trials(store, map_id))
+    m = registry.get(map_id)
+    if m.is_multi_floor:
+        tracks = [t for t in store.evidence("trial_tracks") if t.get("kind") == "track"]
+        by_map[map_id] = floors_entry(sum(1 for t in tracks if t.get("map_id") == map_id))
+    else:
+        by_map[map_id] = layout_entry(m, map_trials(store, map_id))
     section["by_map"] = by_map
     meta = dict(section.get("_meta", {}))
     meta["relearned_unix"] = time.time()

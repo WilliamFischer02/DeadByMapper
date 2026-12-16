@@ -298,6 +298,10 @@ def digest_session(
                 # It is being redone: until its new evidence is written it is NOT done. Otherwise a digest
                 # ended inside this extraction leaves "current" in the ledger and no evidence on disk -
                 # the session is never pending again and its media is pruned (review 6).
+                if stamp is not None:
+                    # Its input may have gone for good (every moved generator put back): then the session is
+                    # not pending without a record, so the section must be owed from here on (review 12).
+                    _owe(ledger, learners, [ln])
                 store.write_ledger(ledger)
             store.clear_evidence(ln.name, session.id)
             ctx = LearnerContext(

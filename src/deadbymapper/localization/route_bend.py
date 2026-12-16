@@ -109,6 +109,15 @@ def _ramp(v: float, lo: float, hi: float) -> float:
     return min(max((v - lo) / (hi - lo), 0.0), 1.0)
 
 
+def stop_groups(lengths: Sequence[float]) -> list[int]:
+    """Stops (path lengths, in order) with less than a step between one and the next are one place: the group
+    number of each. The one rule for the bend and for the page, which moves such stops together."""
+    out: list[int] = []
+    for k, v in enumerate(lengths):
+        out.append(0 if k == 0 else out[-1] + (v - lengths[k - 1] >= SAME_STOP_M))
+    return out
+
+
 class Bend:
     """The map position of every point of one placed route. ``stops``: (t, what) of the route's stops."""
 
@@ -151,12 +160,8 @@ class Bend:
             if near and min(near)[0] <= PIN_MATCH_S:
                 at[min(near)[1]] = p  # no such stop any more (the trial was analysed again): the pin says nothing
         self.used = tuple(at.values())
-        groups: list[list[int]] = []
-        for k, (t, _w) in enumerate(moments):
-            if groups and self.l_at(t) - self.l_at(moments[groups[-1][-1]][0]) < SAME_STOP_M:
-                groups[-1].append(k)
-            else:
-                groups.append([k])
+        of = stop_groups([self.l_at(t) for t, _w in moments])
+        groups = [[k for k, g in enumerate(of) if g == n] for n in range(of[-1] + 1)] if of else []
         order = {id(p): n for n, p in enumerate(pins)}
         out = []
         for g in groups:

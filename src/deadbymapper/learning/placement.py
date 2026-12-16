@@ -61,6 +61,7 @@ class TrialRoute:
     scale: float = 1.0  # the size the player gave the route: map = scale * R(psi) @ route + (x0, y0)
     dpc: float | None = None  # turn rate this route is drawn with; handed back with the placement
     pins: tuple[Pin, ...] = ()  # stops the player moved one by one (map metres)
+    lost_pins: int = 0  # moved stops that match no stop any more (analysed again): not used, gone with the next save
     on_map: tuple[tuple[float, float], ...] | None = None  # the bent line on the map; None = only placed as a whole
 
 

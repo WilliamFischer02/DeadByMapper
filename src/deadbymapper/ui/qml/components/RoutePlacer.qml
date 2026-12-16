@@ -39,7 +39,8 @@ FocusScope {
     property real selT: -1        // trial time of the selected generator / gate stop, -1 = none
     readonly property var bent: timed && pins.length && bender ? bender(x0, y0, psi, size, pins) : ({})
     readonly property var legs: bent.legs || []
-    // pins are there but the timed route is not (loading, or a trial is running): the saved line, as it is
+    // pins are there but the timed route is not (loading, or a trial is running): the saved line, as it is - and
+    // nothing can be changed: an edit would move parts of the route the player cannot see moving
     readonly property bool frozen: pins.length > 0 && !timed
     readonly property var selStop: {
         for (var i = 0; i < stopList.length; ++i)
@@ -49,11 +50,11 @@ FocusScope {
     readonly property bool selPinned: selStop !== null && isPinned(selStop)
     function isPinned(s) { return s.movable === true && (bent.pinned || []).indexOf(s.t) >= 0 }
     function stopName(s) { return s.what === "exit_gate" ? "Exit gate" : "Generator " + (s.n || "") }
-    // pins of this stop, and of stops with no step between them (they move as one)
+    // pins of this stop, and of stops with no step between them (`knot`, route_bend.stop_groups: they move as one)
     function pinsWithout(s) {
         return pins.filter(p => {
             for (var i = 0; i < stopList.length; ++i)
-                if (stopList[i].t === p.t && stopList[i].movable && Math.abs(stopList[i].l - s.l) < 1.5) return false
+                if (stopList[i].t === p.t && stopList[i].movable && stopList[i].knot === s.knot) return false
             return Math.abs(p.t - s.t) > 0.005
         })
     }
@@ -138,6 +139,7 @@ FocusScope {
     readonly property bool canRedo: redoStack.length > 0
     function snapshot() { return { x0: x0, y0: y0, psi: psi, size: size, pins: pins } }
     function mark(coalesce) {
+        if (frozen) return
         var now = Date.now()
         if (coalesce && now - lastMark < 700) { lastMark = now; return }
         lastMark = now
@@ -149,7 +151,7 @@ FocusScope {
     }
     function restore(s) { x0 = s.x0; y0 = s.y0; psi = s.psi; size = s.size; pins = s.pins; edited() }
     function undo() {
-        if (!undoStack.length) return
+        if (frozen || !undoStack.length) return
         var u = undoStack.slice(), r = redoStack.slice()
         r.push(snapshot())
         var s = u.pop()
@@ -157,7 +159,7 @@ FocusScope {
         restore(s)
     }
     function redo() {
-        if (!redoStack.length) return
+        if (frozen || !redoStack.length) return
         var u = undoStack.slice(), r = redoStack.slice()
         u.push(snapshot())
         var s = r.pop()
@@ -185,6 +187,7 @@ FocusScope {
     }
     // a starting point picked by the player (a suggestion): undoable, never saved by itself
     function setPlacement(s) {
+        if (frozen) return
         mark(false)
         x0 = s.x0; y0 = s.y0; psi = ((s.psi % 360) + 360) % 360
         size = 1  // suggestions are made at the measured size
@@ -198,6 +201,7 @@ FocusScope {
         y0 += ny - cmy
     }
     function turnTo(deg) {
+        if (frozen) return
         var Px = mx(pvx, pvy), Py = my(pvx, pvy)
         var p = Math.round((((deg % 360) + 360) % 360) * 10) / 10
         var c = Math.cos(p * Math.PI / 180), s = Math.sin(p * Math.PI / 180)
@@ -209,6 +213,7 @@ FocusScope {
     }
     // the size, about the same pivot as a turn: what "you" stand on stays under "you"
     function sizeTo(k) {
+        if (frozen) return
         var Px = mx(pvx, pvy), Py = my(pvx, pvy)
         var n = Math.min(Math.max(Math.round(k * 100) / 100, sizeMin), sizeMax)
         x0 = Px - n * (cosr * pvx - sinr * pvy)
@@ -219,6 +224,7 @@ FocusScope {
     }
     function turnBy(d) { turnTo(psi + d) }
     function moveBy(dxm, dym) {
+        if (frozen) return
         x0 += dxm
         y0 += dym
         clampCentroid()
