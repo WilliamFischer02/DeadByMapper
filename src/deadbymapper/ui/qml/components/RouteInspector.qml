@@ -42,6 +42,8 @@ Item {
                 if (!ins.p || !ins.ev.ok) return ""
                 if (ins.what === "issue") return ins.p.selIssue.text
                 if (ins.what === "stretch") return ins.p.selStretch.words
+                if (ins.what === "anchor" && ins.p.selAnchor.draft === true)
+                    return ins.p.selAnchor.label + " · Drag it to where you were, or press It is right here"
                 if (ins.what === "anchor") return ins.p.selAnchor.label + (ins.p.selAnchor.locked ? " · locked" : "")
                     + (ins.p.selAnchor.miss >= 1 ? " · " + ins.p.selAnchor.missWord : "")
                     + (!ins.p.selAnchor.exact && !ins.p.selAnchor.object ? " · about here: teaches the map a rough place only" : "")
@@ -175,6 +177,16 @@ Item {
             accessibleName: "How sure you are of this place"
             current: ins.what === "anchor" && !ins.p.selAnchor.exact ? 1 : 0
             onPicked: (i) => ins.edit("set_anchor", { t: ins.p.selAnchor.t, exact: i === 0 })
+        }
+        ActionButton {
+            objectName: "confirmKeyframe"
+            visible: ins.what === "anchor" && ins.p.selAnchor.draft === true
+            height: 28
+            pad: 12
+            text: "It is right here"
+            enabledLook: ins.enabledLook
+            Accessible.name: "It is right here: this keyframe is where you were"
+            onClicked: ins.edit("set_anchor", { t: ins.p.selAnchor.t, confirm: true })
         }
         ActionButton {
             objectName: "lockKeyframe"

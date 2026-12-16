@@ -10,6 +10,7 @@ import math
 import time
 from dataclasses import replace
 from itertools import pairwise
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -672,7 +673,7 @@ def test_a_guesss_own_points_are_not_keyframes_and_the_players_word_replaces_one
     assert autos and all(a["hidden"] for a in autos) and v["playerKeys"] == 0
     t = autos[0]["t"]
     s.apply("add_key", {"t": t})  # on the guess's own point: the player's keyframe replaces it
-    assert [a.source for a in s.edit.anchors if abs(a.t - t) < 0.01] == ["player"]
+    assert [a.source for a in s.edit.anchors if abs(a.t - t) < 0.01] == [red.DRAFT]
 
 
 # ---- a guess never argues with the player (lead, 2026-12-16: 30 hidden points held a wrong guess 150 m off two perfect
@@ -733,7 +734,7 @@ def test_the_only_keyframe_of_a_piece_dragged_10_m_moves_that_piece_10_m_and_not
     (a0, a1), (b0, b1) = inp.pieces
     s.apply("add_key", {"t": 200.0})
     before = s.solved()
-    k = next(a for a in s.edit.anchors if a.source == "player")
+    k = next(a for a in s.edit.anchors if a.source == red.DRAFT)
     s.apply("move_anchor", {"t": k.t, "x": k.x + 10.0, "y": k.y, "snap": False})
     sol = s.solved()
     dx, dy = sol.x[b0:b1] - before.x[b0:b1], sol.y[b0:b1] - before.y[b0:b1]
@@ -746,7 +747,7 @@ def test_removing_a_keyframe_or_undo_gives_the_state_before():
     s = _wrong_guess(inp)
     first = s.solved()
     s.apply("add_key", {"t": 200.0})
-    k = next(a for a in s.edit.anchors if a.source == "player")
+    k = next(a for a in s.edit.anchors if a.source == red.DRAFT)
     s.apply("move_anchor", {"t": k.t, "x": k.x + 25.0, "y": k.y - 10.0, "snap": False})
     s.apply("delete_anchor", {"t": k.t})
     assert np.array_equal(s.solved().x, first.x) and np.array_equal(s.solved().y, first.y)
@@ -807,3 +808,94 @@ def test_a_guess_of_the_right_shape_at_the_wrong_size_follows_the_keyframes_by_i
     sol = s.solved()
     assert s.state.auto_size and abs(s.edit.scale - 1.0) < 0.01
     assert float(np.median(np.hypot(sol.x - tx, sol.y - ty))) < 1.0
+
+
+# ---- review 13: whose word an anchor is (player / hold / draft / auto)
+def test_a_generator_drag_holds_its_neighbours_as_the_pages_holds_never_as_the_players_word():
+    data = _data(stops=((20.0, 3.0, "generator"), (40.0, 3.0, "generator")))
+    s = _session(data, saved=RouteEdit(10.0, 10.0, 0.0, 1.0))
+    g = s.view()["objects"][0]
+    s.apply("object_move", {"t": g["id"], "x": g["x"] + 6.0, "y": g["y"] + 4.0})
+    holds = [a for a in s.edit.anchors if a.t in s.state.handles]
+    assert holds and all(a.source == red.HOLD for a in holds)
+    saved = s.save_args()
+    by_source = {}
+    for a in saved["anchors"]:
+        by_source.setdefault(a.get("source", "player"), []).append(a["t"])
+    assert len(by_source[red.PLAYER]) == 1 and len(by_source[red.HOLD]) == len(holds)
+    assert [p.t for p in saved["pins"]] == by_source[red.PLAYER]  # older apps: only the player's own exact word
+    back = red._state_of(red.edit_from_start(saved))  # read back: holds again, still nobody's word
+    assert back.handles == s.state.handles and all(
+        a.source == red.HOLD for a in back.edit.anchors if a.t in back.handles
+    )
+
+
+def test_a_pin_for_older_apps_only_for_the_players_exact_word():
+    ok = Anchor(20.0, "generator", 1.0, 2.0, red.SIGMA_OBJECT)
+    assert red._old_pin_ok(ok)
+    assert not red._old_pin_ok(replace(ok, sigma_m=red.SIGMA_ABOUT))
+    assert not red._old_pin_ok(replace(ok, source=red.HOLD)) and not red._old_pin_ok(replace(ok, source=red.DRAFT))
+
+
+def test_i_was_here_is_a_draft_until_moved_locked_or_confirmed():
+    s = _session(saved=RouteEdit(10.0, 10.0, 0.0, 1.0))
+    for t in (5.0, 12.0, 20.0):
+        s.apply("add_key", {"t": t})
+    assert all(a.source == red.DRAFT for a in s.edit.anchors)
+    v = s.view()
+    assert all(a["draft"] for a in v["anchors"]) and v["playerKeys"] == 0
+    a5 = s._anchor(s.state, 5.0)
+    s.apply("move_anchor", {"t": 5.0, "x": a5.x + 3.0, "y": a5.y, "snap": False})
+    s.apply("set_anchor", {"t": 12.0, "locked": True})
+    s.apply("set_anchor", {"t": 20.0, "confirm": True})
+    assert [a.source for a in s.edit.anchors] == [red.PLAYER] * 3
+    assert s.view()["undoWords"] == "Undo: confirm the keyframe at 0:20"
+    s.apply("undo")
+    assert s._anchor(s.state, 20.0).source == red.DRAFT
+
+
+def test_this_is_right_on_an_untouched_guess_saves_whose_guess_it_was():
+    auto = tuple(Anchor(float(t), "point", 10.0 + t, 20.0, 4.0, None, "auto") for t in (5.0, 12.0, 20.0, 28.0))
+    s = _session()
+    assert s.set_proposals((Proposal(RouteEdit(30.0, 20.0, 0.0, 1.0, anchors=auto), 0.3),))
+    assert "origin" not in s.save_args()
+    s.apply("accept", {})
+    assert s.can_save and s.save_args()["origin"] == "proposal"
+
+
+def _ask_case():
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).parent))
+    from test_route_autoplace import GENS, TRUTH, lmap, turned, walk
+
+    t, x, y, length = walk(TRUTH)
+    rx, ry = turned(x - x[0], y - y[0], 130.0)
+    stops = []
+    for gx, gy in GENS:
+        i = int(np.argmin(np.hypot(x - gx, y - gy)))
+        stops.append((float(t[i]), float(t[i]) + 10.0, "generator"))
+    return re_.RouteInput(t, rx, ry, length, (), tuple(stops)), lmap(), ((0.0, float(t[-1])),)
+
+
+def test_help_me_place_it_gets_a_question_from_the_real_asker():
+    """Review 13: the windows went to ask_next as a tuple, it called showable(t), the TypeError was swallowed and
+    the page said "good" without ever asking."""
+    inp, mp, win = _ask_case()
+    q = red.next_question(inp, mp, [], RouteEdit(), (), win, None)
+    assert isinstance(q, red.Question) and red._in_windows(q.t, win)
+
+
+def test_an_asker_that_fails_is_logged_and_the_page_hears_it(monkeypatch, caplog):
+    from deadbymapper.localization import route_autoplace
+
+    def boom(*a, **k):
+        raise RuntimeError("asker broke")
+
+    monkeypatch.setattr(route_autoplace, "ask_next", boom)
+    inp, mp, win = _ask_case()
+    job = red.QuestionJob()
+    with caplog.at_level("ERROR"):
+        job.run("k", 3, inp, mp, [], RouteEdit(), (), win, None)
+    assert job.take() == ("k", 3, None, False)
+    assert "choosing the next question failed" in caplog.text and "asker broke" in caplog.text

@@ -976,13 +976,16 @@ FocusScope {
                     border.color: theme.focusRing
                     border.width: 1.5
                 }
-                Rectangle {   // target ring
+                Rectangle {   // target ring; a DRAFT (put where the program draws the route) is hollow, without its dot
                     visible: modelData.kind !== "corner"
                     x: -6; y: -6; width: 12; height: 12; radius: 6
-                    color: theme.onLight
+                    color: modelData.draft === true ? "transparent" : theme.onLight
                     border.color: modelData.handle ? theme.textDim : theme.player
                     border.width: 2
-                    Rectangle { anchors.centerIn: parent; width: 2; height: 2; color: modelData.handle ? theme.textDim : theme.player }
+                    Rectangle {
+                        visible: modelData.draft !== true
+                        anchors.centerIn: parent; width: 2; height: 2; color: modelData.handle ? theme.textDim : theme.player
+                    }
                 }
                 Shape {   // corner bracket: the corner sits at its inside point (0, 0)
                     visible: modelData.kind === "corner"

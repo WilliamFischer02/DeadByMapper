@@ -76,7 +76,7 @@ Item {
     function take(v) {
         ev = v
         if (v.ok && (v.select || "") !== "") placer.sel = v.select
-        if (v.ok && v.playerKeys >= 2 && !bridge.routesHintDone) bridge.setRoutesHintDone(true)  // done once: not shown again
+        if (v.ok && v.keyCount >= 2 && !bridge.routesHintDone) bridge.setRoutesHintDone(true)  // done once: not shown again
         if (selKey === "" && sel) selKey = sel.key  // the first route of the list is picked by nobody: now it is
     }
     Timer { id: frame; interval: 16; onTriggered: page.flush() }

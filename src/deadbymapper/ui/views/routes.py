@@ -55,6 +55,7 @@ class RoutesJob:
         self._busy = False
         self._one_at_a_time = threading.Lock()
         self._acting = 0  # placements being saved (and their map re-learned) right now
+        self._saves: list[tuple[str, bool]] = []  # (route key, written) of finished saves, for the bridge to take
 
     @property
     def saving(self) -> bool:
@@ -70,6 +71,12 @@ class RoutesJob:
             if is_action:
                 self._acting += 1
             return True
+
+    def take_saves(self) -> list[tuple[str, bool]]:
+        """Finished saves: (route key, True when ``place_trial`` returned). A draft is deleted only after True."""
+        with self._lock:
+            got, self._saves = self._saves, []
+            return got
 
     def take(self) -> dict[str, Any] | None:
         with self._lock:
@@ -98,17 +105,21 @@ class RoutesJob:
             log.exception("could not read why %s#%s was off", r.session, r.trial)
         return out
 
-    def run(self, action: Any) -> None:
-        detail = ""
+    def run(self, action: Any, key: str = "") -> None:
+        detail, written = "", False
         if action is not None:
             try:
                 with self._one_at_a_time:  # two saves at once: the later re-learn must see both placements
                     action()
+                written = True
             except (ImportError, AttributeError, NotImplementedError):
                 detail = "Placing routes arrives with the next update."
             except Exception:
                 log.exception("could not save the route placement")
-                detail = "Could not save that placement - try again."
+                detail = "Could not save that placement - it is kept as unsaved work; try again."
+            if key:
+                with self._lock:
+                    self._saves.append((key, written))
         try:
             from ...learning import placement
 

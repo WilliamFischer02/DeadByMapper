@@ -48,6 +48,10 @@ SIGMA_HOLD = SIGMA_OBJECT  # ... held as firmly as a generator the player put (n
 # evidence). They only say where an UNTOUCHED piece lies and never argue with the player (lead, 2026-12-16: 30 of the
 # placer's points held a wrong guess 150 m off two perfect keyframes, with no warning): ``EditSession._effective``.
 SIGMA_GUESS = 1.0
+# Anchor.source (contract, review 13): "player" - they moved it, locked it or said "It is right here" (the only one
+# learned from); "hold" - the page keeps the route where it is drawn; "draft" - a keyframe put where the program draws
+# the route, not yet moved or confirmed; "auto" - a guess. The solver treats all but "auto" as firm.
+PLAYER, HOLD, DRAFT, AUTO = "player", "hold", "draft", "auto"
 KEY_KINDS = ("point", "corner")  # what a keyframe is (a generator / gate the player put is an object)
 GUESS_AT = (0.0, 1.0)  # where along a piece (share of its samples) its two guess points sit
 SAME_KEY_S = 0.5  # "I was here" this close to a keyframe selects it instead of adding one
@@ -181,7 +185,7 @@ def keyframe_scale(inp: RouteInput, anchors: Sequence[Anchor]) -> float | None:
     num = den = 0.0
     for i0, i1 in inp.pieces:
         lo, hi = float(inp.t[i0]), float(inp.t[i1 - 1])
-        mine = [a for a in anchors if a.source == "player" and lo <= a.t <= hi]
+        mine = [a for a in anchors if a.source == "player" and a.kind in ("point", "corner") and lo <= a.t <= hi]
         if len(mine) < 2:
             continue
         p = np.array([_route_at(inp, a.t) for a in mine])
@@ -373,8 +377,13 @@ def next_question(
     TypeError (another signature) is logged as an error of its own."""
     from ..localization import route_autoplace  # type: ignore[attr-defined]
 
+    windows = tuple(showable)
+
+    def may_show(t: float) -> bool:  # ask_next takes a callable (review 13: the windows went over as a tuple)
+        return _in_windows(float(t), windows)
+
     try:
-        got = route_autoplace.ask_next(inp, mp, learned, edit, proposals, showable=showable, exclude=exclude)
+        got = route_autoplace.ask_next(inp, mp, learned, edit, proposals, showable=may_show, exclude=exclude)
     except TypeError:
         log.exception(
             "route_autoplace.ask_next does not take (inp, map, learned, edit, proposals, showable=, exclude=)"
@@ -779,7 +788,9 @@ class EditSession:
                 "point",
             )
         x, y = self.solved().at(t, self.inp.t)
-        new = Anchor(round(t, 2), kind, round(x, 2), round(y, 2), SIGMA_EXACT)
+        # where the PROGRAM draws the route: a draft until the player moves, locks or confirms it (review 13: saved
+        # as it was, "I was here" taught the map our own guess)
+        new = Anchor(round(t, 2), kind, round(x, 2), round(y, 2), SIGMA_EXACT, None, DRAFT)
         self._change(
             f"add a keyframe at {fmt_t(t)}",
             replace(self.state, edit=replace(self.edit, anchors=(*kept, new))),
@@ -837,9 +848,13 @@ class EditSession:
             new, words = replace(new, wall=str(a["wall"])), f"say the keyframe at {fmt_t(t)} is {word}"
         if "locked" in a and bool(a["locked"]) != old.locked:
             new, words = (
-                replace(new, locked=bool(a["locked"])),
+                replace(new, locked=bool(a["locked"]), source=PLAYER if a["locked"] else new.source),
                 f"{'lock' if a['locked'] else 'unlock'} the keyframe at {fmt_t(t)}",
             )
+        if a.get("confirm") and new.source != PLAYER:  # "It is right here"
+            new, words = replace(new, source=PLAYER), f"confirm the keyframe at {fmt_t(t)}"
+        if words and t in st.handles and new.source == PLAYER:  # the player's word now, not the page's hold
+            st = replace(st, handles=st.handles - {t})
         if words:
             self._change(words, replace(st, edit=replace(st.edit, anchors=(*self._without(st, [t]), new))))
 
@@ -888,7 +903,7 @@ class EditSession:
         add = []
         for tt in times:
             x, y = sol.at(tt, self.inp.t)
-            add.append(Anchor(round(tt, 2), "point", round(x, 2), round(y, 2), SIGMA_HANDLE))
+            add.append(Anchor(round(tt, 2), "point", round(x, 2), round(y, 2), SIGMA_HANDLE, None, HOLD))
         return replace(
             st, edit=replace(st.edit, anchors=(*st.edit.anchors, *add)), handles=st.handles | {h.t for h in add}
         )
@@ -928,7 +943,7 @@ class EditSession:
                 if any(abs(tt - h) < HOLD_NEAR_S for h in [*have, *visits, *(x.t for x in add)]):
                     continue
                 x, y = sol.at(tt, self.inp.t)
-                add.append(Anchor(round(tt, 2), "point", round(x, 2), round(y, 2), SIGMA_HOLD))
+                add.append(Anchor(round(tt, 2), "point", round(x, 2), round(y, 2), SIGMA_HOLD, None, HOLD))
         if add:
             st = replace(
                 st, edit=replace(st.edit, anchors=(*st.edit.anchors, *add)), handles=st.handles | {h.t for h in add}
@@ -1046,12 +1061,12 @@ class EditSession:
     def _op_best_fit(self, a: dict[str, Any]) -> None:
         """Keep the player's keyframes and fit the route's placement and size to them (the piece with the widest spread
         of keyframes decides; the solver fits the other pieces to their own)."""
-        mine = [x for x in self.edit.anchors if x.source == "player"]
+        mine = [x for x in self.edit.anchors if x.source in (PLAYER, DRAFT)]  # the keyframes they see and ask to fit
         if not mine:
             return self._refuse("Add a keyframe first: pause where you know the place, press “I was here”.")
         best, spread = None, -1.0
         for k in range(len(self.inp.pieces)):
-            got = [x for x in self._piece_anchors(self.state, k) if x.source == "player"]
+            got = [x for x in self._piece_anchors(self.state, k) if x.source in (PLAYER, DRAFT)]
             if not got:
                 continue
             q = np.array([(x.x, x.y) for x in got])
@@ -1602,6 +1617,7 @@ class EditSession:
                     # (34 rings and "Keyframes (34)" on Sanctum after the placer merge)
                     "hidden": (x.t in st.handles and round(x.t, 2) in stop_ts) or x.source == "auto",
                     "source": x.source,
+                    "draft": x.source == DRAFT,  # where the program drew it: not the player's word until moved
                     "miss": round(miss, 1),
                     "missWord": miss_word(miss),
                     "piece": piece_index(inp, x.t),
@@ -1699,6 +1715,8 @@ class EditSession:
                 for i, p in enumerate(self.proposals)
             ],
             "playerKeys": sum(1 for x in edit.anchors if x.source == "player" and x.t not in st.handles),
+            # keyframes put on the page, drafts too (the first-use hint has done its job after two)
+            "keyCount": sum(1 for x in edit.anchors if x.source in (PLAYER, DRAFT) and x.t not in st.handles),
             "ms": round(ms, 2),
         }
         out["scaleWords"] = scale_words(getattr(sol, "scales", {}) or {})
@@ -1953,15 +1971,12 @@ class EditSession:
         from ..localization.old_labels import Pin
 
         e = self._effective(self.edit, self.state.handles)
-        handles = self.state.handles
-        e = replace(e, anchors=tuple(replace(x, source="auto") if x.t in handles else x for x in e.anchors))
         stops = {round(t0, 2): w for t0, _t1, w in self.inp.stops}
-        pins = [
-            Pin(x.t, x.kind, x.x, x.y)
-            for x in e.anchors
-            if x.source == "player" and x.kind in ("generator", "exit_gate") and stops.get(round(x.t, 2)) == x.kind
-        ]
-        return {
+        pins = [Pin(x.t, x.kind, x.x, x.y) for x in e.anchors if _old_pin_ok(x) and stops.get(round(x.t, 2)) == x.kind]
+        out: dict[str, Any] = {}
+        if self.saved is None and self.origin == "proposal" and self.accepted and not self.dirty:
+            out["origin"] = "proposal"  # "This is right" on our guess, nothing changed: the label says whose it is
+        return out | {
             "x0": e.x0,
             "y0": e.y0,
             "psi": e.psi % 360.0,
@@ -2016,7 +2031,7 @@ def fallback_question(
     pieces = [(k, i0, i1) for k, (i0, i1) in enumerate(inp.pieces) if inp.t[i1 - 1] - inp.t[i0] >= GUIDE_PIECE_S]
     if not pieces:
         return None
-    player = [v for v in edit.anchors if v.source == "player"]
+    player = [v for v in edit.anchors if v.source in (PLAYER, DRAFT)]
     near = [v.t for v in player] + sorted(asked)
 
     def ok(t: float) -> bool:
@@ -2198,13 +2213,19 @@ def _same_placement(a: RouteEdit, b: RouteEdit) -> bool:
 
 
 def _state_of(edit: RouteEdit) -> State:
-    """A stored edit as a state: the page's own holds were saved as source "auto" with their sigma (never learned
-    from) and are holds again here."""
-    hs = {a.t for a in edit.anchors if a.source == "auto" and a.sigma_m in (SIGMA_HOLD, SIGMA_HANDLE)}
+    """A stored edit as a state: the page's own holds (source "hold"; a build of 2026-12-16 wrote them as "auto" with
+    their sigma) are holds again."""
+    old = {a.t for a in edit.anchors if a.source == AUTO and a.sigma_m in (SIGMA_HOLD, SIGMA_HANDLE)}
+    hs = {a.t for a in edit.anchors if a.source == HOLD} | old
     if not hs:
         return State(edit)
-    anchors = tuple(replace(a, source="player") if a.t in hs else a for a in edit.anchors)
+    anchors = tuple(replace(a, source=HOLD) if a.t in old else a for a in edit.anchors)
     return State(replace(edit, anchors=anchors), handles=frozenset(hs))
+
+
+def _old_pin_ok(x: Anchor) -> bool:
+    """A ``pins`` entry for an older app (which ignores sigma and source): only the player's own exact word."""
+    return x.source == PLAYER and x.kind in ("generator", "exit_gate") and x.sigma_m <= SIGMA_EXACT
 
 
 def _rigid_guess(
@@ -2286,11 +2307,7 @@ def save_args_of_draft(draft: dict[str, Any]) -> dict[str, Any]:
         "y0": e.y0,
         "psi": e.psi % 360.0,
         "scale": e.scale,
-        "pins": [
-            Pin(x.t, x.kind, x.x, x.y)
-            for x in e.anchors
-            if x.source == "player" and x.kind in ("generator", "exit_gate")
-        ],
+        "pins": [Pin(x.t, x.kind, x.x, x.y) for x in e.anchors if _old_pin_ok(x)],
         "anchors": [x.to_json() for x in e.anchors],
         "joins": [list(j) for j in e.joins],
         "splits": list(e.splits),

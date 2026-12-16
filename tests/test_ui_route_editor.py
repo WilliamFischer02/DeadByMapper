@@ -193,13 +193,16 @@ def test_i_was_here_then_drag_places_the_route_and_one_undo_takes_the_drag_back(
     assert page.wait(lambda: page.anchor(5.0) is not None)
     assert page.placer.property("sel").startswith("anchor:5")
     a = page.anchor(5.0)
-    assert a["miss"] < 0.5 and a["source"] == "player"
+    assert a["miss"] < 0.5 and a["source"] == "draft" and a["draft"]  # where the PROGRAM drew it: not their word yet
+    assert page.find("confirmKeyframe").property("visible") is True
+    assert "Drag it to where you were" in page.find("inspectorTitle").property("text")
     base = page.ev()["placement"]
     per_px = 1.0 / page.canvas.property("s")
     # away from the outer wall: QTest moves carry no Alt, and the snap radius is 10 px (7 m on this small map)
     page.drag(page.pixel(a["x"], a["y"]), page.pixel(a["x"] + 8.0, a["y"] - 6.0), mods=_alt())
     b = page.anchor(5.0)
     assert (b["x"], b["y"]) == pytest.approx((a["x"] + 8.0, a["y"] - 6.0), abs=2 * per_px)
+    assert b["source"] == "player" and page.find("confirmKeyframe").property("visible") is False
     assert math.dist(page.route_at(5.0), (b["x"], b["y"])) < 0.5  # the route went with it
     ev = page.ev()
     assert ev["placement"] == base  # the placement numbers stay: the keyframe moved the route
@@ -328,9 +331,10 @@ def test_help_me_place_it_hides_the_route_asks_and_places_blind(page):
     page.tap(page.pixel(40.0, 40.0))
     assert page.find("guidePick").property("visible") is True and confirm.property("enabledLook") is True
     page.click("guideConfirm")
-    assert page.wait(lambda: page.anchor(q["t"]) is not None)
-    a = page.anchor(q["t"])
-    assert a["blind"] is True and (a["x"], a["y"]) == pytest.approx((40.0, 40.0), abs=1.0)
+    # the real asker asks about generators too: an answer there is an object, not drawn as a keyframe while blind
+    assert page.wait(lambda: page.sess()._anchor(page.sess().state, round(q["t"], 2)) is not None)
+    a = page.sess()._anchor(page.sess().state, round(q["t"], 2))
+    assert a.blind is True and a.source == "player" and (a.x, a.y) == pytest.approx((40.0, 40.0), abs=1.0)
     assert page.wait(lambda: page.ev()["guide"]["t"] != q["t"])  # the next question
     page.click("guideSkip")  # "Not sure, another one"
     page.click("guideStop")
@@ -385,8 +389,8 @@ def test_closing_with_an_unsaved_route_asks_once_and_a_request_to_quit_keeps_it_
     ev = page.bridge.routeEdit(KEY, "open", item)
     assert ev["dirty"] and ev["placement"]["x0"] == pytest.approx(x0, abs=0.01)
     assert ev["message"].startswith("Your unsaved changes from last time")
-    page.bridge.saveRoute(KEY)  # saved: the draft is gone from the disk
-    assert not (user_dir() / DRAFTS_FILE).exists()
+    page.bridge.saveRoute(KEY)  # saved: the draft is gone from the disk once place_trial has returned
+    assert page.wait(lambda: not (user_dir() / DRAFTS_FILE).exists() and not page.bridge._saving)
     assert page.warnings == []
 
 
@@ -581,3 +585,89 @@ def test_on_the_real_placer_two_keyframes_put_the_piece_where_they_say(qt, live)
         assert page.warnings == []
     finally:
         page.close()
+
+
+def _nudged(page):
+    page.js("sel = 'route'")
+    page.pump()
+    page.js("nudge(7, 0)")
+    assert page.wait(lambda: page.ev()["dirty"])
+    return page.ev()["placement"]["x0"]
+
+
+@pytest.mark.gui
+def test_save_and_quit_during_a_trial_keeps_everything_as_a_draft(page):
+    """Review 13: Save in the quit question while a trial ran returned early (no editing in a trial), then the drafts
+    were cleared and the app ended: the work was gone. Nothing is saved in a trial; all of it stays a draft."""
+    from deadbymapper.config.paths import user_dir
+    from deadbymapper.ui.route_editor import read_drafts
+
+    ended = []
+    page.bridge._end_app = lambda: ended.append(1)
+    x0 = _nudged(page)
+    page.bridge._poll_playback("match")
+    page.bridge.requestQuit()
+    page.bridge.answerQuit("save")
+    assert ended == [1]
+    drafts = read_drafts(user_dir())
+    assert drafts[KEY]["x0"] == pytest.approx(x0, abs=0.01)
+    assert page.warnings == []
+
+
+@pytest.mark.gui
+def test_a_save_that_fails_keeps_the_work_unsaved_and_on_disk_also_when_quitting(page, monkeypatch):
+    from deadbymapper.config.paths import user_dir
+    from deadbymapper.learning import placement
+    from deadbymapper.ui.route_editor import read_drafts
+
+    def broken(*a, **k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(placement, "place_trial", broken)
+    x0 = _nudged(page)
+    page.bridge.saveRoute(KEY)
+    assert page.wait(lambda: not page.bridge._saving)
+    ev = page.ev()
+    assert ev["dirty"] and ev["message"].startswith("Could not save that placement")
+    assert read_drafts(user_dir())[KEY]["x0"] == pytest.approx(x0, abs=0.01)
+    # the quit question's Save fails too: the app ends, the draft stays for the next start
+    ended = []
+    page.bridge._end_app = lambda: ended.append(1)
+    page.bridge.requestQuit()
+    page.bridge.answerQuit("save")
+    assert page.wait(lambda: ended == [1])
+    assert read_drafts(user_dir())[KEY]["x0"] == pytest.approx(x0, abs=0.01)
+    assert page.warnings == []
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize("page", [{"video": True}], indirect=True)
+def test_help_asks_again_in_a_new_session_of_the_same_route(page):
+    """Review 13: the asker's bookkeeping was per route while the question numbers restart per session - open A, Help,
+    Stop, open B, open A again, Help: it waited for ever."""
+    page.click("helpMePlace")
+    assert page.wait(lambda: page.ev()["guide"]["t"] >= 0, 10.0)
+    page.click("guideStop")
+    assert page.wait(lambda: not page.ev()["guide"]["on"])
+    item = next(r for r in page.bridge.routes["items"] if r["key"] == KEY)
+    page.bridge._editors.clear()  # another route was opened: this one's session is gone
+    page.bridge.routeEdit(KEY, "open", item)
+    assert page.wait(lambda: page.sess() is not None and not page.sess().looking, 15.0)
+    page.click("helpMePlace")
+    assert page.wait(lambda: page.ev()["guide"]["t"] >= 0, 10.0)
+    assert page.warnings == []
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize("page", [{"video": True}], indirect=True)
+def test_an_asker_that_fails_says_so_on_the_page(page, monkeypatch):
+    from deadbymapper.localization import route_autoplace
+
+    def boom(*a, **k):
+        raise RuntimeError("asker broke")
+
+    monkeypatch.setattr(route_autoplace, "ask_next", boom)
+    page.click("helpMePlace")
+    assert page.wait(lambda: page.ev()["message"].startswith("Help could not choose"), 10.0)
+    assert page.ev()["guide"]["t"] >= 0  # and it still asks, in the page's own order
+    assert page.warnings == []
