@@ -269,6 +269,8 @@ def digest_session(
                     changed.add(ln.name)
                     entry["learners"].pop(ln.name, None)
                     _owe(ledger, learners, touched)
+                    # ... and that rebuild is never deferred, also by a later digest if this one ends first
+                    ledger["purge_pending"] = sorted(set(ledger.get("purge_pending", [])) | {ln.name})
                     store.write_ledger(ledger)
                 if purge:
                     store.clear_evidence(ln.name, session.id)  # snippets included
@@ -357,7 +359,10 @@ def digest_session(
     owed = _owe(ledger, learners, touched)
     store.write_ledger(ledger)
     due = [ln for ln in learners if ln.name in owed]
-    later = deferred_sections(store, learners, due) if defer_heavy else set()
+    # A purge is never deferred: a section that may still hold sound that is not the game's must not stay live
+    # until the queue empties (review 18; docs/FAIR_PLAY.md) - nor one an ended digest left owing.
+    purges = set(ledger.get("purge_pending", []))
+    later = deferred_sections(store, learners, due, rebuild_now=purges) if defer_heavy else set()
     report.gains, report.metrics, left = _aggregate(
         store, [ln for ln in due if ln.name not in later], should_stop=should_stop, wait=wait
     )
@@ -432,13 +437,22 @@ def _aggregate(
 HEAVY_AGGREGATE_S = 10.0  # a section whose last aggregate took longer waits for the end of a queue of sessions
 
 
-def deferred_sections(store: KnowledgeStore, learners: list[Learner], due: list[Learner]) -> set[str]:
+def deferred_sections(
+    store: KnowledgeStore,
+    learners: list[Learner],
+    due: list[Learner],
+    rebuild_now: set[str] | frozenset[str] = frozenset(),
+) -> set[str]:
     """Of the sections ``due`` for a rebuild, those that may wait until no more sessions are queued: the
     heavy ones (last measured ``_meta.aggregate_s`` above ``HEAVY_AGGREGATE_S``; never measured = cheap) and
-    whatever is built on one of them (it would otherwise be rebuilt on the old one and not again)."""
+    whatever is built on one of them (it would otherwise be rebuilt on the old one and not again). Never deferred:
+    ``rebuild_now`` (a purge of sound that is not provably the game's) and a learner with ``never_defer`` (other
+    learners read its SECTION, not only its evidence - the links above do not see that)."""
     names = {ln.name for ln in due}
     heavy: set[str] = set()
     for ln in due:
+        if ln.name in rebuild_now:
+            continue
         try:
             meta = store.section(ln.name).get("_meta") or {}
             cost = float(meta.get("aggregate_s") or 0.0)
@@ -449,7 +463,8 @@ def deferred_sections(store: KnowledgeStore, learners: list[Learner], due: list[
     out = set(heavy)
     for name in heavy:
         out |= _dependents(learners, name) & names
-    return out
+    keep = set(rebuild_now) | {ln.name for ln in learners if getattr(ln, "never_defer", False)}
+    return out - keep
 
 
 def _dependents(learners: list[Learner], name: str) -> set[str]:
@@ -480,14 +495,26 @@ def aggregates_owed(store: KnowledgeStore) -> list[str]:
 
 
 def _note_aggregates(store: KnowledgeStore, names: list[str]) -> None:
+    """``names`` are still owed (after their sections were written: to ADD, the disk first). A purge whose
+    section was rebuilt is no longer pending."""
     ledger = store.ledger()
+    changed = False
     if names:
         ledger["aggregate_pending"] = names
+        changed = True
     elif "aggregate_pending" in ledger:
         del ledger["aggregate_pending"]
-    else:
-        return
-    store.write_ledger(ledger)
+        changed = True
+    purges = ledger.get("purge_pending", [])
+    still = [n for n in purges if n in names]
+    if still != purges:
+        if still:
+            ledger["purge_pending"] = still
+        else:
+            del ledger["purge_pending"]
+        changed = True
+    if changed:
+        store.write_ledger(ledger)
 
 
 def finish_aggregates(

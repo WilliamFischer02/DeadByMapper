@@ -893,3 +893,86 @@ def test_the_service_asks_the_worker_to_defer_only_while_more_sessions_are_queue
     svc.step()  # b, the last
     assert "--defer-heavy" in seen[0] and "--defer-heavy" not in seen[1]
     assert seen[0][seen[0].index("--session") + 1].endswith("a")
+
+
+# --------------------------------------------------------------------------- review 18: what is never deferred
+class HeavyNotOurs(Heavy):
+    """Heavy AND a learner of game sound: make_session's sound is not vouched for, so its evidence is purged."""
+
+    name = "heavy_snips"
+    game_audio_only = True
+
+
+def _built_from_sound_that_is_not_ours(tmp_path, name: str) -> tuple[KnowledgeStore, Path, HeavyNotOurs]:
+    ln = HeavyNotOurs()
+    store = KnowledgeStore(tmp_path / name / "know")
+    a = make_session(tmp_path / name / "rec", "a")
+    store.write_evidence(ln.name, "a", ln.version, [{"bright": 3}])
+    ledger = store.ledger()
+    ledger["sessions"]["a"] = {"learners": {ln.name: {"version": ln.version, "items": 1}}, "audio_game_only": False}
+    store.write_ledger(ledger)
+    dg.rebuild(store, [ln])
+    sec = store.section(ln.name)
+    assert sec["bright"] == 3 and sec["_meta"]["aggregate_s"] > dg.HEAVY_AGGREGATE_S  # heavy, and holds the sound
+    return store, a, ln
+
+
+def test_a_purge_of_sound_that_is_not_the_games_is_never_deferred(tmp_path, heavy_is_measured):
+    """Review 18 (docs/FAIR_PLAY.md: sound is learned only from process loopback): a heavy section built with a
+    session's sound that is not provably the game's was left live until the queue emptied. Rebuilt at once."""
+    store, a, ln = _built_from_sound_that_is_not_ours(tmp_path, "x")
+    report = dg.digest_session(a, store, [ln], defer_heavy=True)  # more sessions are queued
+    assert report.ok and "aggregate" not in report.skipped
+    assert store.section(ln.name)["bright"] == 0 and store.section(ln.name)["sessions"] == []
+    assert dg.aggregates_owed(store) == []
+
+
+@pytest.mark.parametrize("how", ["ended", "stopped"])
+def test_a_purge_ended_or_stopped_in_its_rebuild_is_finished_by_the_next_digest(
+    tmp_path, heavy_is_measured, monkeypatch, how
+):
+    store, a, ln = _built_from_sound_that_is_not_ours(tmp_path, how)
+    if how == "ended":
+        ln.die_in_aggregate = True
+        with pytest.raises(Killed):
+            dg.digest_session(a, store, [ln], defer_heavy=True)
+        ln.die_in_aggregate = False
+    else:
+        asked = [0]
+
+        def stop_at_the_aggregate() -> bool:
+            asked[0] += 1
+            return asked[0] > 1  # (before the learner: go on; at the aggregate: stop)
+
+        report = dg.digest_session(a, store, [ln], should_stop=stop_at_the_aggregate, defer_heavy=True)
+        assert report.skipped["aggregate"] == "interrupted"
+    assert dg.aggregates_owed(store) == [ln.name]  # owed, never on record as rebuilt
+    assert store.evidence_doc(ln.name, "a")["items"] == []  # (the evidence is gone already)
+    assert dg.digest_session(a, store, [ln], defer_heavy=True).ok
+    assert store.section(ln.name)["bright"] == 0 and dg.aggregates_owed(store) == []
+    assert not dg.needs_digest(a, store, [ln])
+
+
+def test_learners_whose_section_is_read_are_never_deferred(tmp_path, heavy_is_measured):
+    """Review 18: trial_tracks, leg_review, leg_footage and map_layout read the mouse_yaw SECTION, and the live
+    app the gate models: the evidence links behind the deferral do not see that."""
+    import re
+
+    by_name = {ln.name: ln for ln in dg.default_learners()}
+    src = Path(dg.__file__).resolve().parent / "learners"
+    read = set()
+    for p in src.glob("*.py"):
+        read |= set(re.findall(r"""(?:section|knowledge)\(\s*["']([a-z_]+)["']\s*\)""", p.read_text(encoding="utf-8")))
+    must = (read & set(by_name)) | {"gate_appearance"}
+    assert {"mouse_yaw", "gate_appearance"} <= must
+    for name in must:
+        assert getattr(by_name[name], "never_defer", False) is True, name
+
+    class ReadBySection(Heavy):
+        name = "read_by_section"
+        never_defer = True
+
+    store = KnowledgeStore(tmp_path / "know")
+    learners = [Heavy(), ReadBySection()]
+    dg.rebuild(store, learners)  # both measured heavy
+    assert dg.deferred_sections(store, learners, learners) == {"heavy"}

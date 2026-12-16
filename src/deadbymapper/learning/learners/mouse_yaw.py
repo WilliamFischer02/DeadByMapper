@@ -653,6 +653,7 @@ class MouseYawLearner:
     #    had been merged - a digest in between would have kept owner-unknown closures as "current".)
     version = 5
     requires: tuple[str, ...] = ("trial_timeline",)
+    never_defer = True  # trial_tracks, leg_review, leg_footage, map_layout and the live app read the SECTION
     needs_media = True
     title = "Mouse turn rate"
 
