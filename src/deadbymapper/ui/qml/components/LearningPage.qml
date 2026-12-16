@@ -1,19 +1,37 @@
 import QtQuick
 
 // Learning page: the Learning card at full height (switch, recording, digest, every learned topic)
-// and, beside it, what learn mode does and does not do - in the player's words.
+// and, beside it, how well each played map is trained and what learn mode does and does not do.
+// Small windows (docs/UI_DESIGN.md "Small windows"): side by side from bpTwoCol up, stacked below it;
+// the page scrolls when the window is shorter than the cards need.
 Item {
     id: page
     readonly property var lv: bridge.learn || ({})
-    readonly property int gap: 16
+    property int gap: theme.gap
+    readonly property real boxW: ps.box.width
+    readonly property bool two: boxW >= theme.bpTwoCol
+    readonly property int learnMin: 420
+    readonly property real rightNeed: how.naturalHeight + gap + training.naturalHeight
+    readonly property real sideH: Math.max(ps.height, rightNeed, learnMin)
+
+    PageScroll {
+        id: ps
+        anchors.fill: parent
+        contentMinHeight: page.two ? page.sideH : page.learnMin + page.gap + page.rightNeed
 
     LearnCard {
         id: card
-        width: 2 * Math.floor((page.width - page.gap) * 0.28); height: page.height  // even: crisp at 150 %
+        // even widths: crisp at 150 %
+        width: page.two ? 2 * Math.floor((page.boxW - page.gap) * (page.boxW >= theme.bpThreeCol ? 0.28 : 0.42) / 2) : page.boxW
+        height: page.two ? page.sideH : page.learnMin
     }
 
     Card {
-        x: card.width + page.gap; width: 2 * Math.floor((page.width - x) / 2); height: page.height
+        id: how
+        x: page.two ? card.width + page.gap : 0
+        y: training.y + training.height + page.gap
+        width: page.two ? 2 * Math.floor((page.boxW - x) / 2) : page.boxW
+        height: page.two ? Math.max(naturalHeight, page.sideH - y) : naturalHeight
         eyebrow: "How it learns"
         title: "Nothing to do in game"
         Column {
@@ -54,6 +72,7 @@ Item {
                     objectName: "footageSwitch"
                     options: parent.opts.map(function (v) { return parent.gb(v) })
                     segW: 64
+                    fit: parent.width
                     accessibleName: "Footage kept on this PC"
                     current: parent.opts.indexOf(bridge.keepMediaGb)
                     onPicked: (i) => bridge.setKeepMediaGb(parent.opts[i])
@@ -72,5 +91,15 @@ Item {
                 }
             }
         }
+    }
+
+    // how well each played map is trained (learning/readiness.py), best first
+    MapTrainingCard {
+        id: training
+        x: how.x
+        y: page.two ? 0 : card.height + page.gap
+        width: how.width
+        height: naturalHeight
+    }
     }
 }

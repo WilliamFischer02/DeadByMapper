@@ -113,6 +113,25 @@ OKABE_ITO = {
     "scrollBar": 4,  # slim scrollbar thickness; the list reserves a gutter of scrollBar + 8
     "paneW": 380,
     "paneH": 452,
+    # Layout system of the dashboard (docs/UI_DESIGN.md "Small windows"), logical px. The owner keeps the
+    # dashboard on a small side screen: every page works from dashMinW x dashMinH up. Pages decide their
+    # columns from THEIR OWN width against bpTwoCol / bpThreeCol and scroll vertically (PageScroll) when
+    # the window is shorter than what they need - nothing is cut off or overlaps, no control is out of reach.
+    "dashMinW": 480,
+    "dashMinH": 400,
+    "dashW": 1080,  # first-start size (shrunk to the screen it opens on, ui/dashboard_window.py)
+    "dashH": 720,
+    "bpRailCompact": 760,  # window narrower than this: the rail drops its captions (icons only)
+    "bpShort": 560,  # window shorter than this: compact head (no subtitle, one-line activity), no footer
+    "bpTwoCol": 680,  # page at least this wide: two columns
+    "bpThreeCol": 820,  # page at least this wide: three columns (Live; the 960 px window still has three)
+    "bpWideRoutes": 760,  # Routes page at least this wide: the list beside the work card
+    "railW": 80,
+    "railWCompact": 56,
+    "gutter": 28,  # page margin, roomy window
+    "gutterCompact": 12,  # page margin, compact window
+    "gap": 16,  # between cards
+    "gapCompact": 12,
     # type
     "font": "Segoe UI Variable Text",
     "fontDisplay": "Segoe UI Variable Display",

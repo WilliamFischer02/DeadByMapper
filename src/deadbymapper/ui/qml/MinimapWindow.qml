@@ -49,6 +49,16 @@ Window {
     readonly property var pl: bridge.player
     readonly property var hud: bridge.hud
     readonly property var terror: bridge.terror
+    readonly property var quality: bridge.quality || ({})
+    readonly property bool qualityShown: !loading && !over && !idle
+    // the pane's short form of what the position rests on: "2 checkpoints · 1 min ago · map learning"
+    function qualityLine() {
+        var n = quality.checkpoints || 0
+        var parts = [n > 0 ? n + (n === 1 ? " checkpoint" : " checkpoints") : "no checkpoint"]
+        if ((quality.since || "") !== "") parts.push(quality.since)
+        if ((quality.training || "") !== "" && !small) parts.push("map " + quality.training.toLowerCase())
+        return parts.join(" · ")
+    }
     readonly property string st: pl.status || "no_map"
     // What the localizer lets the pane draw ("" = not governed: the status decides, as before). "area"
     // and "none" never look or read like LOCKED, whatever the status says.
@@ -129,8 +139,10 @@ Window {
         }
         // Locating never asks for anything in game: the route itself narrows it down.
         if (st === "no_fix") return "No position yet — an estimate appears at your first generator"
-        if (st === "searching") return "Rough estimate — it corrects itself as you play"
-        if (st === "converging") return "Narrowing down — every turn and generator helps"
+        if (st === "searching") return (quality.improve || "") !== "" ? "Rough estimate — helps: " + quality.improve
+                                                                      : "Rough estimate — it corrects itself as you play"
+        if (st === "converging") return (quality.improve || "") !== "" ? "Narrowing down — helps: " + quality.improve
+                                                                       : "Narrowing down — every turn and generator helps"
         if (st === "lost") return "Uncertain again — re-locating from your route"
         if (hud.next) return "Next gen ringed — " + hud.nextReason
         return ""
@@ -219,10 +231,38 @@ Window {
                 font.pixelSize: pane.tu(11)
                 font.letterSpacing: 0.8 * pane.k
             }
+            // data quality, always in a trial (ui/quality.py): a 3-bar meter, then what it rests on
+            // (checkpoints, the last one's age, the map's training) - elided first, the meter never
+            QualityMeter {
+                id: qMeter
+                objectName: "paneQuality"
+                visible: pane.qualityShown
+                x: Math.ceil(statusWord.x + statusWord.contentWidth) + pane.u(8)
+                y: pane.u(25)
+                k: pane.k
+                height: pane.u(10)
+                level: pane.quality.level || 0
+            }
+            Text {
+                id: qBasis
+                objectName: "paneQualityBasis"
+                visible: pane.qualityShown && width >= pane.u(40)
+                x: qMeter.x + qMeter.width + pane.u(6)
+                y: pane.u(22)
+                width: (survivorRow.visible ? survivorRow.x - pane.u(8) : header.width - counter.width - pane.u(12)) - x
+                height: pane.u(16)
+                verticalAlignment: Text.AlignVCenter
+                elide: Text.ElideRight
+                text: pane.qualityLine()
+                color: theme.textMute
+                font.family: theme.font
+                font.pixelSize: pane.tu(10)
+            }
             // survivors: 4 pips, a hollow ring per survivor lost. Only once someone is lost (calm).
             Row {
+                id: survivorRow
                 visible: (pane.hud.survivorsLost || 0) > 0 && !pane.loading
-                x: Math.ceil(statusWord.x + statusWord.contentWidth) + pane.u(12)
+                x: header.width - counter.width - pane.u(12) - width
                 y: pane.u(27)
                 spacing: pane.u(4)
                 Repeater {

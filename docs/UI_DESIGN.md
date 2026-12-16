@@ -192,7 +192,7 @@ guidance > next gen.
 ```
 ┌──────────────────────────────────────┐
 │ COAL TOWER •                  ◆ 5    │  header: map name (caps, 12 px DemiBold), rec dot, gens left
-│ ● LOCKED  ●●●○                       │  status pip + word, survivor pips (only once someone is lost)
+│ ● LOCKED ▂▄▆ 3 checkpoints · 1 min ago ●●●○ │  status pip + word, quality meter + basis, survivor pips
 │ ▬▬▬▬▬▬▬▬▬▬ ▬▬▬▬▬▬▬▬▬▬ ──────────     │  heartbeat meter (here tier 2 of 3), hidden while silent
 │┌────────────────────────────────────┐│
 ││            map canvas              ││  north-up, metres, fit to bbox, 8 m grid
@@ -230,6 +230,53 @@ guidance > next gen.
   numbers / words, tile letters and structure labels, and the footer's "reference, may differ" legend
   and "noted" tally. The scale bar (the only text on the map) stays at 10 px; markers keep their
   shapes; the footer hint line elides.
+
+### Zoom on lock (`MapCanvas`, the Minimap card's ZOOM switch On lock | Off)
+Only when the display governor grants a dot AND the status is LOCKED (`disp` "" or "dot"), on a map with
+an outline and one floor, during a trial: the pane zooms in 1.6x (`zoomK`) so the area around the player
+reads larger.
+- **Hysteresis, never pumping**: in after the lock has held 2 s, out after it has been gone 1.5 s; a short
+  wobble (LOCKED -> CONVERGING -> LOCKED within 1.5 s) changes nothing. Out AT ONCE when the dot itself
+  goes (area, none, breadcrumb, the trial ends, the switch is turned off).
+- **Eased**: 600 ms in / out (InOutCubic). The view is recomputed, never a bitmap zoom: strokes stay 1 px,
+  text is laid out at its size.
+- **Centred, no dead space**: a dead-zone camera centres on the player when the zoom starts and
+  re-centres an axis (350 ms) only when the player has left the middle 40 % of the view on it; the centre
+  is clamped so the view never shows space beyond the map's border (on an axis where the zoomed map is
+  smaller than the view it stays centred). Between re-centrings nothing is re-tessellated.
+- Never for an area, an estimate, a breadcrumb or a two-floor map (`map.multiFloor`), whatever the status,
+  and not once the exit gates are powered: the gates are at the map's edges and the hint sends the player
+  to one (the first render had the remembered gate off the zoomed view).
+- Zoomed, a marker whose box would cross the canvas edge is not drawn (a vector glyph is not clipped by
+  every backend). The software scene graph (offscreen QA) still draws long structure / outline strokes past
+  the canvas edge while zoomed; the GPU backend the app runs on clips them.
+- The setting: `ui.lock_zoom` (default on) is PROPOSED to the lead (config/settings.py is the lead's);
+  until the field exists the switch works for the running session and is not saved
+  (`bridge.lockZoomSaved` says which). QA: scene `locked_zoom` (`qa_scenes`), the demo zooms once its
+  lock has held.
+
+### Data quality, at all times (`bridge.quality`, `ui/quality.py`)
+Not only when uncertain: during a trial the pane and the Live page always say how good the position
+and its data are.
+- **Level** = three bars of rising height (`QualityMeter`), filled up to 0 none / 1 low / 2 medium /
+  3 high; empty bars stay as dim filled bars. Count + shape carry it, the colour repeats it (muted,
+  amber, blue, the player's colour). The level follows what the pane may DRAW: only a LOCKED dot is high;
+  "area" is low and "none" is none whatever the localizer believes; an estimate / re-locating is low,
+  narrowing down medium; route-only (stub map) and no map are none.
+- **Basis**: checkpoints this trial (generators and exit gates worked on or seen, with a place on the
+  route), the last one's age in coarse words ("just now", "2 min ago"), the map's training stage
+  ("map learning"), "turn rate rough" when it is. No percentages, no metres.
+- **What helps now**: "work on a generator: each one is a checkpoint", "another generator or an exit gate",
+  "keep moving: the route re-locates it", "nothing in game: two floors show an area at most", "map data
+  for this map" - never an unusual action, never a hotkey.
+- Pane: row 2 of the header after the status word - the meter, then the basis (10 px, elided first; the
+  map stage is dropped at size S; the meter never). The survivor pips moved to the right end of that row,
+  next to the generator counter. "What helps" goes into the ONE guidance line only where the hint was
+  already about the estimate ("Rough estimate — helps: another generator or an exit gate"): no second
+  guidance line.
+- Live page (Generator plan card, in a trial): POSITION caption + meter + "estimate · low confidence",
+  "Based on ...", "Helps now: ...".
+- Published change-only (the age word changes once a minute at most).
 
 ### When and as what (`settings.ui.pane_mode`, `settings.ui.pane_window`)
 - **Auto** (default): shown from the loading screen to the scoreboard. **On**: always (to position it,
@@ -392,6 +439,60 @@ The live pool grouped by realm, with status badges, on the left; the selected ma
 (click a row; the current map first) with the same detail the pane draws (MAP / TILES), the reference
 legend inside the map. A map without a layout says so ("the pane shows your route as a breadcrumb").
 
+**Map training** (`TrainingBar`, learning/readiness.py, docs/LEARNING.md "Map training"): every list row
+carries a 40 px bar - fill = the score 0..1, two hairline notches where "Finds areas" (0.35) and "Locks on"
+(0.70) begin; the map's own panel adds the stage word, "Limited by: ..." and "Likely left: ... (basis)".
+The Learning page lists every map played in learn mode, best trained first (`MapTrainingCard`). Meaning is
+never colour-only: the word, the fill length and the notches carry it; the colour repeats it (amber
+Learning, blue Finds areas, green Locks on, muted No data / Outline only). An untouched map is an empty
+track. No percentages: the score is a guess-laden model, the stage and the limit are what to read.
+
+### Small windows (a layout system, not per-page patches)
+The owner keeps the dashboard on a small side screen. Every page is usable from **640 x 400 logical px**
+up and readable at 480 x 800; the window's minimum is 480 x 400 (`dashMinW` / `dashMinH`). The rules
+come from breakpoints in `ui/theme.py`, read by every page:
+
+| Token | Value | What changes |
+|---|---|---|
+| `bpRailCompact` | window < 760 wide, or short | rail 56 px (`railWCompact`), 44 px icon targets, no captions (tooltips and accessible names still say the page), gutters 12 px, gaps 12 px |
+| `bpShort` | window < 560 high | no subtitle, no footer line, the activity pill shrinks to its glyph and word |
+| `bpThreeCol` | page >= 820 wide | Live: three cards in a row (the 960 x 680 dashboard keeps three) |
+| `bpTwoCol` | page >= 680 wide | Live: plan + pane card side by side, Learning beside; Learning / Calibrate: two columns |
+| `bpWideRoutes` | page >= 760 wide | Routes: the trial list beside the work card; narrower, the list (232 px) sits above it |
+
+- **Every page scrolls** (`PageScroll`): when the window is shorter than the page needs, the page
+  scrolls vertically (wheel, drag, the slim bar). Never sideways, never a card cut off. The gutter for
+  the bar is constant (12 px) - a gutter that came and went would change the layout width, the card
+  heights and whether the page scrolls: a binding loop.
+- **Cards size themselves** (`Card.naturalHeight` = header + body + padding). Stacked cards take their
+  natural height; side by side they share the row's height. A card's header actions move under the title
+  when the title would keep less than `minTitleW`; beside it, body content stays out of the band the
+  actions reach down into (`actionsReach`).
+- **Rows of controls** (`SettingRow`): label left, switch right; the switch moves under its label when
+  both do not fit. `SegmentedSwitch` sizes its segments from the longest word (never cut) and can be told
+  to `fit` a width. Rows of buttons wrap to a second line (Routes: Save on its own line, undo / redo on a
+  third row).
+- Texts either wrap, or elide with the whole value in a tooltip / the accessible name. Elision is a
+  design choice, overflow is a bug.
+- **The window comes up fully visible** (`ui/dashboard_window.py`): never larger than its screen's
+  available area (down to the minimum), pushed back onto a screen when it is partly off one, moved to the
+  primary screen when its screen is unplugged, refitted when the screen's area changes. A window that
+  already fits is never touched. (The dashboard's size and place are not saved yet: that needs settings
+  fields - proposed to the lead.)
+- The map picker's popup is never larger than the window.
+- **Checked by a machine, then by eye**: `ui/layout_audit.py` walks the rendered item tree and fails on
+  text wider than its box, wrapped text taller than its box, text on text, a control on a control or a
+  text, a card on a card, and anything outside the window that is not inside something that scrolls.
+  `tests/test_ui_small_windows.py` runs it on every page at 640 x 400, 480 x 800, 800 x 600, 1080 x 720
+  and 1366 x 768, at every screenful of a scrolling page, plus the pane at size S, and proves the audit
+  catches each fault on a probe. `uv run python -m deadbymapper.ui.qa_sizes --out <dir> --knowledge <a
+  copy>` renders and audits every page at 480 x 400 ... 1366 x 768 (run it with `QT_SCALE_FACTOR` 1.5 / 2
+  too) - then LOOK at the images.
+- Software-renderer caveat: the software scene graph (offscreen QA, tests) does not clip a Shape to a
+  Flickable. At 100 % a scrolling page is drawn through one layer there; at 150 / 200 % (where a software
+  layer comes out empty) software renders can show stray glyphs of a scrolled page. The GPU backend the
+  app runs on clips every node.
+
 ### Common
 
 Interaction states: 150 ms hover colour fade, `pressed` while pressed, keyboard focus = a 2 px
@@ -476,7 +577,8 @@ maps_arena / maps_partial (Maps page diagram; a real outline-only map with refer
 buildings), live_min (the 960 x 680 dashboard), places / places_estimate / places_area / places_crumbs (pallets,
 vault spots and the basement under a lock, dimmed under an estimate, not drawn but counted under an area, in the
 breadcrumb view), routes_places (the Routes page with a watched trial's places).
-`scripts/qa_screens.ps1` runs both at 1 / 1.5 / 2. Composites over game frames are the player's
+`uv run python -m deadbymapper.ui.qa_sizes --out <dir>` renders and audits every dashboard page at the
+small-window sizes (see "Small windows"). `scripts/qa_screens.ps1` runs both at 1 / 1.5 / 2. Composites over game frames are the player's
 private screen: qa/ only, never git. Look at them with your image tool, compare them against
 docs/design/*.png (the baseline), and list every pixel-level issue you see before you claim a UI
 task is done. Re-render at `QT_SCALE_FACTOR=1.5` and `2`.

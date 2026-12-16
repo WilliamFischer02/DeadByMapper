@@ -42,6 +42,7 @@ SCENES = (
     "nofix",
     "estimate",
     "locked",
+    "locked_zoom",  # the same lock held 3 s: the pane has zoomed in on the player (ui.lock_zoom)
     "gates",
     "post",
     "learn_empty",
@@ -992,8 +993,9 @@ def main(argv: list[str] | None = None) -> int:
     steps: dict[str, tuple[Callable[[], None], tuple[str, ...]]] = {
         "loading": (director.loading, ("pane",)),
         "nofix": (director.nofix, ("pane",)),
-        "estimate": (director.estimate, ("pane",)),
-        "locked": (director.locked, ("pane",)),
+        "estimate": (director.estimate, ("pane", "dashboard")),  # + the Live page's quality block
+        "locked": (director.locked, ("pane", "dashboard")),
+        "locked_zoom": (lambda: None, ("pane",)),
         "gates": (director.gates, ("pane",)),
         "post": (director.post, ("pane", "dashboard")),
         "learn_empty": (director.learn_empty, ("dashboard",)),
@@ -1055,7 +1057,7 @@ def main(argv: list[str] | None = None) -> int:
         "places_crumbs": (places_crumbs, ("pane",)),
         "routes_places": (routes_places, ("dashboard",)),
     }
-    delays = {"switch_mid": 0.18, "area_marks": 0.6, "area_tally": 2.0, "dot_marks": 0.6}
+    delays = {"switch_mid": 0.18, "area_marks": 0.6, "area_tally": 2.0, "dot_marks": 0.6, "locked_zoom": 3.0}
     try:
         for name in SCENES:  # fixed order: the scenes are one trial's timeline
             step, wins = steps[name]

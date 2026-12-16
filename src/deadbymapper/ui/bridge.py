@@ -9,6 +9,7 @@ Performance rules
 
 from __future__ import annotations
 
+import dataclasses
 import itertools
 import logging
 import math
@@ -32,7 +33,8 @@ from ..core.events import (
     UserMarkGenerator,
     UserTrialControl,
 )
-from ..learning.view import LearnView, map_progress
+from ..learning.readiness import Readiness, ReadinessInput, readiness
+from ..learning.view import LearnView, MapProgress, map_progress, training_pace
 from ..localization.route_bend import KNOT_KINDS, pins_from
 from ..world.map_model import MapData
 from .pane_window import PANE_SIZE_STEPS, snap_pane_size
@@ -50,6 +52,7 @@ from .playback import (
     playback_view,
     step_target,
 )
+from .quality import checkpoints_of, quality_view
 
 log = logging.getLogger(__name__)
 
@@ -265,6 +268,39 @@ def calibration_view_dict(cv: Any) -> dict[str, Any]:
         "sensitivity": str(getattr(cv, "game_sensitivity", "") or ""),
         "fov": str(getattr(cv, "game_fov", "") or ""),
     }
+
+
+def readiness_dict(r: Readiness) -> dict[str, Any]:
+    return {
+        "score": round(r.score, 3),
+        "stage": r.stage,
+        "level": r.level,
+        "limit": r.limit,
+        "left": r.left,
+        "basis": r.basis,
+    }
+
+
+def map_training(maps: list[MapData], progress: tuple[MapProgress, ...], turn_rough: bool) -> dict[str, Any]:
+    """Per map id, how well trained it is (learning/readiness.py): from what the knowledge base holds about
+    it, its map data (outline, floors, checked in game) and how settled the turn rate is."""
+    by_id = {p.map_id: p for p in progress}
+    pace = training_pace(progress)
+    out: dict[str, Any] = {}
+    for m in maps:
+        has_outline = m.status != "stub"
+        verified = m.status == "verified" or (bool(m.floors) and all(f.verified for f in m.floors))
+        p = by_id.get(m.id)
+        base = p.basis if p is not None and p.basis is not None else ReadinessInput(map_id=m.id)
+        inp = dataclasses.replace(
+            base,
+            has_outline=has_outline and (base.has_outline or p is None),
+            multi_floor=m.is_multi_floor or base.multi_floor,
+            verified=verified,
+            turn_rough=turn_rough,
+        )
+        out[m.id] = readiness_dict(readiness(inp, pace))
+    return out
 
 
 def route_to_map(rx: float, ry: float, pose: Any) -> tuple[float, float] | None:
@@ -619,6 +655,7 @@ EMPTY_MAP_VIEW: dict[str, Any] = {
     "name": "",
     "realm": "",
     "status": "",
+    "multiFloor": False,
     "w": 0.0,
     "h": 0.0,
     "bounds": [],
@@ -648,6 +685,8 @@ def map_view(mp: MapData | None) -> dict[str, Any]:
         "name": mp.name,
         "realm": mp.realm,
         "status": mp.status,
+        # two floors in one frame: an area at most (localizer.MULTI_FLOOR_AREA_ONLY), never zoomed on
+        "multiFloor": bool(mp.is_multi_floor),
         "w": w,
         "h": h,
         "bounds": [{"x": x, "y": y} for x, y in outline],
@@ -1030,6 +1069,7 @@ class AppBridge(QObject):
     playFrameChanged = Signal()
     playCursorChanged = Signal()
     keepMediaChanged = Signal()
+    qualityChanged = Signal()
 
     def __init__(self, app: App, *, refresh_hz: float = 30.0) -> None:
         super().__init__()
@@ -1039,6 +1079,9 @@ class AppBridge(QObject):
         self._pane_window = norm_pane_window(ui.pane_window)
         self._map_callouts = norm_map_callouts(ui.map_callouts)
         self._map_tiles = bool(ui.map_tiles)
+        # Zoom on lock (docs/UI_DESIGN.md "Zoom on lock"): on by default. `ui.lock_zoom` is a settings
+        # field proposed to the lead; until it exists the switch lives in memory for this run.
+        self._lock_zoom = bool(getattr(ui, "lock_zoom", True))
         self._map_cache: tuple[Any, dict[str, Any]] = (None, map_view(None))
         self._dismissed = False  # window mode closed by the player: hidden until the next trial
         # The in-game key's wish for NOW (True shown / False hidden / None: follow the mode). Never
@@ -1089,6 +1132,16 @@ class AppBridge(QObject):
             "activity": {},
             "calibration": {},
             "discovered": {"frame": "none", "items": []},
+            "quality": quality_view(
+                mode="idle",
+                player={},
+                map_status="",
+                map_known=False,
+                multi_floor=False,
+                checkpoints=0,
+                last_checkpoint_ns=0,
+                now_ns=0,
+            ),
             "noted": dict.fromkeys(NOTED_KINDS, 0),
             "routes": {"state": "idle", "items": [], "waiting": 0, "detail": ""},
             "playback": {"state": "none", "key": ""},
@@ -1210,6 +1263,8 @@ class AppBridge(QObject):
         )
         self._set("player", self._player(snap), self.playerChanged)
         self._set("regions", regions_view(m.pose), self.regionsChanged)
+        if self._tick % 3 == 0:
+            self._set("quality", self._quality(snap), self.qualityChanged)
         new_mark = m.mark_seq != self._mark_seen
         if new_mark:
             self._mark_seen = m.mark_seq
@@ -1444,6 +1499,25 @@ class AppBridge(QObject):
             self._pane_visible = v
             self.paneChanged.emit()
 
+    def _quality(self, snap: AppSnapshot) -> dict[str, Any]:
+        """How good the position and data are right now (ui/quality.py), for the pane and the Live page."""
+        map_id = str(self._s["map"].get("id") or "")
+        md = self._registry_map(map_id)
+        n, last = checkpoints_of(snap.match.discovered)
+        train = getattr(self, "_training", {}).get(map_id, {})
+        return quality_view(
+            mode=str(self._s["mode"]),
+            player=self._s["player"],
+            map_status=str(md.status) if md is not None else str(self._s["map"].get("status") or ""),
+            map_known=bool(map_id),
+            multi_floor=bool(md is not None and md.is_multi_floor),
+            checkpoints=n,
+            last_checkpoint_ns=last,
+            now_ns=int(self._app.clock.now_ns()),
+            training_stage=str(train.get("stage") or ""),
+            turn_rough=bool(self._s["calibration"].get("rough", False)),
+        )
+
     def _registry_map(self, map_id: str) -> MapData | None:
         reg = self._app.registry
         try:
@@ -1488,10 +1562,25 @@ class AppBridge(QObject):
     def _library(self, snap: AppSnapshot) -> dict[str, Any]:
         reg = self._app.registry
         maps = sorted(reg.available(), key=lambda m: (m.realm, m.name))
+        rough = bool(calibration_view_dict(snap.calibration).get("rough", True))
+        key = (tuple((p, p.basis) for p in snap.learn.maps), rough, len(maps))
+        if getattr(self, "_training_key", None) != key:  # only when what it is built from changed
+            self._training_key = key
+            self._training = map_training(maps, snap.learn.maps, rough)
+        train: dict[str, Any] = self._training
+        trials = {p.map_id: p.trials for p in snap.learn.maps}
+        played = sorted(
+            (m for m in maps if trials.get(m.id, 0) > 0),
+            key=lambda m: (-train[m.id]["score"], m.name),
+        )
         return {
             "counts": snap.map_counts,
-            "maps": [{"id": m.id, "name": m.name, "realm": m.realm, "status": m.status} for m in maps],
+            "maps": [
+                {"id": m.id, "name": m.name, "realm": m.realm, "status": m.status, "train": train[m.id]} for m in maps
+            ],
             "learned": {p.map_id: p.line() for p in snap.learn.maps},
+            # the Learning page's list: every map played in learn mode, best trained first
+            "training": [{"id": m.id, "name": m.name, "trials": trials[m.id], **train[m.id]} for m in played],
         }
 
     # ------------------------------------------------------------------ properties
@@ -1527,9 +1616,13 @@ class AppBridge(QObject):
     paneVisible = Property(bool, lambda self: self._pane_visible, notify=paneChanged)
     mapCallouts = Property(str, lambda self: self._map_callouts, notify=mapDetailChanged)  # clock | zones | off
     mapTiles = Property(bool, lambda self: self._map_tiles, notify=mapDetailChanged)
+    lockZoom = Property(bool, lambda self: self._lock_zoom, notify=mapDetailChanged)
+    lockZoomSaved = Property(bool, lambda self: "lock_zoom" in type(self._app.settings.ui).model_fields, constant=True)
     quitting = Property(bool, lambda self: getattr(self, "_quitting", False), notify=quittingChanged)
     calibration = Property("QVariantMap", lambda self: self._s["calibration"], notify=calibrationChanged)
     discovered = Property("QVariantMap", lambda self: self._s["discovered"], notify=discoveredChanged)
+    # how good the position and data are, always (ui/quality.py): level 0-3, words, basis, what helps now
+    quality = Property("QVariantMap", lambda self: self._s["quality"], notify=qualityChanged)
     # finds of this trial the pane does NOT draw (no position earned yet): {"generator": n, "exit_gate": m}
     noted = Property("QVariantMap", lambda self: self._s["noted"], notify=notedChanged)
     routes = Property("QVariantMap", lambda self: self._s["routes"], notify=routesChanged)
@@ -1707,6 +1800,18 @@ class AppBridge(QObject):
         self._map_tiles = v
         self._app.settings.ui.map_tiles = v
         self.request_save()
+        self.mapDetailChanged.emit()
+
+    @Slot(bool)
+    def setLockZoom(self, on: bool) -> None:
+        """The pane zooms in a little while a LOCKED dot is shown (True) or never (False)."""
+        v = bool(on)
+        if v == self._lock_zoom:
+            return
+        self._lock_zoom = v
+        if "lock_zoom" in type(self._app.settings.ui).model_fields:
+            self._app.settings.ui.lock_zoom = v  # type: ignore[attr-defined]
+            self.request_save()
         self.mapDetailChanged.emit()
 
     @Slot(bool)
