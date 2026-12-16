@@ -186,3 +186,37 @@ def test_an_escape_through_the_hatch_is_not_forced_to_the_wall():
     assert got
     assert math.hypot(got[0].x[-1] - 20.0, got[0].y[-1] - 15.0) < 6.0
     assert float(np.median(np.hypot(got[0].x - x, got[0].y - y))) < 8.0
+
+
+def _carried(inp, turn_deg, heading_sigma):
+    n = len(inp.t)
+    i0, i1 = int(0.45 * n), int(0.45 * n) + 40
+    rx, ry = inp.x.copy(), inp.y.copy()
+    rx[i1:], ry[i1:] = turned(inp.x[i1:] - inp.x[i1], inp.y[i1:] - inp.y[i1], turn_deg, inp.x[i0], inp.y[i0])
+    rx[i0:i1], ry[i0:i1] = inp.x[i0], inp.y[i0]
+    gap = Gap(float(inp.t[i0]), float(inp.t[i1]), "carry", 20.0, 12.0, heading_sigma)
+    return RouteInput(inp.t, rx, ry, inp.length, (gap,), inp.stops), i0, i1
+
+
+def test_the_kept_heading_carries_a_piece_nobody_placed(trial):
+    """The counted heading survives the carry (Gap.heading_sigma): two points in the first piece place the second one
+    too - its turn is the first piece's, its start within the soft limit of where the carry began."""
+    inp, x, y = trial
+    carried, i0, _i1 = _carried(inp, 0.0, 14.0)
+    anchors = tuple(Anchor(float(inp.t[k]), "point", float(x[k]), float(y[k])) for k in (20, i0 - 20))
+    got = ap.propose_placed(carried, lmap(), [], RouteEdit(anchors=anchors))
+    assert got and len(got[0].pieces) == 2
+    a0, a1 = got[0].pieces[1]
+    assert float(np.median(np.hypot(got[0].x[a0:a1] - x[a0:a1], got[0].y[a0:a1] - y[a0:a1]))) < 8.0
+
+
+def test_a_lost_heading_marked_kept_is_still_placed_by_the_players_points(trial):
+    """The heading was NOT kept (120 deg off) although the gap says so: the outlier share lets the player's points
+    win."""
+    inp, x, y = trial
+    carried, _i0, i1 = _carried(inp, 120.0, 14.0)
+    n = len(inp.t)
+    anchors = tuple(Anchor(float(inp.t[k]), "point", float(x[k]), float(y[k])) for k in (i1 + 30, n - 20))
+    got = ap.propose_placed(carried, lmap(), [], RouteEdit(anchors=anchors))
+    a0, a1 = got[0].pieces[1]
+    assert float(np.median(np.hypot(got[0].x[a0:a1] - x[a0:a1], got[0].y[a0:a1] - y[a0:a1]))) < 4.0
