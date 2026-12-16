@@ -57,7 +57,7 @@ Rectangle {
         color: card.pipColor
         SequentialAnimation on opacity {
             running: card.pipPulse && pip.visible
-            loops: Animation.Infinite
+            loops: 3  // nothing animates while nothing changes: a change pulses 3 times, then a still mark
             NumberAnimation { to: 0.3; duration: 900; easing.type: Easing.InOutSine }
             NumberAnimation { to: 1.0; duration: 900; easing.type: Easing.InOutSine }
             onStopped: pip.opacity = 1
