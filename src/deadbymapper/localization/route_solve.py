@@ -56,7 +56,7 @@ LOST_TURN_SIGMA_DEG = 90.0  # a piece after a gap: its heading is unknown (headi
 PIECE_SCALE_SIGMA = 0.03
 TRANSLATE_SIGMA_M = 1000.0  # a piece's place is free: anchors and links decide it
 # ---- rigid fit
-RIGID_PRIOR_M = 4.0  # the placement's own turn / size count like anchors spread over this many metres
+RIGID_PRIOR_M = 1.0  # the placement's own turn / size count like anchors spread over this many metres
 RIGID_SCALE = (0.6, 1.6)  # what a rigid fit may make of a piece's size (relative to the placement's)
 RIGID_HUBER_M = 5.0  # anchors further than this from the rigid fit count less in it (drift is for the elastic step)
 # ---- measurements

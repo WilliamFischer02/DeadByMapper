@@ -1,0 +1,262 @@
+"""The route solver (localization/route_solve.py) on many random routes and anchor sets: the properties a player can
+rely on while dragging points. Seeds are in the test ids; a failure names its seed."""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import pytest
+
+from deadbymapper.localization import route_edit as re_
+from deadbymapper.localization import route_solve as rs
+from deadbymapper.localization.route_edit import Anchor, Gap, RouteEdit, RouteInput
+
+SEEDS = list(range(12))
+
+
+def make_trial(seed: int, dur: float = 240.0, hz: float = 10.0, carries: int = 1, drift: bool = True):
+    """(truth x, y, recorded RouteInput, gap sample ranges). The truth walks a smooth random path; the record is the
+    same walk dead-reckoned with a heading random walk, a speed error, and a heading LOST in each carry (the route
+    does not move during a carry, the truth is carried up to 25 m)."""
+    rng = np.random.default_rng(seed)
+    n = int(dur * hz)
+    t = np.arange(n) / hz
+    hd = np.convolve(np.cumsum(rng.normal(0, 0.12, n)), np.ones(15) / 15, "same")
+    moving = (np.sin(t / 6.0 + rng.uniform(0, 6)) > -0.5).astype(float)
+    gaps_idx = []
+    for c in range(carries):
+        g0 = int(n * (c + 1) / (carries + 1))
+        gaps_idx.append((g0, g0 + int(8 * hz)))
+    spd = 4.0 * moving / hz
+    for g0, g1 in gaps_idx:
+        spd[g0:g1] = rng.uniform(0.5, 3.0) / hz  # carried: the truth moves
+    tx, ty = np.cumsum(spd * np.cos(hd)), np.cumsum(spd * np.sin(hd))
+    err = np.cumsum(rng.normal(0, math.sqrt(4.0 / hz) * math.pi / 180, n)) if drift else np.zeros(n)
+    for g0, _g1 in gaps_idx:
+        err[g0:] += rng.uniform(-math.pi, math.pi)  # heading lost in the carry
+    sc = 1.0 + (rng.normal(0, 0.04) if drift else 0.0)
+    st = np.stack([np.diff(tx, prepend=tx[0]), np.diff(ty, prepend=ty[0])], 1)
+    for g0, g1 in gaps_idx:
+        st[g0:g1] = 0.0  # the record stands still while carried
+    c, s = np.cos(err), np.sin(err)
+    rsteps = sc * np.stack([c * st[:, 0] - s * st[:, 1], s * st[:, 0] + c * st[:, 1]], 1)
+    rx, ry = np.cumsum(rsteps[:, 0]), np.cumsum(rsteps[:, 1])
+    ln = np.cumsum(np.hypot(*rsteps.T))
+    gaps = tuple(Gap(float(t[g0]), float(t[g1]), "carry", 3.68 * 8.0) for g0, g1 in gaps_idx)
+    return tx, ty, RouteInput(t, rx, ry, ln, gaps), gaps_idx
+
+
+def anchors_at(inp, tx, ty, idx, sigma=2.0):
+    return tuple(Anchor(float(inp.t[i]), "point", float(tx[i]), float(ty[i]), sigma) for i in idx)
+
+
+def picks(rng, inp, k, per_piece=True):
+    out = []
+    for i0, i1 in inp.pieces if per_piece else [(0, len(inp.t))]:
+        out += list(rng.choice(np.arange(i0, i1), size=min(k, i1 - i0), replace=False))
+    return sorted(out)
+
+
+@pytest.mark.parametrize("seed", SEEDS)
+def test_no_anchors_is_the_rigid_placement(seed):
+    _tx, _ty, inp, _g = make_trial(seed, carries=2)
+    rng = np.random.default_rng(seed)
+    e = RouteEdit(float(rng.uniform(-50, 50)), float(rng.uniform(-50, 50)), float(rng.uniform(0, 360)),
+                  float(rng.uniform(0.7, 1.4)))  # fmt: skip
+    s = re_.solve(inp, e)
+    r = math.radians(e.psi)
+    ex = e.scale * (math.cos(r) * inp.x - math.sin(r) * inp.y) + e.x0
+    ey = e.scale * (math.sin(r) * inp.x + math.cos(r) * inp.y) + e.y0
+    walked = np.zeros(len(inp.t), bool)  # inside a gap the route is the straight link (contract)
+    for i0, i1 in inp.pieces:
+        walked[i0:i1] = True
+    assert np.abs(s.x - ex)[walked].max() < 1e-6 and np.abs(s.y - ey)[walked].max() < 1e-6, seed
+    assert not s.issues and np.allclose(s.turn, e.psi % 360.0)
+
+
+@pytest.mark.parametrize("seed", SEEDS)
+def test_true_anchors_reproduce_a_rigidly_misplaced_truth(seed):
+    """No dead-reckoning error, only lost headings and a wrong placement: two true anchors per piece give the truth."""
+    tx, ty, inp, _g = make_trial(seed, carries=1, drift=False)
+    rng = np.random.default_rng(seed + 100)
+    edit = RouteEdit(10.0, -5.0, 40.0, 1.0, anchors_at(inp, tx, ty, picks(rng, inp, 2), sigma=1.0))
+    s = re_.solve(inp, edit)
+    for i0, i1 in inp.pieces:
+        err = np.hypot(s.x[i0:i1] - tx[i0:i1], s.y[i0:i1] - ty[i0:i1])
+        assert err.max() < 0.5, (seed, err.max())
+
+
+@pytest.mark.parametrize("seed", SEEDS)
+def test_true_anchors_bring_a_drifting_route_close(seed):
+    tx, ty, inp, _g = make_trial(seed, carries=1)
+    rng = np.random.default_rng(seed + 200)
+    rigid = re_.solve(inp, RouteEdit(anchors=anchors_at(inp, tx, ty, picks(rng, inp, 1))))
+    rng = np.random.default_rng(seed + 200)
+    many = re_.solve(inp, RouteEdit(anchors=anchors_at(inp, tx, ty, picks(rng, inp, 5))))
+    e1, e5 = (np.median(np.hypot(v.x - tx, v.y - ty)) for v in (rigid, many))
+    assert e5 < max(3.0, 0.5 * e1), (seed, e1, e5)
+
+
+@pytest.mark.parametrize("seed", SEEDS)
+def test_an_anchor_on_the_line_changes_nothing(seed):
+    tx, ty, inp, _g = make_trial(seed, carries=1)
+    rng = np.random.default_rng(seed + 300)
+    a = anchors_at(inp, tx, ty, picks(rng, inp, 2))
+    s1 = re_.solve(inp, RouteEdit(anchors=a))
+    i = int(rng.integers(0, len(inp.t)))
+    if any(g.t0 <= inp.t[i] <= g.t1 for g in inp.gaps):
+        i = inp.pieces[0][0] + 5
+    on = Anchor(float(inp.t[i]), "point", float(s1.x[i]), float(s1.y[i]))
+    s2 = re_.solve(inp, RouteEdit(anchors=(*a, on)))
+    assert np.hypot(s2.x - s1.x, s2.y - s1.y).max() < 0.5, seed
+
+
+@pytest.mark.parametrize("seed", SEEDS)
+def test_dragging_an_anchor_never_jumps(seed):
+    """1 m in 0.1 m steps: every step moves every point a bounded amount and turns no sample by much."""
+    tx, ty, inp, _g = make_trial(seed, carries=1)
+    rng = np.random.default_rng(seed + 400)
+    a = list(anchors_at(inp, tx, ty, picks(rng, inp, 3)))
+    k = int(rng.integers(0, len(a)))
+    ang = rng.uniform(0, 2 * math.pi)
+    prev = re_.solve(inp, RouteEdit(anchors=tuple(a)))
+    for step in range(1, 11):
+        b = list(a)
+        b[k] = Anchor(a[k].t, "point", a[k].x + 0.1 * step * math.cos(ang), a[k].y + 0.1 * step * math.sin(ang))
+        cur = re_.solve(inp, RouteEdit(anchors=tuple(b)))
+        moved = np.hypot(cur.x - prev.x, cur.y - prev.y).max()
+        turned = np.abs((cur.turn - prev.turn + 180.0) % 360.0 - 180.0).max()
+        assert moved < 1.5 and turned < 3.0, (seed, step, moved, turned)
+        prev = cur
+
+
+@pytest.mark.parametrize("seed", SEEDS)
+def test_no_kink_no_tear_no_mirror(seed):
+    tx, ty, inp, _g = make_trial(seed, carries=2)
+    rng = np.random.default_rng(seed + 500)
+    idx = picks(rng, inp, 4)
+    noisy = tuple(Anchor(float(inp.t[i]), "point", float(tx[i] + rng.normal(0, 6)), float(ty[i] + rng.normal(0, 6)))
+                  for i in idx)  # fmt: skip
+    s = re_.solve(inp, RouteEdit(anchors=noisy))
+    for i0, i1 in inp.pieces:
+        dx, dy = np.diff(s.x[i0:i1]), np.diff(s.y[i0:i1])
+        rdx, rdy = np.diff(inp.x[i0:i1]), np.diff(inp.y[i0:i1])
+        step, rstep = np.hypot(dx, dy), np.hypot(rdx, rdy)
+        ok = rstep > 1e-6
+        ratio = step[ok] / rstep[ok]
+        assert ratio.min() > 0.4 and ratio.max() < 2.5, seed  # no tear, no collapse
+        # the turn between recorded and placed step changes smoothly (no kink) and never mirrors
+        cross = rdx * dy - rdy * dx
+        dot = rdx * dx + rdy * dy
+        ang = np.degrees(np.arctan2(cross[ok], dot[ok]))
+        jump = np.abs((np.diff(ang) + 180.0) % 360.0 - 180.0)
+        assert jump.max() < 5.0, (seed, jump.max())
+
+
+@pytest.mark.parametrize("seed", SEEDS)
+def test_nothing_before_a_gap_moves_for_something_after_it(seed):
+    tx, ty, inp, gidx = make_trial(seed, carries=2)
+    rng = np.random.default_rng(seed + 600)
+    first = [i for i in picks(rng, inp, 2) if i < gidx[0][0]]
+    s1 = re_.solve(inp, RouteEdit(anchors=anchors_at(inp, tx, ty, first)))
+    later = [i for i in picks(rng, inp, 3) if i >= gidx[0][1]]
+    wild = tuple(Anchor(float(inp.t[i]), "point", float(tx[i]) + 30.0, float(ty[i]) - 20.0) for i in later)
+    s2 = re_.solve(inp, RouteEdit(anchors=(*anchors_at(inp, tx, ty, first), *wild)))
+    g0 = gidx[0][0]
+    assert np.abs(s2.x[:g0] - s1.x[:g0]).max() < 1e-9 and np.abs(s2.turn[:g0] - s1.turn[:g0]).max() < 1e-9
+
+
+@pytest.mark.parametrize("seed", SEEDS)
+def test_order_of_anchors_is_irrelevant(seed):
+    tx, ty, inp, _g = make_trial(seed, carries=1)
+    rng = np.random.default_rng(seed + 700)
+    a = list(anchors_at(inp, tx, ty, picks(rng, inp, 4)))
+    s1 = re_.solve(inp, RouteEdit(anchors=tuple(a)))
+    rng.shuffle(a)
+    s2 = re_.solve(inp, RouteEdit(anchors=tuple(a)))
+    assert np.abs(s1.x - s2.x).max() < 1e-9 and np.abs(s1.y - s2.y).max() < 1e-9
+
+
+def test_degenerate_inputs_are_nan_free():
+    one = RouteInput(np.array([3.0]), np.array([1.0]), np.array([2.0]), np.array([0.0]))
+    two = RouteInput(np.array([0.0, 1.0]), np.array([0.0, 1.0]), np.array([0.0, 0.0]), np.array([0.0, 1.0]))
+    dup = RouteInput(np.array([0.0, 1.0, 1.0, 1.0, 2.0]), np.arange(5.0), np.zeros(5), np.arange(5.0))
+    empty = RouteInput(np.zeros(0), np.zeros(0), np.zeros(0), np.zeros(0))
+    t, x, y, ln = (np.linspace(0, 20, 201), np.linspace(0, 80, 201), np.zeros(201), np.linspace(0, 80, 201))
+    close = RouteInput(t, x, y, ln)
+    cases = [
+        (empty, ()), (one, ()), (one, (Anchor(3.0, "point", 5, 5),)), (two, (Anchor(0.5, "point", 9, 9),)),
+        (two, (Anchor(0.0, "point", 0, 0), Anchor(1.0, "point", 0, 50))),
+        (dup, (Anchor(1.0, "point", 3, 3), Anchor(1.0, "corner", 3, 9), Anchor(2.0, "point", -4, 0))),
+        (close, (Anchor(10.0, "point", 40, 0), Anchor(10.1, "point", 70, 30))),
+        (close, (Anchor(-5.0, "point", 0, 0), Anchor(50.0, "point", 1, 1))),
+    ]  # fmt: skip
+    for inp, an in cases:
+        s = re_.solve(inp, RouteEdit(anchors=an))
+        for v in (s.x, s.y, s.turn, s.strain):
+            assert len(v) == len(inp.t) and np.isfinite(v).all()
+        assert all(math.isfinite(m) for m in s.residual_m.values())
+    s = re_.solve(close, RouteEdit(anchors=cases[6][1]))
+    assert any(i.kind == "anchor_conflict" for i in s.issues)
+
+
+def test_one_anchor_moves_the_piece_and_keeps_its_turn():
+    tx, ty, inp, _g = make_trial(3, carries=0)
+    s = re_.solve(inp, RouteEdit(0, 0, 30.0, 1.0, (Anchor(float(inp.t[500]), "point", 7.0, -3.0),)))
+    assert np.allclose(s.turn, 30.0, atol=0.2)
+    assert s.residual_m[float(inp.t[500])] < 0.1
+
+
+def test_one_anchor_after_a_carry_turns_its_piece_to_the_link():
+    """The piece after a carry has one anchor; laid with the placement's turn its start would be 60 m away from where
+    the carry began: it turns about the anchor until the link is within the limit."""
+    t, x, y, ln = (np.arange(400) / 10.0, np.r_[np.linspace(0, 60, 200), np.full(40, 60.0), 60 + np.linspace(0, 40, 160)],
+                   np.zeros(400), np.zeros(400))  # fmt: skip
+    ln = np.cumsum(np.hypot(np.diff(x, prepend=0), 0))
+    inp = RouteInput(t, x, y, ln, (Gap(20.0, 24.0, "carry", 15.0),))
+    an = Anchor(float(t[399]), "point", 60.0, -40.0)  # the record ends at (100, 0); really it was 40 m north
+    s = re_.solve(inp, RouteEdit(anchors=(an,)))
+    assert s.links and s.links[0].ok
+    assert math.hypot(s.links[0].bx - 60.0, s.links[0].by) <= 15.0 + rs.LINK_TOL_M
+    assert s.residual_m[an.t] < 1.0
+    assert np.abs(s.x[:200] - x[:200]).max() < 1e-9  # the piece before is untouched
+
+
+def test_revisits_of_one_generator_are_tethered_across_a_carry():
+    """Generator at 5 s, carried, the same generator again at 35 s: with no anchor after the carry, the tether places
+    the second visit within the standoff of the first."""
+    t = np.arange(500) / 10.0
+    x = np.r_[np.linspace(0, 20, 50), np.linspace(20, 40, 150), np.full(40, 40.0), 40 + np.linspace(0, 30, 260)]
+    y = np.zeros(500)
+    ln = np.cumsum(np.hypot(np.diff(x, prepend=0), 0))
+    stops = ((5.0, 9.0, "generator"), (35.0, 40.0, "generator"))
+    inp = RouteInput(t, x, y, ln, (Gap(20.0, 24.0, "carry", 30.0),), stops)
+    edit = RouteEdit(joins=((5.0, 35.0),), anchors=(Anchor(0.0, "point", 0.0, 0.0), Anchor(19.9, "point", 40.0, 0.0)))
+    s = re_.solve(inp, edit)
+    a, b = s.at(5.0, t), s.at(35.0, t)
+    assert math.hypot(a[0] - b[0], a[1] - b[1]) <= rs.TETHER_FREE_M + 1.0
+    assert any(len(g.visits) == 2 for g in s.objects)
+
+
+def test_one_wrong_anchor_among_true_ones_is_reported_and_bends_little():
+    tx, ty, inp, _g = make_trial(5, carries=0, dur=300.0)
+    idx = [300, 900, 1500, 2100, 2700]
+    a = list(anchors_at(inp, tx, ty, idx))
+    good = re_.solve(inp, RouteEdit(anchors=tuple(a)))
+    a[2] = Anchor(a[2].t, "point", a[2].x + 30.0, a[2].y)
+    bad = re_.solve(inp, RouteEdit(anchors=tuple(a)))
+    assert any(i.kind == "anchor_conflict" and i.t == a[2].t for i in bad.issues)
+    assert np.median(np.hypot(bad.x - good.x, bad.y - good.y)) < 6.0
+
+
+def test_strain_is_low_for_true_anchors_and_high_for_impossible_ones():
+    tx, ty, inp, _g = make_trial(7, carries=0)
+    rng = np.random.default_rng(7)
+    s = re_.solve(inp, RouteEdit(anchors=anchors_at(inp, tx, ty, picks(rng, inp, 4))))
+    assert np.percentile(s.strain, 90) < 1.0
+    i, j = 600, 900
+    far = (Anchor(float(inp.t[i]), "point", float(tx[i]), float(ty[i])),
+           Anchor(float(inp.t[j]), "point", float(tx[j]) + 60.0, float(ty[j]) + 60.0))  # fmt: skip
+    s2 = re_.solve(inp, RouteEdit(anchors=far))
+    assert s2.strain.max() > 1.0
