@@ -113,5 +113,6 @@ def test_the_players_word_about_a_wall_and_the_pages_snapping_are_kept_apart():
     (a,) = re_.anchors_from([{"t": 1.0, "kind": "corner", "x": 0, "y": 0, "snapped": True}])
     assert a.snapped and a.wall == ""
     (b,) = re_.anchors_from([Anchor(1.0, "corner", 0.0, 0.0, wall="outer").to_json()])
-    assert b.wall == "outer" and not b.snapped
+    assert b.wall == "outer" and not b.snapped and not b.blind
+    assert re_.anchors_from([Anchor(1.0, "point", 0.0, 0.0, blind=True).to_json()])[0].blind
     assert re_.anchors_from([{"t": 1.0, "kind": "corner", "x": 0, "y": 0, "wall": ["outer"]}])[0].wall == ""
