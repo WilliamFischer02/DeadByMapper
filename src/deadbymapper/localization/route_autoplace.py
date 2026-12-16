@@ -149,6 +149,8 @@ def input_from_trial(td: Any, dpc: float | None = None) -> tuple[RouteInput, flo
         if s.get("what") in ("generator", "exit_gate")
     )
     escaped = any(st == "escaped" for _t, st in td.statuses)
+    marks = tuple((float(t), "exit_gate") for t, k in getattr(td, "cues", ()) if k == "mark_exit_gate")
+    counter = tuple((float(t), int(n)) for t, n in getattr(td, "counter", ()))
     inp = RouteInput(
         np.asarray(r.t_s, float),
         np.asarray(r.x, float),
@@ -156,6 +158,8 @@ def input_from_trial(td: Any, dpc: float | None = None) -> tuple[RouteInput, flo
         np.asarray(r.length, float),
         gaps,
         stops,
+        counter=counter,
+        marks=marks,
     )
     return inp, td.exit_t, escaped
 
