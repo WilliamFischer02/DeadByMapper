@@ -1409,6 +1409,47 @@ cells / exact shares for all: p50 2872, p90 5618 ms; now (1 scale, 2.5 m, exact 
 1028 ms. Not yet used: the carry lane's kept heading across a gap (`Gap.heading_sigma`, 14 deg) and `Gap.move` - a gap
 is still a free turn here; the bench above was measured before that merge.
 
+### Round 2 (2026-12-16, lane `placer`): the kept heading across a gap - built, measured, OFF
+Lane carry measured that the counted heading mostly survives carry + hook (`Gap.heading_sigma` 14 deg, heavy-tailed;
+`Gap.soft_limit_m`). Built: across a gap the next piece's turn follows (1 - `GAP_HEAD_EPS`) N(0, sigma) + `GAP_HEAD_EPS`
+uniform (the forward / backward passes convolve every turn image with the radial term, cv2 channels), and the soft
+limit becomes a Gaussian radial term (95 % radius = soft limit + 3 m, `SOFT_RADIAL`). `GAP_HEAD_EPS` 0.05 / 0.2 / 0.4 were
+alike on the tuning seeds 5000-5029 (0.2 kept). Fresh seeds 8000-8049, three simulator worlds (`bench_autoplace.py sim
+--world kept|free|kept10 --baseline`; kept = N(0, 14 deg) with 10 % outliers per carry and per extra gap; free = the
+round-1 simulator, the carried camera is the killer's and the unhook a new view, every gap still CLAIMS a kept heading).
+All pieces right, round 1 -> with the kept heading:
+
+| world | pool | miss25 | none | 3 anchors, no list | 3 anchors, miss25 | later pieces' turn right (pool / miss25) | share >= 0.5 and wrong (3 anchors: none / miss25) |
+|---|---|---|---|---|---|---|---|
+| kept | 7 -> 7 | 2 -> 3 | 0 -> 0 | 10 -> 11 | 19 -> 21 | 15 -> 24 / 8 -> 18 of 49 | 5 -> 9 / 6 -> 6 |
+| free | 7 -> 6 | 2 -> 3 | 0 -> 0 | 9 -> 9 | 20 -> 18 (4 lost, 2 gained) | 13 -> 11 / 9 -> 10 | 7 -> 9 / 8 -> 5 |
+
+The turns of the later pieces improve a lot where the heading is kept, the placements hardly: across a carry the
+PLACE is still open by the soft radius (12 m sigma), and the first piece is typically 8-10 m off. Tying the pieces together
+raises the share, so near misses (8-11 m against the 8 m bar) became confident: confident wrong answers were added in both
+worlds. The lead's rule (the free world loses <= 2 trials and adds no confident wrong answer) fails: OFF
+(`Terms.gap_heading = 0`, `SOFT_RADIAL = False`; tests pin both and keep the built path working). **What would reopen
+it:** a first piece placed to better than about 4 m - for example by two of the player's keyframes - so that the kept
+heading carries a well-placed piece instead of spreading a near miss; then re-run the three worlds with `--heading`.
+`Gap.move` (the carry vector from the picture) would close the place across the gap; nothing fills it yet.
+
+**Share calibration.** `TEMPER` 1.5 / 2.2 calibrated better (log-loss 0.237 -> 0.194 / 0.165 on seeds 9000-9049, mixed
+worlds) but placed worse (first piece right with the full list 18 -> 10 / 6 of 50): it stays 1.0. Instead the share is
+mapped by `_calibrated`: sigma(1.15 logit(share) - 0.7) (raw 0.5 -> 0.33, 0.7 -> 0.57, 0.9 -> 0.86), then renormalised
+to sum <= 1. Monotone, so the ORDER of the proposals is unchanged (test). Checked against the page's words on the fresh
+seeds 8000-8049 (shipped configuration, both worlds, 600 cases): share >= 0.8 right 51 % (37 cases, ALL with three
+player anchors), 0.5-0.8 75 % (32), 0.2-0.5 31 % (65), below 0.2 3 % (466). So "a guess" below 0.5 holds; "likely"
+at 0.8 does NOT: the misses there are pieces the anchors fix at their middle but that are 8-11 m off in median or bent
+more than 20 deg overall. The share judges each piece at its MIDDLE segment, the bench the whole piece. Next: the share
+over every segment of a piece (one restricted pass, same cost), then refit the map. Until then the page should not use a
+second, stronger word above 0.5.
+
+Also in round 2: at most `MAX_SEGMENTS` = 14 segments per trial (a long real trial gets longer segments: the 3 s cases);
+`ask_next` logs and RAISES a failure (None only means "nothing left to ask"), `showable` may be a callable or (t0, t1)
+windows; proposals hand out plain floats; only `source == "player"` anchors are evidence ("hold" / "draft" are where
+the program drew the route). Cost (one thread, simulator seeds 9000-9009): p50 447 ms before round 2, about the same
+with the kept heading off; with it on +10-25 % (pool 650 -> 710 ms p50, two threads, loaded machine).
+
 ## Route solver (2026-12-16, M16 lane `solver`, `localization/route_solve.py`, entry `route_edit.solve`)
 
 The route editor's keyframes ("I was HERE at t") place a recorded route. A route parts at every carry / hook
