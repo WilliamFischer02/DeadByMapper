@@ -521,3 +521,21 @@ def test_dragging_one_generator_bends_its_neighbourhood_only():
     assert s.view()["undoWords"].startswith("Undo: move generator")
     s.apply("undo")
     assert s.view()["xs"] == v0["xs"]  # the holds go with the gesture
+
+
+def test_strain_is_shown_only_clearly_above_one_and_a_whole_piece_says_where_a_keyframe_would_settle_it():
+    data = _data()
+    inp = red.input_from_playback(data)
+    n = len(inp.t)
+    calm = np.full(n, 0.9)
+    assert red._stretches(calm, inp, []) == []  # at the limit of dead reckoning: nothing to say
+    local = calm.copy()
+    local[100:140] = 2.8
+    (sx,) = red._stretches(local, inp, [])
+    assert (sx["i0"], sx["i1"]) == (100, 139)
+    assert sx["words"] == "Stretched 2.8 × more than walking explains: one more keyframe here would settle it."
+    whole = np.full(n, 2.8)  # the piece's size: where the keyframes are farthest apart
+    t = inp.t
+    (sx,) = red._stretches(whole, inp, [float(t[20]), float(t[60])])
+    assert sx["t0"] == pytest.approx(float(t[60]), abs=0.2) and sx["t1"] == pytest.approx(float(t[-1]), abs=0.2)
+    assert sx["words"].startswith("Piece 1 had to bend 2.8 × more than walking explains: one more keyframe between")

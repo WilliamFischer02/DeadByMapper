@@ -24,6 +24,7 @@ import os
 import threading
 import time
 from collections.abc import Sequence
+from itertools import pairwise
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -809,11 +810,11 @@ class EditSession:
                     continue
                 x, y = sol.at(tt, self.inp.t)
                 add.append(Anchor(round(tt, 2), "point", round(x, 2), round(y, 2), SIGMA_HOLD))
-        if not add:
-            return st
-        return replace(
-            st, edit=replace(st.edit, anchors=(*st.edit.anchors, *add)), handles=st.handles | {h.t for h in add}
-        )
+        if add:
+            st = replace(
+                st, edit=replace(st.edit, anchors=(*st.edit.anchors, *add)), handles=st.handles | {h.t for h in add}
+            )
+        return st
 
     def _op_transform(self, a: dict[str, Any]) -> None:
         target = str(a.get("target") or "route")
@@ -1430,9 +1431,12 @@ class EditSession:
                 }
             )
         strain = np.asarray(sol.strain, dtype=np.float64) if len(sol.strain) == len(xs) else np.zeros(len(xs))
-        level = np.where(strain >= STRAIN_WRONG, 2, np.where(strain >= STRAIN_BENT, 1, 0))
+        stretches = _stretches(strain, inp, [x.t for x in edit.anchors if x.t not in st.handles])
+        level = np.zeros(len(strain), dtype=np.int64)
+        for sx in stretches:  # drawn only where a stretch is (a whole piece's strain: where a keyframe would help)
+            seg = strain[sx["i0"] : sx["i1"] + 1]
+            level[sx["i0"] : sx["i1"] + 1] = np.where(seg >= STRAIN_WRONG, 2, 1)
         runs = _level_runs(level)
-        stretches = _stretches(strain, inp.t)
         check = self._check(sol, gens_xy, gates_xy)
         touched = self._touched(st)
         issues = [i for i in self._issues(st, sol, objects, check) if touched is None or i["piece"] in touched]
@@ -1892,23 +1896,35 @@ def miss_word(m: float) -> str:
     return "on it" if m < 1.0 else f"{m:.0f} m off"
 
 
-def _stretches(strain: np.ndarray, t: np.ndarray) -> list[dict[str, Any]]:
-    """The stretches the route had to bend clearly beyond what walking explains, with their words (selected on the map,
-    the page says them): "Stretched 2.8 × more than walking explains: one more keyframe here would settle it." """
+def _stretches(strain: np.ndarray, inp: RouteInput, keys: Sequence[float]) -> list[dict[str, Any]]:
+    """Where the route had to bend clearly beyond what walking explains, with the words the page says when one is
+    selected. A run over (nearly) a whole piece is the piece's size or turn, not a place: it is shown and said where one
+    more keyframe would settle it - the longest stretch of the piece without one."""
     out: list[dict[str, Any]] = []
-    on = np.concatenate([[False], strain >= STRAIN_BENT, [False]])
-    edges = np.flatnonzero(np.diff(on.astype(np.int8)))
-    for i0, i1 in zip(edges[::2], edges[1::2], strict=True):
-        if i1 - i0 < STRAIN_MIN_SAMPLES:
-            continue
-        top = float(strain[i0:i1].max())
-        words = (
-            f"Stretched {top:.1f} × more than walking explains: one more keyframe here would settle it."
-            if top < STRAIN_WRONG * 3
-            else "This stretch cannot be walked like this: a keyframe here, or check the ones next to it."
-        )
-        out.append({"i0": int(i0), "i1": int(i1 - 1), "t0": round(float(t[i0]), 2), "t1": round(float(t[i1 - 1]), 2),
-                    "max": round(top, 1), "words": words})  # fmt: skip
+    t = inp.t
+    if len(strain) != len(t):
+        return out
+    for k, (p0, p1) in enumerate(inp.pieces):
+        on = np.concatenate([[False], strain[p0:p1] >= STRAIN_BENT, [False]])
+        edges = np.flatnonzero(np.diff(on.astype(np.int8)))
+        for r0, r1 in zip(edges[::2], edges[1::2], strict=True):
+            i0, i1 = p0 + int(r0), p0 + int(r1) - 1
+            if i1 - i0 + 1 < STRAIN_MIN_SAMPLES:
+                continue
+            top = float(strain[i0 : i1 + 1].max())
+            if (i1 - i0 + 1) >= 0.8 * (p1 - p0) and p1 - p0 > 1:
+                marks = sorted({float(t[p0]), float(t[p1 - 1]), *(x for x in keys if t[p0] <= x <= t[p1 - 1])})
+                a, b = max(pairwise(marks), key=lambda ab: ab[1] - ab[0])
+                i0 = int(np.searchsorted(t, a))
+                i1 = max(int(np.searchsorted(t, b, side="right")) - 1, i0)
+                words = (
+                    f"Piece {k + 1} had to bend {top:.1f} × more than walking explains: one more keyframe between "
+                    f"{fmt_t(a)} and {fmt_t(b)} would settle it."
+                )
+            else:
+                words = f"Stretched {top:.1f} × more than walking explains: one more keyframe here would settle it."
+            out.append({"i0": i0, "i1": i1, "t0": round(float(t[i0]), 2), "t1": round(float(t[i1]), 2),
+                        "max": round(top, 1), "piece": k, "words": words})  # fmt: skip
     return out
 
 
