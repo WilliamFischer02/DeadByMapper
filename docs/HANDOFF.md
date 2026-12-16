@@ -39,10 +39,27 @@ needs a floor state first.
   Qt Quick 3D is GPLv3 / commercial only and does not render in the software backend: not used. Floors switch at 0.42 /
   0.58 of the stairs. Needs: a floor state in the localizer, storeys per building and stair directions in the map data,
   found pallets / stairs, and a redraw cheap enough for a turning map (a rebuild costs 25-70 ms today).
-- Running: `m12/motion` (exit tail live + offline, wrong LOCKED / wrong dot, carry + hook heading), `m12/places` (pallets, vaults, stairs,
-  basement).
-- Next: events
-  for what the studies can carry, pane markers, one build.
+- Places merged: `PlaceObserved` -> `MatchModel._on_place` -> markers for dropped pallets, vaults and the basement on the pane and
+  the Routes page. Live reader: `m12/places-vision` (score feed + prompt around the vault / pallet key; only in a trial
+  that began on screen, never after the own death). Stairs are NOT detected (descents 2 of 2, ascents 0 of 6).
+- Exit tail merged (live, offline, Routes page: one rule, `localization/exit_tail.py`): the route may leave through the outer
+  wall once the generator counter says the gates have power. An F10 is not power.
+- Trial outcome on the laptop (`m12/outcome`): the 16:10 result banner is smaller and higher, its heading was cut off (0 of 13
+  trials had an outcome). New trials only: `trial_timeline` stays at version 6 on purpose.
+- Key strip under the minimap (`bridge.paneKeys`, from the live keymap): stairs F6, minimap F7, note F8, generator F9, gate F10.
+- **Status sign on every dashboard page** (`activity_view`, `ActivityPill.qml`): only Idle says "safe to close".
+- **What a placed route taught its map** (`MapProgress`): Maps page, Routes page, Learning page. Before, the Learning page
+  showed the first map of the alphabet and never moved. A spot seen in ONE trial does not steer the live map (needs two).
+- Re-learning after the install, measured on a copy of the laptop's knowledge: 27 sessions, 638 s (`trial_tracks` v5 +
+  `map_layout`); all 24 routes keep their exact shape, the 4 placements stay.
+- Review 11 (`34c2e83..ffe9d32`): PASS WITH FIXES, no fair-play violation. Fixed on main: playback reopens after a menu only if the
+  trial could not have been over (`cannot_have_ended`). The rest is on the lane branches (sound never opens the
+  wall; a misread counter of 0 is taken back; camera_owner tests; `score_feed` against the own name plate).
+- **The owner's plan for the first session with this build:** fix all existing routes, look at what that changes in the learning,
+  play a few learning games, come back with more tweaks.
+- Next round: a higher mass for LOCKED on FRESH seeds (seen afterwards on 7000-7199: mass >= 0.9 = 28 locked, 0 wrong); learned
+  spots drawn on the Maps page (also the ones seen once); turn-rate control on the Routes page; floor state, then the 3-D map;
+  stairs from F6 labels; a fall measurement (needs the owner: drop off a high ledge 2-3 times, hold W for 3 s after).
 
 ## 2026-12-15 - m11 fix round - the owner's first look at the Routes page: black box, no size control, a route three times too large
 Merged to main (`e21f16d`, 966 passed, 2 skipped). NOT in the installed exe (`a6e948b`).
