@@ -96,6 +96,10 @@ class Row:
     heading: str = "today"  # "today" (realistic, jumps + turn offset), or "rw1" / "rw5" / "rw15" (matched random walk)
     spots_sigma: float | None = None  # listed generator spots, per-axis sigma (m); None = no list
     spots_moved: float = 0.0  # share of spawned generators that stand 16 m away from their listed spot (layout moved)
+    spots_published: bool = (
+        False  # a PUBLISHED-quality list: 4 of the 14 real places (sigma spots_sigma) + 4 false spots
+    )
+    list_trust: float = 0.95  # share of repairs the filter believes happen at a listed spot (rest: anywhere)
     blocked: bool = False  # the stuck gate knows when the keys push but the player does not move
     rays_sigma: float | None = None  # 10-ray free-space profile, noise (m); None = no rays
     rays_full_map: bool = False  # rays matched against the TRUE interior (an upper bound: no such maps exist)
@@ -162,6 +166,55 @@ def _rows() -> list[Row]:
             spots_moved=0.3,
         ),
         r("M2", "MIS-SPECIFIED: heading today + spots 2 m, 30 % moved 16 m", spots_sigma=2.0, spots_moved=0.3),
+        r(
+            "C8",
+            "heading 5 + spots 2 m + rays 1 m (C4 without blocked / sightings)",
+            heading="rw5",
+            spots_sigma=2.0,
+            rays_sigma=1.0,
+        ),
+        r("C9", "heading today + spots 2 m + rays 1 m", spots_sigma=2.0, rays_sigma=1.0),
+        r("C10", "heading 5 + spots 5 m + rays 1 m", heading="rw5", spots_sigma=5.0, rays_sigma=1.0),
+        r(
+            "M3",
+            "MIS-SPECIFIED: C8 with 30 % of generators 16 m off their spot",
+            heading="rw5",
+            spots_sigma=2.0,
+            rays_sigma=1.0,
+            spots_moved=0.3,
+        ),
+        r(
+            "H8",
+            "compass mod 90 + heading 1 + spots 2 m + rays 1 m",
+            heading="rw1",
+            compass=90,
+            spots_sigma=2.0,
+            rays_sigma=1.0,
+        ),
+        r(
+            "P1",
+            "PUBLISHED-quality list (4 true of 14 places, sigma 10 m, + 4 false), honest trust 0.3, heading today",
+            spots_sigma=10.0,
+            spots_published=True,
+            list_trust=0.3,
+        ),
+        r(
+            "P2",
+            "PUBLISHED-quality list, TRUSTED like a real list (0.95), heading 5",
+            heading="rw5",
+            spots_sigma=10.0,
+            spots_published=True,
+        ),
+        r(
+            "P3",
+            "PUBLISHED-quality list, honest trust 0.3, compass 90 + heading 1 + spawn prior",
+            heading="rw1",
+            compass=90,
+            spawn_prior=True,
+            spots_sigma=10.0,
+            spots_published=True,
+            list_trust=0.3,
+        ),
         r("H1", "compass mod 90 + heading 1 deg/min, outline only", heading="rw1", compass=90),
         r("H2", "compass mod 90 + heading 1 + spots 2 m", heading="rw1", compass=90, spots_sigma=2.0),
         r("H3", "compass mod 90 + heading 1 + spots 5 m", heading="rw1", compass=90, spots_sigma=5.0),
@@ -672,6 +725,11 @@ def run(geo: MapGeo, truth: Truth, row: Row, duration: float) -> RunResult:
         if row.spots_moved > 0:  # the list describes another layout for these generators: 16 m = one tile
             moved = truth.moved_draw < row.spots_moved
             listed = listed + 16.0 * truth.moved_dir * moved[:, None]
+        if row.spots_published:
+            prng = np.random.default_rng(truth.rng_seed + 333)
+            true_k = prng.choice(N_CAND, 4, replace=False)
+            false_pts = _sample_points(prng, geo, 4, 0.0, 2.0)
+            listed = np.vstack([truth.cands[true_k] + row.spots_sigma * prng.normal(0, 1, (4, 2)), false_pts])
     disc_r = UNIQUE_R / RES
     kr = int(math.ceil(disc_r))
     kk = np.mgrid[-kr : kr + 1, -kr : kr + 1]
@@ -696,7 +754,7 @@ def run(geo: MapGeo, truth: Truth, row: Row, duration: float) -> RunResult:
     cand_r: list[np.ndarray] = []
     cand_b: list[np.ndarray] = []
     if listed is not None:
-        for j in range(N_CAND):
+        for j in range(len(listed)):
             dxj = (listed[j, 0] - cx).ravel()
             dyj = (listed[j, 1] - cy).ravel()
             cand_r.append(np.hypot(dxj, dyj).astype(np.float32))
@@ -773,11 +831,11 @@ def run(geo: MapGeo, truth: Truth, row: Row, duration: float) -> RunResult:
             k = repair_steps[t]
             se2 = row.spots_sigma**2 + STANDOFF**2  # type: ignore[operator]
             dens = np.zeros((H, W))
-            for j in range(N_CAND):
+            for j in range(len(listed)):
                 dens += np.exp(-0.5 * ((cx - listed[j, 0]) ** 2 + (cy - listed[j, 1]) ** 2) / se2) / (2 * math.pi * se2)
-            dens /= N_CAND
+            dens /= len(listed)
             area = nwalk * RES * RES
-            lik = 0.95 * dens + 0.05 / area
+            lik = row.list_trust * dens + (1 - row.list_trust) / area
             B *= lik[None].astype(np.float32)
             _ = k
         # ---------------- evidence: rays (every 3 s while moving)
@@ -835,7 +893,7 @@ def run(geo: MapGeo, truth: Truth, row: Row, duration: float) -> RunResult:
                 acc = np.zeros((NPSI, H * W), dtype=np.float32)
                 sig_b = math.hypot(10.0, math.degrees(math.atan2(row.spots_sigma, max(r_m, 1.0))))  # type: ignore[arg-type]
                 head = (cam_odo + phis + b_m)[:, None]
-                for j in range(N_CAND):
+                for j in range(len(listed)):
                     lr = np.exp(-0.5 * ((np.log(np.maximum(cand_r[j], 0.5)) - math.log(r_m)) / 0.25) ** 2)
                     sel = np.flatnonzero(lr > 1e-3)  # only cells at a plausible range from this spot
                     if sel.size == 0:
@@ -846,7 +904,7 @@ def run(geo: MapGeo, truth: Truth, row: Row, duration: float) -> RunResult:
                 # densities in (bearing deg, ln range): a true sighting of candidate j, or a false one
                 # (uniform over the 90 deg view and ln 2 .. ln 30 m); 80 % / 20 %
                 peak = 1.0 / (2 * math.pi * sig_b * 0.25)
-                lik = 0.8 * peak * acc / N_CAND + 0.2 / (90.0 * math.log(15.0))
+                lik = 0.8 * peak * acc / len(listed) + 0.2 / (90.0 * math.log(15.0))
                 B *= lik.astype(np.float32)
         # ---------------- normalise, floor
         s = float(B.sum(dtype=np.float64))
@@ -920,6 +978,88 @@ def symmetry(geo: MapGeo) -> dict[str, float]:
         fb = np.fft.rfft2(r[::-1, ::-1], (Hh, Ww))
         inter = np.fft.irfft2(fa * fb, (Hh, Ww)).max()
         out[str(90 * k)] = float(inter / (m.sum() + r.sum() - inter))
+    return out
+
+
+# ------------------------------------------------------------------------------- learning spots from play
+def learn_spots_study(
+    geo: MapGeo,
+    n_places: int,
+    p_wrong: float,
+    mode: str,
+    trials: int,
+    reps: int,
+    seed0: int,
+    repairs_per_trial: int = 4,
+    stop_sigma: float = 3.0,
+) -> dict[str, list[float]]:
+    """Spots learned from PLACED trials: generators drawn 7 of ``n_places`` per trial, ``repairs_per_trial`` of them
+    repaired, the trial placed wrongly with probability ``p_wrong`` (``mode`` "random": an arbitrary rotation +
+    shift; "twin": the outline's own 180 deg twin about the map centre - a systematic error). A spot = stops of >= 2
+    trials within 5 m. Score: expected log2 likelihood ratio AT THE TRUTH of one repair against the learned list
+    (honest mixture with p_unknown = 1 - spots / places, clipped 0.1..0.9) - negative when the list misleads - and
+    the same score at the truth's 180 deg twin (equal scores = the list cannot break that symmetry)."""
+    H, W = geo.shape
+    jj, ii = np.meshgrid(np.arange(W), np.arange(H))
+    cx = ((jj - PAD + 0.5) * RES)[geo.walk]
+    cy = ((ii - PAD + 0.5) * RES)[geo.walk]
+    area = cx.size * RES * RES
+    ctr = np.array([geo.w_m / 2, geo.h_m / 2])
+    se2 = stop_sigma**2 + STANDOFF**2
+    out: dict[str, list[float]] = {
+        "bits": [0.0] * trials,
+        "bits_twin": [0.0] * trials,
+        "spots": [0.0] * trials,
+        "false": [0.0] * trials,
+    }
+    for r in range(reps):
+        rng = np.random.default_rng(seed0 + r)
+        places = _sample_points(rng, geo, n_places, 12.0, 4.0)
+        stops: list[tuple[int, np.ndarray]] = []
+        for t in range(trials):
+            rep = rng.choice(rng.choice(n_places, N_SPAWNED, replace=False), repairs_per_trial, replace=False)
+            pts = places[rep] + rng.normal(0, stop_sigma, (repairs_per_trial, 2))
+            if rng.uniform() < p_wrong:
+                if mode == "twin":
+                    pts = 2 * ctr - pts
+                else:
+                    a = math.radians(rng.uniform(30, 330))
+                    R = np.array([[math.cos(a), -math.sin(a)], [math.sin(a), math.cos(a)]])
+                    pts = (pts - ctr) @ R.T + ctr + rng.normal(0, 15, 2)
+            stops += [(t, p) for p in pts]
+            # cluster: greedy, 5 m, >= 2 distinct trials
+            P = np.array([p for _, p in stops])
+            T_ = np.array([k for k, _ in stops])
+            used = np.zeros(len(P), dtype=bool)
+            spots = []
+            for i in range(len(P)):
+                if used[i]:
+                    continue
+                near = (~used) & (np.hypot(*(P - P[i]).T) <= 5.0)
+                if len(set(T_[near])) >= 2:
+                    spots.append(P[near].mean(axis=0))
+                    used |= near
+            L = np.array(spots).reshape(-1, 2)
+            u = float(np.clip(1 - len(L) / n_places, 0.1, 0.9)) if len(L) else 1.0
+
+            def score(g: np.ndarray, L: np.ndarray = L, u: float = u) -> float:
+                if len(L) == 0:
+                    return 0.0
+                dens = np.mean(
+                    np.exp(-0.5 * ((g[0] - L[:, 0]) ** 2 + (g[1] - L[:, 1]) ** 2) / se2) / (2 * math.pi * se2)
+                )
+                cell = np.mean(
+                    np.exp(-0.5 * ((cx[:, None] - L[None, :, 0]) ** 2 + (cy[:, None] - L[None, :, 1]) ** 2) / se2),
+                    axis=1,
+                ) / (2 * math.pi * se2)
+                norm = (1 - u) * float(cell.sum()) * RES * RES / area + u  # mass inside the outline / area
+                return math.log2(((1 - u) * dens * area + u) / norm)
+
+            out["bits"][t] += float(np.mean([score(g) for g in places])) / reps
+            out["bits_twin"][t] += float(np.mean([score(2 * ctr - g) for g in places])) / reps
+            out["spots"][t] += len(L) / reps
+            d_true = [np.min(np.hypot(*(places - q).T)) for q in L]
+            out["false"][t] += (sum(1 for d in d_true if d > 5.0) / max(1, len(L))) / reps
     return out
 
 
@@ -1014,6 +1154,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--list", action="store_true")
     ap.add_argument("--symmetry", action="store_true")
     ap.add_argument("--revisits", action="store_true", help="count revisit opportunities in the truth routes")
+    ap.add_argument("--learn-spots", action="store_true", help="spots learned from placed trials (section 2.5)")
     a = ap.parse_args(argv)
     if a.list:
         for r in ROWS.values():
@@ -1021,6 +1162,21 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     _below_normal()
     maps = [m.strip() for m in a.maps.split(",") if m.strip()]
+    if a.learn_spots:
+        for m in maps:
+            geo = load_map(m)
+            for n_places in (14, 24):
+                for mode in ("random", "twin"):
+                    for pw in (0.0, 0.3, 0.5, 0.7):
+                        res = learn_spots_study(geo, n_places, pw, mode, 20, a.seeds, a.seed0)
+                        pick = (0, 1, 2, 4, 9, 19)
+                        cells = " ".join(
+                            f"T{t + 1}:{res['bits'][t]:+.2f}/{res['bits_twin'][t]:+.2f}"
+                            f"({res['spots'][t]:.0f},{res['false'][t]:.0%})"
+                            for t in pick
+                        )
+                        print(f"{m} N={n_places} {mode:6} p={pw:.1f}  {cells}", flush=True)
+        return 0
     if a.symmetry:
         for m in maps:
             geo = load_map(m)
