@@ -441,3 +441,8 @@ quit, tell me the folder name." Recordings land in `%LOCALAPPDATA%\DeadByMapper\
 - Straight from the scoreboard into a trial is SPECTATE: another player's camera, REPAIR labels and status. Only a lobby or a loading screen makes the next
   trial the player's own (`MatchModel.own_trial`); blinding the player's own trial would be the worse fault, so either of the two is enough.
 - Long lane jobs on the owner's PC: 8 GB of commit free before a start, batches from disk, and a watch on the job: one training run held 13.5 GB.
+- The mouse turn rate is not constant per machine: on the desktop it was about 0 % off on 2026-11-09/10, +9..10 % on two sessions of 2026-11-11, +5 % on
+  11-12, with identical game settings (cause unknown; the laptop stays within about 4 %). An error that flips its sign with the direction of the turn is a
+  scale, not an event. In `rate_rows.json`-like tables check whether a column is the picture's yaw or the error before reading it.
+- `cmd; tail log` reports the tail's exit code: keep `rc=$?` of the test run and print it, or a failed suite reads as "exit 0".
+- Score a method on trials that were not picked for being long: "the 8 longest" gave 20 closures, 17 others none.
