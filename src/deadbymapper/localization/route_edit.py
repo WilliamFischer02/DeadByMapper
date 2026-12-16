@@ -215,35 +215,20 @@ class Proposal:
 
 
 # --------------------------------------------------------------------- entry points (reference versions until merged)
-def group_objects(inp: RouteInput, edit: RouteEdit | None = None, *, merge_m: float = 6.0) -> tuple[ObjectGroup, ...]:
-    """REFERENCE (lane ``tether`` replaces it): visits within ``merge_m`` in one piece, then joins and splits."""
-    piece = {i: k for k, (a, b) in enumerate(inp.pieces) for i in (a, b - 1)}
-    starts = sorted(piece)
-    groups: list[tuple[str, int, float, float, list[float]]] = []
-    joins, splits = (edit.joins, edit.splits) if edit is not None else ((), ())
+def group_objects(
+    inp: RouteInput, edit: RouteEdit | None = None, *, merge_m: float = 6.0,
+    counter: Sequence[tuple[float, int]] = (), extra: Sequence[tuple[float, float, str]] = (),
+) -> tuple[ObjectGroup, ...]:  # fmt: skip
+    """The trial's generators and gates, every visit in one: ``localization/route_objects.group`` (lane ``tether``) -
+    the live pane's rule replayed over the whole trial, then the player's joins and splits. ``counter``: the HUD
+    generator counter readings (trial seconds, remaining) - a generator finished while the player was at it offers no
+    REPAIR any more; ``extra``: more visits (t0, t1, kind), e.g. F10 marks. ``merge_m`` is no longer used (the
+    allowance grows with the metres walked since the last visit). A group with ``sure`` below
+    ``route_objects.APPLY_SURE`` is a proposal."""
+    from .route_objects import group
 
-    def same(a: float, b: float) -> bool:
-        return any(a in j and b in j for j in joins)
-
-    for t0, _t1, what in inp.stops:
-        if what not in ("generator", "exit_gate"):
-            continue
-        x, y = float(np.interp(t0, inp.t, inp.x)), float(np.interp(t0, inp.t, inp.y))
-        i = int(np.searchsorted(inp.t, t0))
-        p = piece[starts[max(int(np.searchsorted(starts, i, side="right")) - 1, 0)]] if starts else 0
-        hit = next(
-            (
-                g for g in groups
-                if g[0] == what and (any(same(v, t0) for v in g[4]) or (
-                    t0 not in splits and g[1] == p and math.hypot(g[2] - x, g[3] - y) < merge_m))
-            ),
-            None,
-        )  # fmt: skip
-        if hit is not None:
-            hit[4].append(t0)
-        else:
-            groups.append((what, p, x, y, [t0]))
-    return tuple(ObjectGroup(g[0], tuple(g[4])) for g in groups)
+    del merge_m
+    return group(inp, edit, counter=counter, extra=extra)
 
 
 def _rigid(p: F64, q: F64, w: F64, psi: float, scale: float) -> tuple[float, float, float]:
