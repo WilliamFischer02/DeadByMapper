@@ -100,10 +100,15 @@ class PerceptionService(Service):
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         # the vault / pallet key(s) as bound in the KeyMap (never a fixed code)
-        self.act_vks = frozenset((keymap or KeyMap.load()).bindings.get(Action.RUSH, ()))
+        km = keymap or KeyMap.load()
+        self.act_vks = frozenset(km.bindings.get(Action.RUSH, ()))
+        # the movement keys: only whether one is held (the checkpoint tracker: did the player walk away?)
+        moves = (Action.MOVE_FORWARD, Action.MOVE_BACK, Action.MOVE_LEFT, Action.MOVE_RIGHT)
+        self.move_vks = frozenset().union(*(km.bindings.get(a, ()) for a in moves))
         self._held: set[int] = set()
+        self._move_held: set[int] = set()
         self._presses: deque[int] = deque(maxlen=64)
-        self._unsub = bus.subscribe(KeyEvent, self._on_key) if self.act_vks else None
+        self._unsub = bus.subscribe(KeyEvent, self._on_key) if (self.act_vks or self.move_vks) else None
 
     # ------------------------------------------------------------------ lifecycle
     def start(self) -> None:
@@ -112,7 +117,10 @@ class PerceptionService(Service):
         self._thread.start()
 
     def _on_key(self, e: KeyEvent) -> None:
-        """Bus handler (< 1 ms): remember when the vault / pallet key went down; auto-repeat is not a press."""
+        """Bus handler (< 1 ms): remember when the vault / pallet key went down (auto-repeat is not a press) and
+        whether a movement key is held."""
+        if e.vk in self.move_vks:
+            (self._move_held.add if e.down else self._move_held.discard)(e.vk)
         if e.vk not in self.act_vks:
             return
         if not e.down:
@@ -226,6 +234,8 @@ class PerceptionService(Service):
             self.pipeline = self._build()
         while self._presses:
             self.pipeline.on_press(self._presses.popleft())
+        if self.move_vks:
+            self.pipeline.on_move(bool(self._move_held))
         try:
             r = self.pipeline.process(image, ts_ns)
         except Exception as exc:

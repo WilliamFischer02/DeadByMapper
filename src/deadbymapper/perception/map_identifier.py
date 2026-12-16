@@ -34,6 +34,7 @@ from ..core.events import (
     UserMapOverride,
 )
 from ..world.map_registry import MapRegistry
+from .map_title import title_consensus
 
 log = logging.getLogger(__name__)
 
@@ -61,6 +62,7 @@ class MapIdentifier:
         self.current: str | None = None
         self.current_source: MapSource | None = None
         self._ocr_votes: dict[str, list[float]] = defaultdict(list)
+        self._tops: dict[int, tuple[str | None, float]] = {}  # per title read (its ts): the best candidate (weak consensus)
         self.shown: str | None = None  # the map the rest of the app holds (whoever published it)
         self._state = MatchState.OFFLINE
         self._left_trial_ns: int | None = None  # IN_MATCH was left then and no map has come since
@@ -92,6 +94,7 @@ class MapIdentifier:
             self.current = None
             self.current_source = None
             self._ocr_votes.clear()
+            self._tops.clear()
         # ``_left_trial_ns``: the trial the shown map belongs to was left then, and no map has come since.
         stale = self._left_trial_ns is not None and e.ts_ns - self._left_trial_ns >= NEW_TRIAL_GAP_NS
         if e.state == MatchState.IN_MATCH:
@@ -103,6 +106,7 @@ class MapIdentifier:
             self._left_trial_ns = e.ts_ns
         elif e.state == MatchState.LOADING and prev != MatchState.LOADING:
             self._ocr_votes.clear()  # whatever was read before the loading screen was not this trial's title
+            self._tops.clear()
             if stale:
                 self._clear(e.ts_ns, "the next trial is loading")
 
@@ -110,6 +114,7 @@ class MapIdentifier:
         self.current = None
         self.current_source = None
         self._ocr_votes.clear()
+        self._tops.clear()
         if self.shown is None:
             return
         log.info("map cleared (%s): %s", self.shown, reason)
@@ -145,6 +150,10 @@ class MapIdentifier:
                 self._identify(e.map_id, e.confidence, e.source, e.ts_ns)
         elif e.source in (MapSource.OCR_INTRO, MapSource.OCR_MENU, MapSource.VISUAL):
             self._ocr_votes[e.map_id].append(e.confidence)
+            # one title read = the candidates of one ts; a read with a runner-up within the ambiguity margin
+            # (the reader passes only those) names no map for the weak rule (RPD / East Wing / West Wing)
+            top = self._tops.get(e.ts_ns)
+            self._tops[e.ts_ns] = (e.map_id, e.confidence) if top is None else (None, max(top[1], e.confidence))
             ranked = sorted(((max(v), len(v), mid) for mid, v in self._ocr_votes.items()), reverse=True)
             best_score, best_n, best_id = ranked[0]
             if len(ranked) > 1 and best_score - ranked[1][0] < AMBIGUITY_MARGIN and best_score >= OCR_ACCEPT:
@@ -153,6 +162,11 @@ class MapIdentifier:
                 return
             if best_score >= OCR_ACCEPT and (best_n >= OCR_READS or best_score >= 0.97):
                 self._identify(best_id, best_score, e.source, e.ts_ns)
+                return
+            # weak consensus: the same map on top of many fragmentary reads (map_title.title_consensus)
+            got = title_consensus([(m, c * 100.0) for m, c in self._tops.values()])
+            if got is not None and got[2] == "weak" and self.current is None:
+                self._identify(got[0], got[1], e.source, e.ts_ns)
 
     def _identify(self, map_id: str, confidence: float, source: MapSource, ts_ns: int) -> None:
         if map_id not in self.registry:

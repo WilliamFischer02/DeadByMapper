@@ -3,11 +3,15 @@ timeline items (schema: learning/labels.py; plus the ``terror`` kind added by th
 
     {"kind": "state", "t_ns", "state": "menu"|"lobby"|"loading"|"intro"|"in_match"|"post_match", "conf"}
     {"kind": "trial", "index", "start_ns", "end_ns", "role", "map_id", "map_text", "map_score", "outcome"}
+        (+ m14: "map_why" when no map: "title not seen" | "title unreadable" | "unlisted", and "map_unlisted":
+        the id of an unlisted map - a hash, never the text read; map_title.unlisted_id_of)
     {"kind": "gen_counter", "t_ns", "remaining", "conf"}
     {"kind": "interaction", "t0_ns", "t1_ns", "what", "conf"}           (+ "detail": "being_healed")
     {"kind": "status", "t_ns", "status", "conf"}                         (+ "hook": n for hooked)
     {"kind": "cue", "t_ns", "cue", "conf"}                               (+ "detail": "slot 2")
     {"kind": "terror", "t_ns", "present", "bpm", "level", "conf"}        NEW, on change + every 5 s
+    {"kind": "checkpoint", "t_ns", "what", "visit", "conf", "source"}    NEW (m14): the player stood at a
+        generator / exit-gate switch / hook - one item per visit, at its first evidence (checkpoints.py)
     {"kind": "trial_fragment", "start_ns", "end_ns", "map_id", "why"}    a "trial" shorter than
         MIN_TRIAL_S (a session that rotated mid-trial, a lost connection): NOT a trial item, so no
         learner treats it as play (a 7.5 s fragment once corrupted the learned turn rate)
@@ -79,6 +83,7 @@ class TimelineBuilder:
         self._terror_present: bool | None = None
         self._terror_last_ns = -(10**18)
         self._last_ts = 0
+        self._pipeline: PerceptionPipeline | None = None  # for the title reader's verdict when a trial closes
 
     def _state(self, r: FrameResult) -> None:
         lab = r.reading.label
@@ -165,6 +170,18 @@ class TimelineBuilder:
             self._hooks = 0
         for e in r.events:
             self._event(e)
+        self._pipeline = pipeline
+        for c in r.checkpoints:
+            self.items.append(
+                {
+                    "kind": "checkpoint",
+                    "t_ns": c.ts_ns,
+                    "what": str(c.kind),
+                    "visit": c.visit,
+                    "conf": round(c.confidence, 3),
+                    "source": c.source,
+                }
+            )
         if self._trial is not None:
             if r.in_trial and r.reading.label != "menu":  # an Esc menu over the trial does not extend it
                 self._trial["end_ns"] = ts
@@ -194,6 +211,13 @@ class TimelineBuilder:
                 self.items.append(item)
             self._open.clear()
             t = self._trial
+            p = self._pipeline
+            if not t["map_id"] and p is not None:
+                unlisted = p.title.unlisted_id()
+                if unlisted:
+                    t["map_why"], t["map_unlisted"] = "unlisted", unlisted
+                else:
+                    t["map_why"] = "title unreadable" if p.title.title_seen else "title not seen"
             if (t["end_ns"] - t["start_ns"]) / 1e9 < self.min_trial_s:
                 self.items.append(
                     {
