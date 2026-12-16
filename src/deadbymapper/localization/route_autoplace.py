@@ -89,6 +89,7 @@ GENS_APART_M = 12.0  # ... and different generators stand at least this far apar
 GENS_BETWEEN_NATS = 1.5  # cost of a pair in between (neither one nor two generators)
 GATE_SAME_M = 8.0
 THIRD_GATE_NATS = 3.0  # cost of every gate place beyond two
+LIST_TRUST = 0.7  # prior that the list of places holds for this trial at all (else it says nothing)
 TEMPER = 1.0  # all evidence x 1/TEMPER (the share calibration, tools/bench_autoplace.py calib)
 
 # ------------------------------------------------------------------------------------------------- the answer
@@ -467,7 +468,8 @@ class _Problem:
         self.shape = (S, T, self.f.h, self.f.w)
 
     # ------------------------------------------------------------------ unary
-    def unary(self, seg: _Seg) -> F32:
+    def unary(self, seg: _Seg) -> tuple[F32, F32 | None]:
+        """(every term but the generator places, the generator places' term or None)."""
         f, terms = self.f, self.terms
         S, T, H, W = self.shape
         U = np.zeros(self.shape, np.float32)
@@ -483,6 +485,7 @@ class _Problem:
                 U -= self._correlate(cost, seg.path[sel], seg.radius)
         # objects: a slice of their field per (scale, turn)
         fields: list[tuple[F32, F64]] = []
+        gfields: list[tuple[F32, F64]] = []
         gate_ll = _gate_ll(f) if terms.gates > 0 else None
         for kind, off, rs in seg.objs:
             if kind == "exit_gate" and gate_ll is not None:
@@ -490,15 +493,18 @@ class _Problem:
             elif kind == "generator":
                 g = _gen_mix(f, self.places, rs)
                 if g is not None:
-                    fields.append((g, off))
+                    gfields.append((g, off))
         if self.escaped and terms.escape > 0 and seg is self.segs[-1] and self.exit_t is not None:
             fields.append((_escape_ll(f) * np.float32(terms.escape), seg.path[-1]))
-        for fld, off in fields:
-            dy, dx = _shift_cells(off[None, :], self.scales, self.cos, self.sin)
-            for s in range(S):
-                for t in range(T):
-                    a, b = P + int(dy[s, t, 0]), P + int(dx[s, t, 0])
-                    U[s, t] += fld[a : a + H, b : b + W]
+        G = np.zeros(self.shape, np.float32) if gfields else None
+        for dest, flds in ((U, fields), (G, gfields)):
+            for fld, off in flds:
+                assert dest is not None
+                dy, dx = _shift_cells(off[None, :], self.scales, self.cos, self.sin)
+                for s in range(S):
+                    for t in range(T):
+                        a, b = P + int(dy[s, t, 0]), P + int(dx[s, t, 0])
+                        dest[s, t] += fld[a : a + H, b : b + W]
         # the player's anchors: hard evidence, analytic on the grid
         if terms.anchors > 0 and seg.anchors:
             X, Y = f.xs(), f.ys()
@@ -511,7 +517,9 @@ class _Problem:
                 U += (-0.5 * (ex + ey) / var * terms.anchors).astype(np.float32)
         if TEMPER != 1.0:
             U *= np.float32(1.0 / TEMPER)
-        return U
+            if G is not None:
+                G *= np.float32(1.0 / TEMPER)
+        return U, G
 
     def _correlate(self, fld: F32, pts: F64, radius: float) -> F32:
         f = self.f
@@ -825,8 +833,8 @@ def _run(
     """The proposals and the posterior spread of the route's place per moment (``ask_next``). The last two runs are
     kept in memory, keyed by the identity of the input objects (the page asks both for one opened trial)."""
     src = ident if ident is not None else (learned_spots, None)
-    key = (id(inp), id(m), m.id, id(src[0]), src[1], edit, int(limit), exit_t, escaped, terms, SEG_M, SCALE_BANK,
-           TEMPER)  # fmt: skip
+    consts = (SEG_M, SCALE_BANK, LIST_TRUST, TEMPER)
+    key = (id(inp), id(m), m.id, id(src[0]), src[1], edit, int(limit), exit_t, escaped, terms, consts)
     hit = _RUNS.get(key)
     if hit is not None:
         _RUNS.move_to_end(key)
@@ -836,6 +844,18 @@ def _run(
     while len(_RUNS) > 2:
         _RUNS.popitem(last=False)
     return got
+
+
+@dataclass
+class _Model:
+    """One reading of the evidence (with / without the list of places) and its chain."""
+
+    logw: float  # log prior + log evidence
+    U: list[F32]
+    alphas: list[F32]
+    betas: list[F32]
+    tot: float  # log evidence (over scales)
+    w: float = 0.0  # posterior weight
 
 
 def _compute(
@@ -854,21 +874,44 @@ def _compute(
     pr = _Problem(inp, m, learned_spots, edit, exit_t, escaped, terms)
     if not pr.segs:
         return (), None
-    U = []
+    base, gens = [], []
     for seg in pr.segs:
-        U.append(pr.unary(seg))
+        u, g = pr.unary(seg)
+        base.append(u)
+        gens.append(g)
         if checkpoint is not None:
             checkpoint()
-    alphas, logz = pr.forward(U)
-    betas = pr.backward(U)
-    tot = _lse(logz + pr.log_prior_s)
-    if not math.isfinite(tot):
+    with_list = [u if g is None else u + g for u, g in zip(base, gens, strict=True)]
+    # The list of places may be wrong for this trial as a whole (shuffled, another layout): a mixture of "the list
+    # holds" (prior LIST_TRUST) and "it says nothing", weighted by how well each explains the trial.
+    variants = [(math.log(LIST_TRUST), with_list), (math.log(1.0 - LIST_TRUST), base)]
+    if LIST_TRUST >= 1.0 or all(g is None for g in gens):
+        variants = [(0.0, with_list)]
+    models = []
+    for lw, U_m in variants:
+        al, lz = pr.forward(U_m)
+        t_m = _lse(lz + pr.log_prior_s)
+        if math.isfinite(t_m):
+            models.append(_Model(lw + t_m, U_m, al, pr.backward(U_m), t_m))
+    if not models:
         return (), None
-    w_s = (pr.log_prior_s - tot).astype(np.float32)[:, None, None, None]
-    margs = [a + b + w_s for a, b in zip(alphas, betas, strict=True)]  # log marginal per segment (all scales)
+    tot = _lse(np.array([md.logw for md in models]))
+    for md in models:
+        md.w = math.exp(md.logw - tot)
+    margs = []
+    for q in range(len(pr.segs)):
+        parts = [
+            (md.alphas[q] + md.betas[q] + ((pr.log_prior_s - md.tot).astype(np.float32) + np.float32(math.log(md.w)))
+             [:, None, None, None])
+            for md in models if md.w > 1e-12
+        ]  # fmt: skip
+        margs.append(parts[0] if len(parts) == 1 else np.logaddexp(parts[0], parts[1]))  # log marginal (all scales)
+    main = max(models, key=lambda md: md.w)
+    U, alphas, betas = main.U, main.alphas, main.betas
 
     # families of every segment; the lead is the most uncertain one worth judging
-    def families(q: int, n: int) -> list[tuple[float, tuple[int, int, int, int]]]:
+    def families(q: int, n: int) -> list[tuple[float, tuple[int, int, int, int], NDArray[np.bool_]]]:
+        """Disjoint families of segment q, heaviest first: (mass, best pose, cells)."""
         lp = margs[q]
         alive = np.ones(lp.shape, bool)
         out = []
@@ -881,47 +924,53 @@ def _compute(
             cx, cy = pr.centre_of(pr.segs[q], s, t, i, j)
             mask = pr.family_mask(pr.segs[q], cx, cy, float(pr.thetas[t])) & alive
             mass = math.exp(_lse(lp[mask])) if mask.any() else 0.0
-            out.append((mass, (int(s), int(t), int(i), int(j))))
+            out.append((mass, (int(s), int(t), int(i), int(j)), mask))
             alive &= ~mask
             if mass < 1e-4:
                 break
         return out
 
-    top_mass = []
-    for q in range(len(pr.segs)):
-        f1 = families(q, 1)
-        top_mass.append(f1[0][0] if f1 else 1.0)
-    judged = [q for q, sg in enumerate(pr.segs) if sg.length >= 10.0] or [0]
-    lead = min(judged, key=lambda q: (top_mass[q], q))
-    fams = families(lead, max(int(limit), 1) + 1)
-    fams = [f for f in fams if f[0] >= 0.01 * fams[0][0]] if fams else fams
-
-    placed: list[list[tuple[int, int, int, int]]] = []
-    for _mass, pose in fams:
-        chain = _complete(pr, U, alphas, betas, lead, pose)
-        if chain not in placed:
-            placed.append(chain)
-    # The share of a proposal: P(every piece is where it says), each piece judged at its middle segment (the
-    # page's "right": within SAME_M / SAME_DEG). Exact: Z restricted at those segments / Z.
+    # Every piece is judged at its middle segment (the page's "right": within SAME_M / SAME_DEG there). The
+    # proposals are the disjoint families of the most uncertain of those, each completed by the best placement of
+    # every other segment; a proposal's share = P(every piece's middle is in its family), exact: Z restricted / Z.
     reps = []
     for k in sorted({sg.piece for sg in pr.segs}):
         qs = [q for q, sg in enumerate(pr.segs) if sg.piece == k]
         mid = 0.5 * (pr.inp.length[pr.segs[qs[0]].i0] + pr.inp.length[pr.segs[qs[-1]].i1 - 1])
         reps.append(next((q for q in qs if pr.inp.length[pr.segs[q].i1 - 1] >= mid), qs[-1]))
+    top_mass = {}
+    for q in reps:
+        f1 = families(q, 1)
+        top_mass[q] = f1[0][0] if f1 else 1.0
+    judged = [q for q in reps if pr.segs[q].length >= 10.0] or reps
+    lead = min(judged, key=lambda q: (top_mass[q], q))
+    fams = families(lead, max(int(limit), 1) + 1)
+    fams = [f for f in fams if f[0] >= 0.01 * fams[0][0]] if fams else fams
+
+    placed: list[tuple[list[tuple[int, int, int, int]], float, NDArray[np.bool_]]] = []
+    for mass, pose, fmask in fams:
+        chain = _complete(pr, U, alphas, betas, lead, pose)
+        if all(chain != c for c, _m, _f in placed):
+            placed.append((chain, mass, fmask))
     results = []
-    for chain in placed:
+    for chain, mass, fmask in placed:
         masks = {}
         for q in range(len(pr.segs)):
             s, t, i, j = chain[q]
             cx, cy = pr.centre_of(pr.segs[q], s, t, i, j)
             masks[q] = pr.family_mask(pr.segs[q], cx, cy, float(pr.thetas[t]))
         piece_share = tuple(min(math.exp(_lse(margs[q][masks[q]])), 1.0) for q in range(len(pr.segs)))
+        masks[lead] = fmask  # disjoint between proposals: the shares add up to at most 1
         if len(reps) == 1:
-            share = piece_share[reps[0]]
+            share = mass
         else:
-            Ur = [np.where(masks[q], u, -np.inf).astype(np.float32) if q in reps else u for q, u in enumerate(U)]
-            _, lzr = pr.forward(Ur, reps[0], alphas)
-            share = math.exp(min(_lse(lzr + pr.log_prior_s) - tot, 0.0))
+            share = 0.0
+            for md in models:
+                if md.w < 1e-6:
+                    continue
+                Ur = [np.where(masks[q], u, -np.inf).astype(np.float32) if q in reps else u for q, u in enumerate(md.U)]
+                _, lzr = pr.forward(Ur, reps[0], md.alphas)
+                share += md.w * math.exp(min(_lse(lzr + pr.log_prior_s) - md.tot, 0.0))
         results.append((share, chain, piece_share))
     results = _cross_terms(pr, results)
     results.sort(key=lambda r: -r[0])
@@ -1113,7 +1162,7 @@ def _cross_terms(
     """Objects of DIFFERENT pieces: one generator re-visited or two apart; at most two gates. The chain cannot hold
     these (they join pieces that are not neighbours), so each proposal's share is reweighted by them and the
     proposals keep their total."""
-    if len(pr.segs) < 2 or not results:
+    if len({sg.piece for sg in pr.segs}) < 2 or not results:
         return results
     out = []
     for share, chain, ps in results:
@@ -1126,7 +1175,7 @@ def _cross_terms(
                 p = seg.start + off
                 x, y = _apply(pose, np.array([p[0]]), np.array([p[1]]))
                 if kind == "generator":
-                    gens.append((q, float(x[0]), float(y[0])))
+                    gens.append((seg.piece, float(x[0]), float(y[0])))
                 elif kind == "exit_gate":
                     gates.append((float(x[0]), float(y[0])))
         c = 0.0

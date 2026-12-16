@@ -86,7 +86,8 @@ WRONG_MAP = {  # a different outline of similar size
 ABLATE = ("outline", "gates", "escape", "learned", "published", "links", "gens_apart", "two_gates")
 # module constants switched for a row: "rigid" = whole pieces (no segments), "scale1" = no size bank
 CONST_ROWS: dict[str, dict[str, Any]] = {"rigid": {"SEG_M": 0.0}, "scale1": {"SCALE_BANK": (1.0,)},
-                                         "seg120": {"SEG_M": 120.0}, "seg50": {"SEG_M": 50.0}}  # fmt: skip
+                                         "seg120": {"SEG_M": 120.0}, "seg50": {"SEG_M": 50.0},
+                                         "trust1": {"LIST_TRUST": 1.0}}  # fmt: skip
 
 
 # ============================================================================ worlds and trials
@@ -361,6 +362,9 @@ def sim(args: argparse.Namespace) -> int:
             for name, consts in CONST_ROWS.items():
                 with const(consts):
                     rows[f"ablate/{name}"] = run_mine(tr, tr.base, lists["miss25"], None, ap.DEFAULT_TERMS)
+                    if name == "trust1":  # the list believed whole: the controls again
+                        for lk in ("shuffled", "wrong", "pool"):
+                            rows[f"ablate/trust1-{lk}"] = run_mine(tr, tr.base, lists[lk], None, ap.DEFAULT_TERMS)
         if args.anchors:
             for lk in ("none", "miss25"):
                 for k in (1, 2, 3):
