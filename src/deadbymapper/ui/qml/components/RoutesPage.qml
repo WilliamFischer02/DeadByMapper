@@ -351,7 +351,7 @@ Item {
             readonly property int bottomH: summaryH + 8 + actionsRow.height
             readonly property int mainH: height - bottomH - 12
             // side by side down to the smallest window: stacked, the map would be a strip
-            readonly property bool wide: width >= 540
+            readonly property bool wide: width >= 460  // 900x600 window: ~500 px here, map and video both above the fold
             readonly property int extrasH: stripH + 8 + 16 + 8 + under.height + 8
             readonly property int stripH: proposalStrip.visible ? 32 : 0
             // the map is the work: a little more than half, about square
@@ -409,7 +409,7 @@ Item {
                         font.pixelSize: 12
                     }
                     Repeater {
-                        model: (page.ev.proposals || []).slice(0, mapCol.width >= 420 ? 4 : 2)
+                        model: (page.ev.proposals || []).slice(0, mapCol.width >= 420 ? 4 : 1)
                         ActionButton {
                             objectName: "proposal" + index
                             height: 28
