@@ -54,11 +54,16 @@ it has not recorded a real match yet.
 - `m14/integrity`: seven faults found by a read-only structure review, all confirmed with failing tests first.
 - BLAS pool capped in `__main__` (757 -> 50 MB of commit per process). Perf lane's ranked list: scratchpad only, the rest of it is below.
 - `tools/corner_fit.py --session`: F8 pressed in four outer corners in a row = a true pose track offline (turn rate, speed, outline scale).
-**Running:** endless animations out of the UI (`m14/ui`; the idle app uses half a core for a pulsing pip), loop closures live (`m14/landmarks`),
-aggregate once per batch (`m14/integrity`), review 17.
-**Next:** full suite, build, install when the owner closes the app, `recorder.ps1 update`, merge into main. Then loop closures (revisit gap halved on
-8 held-out trials, 0 wrong links; only 2 of 22 breaks linked so far), capture at 15 fps after a live check, the rest of the perf list, split of
-`bridge.py`, dead settings, test and research modules out of the exe.
+- Nothing animates while nothing changes (idle dashboard 109 -> 0 fps offscreen); the owner's CPU with the game closed is to be read on their screen.
+- Reviews 17 and 18: PASS WITH FIXES, all fixed (SPECTATE after an unread death wiped the own trial; a purge of foreign sound was deferred).
+- Heavy learner sections are rebuilt once per queue; `audio_cues.aggregate` 431 -> 102 s under the profiler, section byte-identical.
+**READY TO INSTALL: `e46ec57`**: 1559 passed / 2 skipped, smoke test exit 0, hand-over to the recorder 3 of 3 in a throw-away folder, exe sha256
+`b5820485...`, 276.9 MB, copy in scratchpad `lead/rel_e46ec57`. Never seen on the owner's screen or in a real match.
+**Negative results of the night (do not repeat):** live loop closures (`m14/landmarks`) stay OFF: the first 8 trials were the longest ones; on 17 others 0
+confirmed in the offline harness, 1 link in 45 breaks, about 10 points of a core, 8.2 -> 7.6 m on one trial. Speeds and turn rate fitted to the closures: no held-out gain
+on the laptop (6.6 -> 7.2 m), so the motion model stays; today's turn rate and walk speed agree with the closures.
+**Running:** where the counted heading is lost in chases (`m14/odometry`); loop closures as an offline tool (`m14/landmarks`).
+**Next:** install when the owner closes the app, `recorder.ps1 update`, merge into main; then capture at 15 fps after a live check, split of `bridge.py`.
 **Needs from the user:** close the app once; look at the 3-D map and the side screen; later perhaps F8 at outer corners (instructions follow).
 
 ---
