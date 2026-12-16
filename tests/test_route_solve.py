@@ -388,8 +388,9 @@ def test_route_input_arrays_fills_exit_time_escape_and_drops_hooked_turns():
     cam = (t * 10.0) % 360.0  # wrapped, 10 deg/s
     statuses = [(0.0, "healthy"), (20.0, "carried"), (30.0, "hooked"), (40.0, "injured"), (95.0, "escaped")]
     stops = [(10.0, 15.0, "generator"), (80.0, 85.0, "exit_gate"), (50.0, 52.0, "heal")]
+    marks = [(81.0, "exit_gate"), (60.0, "corner")]
     inp = rs.route_input_arrays(t, x, y, ln, statuses=statuses, stops=stops, heading_t=t, heading_deg=cam,
-                                counter=[(5.0, 5), (70.0, 0)], marks=[(81.0, "exit_gate"), (60.0, "corner")])  # fmt: skip
+                                counter=[(5.0, 5), (70.0, 0)], marks=marks)  # fmt: skip
     assert inp.escaped and inp.exit_t is not None and inp.exit_t <= 81.0
     assert [s[2] for s in inp.stops] == ["generator", "exit_gate"] and inp.marks == ((81.0, "exit_gate"),)
     assert inp.gaps and inp.gaps[0].t0 == 20.0
