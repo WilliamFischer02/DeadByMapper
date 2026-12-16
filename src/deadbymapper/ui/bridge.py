@@ -9,23 +9,18 @@ Performance rules
 
 from __future__ import annotations
 
-import dataclasses
-import itertools
 import logging
 import math
 import threading
 import time
-from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
+from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
-from ..app import TEST_MAP_ID, App, AppSnapshot
+from ..app import App, AppSnapshot
 from ..config.paths import overlays_dir
 from ..core.events import (
     MatchState,
-    PlayerStatus,
-    PoseStatus,
     Role,
     UserFix,
     UserHeadingFix,
@@ -33,8 +28,6 @@ from ..core.events import (
     UserMarkGenerator,
     UserTrialControl,
 )
-from ..learning.readiness import Readiness, ReadinessInput, readiness
-from ..learning.view import LearnView, MapProgress, map_progress, training_pace
 from ..localization.route_bend import KNOT_KINDS, pins_from
 from ..world.map_model import MapData
 from . import around as ar
@@ -54,58 +47,107 @@ from .playback import (
     step_target,
 )
 from .quality import checkpoints_of, quality_view
+from .views.around_you import EMPTY_AROUND, around_at, around_content, review_for_view
+from .views.calibration import DPC_MAX, DPC_MIN, calibration_view_dict, parse_turn_rate
+from .views.common import _f, _i, _plain
+from .views.finds import (
+    MAPPED_STATUSES,
+    NOTED_KINDS,
+    discovered_view,
+    drawn_finds,
+    mark_where,
+    noted_view,
+    regions_view,
+    route_to_map,
+)
+from .views.health import chips_view, link_view
+from .views.learning import FOOTAGE_GB, activity_view, learn_view_dict, map_training
+from .views.library import TEST_GROUP, library_view, pickable_maps
+from .views.live import (
+    beat_at,
+    crumbs_view,
+    gates_view,
+    gens_view,
+    hud_view,
+    hyp_view,
+    player_view,
+    route_points_view,
+    terror_view,
+    trail_view,
+)
+from .views.map3d_layers import (
+    EMPTY_MAP3D,
+    _inside,
+    map3d_dot,
+    map3d_finds,
+    map3d_spots,
+    page_map3d,
+)
+from .views.maps import (
+    EMPTY_MAP_VIEW,
+    clip_to_polygon,
+    map_view,
+    overlay_view,
+    route_map_view,
+    tile_view,
+    zone_dividers,
+)
+from .views.pane import (
+    PANE_MODES,
+    PANE_OPACITY_MAX,
+    PANE_OPACITY_MIN,
+    clamp_opacity,
+    norm_map_callouts,
+    norm_map_view,
+    norm_pane_mode,
+    norm_pane_window,
+    pane_keys,
+    pane_visible,
+)
+from .views.routes import RoutesJob, route_view, when_label
+
+# What other modules and the tests import from here. The view builders live in ui/views/ (one module per topic);
+# the names below stay importable from ui.bridge so that no importer has to change with the split.
+__all__ = [
+    "EMPTY_MAP_VIEW",
+    "FOOTAGE_GB",
+    "MAPPED_STATUSES",
+    "PANE_OPACITY_MIN",
+    "TEST_GROUP",
+    "AppBridge",
+    "RoutesJob",
+    "activity_view",
+    "calibration_view_dict",
+    "clip_to_polygon",
+    "discovered_view",
+    "drawn_finds",
+    "map3d_dot",
+    "map3d_finds",
+    "map3d_spots",
+    "map_training",
+    "map_view",
+    "mark_where",
+    "norm_map_callouts",
+    "norm_map_view",
+    "norm_pane_mode",
+    "norm_pane_window",
+    "noted_view",
+    "overlay_view",
+    "pane_keys",
+    "pane_visible",
+    "parse_turn_rate",
+    "regions_view",
+    "route_to_map",
+    "route_view",
+    "tile_view",
+    "when_label",
+    "zone_dividers",
+]
 
 log = logging.getLogger(__name__)
 
-# Sensor chips in reading order (left to right, top to bottom on the dashboard). Keys are the
-# ``Service.name`` strings. "Demo" only appears in demo mode; "Map data" is always appended last.
-CHIP_LABELS: list[tuple[str, str]] = [
-    ("gamelink.process", "Process"),
-    ("gamelink.window", "Window"),
-    ("gamelink.log", "Log"),
-    ("input.raw", "Input"),
-    ("capture.wgc", "Capture"),
-    ("audio.heartbeat", "Audio"),
-    ("demo", "Demo"),
-    ("ticker", "Clock"),
-]
-# Internal plumbing: no chip while healthy, a chip only when it fails (the user can do nothing about it
-# otherwise, and a healthy clock is noise).
-QUIET_UNLESS_FAILING = frozenset({"ticker"})
-# Sensors that are switched off BY DESIGN on some installs: no tile at all while "disabled" (the game
-# encrypts its log, so the log sensor stands down and the screen is read instead).
-HIDDEN_WHEN_DISABLED = frozenset({"gamelink.log"})
-# Plain-language detail for services that report "ok" without one.
-OK_DETAIL = {
-    "gamelink.log": "Following the game log",
-    "input.raw": "Keyboard + mouse, read-only",
-    "capture.wgc": "Capturing the game window",
-    "audio.heartbeat": "Listening for the heartbeat",
-    "demo": "Simulated survivor on the Test Arena",
-    "ticker": "Running",
-}
-MAP_STATUS_DETAIL = {
-    "synthetic": "test layout",
-    "verified": "verified layout",
-    "partial": "partial layout",
-    "stub": "no layout yet",
-}
-TEST_GROUP = "TEST"
-# Player-facing words for ids that come from the game link (never show raw ids).
-PLATFORM_LABEL = {"steam": "Steam", "epic": "Epic Games", "msstore": "Microsoft Store", "simulated": "Simulated"}
-DISPLAY_LABEL = {
-    "fullscreen": "Exclusive fullscreen",
-    "windowed_fullscreen": "Windowed fullscreen",
-    "windowed": "Windowed",
-}
 
-
-# Pane see-through range. Below 40 % the header text loses contrast over bright scenes (QA composites
-# over real game frames); 100 % is the old solid card.
-PANE_OPACITY_MIN = 0.4
-PANE_OPACITY_MAX = 1.0
 SETTINGS_SAVE_DELAY_MS = 600  # slider drags write settings.json once, after the hand stops
-ROUTE_POINTS = 360  # post-match route: enough for a smooth polyline, cheap for the scene graph
 MODE_BY_STATE = {
     MatchState.LOADING: "loading",
     MatchState.IN_MATCH: "match",
@@ -113,1047 +155,11 @@ MODE_BY_STATE = {
 }
 
 
-# When the pane is shown (settings.ui.pane_mode) and how (settings.ui.pane_window).
-PANE_MODES = ("auto", "on", "off")
-PANE_WINDOWS = ("overlay", "window")
-# Map detail (settings.ui.map_callouts / map_tiles): which callout labels the map carries.
-MAP_CALLOUTS = ("clock", "zones", "off")
-AUTO_PANE_MODES = frozenset({"loading", "match", "review"})  # "auto": loading screen -> scoreboard
-# Mouse turn rate the player may type in (degrees of camera yaw per mouse count). Outside this the
-# number is a typo: 0.001 deg = 360 000 counts per turn, 2 deg = 180 counts per turn.
-DPC_MIN = 0.001
-DPC_MAX = 2.0
-ROUTES_LIMIT = 60  # every trial so far (24 on 2026-12-15, 1.4 s on a worker); 20 hid the oldest ones
-# Footage budget (settings.learn.keep_media_gb) offered on the Learning page. Older trials keep what was
-# learned from them; only their video and sound go (learning/digest.prune_media, after the next digest).
-FOOTAGE_GB = (10.0, 20.0, 30.0, 50.0)
+# The bridge's own timings stay in this module: AppBridge reads them as module globals and tests set them here
+# (monkeypatch on ui.bridge) - moved to ui/views they would no longer reach the bridge.
 # F9 / F10 / F8: how long the pane confirms a press ("Generator noted"), long enough for one glance.
 MARK_FLASH_S = 2.0
-BEAT_LOW = 0.45  # the heartbeat meter's low between beats
-
-
-def beat_at(t_ms: float, bpm: float) -> float:
-    """The beat at ``t_ms``: one per 60 / bpm s, 110 ms at full, then down to BEAT_LOW (OutCubic); 0.05 steps."""
-    period = 60000.0 / max(bpm, 30.0)
-    ph = t_ms % period
-    if ph < 110.0:
-        return 1.0
-    u = min(1.0, (ph - 110.0) / max(220.0, period - 110.0))
-    return round((1.0 - (1.0 - BEAT_LOW) * (1.0 - (1.0 - u) ** 3)) * 20.0) / 20.0
-
-
 AROUND_FADE_S = 0.3  # the "around you" view's fade-out (250 ms in QML) and a little: its content stays that long
-DISCOVERED_KINDS = ("generator", "exit_gate", "chest", "totem", "hook", "pallet", "vault", "basement")
-# What the player did at a place (PlaceObserved, match_model._on_place): a pallet they dropped, a vault (a window
-# OR a fallen pallet - never drawn or called a pallet), the basement's stairs. Never snapped onto a map spot.
-PLACE_KINDS = ("pallet", "vault", "basement")
-# The basement is an AREA, never a point: its stairs are up to ~15 m back along the route from where the
-# BASEMENT TIME line put it (docs/research/2026-12-15/2_pallets_stairs_basement.md, 1.3 and 5).
-BASEMENT_AREA_M = 15.0
-# A find this close to one of the map's own generator / gate spots IS that object: it is drawn on the
-# spot (one marker, not two side by side), and a gate takes the spot's wall orientation.
-SNAP_GEN_M = 5.0
-SNAP_GATE_M = 8.0
-# Statuses whose pose carries a placement of the route on the map. SEARCHING is the ESTIMATE: the best
-# placement so far, shown from the first generator on (the player asked for it, 2026-11-10). What was
-# found and the recent route are drawn through it and move with it when it is corrected.
-MAPPED_STATUSES = (PoseStatus.LOCKED, PoseStatus.CONVERGING, PoseStatus.LOST, PoseStatus.SEARCHING)
-
-
-# The pane's key strip (lowest row): one cell per app key that has a glyph (MarkGlyph). There is no pallet
-# key - pallets are noticed by themselves.
-PANE_KEY_KINDS = ("floor_change", "minimap", "note", "generator", "exit_gate")
-
-
-def pane_keys(hotkeys: dict[int, str]) -> list[dict[str, str]]:
-    """The live keymap's own keys as strip cells, in key order: a rebound key moves, a removed one goes."""
-    from ..input.keymap import VK_NAME
-
-    return [
-        {"key": VK_NAME.get(vk, f"0x{vk:02X}"), "kind": kind}
-        for vk, kind in sorted(hotkeys.items())
-        if kind in PANE_KEY_KINDS
-    ]
-
-
-def clamp_opacity(v: float) -> float:
-    if not math.isfinite(v):
-        return PANE_OPACITY_MAX
-    return round(min(max(float(v), PANE_OPACITY_MIN), PANE_OPACITY_MAX), 2)
-
-
-def norm_pane_mode(v: Any) -> str:
-    return v if v in PANE_MODES else "auto"
-
-
-def norm_pane_window(v: Any) -> str:
-    return v if v in PANE_WINDOWS else "overlay"
-
-
-def norm_map_callouts(v: Any) -> str:
-    return v if v in MAP_CALLOUTS else "clock"
-
-
-MAP_VIEWS = ("2d", "3d")
-
-
-def norm_map_view(v: Any) -> str:
-    return v if v in MAP_VIEWS else "3d"
-
-
-def pane_visible(pane_mode: str, mode: str, *, dismissed: bool = False) -> bool:
-    """Is the minimap pane shown? "on"/"off" are the player's word; "auto" follows the trial."""
-    if pane_mode == "on":
-        return True
-    if pane_mode == "off":
-        return False
-    return mode in AUTO_PANE_MODES and not dismissed
-
-
-def parse_turn_rate(value: Any, unit: str) -> float | None:
-    """A typed-in turn rate -> degrees per count, or None when it is not a plausible number.
-    ``unit``: "turn" = mouse counts for a full 360 degree turn, "deg" = degrees per count.
-    Typed text may group thousands ("7,200") or use a decimal comma for degrees ("0,05")."""
-    if isinstance(value, str):
-        value = value.strip().replace(" ", "").replace(" ", "").replace("°", "")
-        if unit == "deg" and "," in value and "." not in value:
-            value = value.replace(",", ".")
-        else:
-            value = value.replace(",", "")
-    try:
-        v = float(value)
-    except (TypeError, ValueError):
-        return None
-    if not math.isfinite(v) or v <= 0:
-        return None
-    dpc = 360.0 / v if unit == "turn" else v if unit == "deg" else float("nan")
-    if not math.isfinite(dpc) or not DPC_MIN <= dpc <= DPC_MAX:
-        return None
-    return dpc
-
-
-def calibration_level(source: str, rel_sigma: float | None, settled: bool) -> float:
-    """How sure the turn rate is, 0..1, for a level meter (the page never shows the raw sigma).
-    -1 = not a measurement at all (typed in: as sure as the player's number)."""
-    if source == "simulator":
-        return 1.0
-    if source == "settings":
-        return -1.0
-    if source in ("seed", "carried"):
-        # a real measurement, but not of THESE settings on THIS PC: never better than "getting there"
-        if rel_sigma is None or not math.isfinite(rel_sigma):
-            return 0.2
-        return round(min(max(1.0 - float(rel_sigma) / 0.25, 0.08), 0.6), 3)
-    if source != "learned":
-        return 0.08  # the placeholder: a rough guess that only gets the breadcrumb's shape roughly right
-    if rel_sigma is None or not math.isfinite(rel_sigma):
-        level = 0.3
-    else:
-        # +-25 % or worse = barely started, +-5 % = solid, +-2 % = as good as it gets
-        level = min(max(1.0 - float(rel_sigma) / 0.25, 0.08), 1.0)
-    return round(max(level, 0.8) if settled else level, 3)
-
-
-def calibration_word(source: str, level: float) -> str:
-    if source == "simulator":
-        return "Simulator value"
-    if source == "settings":
-        return "Your number"
-    if source == "carried":
-        return "Carried over"
-    if source == "seed":
-        return "Starting value"
-    if source != "learned":
-        return "Rough guess"
-    return "Solid" if level >= 0.75 else "Getting there" if level >= 0.4 else "Rough"
-
-
-def calibration_view_dict(cv: Any) -> dict[str, Any]:
-    source = str(getattr(cv, "source", "placeholder") or "placeholder")
-    dpc = _f(getattr(cv, "deg_per_count", 0.0))
-    rel = getattr(cv, "rel_sigma", None)
-    rel_f = _f(rel, float("nan")) if rel is not None else None
-    settled = bool(getattr(cv, "settled", False))
-    level = calibration_level(source, rel_f if rel_f is None or math.isfinite(rel_f) else None, settled)
-    return {
-        "source": source,
-        "degPerCount": round(dpc, 5),
-        "countsPerTurn": _i(round(_f(getattr(cv, "counts_per_turn", 0.0)))),
-        "level": level,
-        "word": calibration_word(source, level),
-        # amber badge on the rail: the breadcrumb's shape is still only roughly right
-        "rough": source in ("placeholder", "seed", "carried") or (source == "learned" and not settled and level < 0.75),
-        # one line: where the number comes from and what was assumed (input/turn_prior.py)
-        "detail": str(getattr(cv, "detail", "") or ""),
-        "settled": settled,
-        "trials": _i(getattr(cv, "trials", 0)),
-        "sensitivity": str(getattr(cv, "game_sensitivity", "") or ""),
-        "fov": str(getattr(cv, "game_fov", "") or ""),
-    }
-
-
-def readiness_dict(r: Readiness) -> dict[str, Any]:
-    return {
-        "score": round(r.score, 3),
-        "stage": r.stage,
-        "level": r.level,
-        "limit": r.limit,
-        "left": r.left,
-        "basis": r.basis,
-    }
-
-
-def map_training(maps: list[MapData], progress: tuple[MapProgress, ...], turn_rough: bool) -> dict[str, Any]:
-    """Per map id, how well trained it is (learning/readiness.py): from what the knowledge base holds about
-    it, its map data (outline, floors, checked in game) and how settled the turn rate is."""
-    by_id = {p.map_id: p for p in progress}
-    pace = training_pace(progress)
-    out: dict[str, Any] = {}
-    for m in maps:
-        has_outline = m.status != "stub"
-        verified = m.status == "verified" or (bool(m.floors) and all(f.verified for f in m.floors))
-        p = by_id.get(m.id)
-        base = p.basis if p is not None and p.basis is not None else ReadinessInput(map_id=m.id)
-        inp = dataclasses.replace(
-            base,
-            has_outline=has_outline and (base.has_outline or p is None),
-            multi_floor=m.is_multi_floor or base.multi_floor,
-            verified=verified,
-            turn_rough=turn_rough,
-        )
-        out[m.id] = readiness_dict(readiness(inp, pace))
-    return out
-
-
-def route_to_map(rx: float, ry: float, pose: Any) -> tuple[float, float] | None:
-    """A point in the trial's ROUTE frame -> map metres through the current pose hypothesis
-    (world = R(psi) @ (p_rel - rel_xy) + (x, y), clockwise in the y-down frame). None when the pose
-    has no placement (breadcrumb, no fix yet) - then nothing is drawn on the map. An ESTIMATE (status
-    SEARCHING) is a placement: it is drawn, labelled as an estimate, and corrected as the trial goes on."""
-    if (
-        pose is None
-        or pose.relative
-        or pose.psi_deg is None
-        or pose.rel_xy is None
-        or pose.status not in MAPPED_STATUSES
-        or getattr(pose, "display", "") in ("area", "none")  # an area is not a place (review 8)
-    ):
-        return None
-    px, py = _f(pose.x, float("nan")), _f(pose.y, float("nan"))
-    psi = _f(pose.psi_deg, float("nan"))
-    if not (math.isfinite(px) and math.isfinite(py) and math.isfinite(psi)):
-        return None
-    c, s = math.cos(math.radians(psi)), math.sin(math.radians(psi))
-    dx, dy = _f(rx) - _f(pose.rel_xy[0]), _f(ry) - _f(pose.rel_xy[1])
-    return (c * dx - s * dy + px, s * dx + c * dy + py)
-
-
-def regions_view(pose: Any) -> list[dict[str, float]]:
-    """The soft regions of an "area" pose (round 4, localization/display.py), heaviest first:
-    {x, y, r (metres), w (smoothed mass)}. Empty for every other pose."""
-    if pose is None or getattr(pose, "display", "") != "area":
-        return []
-    out = []
-    for reg in getattr(pose, "regions", ()) or ():
-        x, y, r, w = (_f(v, float("nan")) for v in reg)
-        if math.isfinite(x) and math.isfinite(y) and math.isfinite(r) and r > 0:
-            out.append({"x": round(x, 2), "y": round(y, 2), "r": round(r, 1), "w": _f(w, 0.0, 3)})
-    return out
-
-
-def _snap(x: float, y: float, spots: Any, radius: float) -> Any:
-    best, best_d = None, radius
-    for sp in spots or ():
-        if getattr(sp, "state", "") == "not_spawned":
-            continue
-        d = math.hypot(_f(sp.x) - x, _f(sp.y) - y)
-        if d <= best_d:
-            best, best_d = sp, d
-    return best
-
-
-def discovered_view(items: Any, pose: Any, gens: Any = (), gates: Any = ()) -> dict[str, Any]:
-    """What the player found this trial, for the pane. ``frame``: "map" = mapped through the pose
-    (drawn on the map), "route" = route coordinates (drawn in the breadcrumb view), "none" = cannot
-    be placed yet (a mapped trial without a fix: never draw a guessed spot). On the map, a find next
-    to one of the map's generator / gate spots is drawn ON that spot (``gens`` / ``gates``: the
-    match's GenView / GateView); ``facing`` is the gate's wall orientation, -1 when unknown."""
-    # ``i``: the find's index in the snapshot (what is drawn vs. noted only, ``noted_view``). A mark made
-    # before the route had any position (``located`` False) has no place to be drawn at.
-    indexed = [
-        (n, d)
-        for n, d in enumerate(items or ())
-        if getattr(d, "kind", "") in DISCOVERED_KINDS and getattr(d, "located", True)
-    ]
-    items = [d for _n, d in indexed]
-    index = {id(d): n for n, d in indexed}
-    if not items:
-        return {"frame": "none", "items": []}
-    if pose is not None and pose.relative:
-        frame = "route"
-        pts = [(_f(d.rx), _f(d.ry)) for d in items]
-    else:
-        # a find is drawn where it was PINNED (match_model.DiscoveredView); only one that has no pin
-        # yet goes through the current pose
-        mapped = [
-            (_f(d.mx), _f(d.my))
-            if getattr(d, "mx", None) is not None and getattr(d, "my", None) is not None
-            else route_to_map(d.rx, d.ry, pose)
-            for d in items
-        ]
-        # (one found before the trial had any placement, and still without one, is simply not drawn)
-        placed = [(d, p) for d, p in zip(items, mapped, strict=True) if p is not None]
-        if pose is None or not placed:
-            return {"frame": "none", "items": []}
-        frame = "map"
-        items = [d for d, _p in placed]
-        pts = [p for _d, p in placed]
-    out = []
-    for d, (px, py) in zip(items, pts, strict=True):
-        x, y, facing = px, py, -1.0
-        # Pinned under a mere estimate (or not pinned at all): the spot is approximate. It is drawn
-        # dimmed and never snapped onto one of the map's own spots - a guess must not look exact.
-        # (a find without a pin is drawn through the pose of the moment: as good as that pose)
-        pinned = getattr(d, "mx", None) is not None and getattr(d, "my", None) is not None
-        quality = int(getattr(d, "pin", 0) or 0) if pinned else (2 if pose.status == PoseStatus.LOCKED else 1)
-        # the basement is never a spot: up to ~15 m off by nature, so it is approximate in every frame
-        approx = (frame == "map" and quality < 2) or d.kind == "basement"
-        if not approx and frame == "map" and d.kind == "generator":
-            spot = _snap(px, py, gens, SNAP_GEN_M)
-            if spot is not None:
-                x, y = _f(spot.x), _f(spot.y)
-        elif not approx and frame == "map" and d.kind == "exit_gate":
-            spot = _snap(px, py, gates, SNAP_GATE_M)
-            if spot is not None:
-                x, y, facing = _f(spot.x), _f(spot.y), _f(getattr(spot, "facing_deg", None), -1.0)
-        item = {
-            "kind": d.kind,
-            "x": round(x, 1),
-            "y": round(y, 1),
-            "state": str(d.state),
-            "visits": _i(d.visits),
-            "facing": facing,
-            "approx": approx,
-            "i": index[id(d)],
-        }
-        if d.kind == "basement":
-            item["r"] = BASEMENT_AREA_M  # metres: drawn as an area of this radius, never a marker
-        out.append(item)
-    # what the player did at places lies UNDER the objectives (quieter: a trial can hold 15+ vaults); the
-    # basement area under everything, then vaults, then pallets
-    order = {"basement": 0, "vault": 1, "pallet": 2}
-    out.sort(key=lambda it: order.get(it["kind"], 3))
-    return {"frame": frame, "items": out}
-
-
-# what the pane's "noted" tally counts: generators and gates first; dropped pallets after them (the owner's
-# "which pallets along my route are already down" - nothing is drawn on most real trials yet). A vault spot is
-# not counted (a window or a pallet: 15+ a trial), nor the basement (an area, not a thing to count).
-NOTED_KINDS = ("generator", "exit_gate", "pallet")
-
-
-def drawn_finds(view: dict[str, Any], has_map: bool) -> set[int]:
-    """Indices of the finds the pane DRAWS for ``view`` (discovered_view): on the map (frame "map"), or
-    in the breadcrumb view, which only exists on a map without geometry. A route-frame find on a map WITH
-    geometry (no fix yet) is not drawn anywhere: a guessed spot would read as knowledge."""
-    frame = view.get("frame", "none")
-    if frame == "map" or (frame == "route" and not has_map):
-        return {int(it["i"]) for it in view.get("items", ()) if "i" in it}
-    return set()
-
-
-def noted_view(items: Any, drawn: set[int]) -> dict[str, int]:
-    """The pane's tally: generators and exit gates found or marked this trial that are NOT drawn (no
-    position earned yet, or no position at all). It never says where they are."""
-    out = dict.fromkeys(NOTED_KINDS, 0)
-    for n, d in enumerate(items or ()):
-        kind = getattr(d, "kind", "")
-        if kind in out and n not in drawn:
-            out[kind] += 1
-    return out
-
-
-def mark_where(items: Any, find: int, drawn: set[int], frame: str) -> str:
-    """Where the find a hotkey mark went to is shown, for the confirmation: "map" (drawn on the map),
-    "route" (in the breadcrumb view), "later" (noted; drawn once the position is known), "unknown" (made
-    before the route had any position: it will never be placed), "" (a note, or nothing to say)."""
-    items = tuple(items or ())
-    if find < 0 or find >= len(items):
-        return ""
-    if not getattr(items[find], "located", True):
-        return "unknown"
-    if find in drawn:
-        return "map" if frame == "map" else "route"
-    return "later"
-
-
-def _point_in_polygon(x: float, y: float, poly: list[tuple[float, float]]) -> bool:
-    """Even-odd rule."""
-    inside = False
-    n = len(poly)
-    for i in range(n):
-        x1, y1 = poly[i]
-        x2, y2 = poly[(i + 1) % n]
-        if (y1 > y) != (y2 > y) and x < x1 + (y - y1) * (x2 - x1) / (y2 - y1):
-            inside = not inside
-    return inside
-
-
-def clip_to_polygon(
-    a: tuple[float, float], b: tuple[float, float], poly: list[tuple[float, float]]
-) -> list[tuple[tuple[float, float], tuple[float, float]]]:
-    """The parts of segment a-b that lie inside ``poly`` (any simple polygon, concave too)."""
-    if len(poly) < 3:
-        return [(a, b)]
-    (ax, ay), (bx, by) = a, b
-    dx, dy = bx - ax, by - ay
-    ts = [0.0, 1.0]
-    n = len(poly)
-    for i in range(n):
-        (px, py), (qx, qy) = poly[i], poly[(i + 1) % n]
-        ex, ey = qx - px, qy - py
-        den = dx * ey - dy * ex
-        if abs(den) < 1e-12:
-            continue
-        t = ((px - ax) * ey - (py - ay) * ex) / den
-        u = ((px - ax) * dy - (py - ay) * dx) / den
-        if 0.0 < t < 1.0 and -1e-9 <= u <= 1.0 + 1e-9:
-            ts.append(t)
-    ts.sort()
-    out: list[tuple[tuple[float, float], tuple[float, float]]] = []
-    for t0, t1 in itertools.pairwise(ts):
-        if t1 - t0 < 1e-9:
-            continue
-        tm = (t0 + t1) / 2
-        if not _point_in_polygon(ax + tm * dx, ay + tm * dy, poly):
-            continue
-        p0 = (ax + t0 * dx, ay + t0 * dy)
-        p1 = (ax + t1 * dx, ay + t1 * dy)
-        if out and out[-1][1] == p0:
-            out[-1] = (out[-1][0], p1)  # one line, not two pieces that meet
-        else:
-            out.append((p0, p1))
-    return out
-
-
-def _labels(items: Any) -> list[dict[str, Any]]:
-    out = []
-    for lab in items or ():
-        x, y = _f(lab.pos_m[0], float("nan")), _f(lab.pos_m[1], float("nan"))
-        if math.isfinite(x) and math.isfinite(y) and str(lab.text).strip():
-            out.append({"t": str(lab.text).strip(), "x": round(x, 2), "y": round(y, 2)})
-    return out
-
-
-# Keypad zones: 7 8 9 / 4 5 6 / 1 2 3 -> (column, row), row 0 at the top of the map.
-KEYPAD = {str(d): ((d - 1) % 3, 2 - (d - 1) // 3) for d in range(1, 10)}
-
-
-def zone_dividers(
-    zones: list[dict[str, Any]], w: float, h: float, outline: list[tuple[float, float]]
-) -> list[dict[str, float]]:
-    """The two vertical and two horizontal lines between the 3 x 3 keypad zones, clipped to the map
-    outline. Placed halfway between the zone labels' columns / rows (the labels are the data); where a
-    column or row has no label, at the thirds of the map box."""
-    if w <= 0 or h <= 0:
-        return []
-    cols: dict[int, list[float]] = {}
-    rows: dict[int, list[float]] = {}
-    for z in zones:
-        cr = KEYPAD.get(z["t"])
-        if cr is not None:
-            cols.setdefault(cr[0], []).append(z["x"])
-            rows.setdefault(cr[1], []).append(z["y"])
-
-    def cuts(centres: dict[int, list[float]], size: float) -> list[float]:
-        mean = {k: sum(v) / len(v) for k, v in centres.items()}
-        out = []
-        for i in (0, 1):
-            if i in mean and i + 1 in mean and mean[i] < mean[i + 1]:
-                out.append((mean[i] + mean[i + 1]) / 2)
-            else:
-                out.append(size * (i + 1) / 3)
-        return out
-
-    poly = outline or [(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)]
-    segs = []
-    for x in cuts(cols, w):
-        segs += clip_to_polygon((x, 0.0), (x, h), poly)
-    for y in cuts(rows, h):
-        segs += clip_to_polygon((0.0, y), (w, y), poly)
-    return [{"x1": round(p[0], 2), "y1": round(p[1], 2), "x2": round(q[0], 2), "y2": round(q[1], 2)} for p, q in segs]
-
-
-# Tile-grid squares drawn as REFERENCE (one published arrangement): which carry a letter.
-TILE_REF_KINDS = "MSmL"
-TILE_LETTERS = "MS"
-
-
-def _merge_runs(edges: dict[float, list[tuple[float, float]]]) -> list[tuple[float, float, float]]:
-    out = []
-    for at, runs in edges.items():
-        runs.sort()
-        cur = list(runs[0])
-        for a, b in runs[1:]:
-            if abs(a - cur[1]) < 1e-9:
-                cur[1] = b
-            else:
-                out.append((at, cur[0], cur[1]))
-                cur = [a, b]
-        out.append((at, cur[0], cur[1]))
-    return out
-
-
-def tile_view(grid: Any) -> dict[str, Any]:
-    """The tile grid for MapCanvas: the lattice origin and cell, and the reference squares (main building,
-    shack, maze tiles, landmarks) as OUTLINES of each connected group of cells - a dashed square around
-    a 2 x 2 block, not four little squares - with a label spot on the group's most central cell."""
-    if grid is None:
-        return {}
-    cell = _f(grid.cell_m, 8.0)
-    x0, y0 = _f(grid.origin_m[0]), _f(grid.origin_m[1])
-    rows = [str(r) for r in grid.rows]
-    nr, nc = len(rows), len(rows[0]) if rows else 0
-    seen: set[tuple[int, int]] = set()
-    refs = []
-    for r in range(nr):
-        for c in range(nc):
-            ch = rows[r][c]
-            if ch not in TILE_REF_KINDS or (r, c) in seen:
-                continue
-            group, todo = set(), [(r, c)]
-            seen.add((r, c))
-            while todo:  # 4-connected cells of the same kind
-                cr, cc = todo.pop()
-                group.add((cr, cc))
-                for nr_, nc_ in ((cr - 1, cc), (cr + 1, cc), (cr, cc - 1), (cr, cc + 1)):
-                    if 0 <= nr_ < nr and 0 <= nc_ < nc and (nr_, nc_) not in seen and rows[nr_][nc_] == ch:
-                        seen.add((nr_, nc_))
-                        todo.append((nr_, nc_))
-            hor: dict[float, list[tuple[float, float]]] = {}
-            ver: dict[float, list[tuple[float, float]]] = {}
-            for cr, cc in group:
-                if (cr - 1, cc) not in group:
-                    hor.setdefault(cr, []).append((cc, cc + 1))
-                if (cr + 1, cc) not in group:
-                    hor.setdefault(cr + 1, []).append((cc, cc + 1))
-                if (cr, cc - 1) not in group:
-                    ver.setdefault(cc, []).append((cr, cr + 1))
-                if (cr, cc + 1) not in group:
-                    ver.setdefault(cc + 1, []).append((cr, cr + 1))
-            segs = [
-                {"x1": x0 + a * cell, "y1": y0 + at * cell, "x2": x0 + b * cell, "y2": y0 + at * cell}
-                for at, a, b in _merge_runs(hor)
-            ] + [
-                {"x1": x0 + at * cell, "y1": y0 + a * cell, "x2": x0 + at * cell, "y2": y0 + b * cell}
-                for at, a, b in _merge_runs(ver)
-            ]
-            mr = sum(g[0] for g in group) / len(group)
-            mc = sum(g[1] for g in group) / len(group)
-            lr, lc = min(group, key=lambda g: ((g[0] - mr) ** 2 + (g[1] - mc) ** 2, g))
-            refs.append(
-                {
-                    "k": ch,
-                    "letter": ch if ch in TILE_LETTERS else "",
-                    "segs": [{k: round(v, 2) for k, v in s.items()} for s in segs],
-                    "x": round(x0 + (lc + 0.5) * cell, 2),
-                    "y": round(y0 + (lr + 0.5) * cell, 2),
-                }
-            )
-    return {"cell": cell, "x0": x0, "y0": y0, "rows": rows, "refs": refs, "verified": bool(grid.verified)}
-
-
-# A layout-diagram structure and the tile grid's squares are two readings of the same published
-# arrangement, about a metre apart: drawn together they double every dashed line. The grid wins.
-_GRID_KIND_OF = {"main_building": "M", "killer_shack": "S", "tile": "m"}
-
-
-def _drawn_by_grid(s: Any, grid_kinds: set[str]) -> bool:
-    return (not s.fixed) and s.id.startswith("layout_") and _GRID_KIND_OF.get(s.type, "") in grid_kinds
-
-
-EMPTY_MAP_VIEW: dict[str, Any] = {
-    "id": "",
-    "name": "",
-    "realm": "",
-    "status": "",
-    "multiFloor": False,
-    "w": 0.0,
-    "h": 0.0,
-    "bounds": [],
-    "structures": [],
-    "clock": [],
-    "zones": [],
-    "words": [],
-    "zoneLines": [],
-    "calloutsVerified": False,
-    "tiles": {},
-}
-
-
-def map_view(mp: MapData | None) -> dict[str, Any]:
-    """Map geometry for MapCanvas (ground floor only), with the detail layer drawn from numbers: clock
-    and keypad-zone callouts, callout words, the tile grid (lattice + reference squares) and structure
-    labels. Which of them is drawn is the player's choice (settings.ui.map_callouts / map_tiles)."""
-    if mp is None:
-        return dict(EMPTY_MAP_VIEW)
-    w, h = _f(mp.width_m), _f(mp.height_m)
-    outline = [(_f(x), _f(y)) for x, y in (mp.bounds_polygon_m or [])]
-    co = mp.callouts
-    zones = _labels(co.zones) if co is not None else []
-    grid_kinds = set("".join(mp.tile_grid.rows)) if mp.tile_grid is not None else set()
-    return {
-        "id": mp.id,
-        "name": mp.name,
-        "realm": mp.realm,
-        "status": mp.status,
-        # two floors in one frame: an area at most (localizer.MULTI_FLOOR_AREA_ONLY), never zoomed on
-        "multiFloor": bool(mp.is_multi_floor),
-        "w": w,
-        "h": h,
-        "bounds": [{"x": x, "y": y} for x, y in outline],
-        "structures": [
-            {
-                "type": s.type,
-                "solid": bool(s.solid),
-                # False = a structure whose spot varies from trial to trial (the layout diagrams'
-                # main building / shack / maze tiles): the LIVE pane draws it only as REFERENCE (dashed,
-                # dim, no fill) and only under the tiles switch - one possible layout must not look like
-                # this trial's (review 5; the owner asked for care here).
-                "fixed": bool(s.fixed),
-                "ref": not s.fixed,
-                "name": s.name or "",
-                "label": (s.label or "").strip(),
-                "points": [{"x": _f(x), "y": _f(y)} for x, y in s.polygon_m],
-            }
-            for s in mp.structures
-            if s.floor == "ground" and not _drawn_by_grid(s, grid_kinds)
-        ],
-        "clock": _labels(co.clock) if co is not None else [],
-        "zones": zones,
-        "words": _labels(co.words) if co is not None else [],
-        "zoneLines": zone_dividers(zones, w, h, outline) if zones else [],
-        "calloutsVerified": bool(co.verified) if co is not None else False,
-        "tiles": tile_view(mp.tile_grid),
-    }
-
-
-def confidence_word(c: float) -> str:
-    """How much to trust an automatic route placement, in words (never a percentage)."""
-    c = _f(c)
-    return "fairly sure" if c >= 0.7 else "a rough guess" if c >= 0.4 else "a wild guess"
-
-
-def when_label(unix: float | None, now: float | None = None) -> str:
-    if unix is None or not math.isfinite(_f(unix, float("nan"))):
-        return "Earlier"
-    from datetime import datetime, timedelta
-
-    t = datetime.fromtimestamp(float(unix))
-    n = datetime.fromtimestamp(now) if now is not None else datetime.now()
-    hm = f"{t.hour:02d}:{t.minute:02d}"
-    if t.date() == n.date():
-        return f"Today {hm}"
-    if t.date() == (n - timedelta(days=1)).date():
-        return f"Yesterday {hm}"
-    return f"{t.strftime('%b')} {t.day}, {hm}"
-
-
-class RoutesJob:
-    """Background work for the Routes page (file I/O, re-learning) and its hand-over to the Qt thread.
-
-    Deliberately NOT part of the bridge: a worker thread must never hold a reference to a QObject. If
-    it held the last one, the bridge and its QTimers would be destroyed on the worker thread when the
-    job ends - an access violation in the next event-loop pass. Workers hold this plain object; the
-    bridge polls ``take()`` from its refresh timer."""
-
-    def __init__(self, knowledge: Any, registry: Any) -> None:
-        self.knowledge = knowledge
-        self.registry = registry
-        self._lock = threading.Lock()
-        self._result: dict[str, Any] | None = None
-        self._busy = False
-        self._one_at_a_time = threading.Lock()
-        self._acting = 0  # placements being saved (and their map re-learned) right now
-
-    @property
-    def saving(self) -> bool:
-        with self._lock:
-            return self._acting > 0
-
-    def begin(self, *, is_action: bool) -> bool:
-        """Claim the job. False = a plain refresh is already on its way (nothing to start)."""
-        with self._lock:
-            if self._busy and not is_action:
-                return False
-            self._busy = True
-            if is_action:
-                self._acting += 1
-            return True
-
-    def take(self) -> dict[str, Any] | None:
-        with self._lock:
-            result, self._result = self._result, None
-            return result
-
-    def _map(self, map_id: str) -> MapData | None:
-        try:
-            return self.registry.get(map_id) if map_id and map_id in self.registry else None
-        except Exception:
-            return None
-
-    def _reviews(self, r: Any) -> dict[str, Any]:
-        """What the digest found out about the stretches between the generators the player moved."""
-        out: dict[str, Any] = {"reviews": [], "reviewPending": False}
-        if len(getattr(r, "pins", ()) or ()) < 2:
-            return out
-        try:
-            from ..learning.learners.leg_footage import footage_pending
-            from ..learning.learners.leg_review import leg_reviews, leg_reviews_pending
-
-            looking = footage_pending(self.knowledge, r.session, r.trial)
-            out["reviews"] = review_lines(leg_reviews(self.knowledge, r.session, r.trial), footage_pending=looking)
-            out["reviewPending"] = leg_reviews_pending(self.knowledge, r.session, r.trial)
-        except Exception:  # never the route list's problem
-            log.exception("could not read why %s#%s was off", r.session, r.trial)
-        return out
-
-    def run(self, action: Any) -> None:
-        detail = ""
-        if action is not None:
-            try:
-                with self._one_at_a_time:  # two saves at once: the later re-learn must see both placements
-                    action()
-            except (ImportError, AttributeError, NotImplementedError):
-                detail = "Placing routes arrives with the next update."
-            except Exception:
-                log.exception("could not save the route placement")
-                detail = "Could not save that placement - try again."
-        try:
-            from ..learning import placement
-
-            routes = placement.trial_routes(self.knowledge, self.registry, limit=ROUTES_LIMIT)
-            items = [{**route_view(r, self._map(r.map_id)), **self._reviews(r)} for r in routes]
-            result: dict[str, Any] = {
-                "state": "ready",
-                "items": items,
-                "waiting": sum(1 for r in items if r["state"] == "waiting"),
-                "detail": detail,
-                # what the routes have taught per map, read after the action: the answer to "did saving help?"
-                "progress": {p.map_id: p.line() for p in map_progress(self.knowledge.section("map_layout"))},
-            }
-        except (ImportError, AttributeError, NotImplementedError):
-            # the map-learning backend is not in this build: an honest empty page, not an error
-            result = {"state": "unavailable", "items": [], "waiting": 0, "detail": detail}
-        except Exception:
-            log.exception("could not list the trial routes")
-            result = {"state": "error", "items": [], "waiting": 0, "detail": "Could not read the recorded trials."}
-        with self._lock:
-            self._result = result
-            self._busy = False
-            if action is not None:
-                self._acting = max(0, self._acting - 1)
-
-
-def review_lines(legs: list[dict[str, Any]], *, footage_pending: bool = False) -> list[dict[str, Any]]:
-    """The checked stretches for the page: trial seconds of both ends, cause, one sentence - and what the footage of
-    the stretch added to it (``footage``), or that it is still to be looked at (``look``)."""
-    from ..learning.learners.leg_footage import wants_picture
-
-    return [
-        {
-            "t0": _f(g.get("t0")),
-            "t1": _f(g.get("t1")),
-            "cause": str(g.get("cause", "")),
-            "text": str(g.get("text", "")),
-            "footage": str(g.get("picture_text") or ""),
-            "look": footage_pending and wants_picture(g),
-        }
-        for g in legs
-    ]
-
-
-def route_view(r: Any, mp: MapData | None, *, now: float | None = None) -> dict[str, Any]:
-    """One TrialRoute for the Routes page: words for the list, points for the placer, and where the
-    route starts: the player's placement, else the automatic suggestion, else centred on the map."""
-    pts = [(_f(x), _f(y)) for x, y in (r.route or ())]
-    cx = sum(p[0] for p in pts) / len(pts) if pts else 0.0
-    cy = sum(p[1] for p in pts) / len(pts) if pts else 0.0
-    w, h = (_f(mp.width_m), _f(mp.height_m)) if mp is not None else (0.0, 0.0)
-    if r.placed is not None:
-        start, origin = tuple(_f(v) for v in r.placed), "placed"
-    elif r.suggestion is not None:
-        start, origin = tuple(_f(v) for v in r.suggestion), "suggestion"
-    else:
-        start, origin = (w / 2 - cx, h / 2 - cy, 0.0), "centre"
-    state = "placed" if r.placed is not None else "auto" if r.auto_placed else "waiting"
-    dur = max(0, _i(round(_f(r.duration_s))))
-    return {
-        "key": f"{r.session}#{_i(r.trial)}",
-        "session": str(r.session),
-        "trial": _i(r.trial),
-        "mapId": str(r.map_id),
-        "mapName": mp.name if mp is not None else "Unknown map",
-        "when": when_label(r.started_unix, now),
-        "length": f"{_i(round(_f(r.length_m)))} m",
-        "duration": f"{dur // 60}:{dur % 60:02d}",
-        "state": state,
-        "stateLabel": {"placed": "Placed by you", "auto": "Placed automatically", "waiting": "Waiting"}[state],
-        "route": [{"x": round(x, 2), "y": round(y, 2)} for x, y in pts],
-        "centroid": {"x": round(cx, 2), "y": round(cy, 2)},
-        "stops": [
-            {"x": round(_f(s.x), 2), "y": round(_f(s.y), 2), "what": str(s.what), "seconds": round(_f(s.seconds), 1)}
-            for s in (r.stops or ())
-        ],
-        "start": {
-            "x0": round(start[0], 2),
-            "y0": round(start[1], 2),
-            "psi": round(start[2] % 360.0, 1),
-            "scale": round(_f(r.scale, 1.0), 3) if r.placed is not None else 1.0,
-            "pins": [p.to_json() for p in r.pins] if r.placed is not None else [],  # stops moved one by one
-        },
-        # the bent line on the map, drawn until the timed route is loaded (the bend needs its times)
-        "onMap": [{"x": x, "y": y} for x, y in (r.on_map or ())],
-        "lostPins": _i(r.lost_pins),  # moved stops the route has no stop for any more
-        "dpc": _f(r.dpc) if r.dpc else 0.0,
-        "origin": origin,
-        "confidence": round(min(max(_f(r.suggestion_confidence), 0.0), 1.0), 2),
-        "confidenceWord": confidence_word(r.suggestion_confidence) if r.suggestion is not None else "",
-    }
-
-
-def overlay_view(mp: MapData | None, folder: Path) -> dict[str, Any]:
-    """What MapCanvas needs to draw the player's own reference image under the vector layer.
-
-    Empty when the map has no overlay or the file is not in the overlays folder (silently: the
-    image is personal and optional). Only the FILE NAME from the map data is used, so map JSON can
-    never point the UI outside the overlays folder.
-    """
-    ov = getattr(mp, "overlay", None) if mp is not None else None
-    if ov is None:
-        return {}
-    name = Path(str(ov.image)).name
-    path = folder / name
-    if not name or not path.is_file():
-        return {}
-    a, b, c, d, e, f = (float(v) for v in ov.px_to_m)
-    if not all(math.isfinite(v) for v in (a, b, c, d, e, f)) or abs(a * e - b * d) < 1e-12:
-        return {}  # degenerate affine: nothing sensible to draw
-    return {
-        "mapId": mp.id if mp is not None else "",
-        "url": QUrl.fromLocalFile(str(path)).toString(),
-        "a": a,
-        "b": b,
-        "c": c,
-        "d": d,
-        "e": e,
-        "f": f,
-        "opacity": min(max(float(ov.opacity), 0.0), 1.0),
-        "calibrated": bool(getattr(ov, "calibrated", True)),
-        "source": str(getattr(ov, "source", None) or ""),
-    }
-
-
-def learn_view_dict(lv: LearnView) -> dict[str, Any]:
-    return {
-        "enabled": lv.enabled,
-        "recording": lv.recording,
-        "paused": lv.paused,  # "" | "disk": learn mode is on and nothing is being kept
-        "freeGb": round(lv.free_gb, 1),
-        "needGb": round(lv.need_gb, 1),
-        "session": lv.session,
-        "recordedMin": round(lv.recorded_min, 1),
-        "mediaGb": round(lv.media_gb, 2),
-        "digested": lv.sessions_digested,
-        "pending": lv.sessions_pending,
-        "trials": lv.trials_learned,
-        "digestState": lv.digest_state,
-        "auto": lv.auto,  # False: recordings are not learned from by themselves
-        "digestDetail": lv.digest_detail,
-        "topics": [
-            {
-                "key": t.key,
-                "title": t.title,
-                "detail": t.detail,
-                "level": round(min(max(t.level, 0.0), 1.0), 3),
-                "trend": round(t.trend, 3),
-            }
-            for t in lv.topics
-        ],
-        "lastGain": list(lv.last_gain),
-    }
-
-
-def activity_view(mode: str, *, app_mode: str, game_running: bool, learn: LearnView, saving: bool) -> dict[str, Any]:
-    """What the app is doing right now, in one title and one line (top right of every dashboard page).
-
-    ``kind``: live_learning | live | learning | saving | problem | ready | idle | demo. ``busy`` = do not
-    close the window now. Closing is never destructive (a stopped digest is picked up by the next
-    start), but the recording in work is then begun again - the player should know before, not after."""
-    n = learn.sessions_pending
-    left = f"{n} recording{'' if n == 1 else 's'} to go" if n > 0 else ""
-
-    def view(kind: str, title: str, detail: str, busy: bool) -> dict[str, Any]:
-        return {"kind": kind, "title": title, "detail": detail, "busy": busy}
-
-    if app_mode == "demo":
-        return view("demo", "Demo", "A simulated trial, nothing is learned", False)
-    if mode in ("loading", "match"):
-        if learn.enabled and not learn.paused:
-            return view("live_learning", "In a trial, recording", "It learns from this trial afterwards", True)
-        why = "Learn mode is paused: the drive is too full" if learn.enabled else "Learn mode is off: not recorded"
-        return view("live", "In a trial", why, True)
-    if saving:
-        return view("saving", "Saving your route", "Updating what is known of this map", True)
-    if learn.digest_state == "digesting":
-        return view(
-            "learning", "Learning from your trials", f"{left or 'Putting it together'} · keep the app open", True
-        )
-    if learn.digest_state == "error":
-        return view("problem", "Learning stopped", "See the Learning page", False)
-    if n > 0 and not learn.auto:  # nothing will start by itself: never "keep the app open" for good
-        return view("idle", "Idle", f"{left}, automatic learning is off", False)
-    if n > 0:
-        return view("learning", "About to learn", f"{left} · keep the app open", True)
-    if game_running:
-        return view("ready", "Ready", "The game is open, waiting for a trial", False)
-    return view("idle", "Idle", "Nothing running, safe to close", False)
-
-
-def _realm_key(realm: str) -> str:
-    return realm.removeprefix("The ").casefold()
-
-
-def _r(v: float, q: float = 0.05) -> float:
-    v = _f(v, -1.0)
-    return round(v / q) * q if v != -1.0 else -1.0
-
-
-def _plain(v: Any) -> list[Any]:
-    """A JavaScript array as a Python list (PySide hands some over as a QJSValue)."""
-    if hasattr(v, "toVariant"):
-        v = v.toVariant()
-    return list(v) if isinstance(v, (list, tuple)) else []
-
-
-def _f(v: Any, default: float = 0.0, nd: int | None = None) -> float:
-    """A plain, finite Python float for QML. Sensors may hand us numpy scalars (QML cannot convert a
-    PyObjectWrapper to double), None or NaN; all of those become ``default``."""
-    try:
-        x = float(v)
-    except (TypeError, ValueError):
-        return default
-    if not math.isfinite(x):
-        return default
-    return round(x, nd) if nd is not None else x
-
-
-def _i(v: Any, default: int = 0) -> int:
-    try:
-        return int(v)
-    except (TypeError, ValueError, OverflowError):
-        return default
-
-
-def _squash3d() -> float:
-    from .map3d.live import SQUASH
-
-    return round(SQUASH, 6)
-
-
-def _symbol_m() -> float:
-    from .map3d.live import SYMBOL_M
-
-    return float(SYMBOL_M)
-
-
-# "around you" (ui/around.py): nothing to draw (out of a trial, LOCKED, or the player chose the map)
-EMPTY_AROUND: dict[str, Any] = {
-    "seg": 0,
-    "cause": "",
-    "before": {"n": 0, "text": ""},
-    "faded": 0,
-    "finds": [],
-    "trail": [],
-}
-
-EMPTY_MAP3D: dict[str, Any] = {
-    "on": False,
-    "id": "",
-    "base": [],
-    "objects": [],
-    "walls": [],
-    "inset": [],
-    "wallsAt": "",
-    "zReserve": 0.0,
-    "squash": 1.0,
-    "zk": 0.0,
-    "genTop": 0.0,
-    "symbolM": 0.0,
-    "models": [],
-    "floors": [],
-}
-GEN_PERCEIVED = ("spawned", "completed", "regressing")
-GATE_PERCEIVED = ("found", "opened")
-
-
-def map3d_dot(pose: Any) -> bool:
-    """The 2-D pane draws a LOCKED dot for this pose, so the 3-D map may build on it (a roof cut, walls at map
-    position): the display is a dot (or ungoverned) and the pose is LOCKED. An estimate (a dot labelled as one), an
-    area, nothing: no - walls placed through a guess would look like a fact."""
-    if pose is None or pose.relative:
-        return False
-    disp = getattr(pose, "display", "") or ""
-    return disp in ("dot", "") and pose.status == PoseStatus.LOCKED
-
-
-def map3d_spots(gens: list[dict[str, Any]], gates: list[dict[str, Any]]) -> list[Any]:
-    """bridge.gens / bridge.gates -> 3-D spots: perceived this trial (worked on / seen) or learned from the player's
-    trials (``learned_*`` ids, confidence from their spread); an authored candidate stays a 2-D hollow diamond."""
-    from .map3d.live import Spot, spot_conf
-
-    out = []
-    for g in gens:
-        st = str(g.get("state", ""))
-        if st == "not_spawned":
-            continue
-        src = "perceived" if st in GEN_PERCEIVED else "learned" if str(g.get("id", "")).startswith("learned_") else ""
-        if src:
-            out.append(
-                Spot(str(g["id"]), "generator", _f(g["x"]), _f(g["y"]), src, spot_conf(_f(g.get("sigma"), 4.0)), st)
-            )
-    for e in gates:
-        st = str(e.get("state", ""))
-        src = "perceived" if st in GATE_PERCEIVED else "learned" if str(e.get("id", "")).startswith("learned_") else ""
-        if src:
-            out.append(
-                Spot(str(e["id"]), "exit_gate", _f(e["x"]), _f(e["y"]), src, 1.0, st, facing=_f(e.get("facing"), -1.0))
-            )
-    return out
-
-
-def map3d_finds(items: list[dict[str, Any]]) -> list[Any]:
-    """bridge.discovered items (already only the ones with a pin) -> 3-D finds."""
-    from .map3d.live import Find
-
-    return [
-        Find(
-            str(it.get("id", i)),
-            str(it.get("kind", "")),
-            round(_f(it.get("x")), 1),
-            round(_f(it.get("y")), 1),
-            bool(it.get("approx")),
-            _f(it.get("facing"), -1.0),
-        )
-        for i, it in enumerate(items)
-        if it.get("x") is not None and it.get("y") is not None
-    ]
-
-
-def _inside(p: tuple[float, float], poly: Any) -> bool:
-    from .map3d.scene import point_in_polygon
-
-    return point_in_polygon(p, poly)
 
 
 class AppBridge(QObject):
@@ -1322,7 +328,7 @@ class AppBridge(QObject):
         self._mark_until = 0.0
         self._drawn: set[int] = set()
         self._underlay_map = "\0"  # map id the underlay was last resolved for (never a real id)
-        self._pickable_maps = self._pickable()  # the registry is static for the app's lifetime
+        self._pickable_maps = pickable_maps(app.registry)  # the registry is static for the app's lifetime
         self._tick = 0
         self._timer = QTimer(self)
         self._timer.timeout.connect(self.refresh)
@@ -1385,39 +391,11 @@ class AppBridge(QObject):
             self._set("routes", routes, self.routesChanged)
         self._poll_playback(mode)
         self._refresh_after_digest(snap.learn.digest_state)
-        self._set("link", self._link(snap), self.linkChanged)
-        self._set("chips", self._chips(snap), self.chipsChanged)
+        self._set("link", link_view(snap), self.linkChanged)
+        self._set("chips", chips_view(snap), self.chipsChanged)
         self._set("map", self._map(snap), self.mapChanged)
-        self._set(
-            "gens",
-            [
-                {
-                    "id": g.id,
-                    "x": _f(g.x),
-                    "y": _f(g.y),
-                    "state": g.state,
-                    "sigma": _f(g.sigma_m, -1.0),
-                    "fixed": bool(g.fixed),
-                    "rank": _i(g.recommended_rank or 0),
-                }
-                for g in m.gens
-            ],
-            self.gensChanged,
-        )
-        self._set(
-            "gates",
-            [
-                {
-                    "id": g.id,
-                    "x": _f(g.x),
-                    "y": _f(g.y),
-                    "state": g.state,
-                    "facing": _f(g.facing_deg, -1.0),
-                }
-                for g in m.gates
-            ],
-            self.gatesChanged,
-        )
+        self._set("gens", gens_view(m.gens), self.gensChanged)
+        self._set("gates", gates_view(m.gates), self.gatesChanged)
         self._set("player", self._player(snap), self.playerChanged)
         self._set("regions", regions_view(m.pose), self.regionsChanged)
         self._refresh_around(snap, mode)
@@ -1436,11 +414,12 @@ class AppBridge(QObject):
             self._mark_seen = m.mark_seq
             self._mark_until = time.monotonic() + MARK_FLASH_S
         if self._tick % 3 == 0 or new_mark:
-            self._set("trail", self._route_view() if mode == "review" else self._trail(m), self.trailChanged)
+            trail = self._route_view() if mode == "review" else trail_view(m.pose, self._app.localizer)
+            self._set("trail", trail, self.trailChanged)
             pose = m.pose
             if pose is not None and pose.relative:
                 path = list(self._app.localizer.rel_path[-300:])  # slice copy: safe across threads (GIL)
-                self._set("crumbs", [{"x": _f(x, 0.0, 2), "y": _f(y, 0.0, 2)} for _t, x, y in path], self.crumbsChanged)
+                self._set("crumbs", crumbs_view(path), self.crumbsChanged)
             elif self._s["crumbs"]:
                 self._set("crumbs", [], self.crumbsChanged)
             view = discovered_view(m.discovered, pose, m.gens, m.gates)
@@ -1453,38 +432,14 @@ class AppBridge(QObject):
                 noted["word"] = ar.tally_word(m.discovered, self._drawn, _i(m.segment), m.segment_cause)
             self._set("noted", {**noted_view(m.discovered, self._drawn), **noted}, self.notedChanged)
         if self._tick % 6 == 0:
-            p = m.pose
-            hyp = []
-            if p is not None and p.status in (PoseStatus.SEARCHING, PoseStatus.CONVERGING, PoseStatus.LOST):
-                hyp = [
-                    {"x": _r(x, 0.5), "y": _r(y, 0.5), "w": _f(w, 0.0, 2)}
-                    for x, y, w in p.hypotheses[1:]
-                    if _f(w) > 0.06 and _f(x, -1.0) != -1.0 and _f(y, -1.0) != -1.0
-                ]
-            self._set("hyp", hyp, self.hypothesesChanged)
-        t = m.terror
-        terror = (
-            {
-                "active": True,
-                "tier": max(0, min(3, _i(t.tier))),
-                "inner": _f(t.inner_m, 0.0, 2),
-                "outer": _f(t.outer_m, 0.0, 2),
-                "chase": bool(t.in_chase),
-                "bpm": _f(t.bpm, 0.0, 1),
-                "lullaby": bool(t.lullaby),
-                # False: presence/intensity only - never show a distance in metres for it
-                "calibrated": bool(getattr(t, "calibrated", False)),
-            }
-            if t is not None and _f(t.age_s, 99.0) < 3.0
-            else {"active": False}
-        )
+            self._set("hyp", hyp_view(m.pose), self.hypothesesChanged)
+        terror = terror_view(m.terror)
         self._set("terror", terror, self.terrorChanged)
         # the heartbeat's beat, stepped at 10 Hz IN this refresh: it lands in the same frame as everything else the
         # tick changes, so the pane still repaints at most 30 times a second (a QML tween or timer would add its own)
         if self._tick % 3 == 0:
             bpm = _f(terror.get("bpm"), 0.0) if terror.get("active") and not terror.get("chase") else 0.0
             self._set("heartBeat", beat_at(time.monotonic() * 1000.0, bpm) if bpm > 0 else 1.0, self.heartBeatChanged)
-        top = m.strategy.ranking[0] if m.strategy and m.strategy.ranking else None
         flashing = time.monotonic() < self._mark_until and m.match_state == MatchState.IN_MATCH
         if m.match_state == MatchState.IN_MATCH:
             self._last_elapsed = _i(_f(m.match_elapsed_s))  # kept after the trial for the "Last trial" card
@@ -1492,36 +447,16 @@ class AppBridge(QObject):
         if last is not None and (last.cue, last.ts_ns) != self._cue_key:
             self._cue_key = (last.cue, last.ts_ns)
             self._cue_seq += 1
-        self._set(
-            "hud",
-            {
-                "gensRemaining": _i(m.gens_remaining, -1) if m.gens_remaining is not None else -1,
-                # False: counted down from 5 by trial sounds; the HUD counter has not confirmed it yet
-                "gensConfirmed": bool(m.gens_counter_seen),
-                "gatesPowered": bool(m.gates_powered),
-                "survivorsLost": _i(m.survivors_lost),
-                "outcome": m.outcome,
-                "playerStatus": m.player_status.value if m.player_status != PlayerStatus.UNKNOWN else "",
-                "lastCue": last.cue if last is not None else "",
-                "cueSeq": self._cue_seq,
-                "gensDone": sum(1 for g in m.gens if g.state == "completed"),
-                "elapsed": self._last_elapsed,
-                "next": top.gen_id if top else "",
-                "nextReason": top.reasons[0] if top else "",
-                "interaction": m.active_interaction.value if m.active_interaction else "",
-                "calibrated": bool(snap.calibrated),
-                "ambiguous": list(snap.ambiguous_maps),
-                "trialManual": bool(m.manual_trial),
-                "inTrial": m.match_state == MatchState.IN_MATCH,
-                # the last F9 / F10 / F8 press, confirmed on the pane for MARK_FLASH_S ("" = nothing to show)
-                "markSeq": _i(m.mark_seq),
-                "markFlash": m.mark_kind if flashing else "",
-                "markWhere": mark_where(m.discovered, m.mark_find, self._drawn, self._s["discovered"]["frame"])
-                if flashing
-                else "",
-            },
-            self.hudChanged,
+        hud = hud_view(
+            m,
+            snap,
+            cue_seq=self._cue_seq,
+            elapsed=self._last_elapsed,
+            flashing=flashing,
+            drawn=self._drawn,
+            frame=self._s["discovered"]["frame"],
         )
+        self._set("hud", hud, self.hudChanged)
         map_id = m.map.id if m.map is not None else ""
         if self._tick % 30 == 1 or map_id != self._underlay_map:
             self._underlay_map = map_id
@@ -1539,119 +474,8 @@ class AppBridge(QObject):
         key = (len(path), path[-1][0] if path else -1.0)
         if key != self._route_key:
             self._route_key = key
-            step = max(1, math.ceil(len(path) / ROUTE_POINTS))
-            pts = path[::step]
-            if path and pts[-1] != path[-1]:
-                pts.append(path[-1])
-            self._route = [{"x": _f(x, 0.0, 2), "y": _f(y, 0.0, 2)} for _t, x, y in pts] if len(pts) > 1 else []
+            self._route = route_points_view(path)
         return self._route
-
-    def _trail(self, m: Any) -> list[dict[str, float]]:
-        """Recent route = the dead-reckoned breadcrumb mapped through the CURRENT hypothesis.
-        Smooth by construction (no estimator jitter) and it snaps as a whole if the lock changes.
-        Round 4: only where the pane may draw a dot (``display`` "dot", or "" from an ungoverned pose), and
-        through ``Localizer.route_points`` - the route at the turn scale the estimate uses."""
-        p = m.pose
-        if p is None or p.relative or p.psi_deg is None or p.rel_xy is None or p.status not in MAPPED_STATUSES:
-            return []
-        if getattr(p, "display", "") in ("none", "area"):
-            return []  # an area is not a place: no crisp line through one of its guesses
-        route = getattr(self._app.localizer, "route_points", None)
-        if callable(route):
-            pts = route()
-            if len(pts) >= 2:
-                return [{"x": _f(x, 0.0, 2), "y": _f(y, 0.0, 2)} for x, y in pts]
-        path = list(self._app.localizer.rel_path[-400:])  # ~40 s of movement at 10 Hz
-        if len(path) < 2:
-            return []
-        psi = math.radians(_f(p.psi_deg))
-        c, s = math.cos(psi), math.sin(psi)
-        rx, ry = _f(p.rel_xy[0]), _f(p.rel_xy[1])
-        px, py = _f(p.x, float("nan")), _f(p.y, float("nan"))
-        if not (math.isfinite(px) and math.isfinite(py)):
-            return []
-        step = max(1, len(path) // 160)
-        out = [
-            {"x": _f(c * (x - rx) - s * (y - ry) + px, 0.0, 2), "y": _f(s * (x - rx) + c * (y - ry) + py, 0.0, 2)}
-            for _t, x, y in path[::step]
-        ]
-        out.append({"x": round(px, 2), "y": round(py, 2)})
-        return out
-
-    def _link(self, snap: AppSnapshot) -> dict[str, Any]:
-        w = snap.window
-        return {
-            "running": snap.game_running,
-            "platform": snap.platform or "",
-            "platformLabel": PLATFORM_LABEL.get(snap.platform or "", ""),
-            "mode": snap.mode,
-            "resolution": f"{w[2]}×{w[3]}" if w else "",
-            "display": snap.display_mode,
-            "displayLabel": DISPLAY_LABEL.get(snap.display_mode, ""),
-            "version": snap.version,
-        }
-
-    def _chips(self, snap: AppSnapshot) -> list[dict[str, str]]:
-        """One chip per sensor with a human-readable reason, so a failure is visible at a glance."""
-        out = []
-        demo = snap.mode == "demo"
-        for key, label in CHIP_LABELS:
-            if key == "demo" and not demo:
-                continue
-            if key in snap.health:
-                status, detail = snap.health[key]
-                if key in QUIET_UNLESS_FAILING and status in ("ok", "disabled"):
-                    continue
-                if key in HIDDEN_WHEN_DISABLED and status == "disabled":
-                    continue  # by design, not a fault: no tile (the dashboard stays calm)
-                detail = detail or self._default_detail(key, status, snap)
-            elif key in QUIET_UNLESS_FAILING:
-                continue
-            else:
-                status, detail = "off", "Not used in demo mode" if demo else "Not started"
-            out.append({"key": key, "label": label, "status": status, "detail": detail})
-        mp = snap.match.map
-        if mp is None:
-            status, detail = "off", "No map picked yet"
-        else:
-            status = "ok" if mp.status in ("verified", "synthetic") else "degraded"
-            detail = f"{mp.name} · {MAP_STATUS_DETAIL.get(mp.status, mp.status)}"
-        out.append({"key": "map", "label": "Map data", "status": status, "detail": detail})
-        return out
-
-    @staticmethod
-    def _default_detail(key: str, status: str, snap: AppSnapshot) -> str:
-        if status == "down":
-            return "Stopped"
-        if status == "degraded":
-            return "Degraded"
-        if status == "disabled":
-            return "Disabled"
-        if key == "gamelink.process":
-            if not snap.game_running:
-                return "Game not running"
-            platform = PLATFORM_LABEL.get(snap.platform or "", "")
-            return f"Game running · {platform}" if platform else "Game running"
-        if key == "gamelink.window":
-            w = snap.window
-            if not w:
-                return "No game window yet"
-            mode = DISPLAY_LABEL.get(snap.display_mode, "")
-            return f"{w[2]}×{w[3]} · {mode}" if mode else f"{w[2]}×{w[3]}"
-        return OK_DETAIL.get(key, "Running")
-
-    def _pickable(self) -> list[dict[str, str]]:
-        """Maps the player can pick by hand: the Test Arena first (the only map with layout data
-        today), then every live map sorted by realm and name."""
-        reg = self._app.registry
-        out = []
-        if TEST_MAP_ID in reg:
-            t = reg.get(TEST_MAP_ID)
-            out.append({"id": t.id, "name": t.name, "realm": t.realm, "status": t.status, "group": TEST_GROUP})
-        for m in sorted(reg.available(), key=lambda m: (_realm_key(m.realm), m.name.casefold())):
-            if m.id != TEST_MAP_ID:
-                out.append({"id": m.id, "name": m.name, "realm": m.realm, "status": m.status, "group": m.realm})
-        return out
 
     def _map(self, snap: AppSnapshot) -> dict[str, Any]:
         # 30 times a second: rebuilt only when the map object changes (the detail layer has hundreds
@@ -1747,30 +571,8 @@ class AppBridge(QObject):
             closed, split = self._around_chunks[1]
             self._around_split = (seg, split)
             models = self._around_model_faces() if self._map_view == "3d" else None
-            self._set(
-                "around",
-                {
-                    "seg": seg,
-                    "cause": m.segment_cause,
-                    "before": ar.before_view(before, m.segment_cause),
-                    "faded": faded,
-                    "finds": [
-                        {**it, "r": BASEMENT_AREA_M} if it["kind"] == "basement" else it
-                        for it in ar.finds_view(finds, walked, models)
-                    ],
-                    "trail": closed,
-                    "errBase": ar.ERR_BASE_M,
-                    "errPer": ar.ERR_PER_M,
-                    "fadeSharp": ar.FADE_SHARP_M,
-                    "fadeFloorM": ar.FADE_FLOOR_M,
-                    "fadeFloor": ar.FADE_FLOOR,
-                    "errDrop": ar.ERR_DROP_M,
-                    "squash": _squash3d() if models is not None else 1.0,
-                    "symbolM": _symbol_m(),
-                    "view3d": models is not None,
-                },
-                self.aroundChanged,
-            )
+            content = around_content(m, seg, before, faded, finds, walked, closed, models)
+            self._set("around", content, self.aroundChanged)
         rp = ar.route_pose(m.pose)
         # no pose yet: the route's origin, looking "up" - the route frame's up IS the way the player looks at the start
         x, y, heading = rp if rp is not None else (0.0, 0.0, 0.0)
@@ -1786,18 +588,8 @@ class AppBridge(QObject):
         head = ar.trail_head(m.seg_trail, self._around_split[1] if self._around_split[0] == seg else -1.0)
         self._set("aroundHead", head, self.aroundHeadChanged)
         self._set("aroundArrows", arrows, self.aroundArrowsChanged)
-        self._set(
-            "aroundAt",
-            {
-                "x": round(x, 2),
-                "y": round(y, 2),
-                "heading": round(heading, 1),
-                "walked": round(walked, 1),
-                "radius": self._around_radius,
-                "placed": rp is not None,
-            },
-            self.aroundAtChanged,
-        )
+        at = around_at(x, y, heading, walked, self._around_radius, rp is not None)
+        self._set("aroundAt", at, self.aroundAtChanged)
 
     def _refresh_review(self, snap: AppSnapshot, mode: str) -> None:
         """The whole trial's own route once it is over (escaped / died / the trial ended): ui/around.review_view.
@@ -1815,10 +607,7 @@ class AppBridge(QObject):
             return
         self._around_review_key = key
         models = self._around_model_faces() if self._map_view == "3d" else None
-        view = ar.review_view(m, models)
-        if view:
-            view = {**view, "squash": _squash3d() if models is not None else 1.0, "symbolM": _symbol_m(),
-                    "view3d": models is not None}  # fmt: skip
+        view = review_for_view(ar.review_view(m, models), models)
         self._set("aroundReview", view, self.aroundReviewChanged)
 
     def _around_model_faces(self) -> dict[str, list]:
@@ -1936,8 +725,6 @@ class AppBridge(QObject):
         """The 3-D map of any map for the Maps page: the map with its reference layout and the spots learned from
         the player's trials. ``level``: the floor shown on a two-floor map (-1 = not chosen: every floor a ghost).
         ``yaw``: the page's turn (degrees; dragging turns the model, a double-click resets it to 0)."""
-        from .map3d import live
-
         reg = getattr(self._app, "maps", None) or self._app.registry
         try:
             mp = reg.get(map_id) if map_id and map_id in reg else None
@@ -1947,55 +734,7 @@ class AppBridge(QObject):
             return dict(EMPTY_MAP3D)
         th = self._theme3d()
         t0 = time.perf_counter()
-        lvl = int(level) if int(level) >= 0 and mp.is_multi_floor else None
-        spots = [
-            live.Spot(
-                g.id,
-                "generator",
-                _f(g.pos_m[0]),
-                _f(g.pos_m[1]),
-                "learned",
-                live.spot_conf(_f(g.sigma_m, 4.0)),
-                floor=g.floor,
-            )
-            for g in mp.generators
-            if str(g.id).startswith("learned_")
-        ] + [
-            live.Spot(
-                e.id,
-                "exit_gate",
-                _f(e.pos_m[0]),
-                _f(e.pos_m[1]),
-                "learned",
-                live.spot_conf(_f(e.sigma_m, 4.0)),
-                facing=_f(getattr(e, "facing_deg", None), -1.0),
-                floor=getattr(e, "floor", "ground"),
-            )
-            for e in mp.exit_gates
-            if str(e.id).startswith("learned_")
-        ]
-        turn = live.Turn.of(mp, float(yaw))
-        base = live.base_layer(mp, th, level=lvl, reference=True, turn=turn)
-        objects = live.object_layer(mp, th, spots, [], turn=turn)
-        return {
-            "on": True,
-            "id": mp.id,
-            "base": base,
-            "objects": objects,
-            "models": [sp.id for sp in spots if sp.kind == "generator"],
-            "walls": [],
-            "inset": [],
-            "wallsAt": "",
-            "zReserve": live.z_reserve(mp),
-            **live.view_params(),
-            "yaw": round(float(yaw) % 360.0, 2),
-            "w": turn.w if turn is not None else float(mp.width_m or 96.0),
-            "h": turn.h if turn is not None else float(mp.height_m or 96.0),
-            "floors": live.floors_of(mp),
-            "level": -1 if lvl is None else lvl,
-            "learned": len(spots),
-            "ms": round((time.perf_counter() - t0) * 1000.0, 2),
-        }
+        return page_map3d(mp, th, level, yaw, t0)
 
     def _registry_map(self, map_id: str) -> MapData | None:
         reg = self._app.registry
@@ -2005,54 +744,8 @@ class AppBridge(QObject):
             return None
 
     def _player(self, snap: AppSnapshot) -> dict[str, Any]:
-        p = snap.match.pose
-        if p is None:
-            return {
-                "status": "no_map",
-                "x": 0.0,
-                "y": 0.0,
-                "heading": -1.0,
-                "sigma": -1.0,
-                "conf": 0.0,
-                "relative": True,
-                "display": "none",
-                "switchSeq": 0,
-                "reason": "",
-            }
-        x, y = _f(p.x, float("nan")), _f(p.y, float("nan"))
-        display = str(getattr(p, "display", "") or "")
-        relative = bool(p.relative) or not (math.isfinite(x) and math.isfinite(y))  # no usable fix: breadcrumb
-        # Round 4: "area" / "none" = the pane may not draw a dot. MapCanvas reads ``display`` itself: soft
-        # regions (``bridge.regions``) for "area", nothing of the player for "none", plus ``reason``.
-        heading = _f(p.heading_deg, -1.0)
-        if display in ("area", "none") and self._s["map"].get("w"):
-            # nothing of the player's position is drawn on a map under "area" / "none" (soft regions come from
-            # bridge.regions, "around you" from bridge.aroundAt): the dict changes only with what IS shown, and
-            # the pane repaints only when its content changes (perf review: a `player` emit on every pose)
-            return {
-                "display": display,
-                "switchSeq": _i(getattr(p, "switch_seq", 0)),
-                "reason": str(getattr(p, "reason", "") or ""),
-                "status": p.status.value,
-                "x": 0.0,
-                "y": 0.0,
-                "heading": -1.0,
-                "sigma": -1.0,
-                "conf": 0.0,
-                "relative": relative,
-            }
-        return {
-            "display": display,
-            "switchSeq": _i(getattr(p, "switch_seq", 0)),
-            "reason": str(getattr(p, "reason", "") or ""),
-            "status": p.status.value,
-            "x": round(x, 2) if math.isfinite(x) else 0.0,
-            "y": round(y, 2) if math.isfinite(y) else 0.0,
-            "heading": round(heading % 360.0, 1) if heading >= 0 and _f(p.heading_sigma_deg, 180.0) < 60 else -1.0,
-            "sigma": _f(p.sigma_m, -1.0, 2),
-            "conf": _f(p.confidence, 0.0, 2),
-            "relative": relative,
-        }
+        # a method on purpose: tests call it on a stand-in with ``_s``, and qa_scenes' bridge overrides it
+        return player_view(snap.match.pose, self._s["map"].get("w"))
 
     def _library(self, snap: AppSnapshot) -> dict[str, Any]:
         reg = self._app.registry
@@ -2062,21 +755,7 @@ class AppBridge(QObject):
         if getattr(self, "_training_key", None) != key:  # only when what it is built from changed
             self._training_key = key
             self._training = map_training(maps, snap.learn.maps, rough)
-        train: dict[str, Any] = self._training
-        trials = {p.map_id: p.trials for p in snap.learn.maps}
-        played = sorted(
-            (m for m in maps if trials.get(m.id, 0) > 0),
-            key=lambda m: (-train[m.id]["score"], m.name),
-        )
-        return {
-            "counts": snap.map_counts,
-            "maps": [
-                {"id": m.id, "name": m.name, "realm": m.realm, "status": m.status, "train": train[m.id]} for m in maps
-            ],
-            "learned": {p.map_id: p.line() for p in snap.learn.maps},
-            # the Learning page's list: every map played in learn mode, best trained first
-            "training": [{"id": m.id, "name": m.name, "trials": trials[m.id], **train[m.id]} for m in played],
-        }
+        return library_view(snap, maps, self._training)
 
     # ------------------------------------------------------------------ properties
     mode = Property(str, lambda self: self._s["mode"], notify=modeChanged)
@@ -2468,18 +1147,7 @@ class AppBridge(QObject):
     @Slot(str, result="QVariantMap")
     def routeMap(self, map_id: str) -> dict[str, Any]:
         """Outline, structures and the reference underlay of any map (the selected route's)."""
-        mp = self._registry_map(map_id)
-        # the map's own candidate spots: the stops of a well-placed route sit on them
-        gens = [
-            {"x": _f(g.pos_m[0]), "y": _f(g.pos_m[1])}
-            for g in (getattr(mp, "generators", None) or [])
-            if getattr(g, "floor", "ground") == "ground"
-        ]
-        gates = [
-            {"x": _f(g.pos_m[0]), "y": _f(g.pos_m[1]), "facing": _f(getattr(g, "facing_deg", None), -1.0)}
-            for g in (getattr(mp, "exit_gates", None) or [])
-        ]
-        return {"map": map_view(mp), "underlay": overlay_view(mp, overlays_dir()), "gens": gens, "gates": gates}
+        return route_map_view(self._registry_map(map_id), overlays_dir())
 
     # ---- watching a trial back (Routes page). Loading and decoding run off the Qt thread in plain
     # objects; this side only polls them (refresh) and forwards the player's wishes.

@@ -373,12 +373,14 @@ def test_the_app_reaches_the_3d_map_only_through_live():
         if f.name != "Map3DView.qml" and re.search(r"\bMap3DView\b", f.read_text(encoding="utf-8"))
     ]
     assert users == [], f"Map3DView is instantiated by {users}"
+    uses_map3d = re.compile(r"ui\.map3d|from \.+map3d\b|import map3d")  # also from a sub-package (ui/views)
     importers = sorted(
         str(f.relative_to(SRC)).replace("\\", "/")
         for f in SRC.rglob("*.py")
-        if "map3d" not in f.parts and re.search(r"ui\.map3d|from \.map3d|import map3d", f.read_text(encoding="utf-8"))
+        if "map3d" not in f.parts and uses_map3d.search(f.read_text(encoding="utf-8"))
     )
-    assert importers == ["ui/bridge.py", "ui/qa_scenes.py"], importers
+    # the bridge's 3-D helpers (which spots and finds become models) live in ui/views/map3d_layers.py since m14
+    assert importers == ["ui/bridge.py", "ui/qa_scenes.py", "ui/views/map3d_layers.py"], importers
     for f in SRC.rglob("*.py"):
         if "map3d" in f.parts:
             continue
