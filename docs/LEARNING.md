@@ -139,6 +139,10 @@ drag + one rotate places it. That alignment is stored as a label, and from then 
 stop of that trial is a landmark observation in map coordinates. After a few trials on a map the
 alignment is automatic (the route is matched against the landmarks already learned).
 
+Single generators can be moved on top of the placement (`"pins"` in the same label, map metres). A moved stop is learned at
+full weight where the player put it. A stop nobody touched counts less the farther its nearest moved neighbour had
+to be moved: the route around it was wrong by about that much.
+
 ## Commands
 ```
 uv run python -m deadbymapper --learn            # start in learn mode (same as the dashboard switch)

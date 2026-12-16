@@ -668,12 +668,14 @@ def _rigid_points(td: TrialData, al: Alignment, *, weight: float = 1.0) -> list[
 
 def _placed_points(td: TrialData, al: Alignment) -> list[tuple[str, float, float, float, str]]:
     """Stops of a trial the player placed. A stop they moved is their word for that very stop: full weight, no
-    drift. The others drift from the nearest one they moved (either way along the path), not from the start."""
+    drift. The others drift from the nearest one they moved (either way along the path), not from the start - and
+    the farther that one had to be moved, the less the route around it is worth: a stop nobody touched beside one
+    that was 40 m off is most likely off as well."""
     if not td.pins:
         return _rigid_points(td, al)
     r = td.route(al.dpc or td.dpc)
     bend = td.bend(r, (al.x0, al.y0, al.psi, al.scale))
-    fixed = [k.l for k in bend.knots if k.pinned]
+    fixed = [(k.l, k.moved_m) for k in bend.knots if k.pinned]
     out = []
     for i, kind, conf, t in td.learn_stops(r):
         x, y = bend.at(t)
@@ -682,10 +684,10 @@ def _placed_points(td: TrialData, al: Alignment) -> list[tuple[str, float, float
             out.append((kind, x, y, 1.0, td.key))
             continue
         here = float(r.length[i])
-        near = min([0.0, *fixed], key=lambda v: abs(v - here))
+        near, off = min(fixed, key=lambda v: abs(v[0] - here))
         lo, hi = sorted((near, here))
         n_carry = sum(1 for c in r.carries if lo < float(r.length[min(c.i1, len(r.length) - 1)]) <= hi)
-        drift = STOP_DRIFT_FRAC * (hi - lo)
+        drift = math.hypot(STOP_DRIFT_FRAC * (hi - lo), off)
         out.append((kind, x, y, conf * (CARRY_TRUST**n_carry) / (1.0 + (drift / 3.0) ** 2), td.key))
     return out
 

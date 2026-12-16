@@ -79,6 +79,7 @@ class Knot:
     qx: float  # map
     qy: float
     pinned: bool
+    moved_m: float = 0.0  # how far the player moved it from where the placement put it
 
 
 @dataclass(frozen=True, slots=True)
@@ -162,8 +163,9 @@ class Bend:
             mine = sorted((at[k] for k in g if k in at), key=lambda p: order[id(p)])
             t = moments[g[0]][0]
             rx, ry = float(np.interp(t, self._t, self._x)), float(np.interp(t, self._t, self._y))
-            qx, qy = (mine[-1].x, mine[-1].y) if mine else self._base(rx, ry)
-            out.append(Knot(t, self.l_at(t), rx, ry, qx, qy, bool(mine)))
+            bx, by = self._base(rx, ry)
+            qx, qy = (mine[-1].x, mine[-1].y) if mine else (bx, by)
+            out.append(Knot(t, self.l_at(t), rx, ry, qx, qy, bool(mine), math.hypot(qx - bx, qy - by)))
         return out
 
     def _moved(self, k: Knot, l0: float, l1: float) -> Leg:

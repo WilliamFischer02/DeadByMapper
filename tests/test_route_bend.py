@@ -123,6 +123,9 @@ def test_a_moved_generator_is_saved_and_becomes_the_spot(tmp_path):
     hit = [g for g in after if math.hypot(g["x"] - 71.0, g["y"] - 13.0) < 0.1]
     assert len(hit) == 1 and hit[0]["weight"] == pytest.approx(1.0)
     assert not any(math.hypot(g["x"] - 71.0, g["y"] - 13.0) < 5 for g in before)
+    # the stops nobody touched, beside one that was far off, say next to nothing now
+    assert max(g["weight"] for g in before) > 0.5
+    assert all(g["weight"] < 0.1 for g in after if g is not hit[0])
     route = trial_routes(store, registry)[0]
     assert route.pins == (pin,) and route.on_map and route.placed == (40.0, 50.0, 0.0)
     label = json.loads((store.root / "labels" / f"{sid}.{REVIEW_OWNER}.json").read_text())

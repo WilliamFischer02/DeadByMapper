@@ -644,7 +644,7 @@ FocusScope {
                 }
                 MapLabel {
                     visible: (modelData.n || 0) > 0
-                    x: 11; y: -9
+                    x: parent.mine || modelData.t === rp.selT ? 15 : 11; y: -9
                     text: modelData.n || ""
                     px: 10
                     bold: true

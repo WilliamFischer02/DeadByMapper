@@ -15,6 +15,13 @@ what's next, what we need from the user. Details go in DECISIONS.md, ROADMAP.md 
 
 ---
 
+## 2026-12-15 (evening) - Round 8 (m13) started - move single generators of a route
+**Asked:** move each generator of a recorded route to where it was, the path before and after it follows, and the app learns from the
+footage why it was wrong. The owner waits for "restart the app".
+- Done (`m13/move-generators`): `localization/route_bend.py` (pins, legs), pins in the alignment label, `_placed_points` (weights), drag /
+  select / confirm / put back on the Routes page. Rendered on two real trials read-only: 7-14 ms per drag step offscreen.
+- Running (`m13/leg-review`, localization lane): why the stretch between two moved generators was wrong, in the digest worker.
+
 ## 2026-12-15 (afternoon) - Round 7 (m12) started - the owner's movement and places list
 **Installed exe on the laptop = `735933a`** (built 2026-12-15 17:40 with the app closed, `packaging\build.ps1 -SkipTests` after 1201 passed,
 2 skipped on the same code; smoke test exit 0; the installed exe rendered dashboard and pane in demo; settings.json unchanged).
