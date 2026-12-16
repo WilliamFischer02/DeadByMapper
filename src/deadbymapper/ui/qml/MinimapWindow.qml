@@ -50,7 +50,8 @@ Window {
     readonly property var hud: bridge.hud
     readonly property var terror: bridge.terror
     readonly property var quality: bridge.quality || ({})
-    readonly property bool qualityShown: !loading && !over && !idle
+    // (not in "around you": the bars rate the MAP position, which that view does not claim - the inset says it in words)
+    readonly property bool qualityShown: !loading && !over && !idle && !aroundOn
     // the pane's short form of what the position rests on: "2 checkpoints · 1 min ago · map learning"
     function qualityLine() {
         var n = quality.checkpoints || 0
@@ -95,6 +96,24 @@ Window {
     // the key strip (lowest row) takes its own height from the map, nothing else moves relative to the map
     readonly property int stripH: keyStrip.shown ? u(12) : 0
     readonly property int vh: height - u(36) - stripH - vy
+    // "around you" (docs/UI_DESIGN.md): in a trial without a LOCKED dot the view centres on the player in the route
+    // frame and the published map shrinks to an inset in the bottom-right corner (hysteresis in the bridge)
+    readonly property bool aroundOn: bridge.aroundOn === true && !loading && !over && !idle
+    // the trial is over and was not LOCKED: the whole trial's own route in the route frame (never on the map); the
+    // map comes along as the inset only when it holds an area
+    readonly property bool reviewRoute: over && !lockedShown && ((bridge.aroundReview || {}).segs || []).length > 0
+    readonly property bool aroundShown: aroundOn || reviewRoute
+    readonly property bool insetShown: aroundOn || (reviewRoute && disp === "area")
+    // the inset is small while it has nothing to say but the outline ("no position yet": ~60 %), normal with an area
+    readonly property string insetCaption: disp === "area" ? "rough area" : (disp === "dot" || disp === "") && st !== "no_fix" && st !== "no_map" ? "estimate" : "no position yet"
+    readonly property real insetFrac: insetCaption === "no position yet" ? 0.13 : 0.21
+    readonly property int insetW: 2 * Math.round(Math.max(insetFrac * Math.min(vw, vh * 1.15), (insetCapMetrics.width + u(14)) / 2))
+    TextMetrics { id: insetCapMetrics; font.family: theme.font; font.pixelSize: pane.tu(10); text: pane.insetCaption }
+    readonly property int insetMapH: 2 * Math.round(insetW * 0.4)
+    readonly property int insetCapH: u(16)
+    readonly property int insetM: u(6)
+    readonly property int insetX: vx + vw - insetW - insetM
+    readonly property int insetY: vy + vh - insetMapH - insetCapH - insetM
 
     function statusText() {
         if (loading) return "LOADING"
@@ -102,6 +121,7 @@ Window {
         if (outcome === "dead") return "DIED"
         if (review) return "TRIAL OVER"
         if (idle) return "NOT IN A TRIAL"
+        if (aroundOn) return "AROUND YOU"
         if (disp === "none" && st !== "no_map") return "NO FIX YET"
         if (disp === "area") return "ESTIMATE"
         switch (st) {
@@ -116,9 +136,11 @@ Window {
     function hint() {
         if (loading) return bridge.map.name ? "Loading into " + bridge.map.name + " — the pane is ready"
                                             : "Loading into a trial — the map appears once it is identified"
-        if (outcome === "escaped") return "You escaped — this was your route"
-        if (outcome === "dead") return "You died — this was your route"
-        if (review) return "Trial over — this was your route"
+        // "this was your route" only where a route is drawn (the own route, or the map's under a lock)
+        var route = reviewRoute || lockedShown
+        if (outcome === "escaped") return route ? "You escaped — this was your route" : ""
+        if (outcome === "dead") return route ? "You died — this was your route" : ""
+        if (review) return route ? "Trial over — this was your route" : ""
         if (idle) return "Shown by hand — the trial appears here by itself"
         // A distance is only ever stated for a calibrated heartbeat model; otherwise "near" is the truth.
         var near = terror.calibrated === false ? "Heartbeat — the killer is near"
@@ -126,6 +148,7 @@ Window {
         if (terror.active && terror.chase) return terror.calibrated === false ? "Chase" : "Chase — killer inside " + Math.round(terror.outer) + " m"
         if (gates) return rememberedGate ? "Exit gates powered — head to the gate you found"
                                          : "Exit gates powered — get to a gate"
+        if (aroundOn && !(terror.active && (terror.tier >= 2 || terror.calibrated === false))) return aroundHint()
         if (!bridge.map.id) return terror.active ? near : "Reading the map name — it shows as the trial starts"
         if (bridge.map.status === "stub")
             return terror.active && terror.tier >= 2 ? near : "No layout data for this map yet — breadcrumb only"
@@ -146,6 +169,23 @@ Window {
         if (st === "lost") return "Uncertain again — re-locating from your route"
         if (hud.next) return "Next gen ringed — " + hud.nextReason
         return ""
+    }
+
+    // "around you": what it is, in a few words, and the nearest unfinished generator's rough distance (never on
+    // the map, never finer than 5 m: ui/around.py)
+    function aroundHint() {
+        var at = bridge.aroundAt || ({})
+        var arr = at.arrows || []
+        var first = arr.length > 0 && arr[0].first === true ? arr[0] : null
+        var since = { carry: " since the carry", hook: " since the hook", unhook: " since the hook" }[(bridge.around || {}).cause || ""] || ""
+        // the distance only while the find's own error is under half of it (ui/around.py arrows_view "sure")
+        if (first && first.sure === true) return "Generator ~" + first.label + " — your own trail" + since
+        // the turn rate is still a guess or wide: the trail's shape is rough - one quiet line (the urgent lines
+        // come before this function is asked)
+        var cal = bridge.calibration || ({})
+        if (cal.rough === true)
+            return (cal.source === "learned" ? "Turn rate still being learned" : "Turn rate not learned yet") + " — the trail's shape is rough"
+        return since !== "" ? "Your own trail" + since : "Around you — your own trail"
     }
 
     Item {
@@ -304,13 +344,59 @@ Window {
             calibrated: pane.terror.calibrated !== false
         }
 
-        MapCanvas {
-            id: canvas
-            objectName: "mapCanvas"
+        AroundView {
+            id: aroundView
+            objectName: "aroundView"
             x: pane.vx; y: pane.vy; width: pane.vw; height: pane.vh
             k: pane.k
             small: pane.small
-            callouts: pane.small ? "off" : (bridge.mapCallouts || "clock")
+            review: pane.reviewRoute
+            opacity: pane.aroundShown ? 1 : 0
+            visible: opacity > 0 && !qaHide
+            Behavior on opacity { NumberAnimation { duration: 250; easing.type: Easing.InOutQuad } }
+            keepOut: insetFrame.visible ? { x: insetFrame.x - pane.vx, y: insetFrame.y - pane.vy, w: insetFrame.width, h: insetFrame.height } : null
+        }
+
+        // the published map as a small inset while "around you" is shown: its frame and what it says in words
+        Rectangle {
+            id: insetFrame
+            objectName: "paneInset"
+            visible: pane.insetShown && canvas.hasMap
+            x: pane.insetX; y: pane.insetY
+            width: pane.insetW; height: pane.insetMapH + pane.insetCapH
+            radius: 4
+            color: Qt.rgba(pane.base.r, pane.base.g, pane.base.b, Math.max(0.8, pane.glass))
+            border.width: 1
+            border.color: theme.hairlineStrong
+            Text {
+                objectName: "paneInsetCaption"
+                anchors { left: parent.left; right: parent.right; bottom: parent.bottom; leftMargin: pane.u(6); rightMargin: pane.u(4) }
+                height: pane.insetCapH
+                verticalAlignment: Text.AlignVCenter
+                elide: Text.ElideRight
+                text: pane.insetCaption
+                color: theme.textMute
+                font.family: theme.font
+                font.pixelSize: pane.tu(10)
+            }
+        }
+
+        MapCanvas {
+            id: canvas
+            objectName: "mapCanvas"
+            x: pane.insetShown ? pane.insetX + 1 : pane.vx
+            y: pane.insetShown ? pane.insetY + 1 : pane.vy
+            width: pane.insetShown ? pane.insetW - 2 : pane.vw
+            height: pane.insetShown ? pane.insetMapH : pane.vh
+            Behavior on x { NumberAnimation { duration: 250; easing.type: Easing.InOutQuad } }
+            Behavior on y { NumberAnimation { duration: 250; easing.type: Easing.InOutQuad } }
+            Behavior on width { NumberAnimation { duration: 250; easing.type: Easing.InOutQuad } }
+            Behavior on height { NumberAnimation { duration: 250; easing.type: Easing.InOutQuad } }
+            visible: pane.insetShown ? hasMap : !pane.aroundShown
+            inset: pane.insetShown
+            k: pane.insetShown ? 0.75 * pane.k : pane.k
+            small: pane.small || pane.insetShown
+            callouts: pane.small || pane.insetShown ? "off" : (bridge.mapCallouts || "clock")
             glass: pane.glass
             opacity: pane.loading ? 0.6 : 1.0
         }
@@ -339,8 +425,9 @@ Window {
             opacity: 0
             width: toastRow.width + 2 * pad
             height: pane.u(32)
-            x: Math.round(canvas.x + (canvas.width - width) / 2)
-            y: canvas.y + (atTop ? highY : lowY)
+            x: Math.round(pane.aroundOn ? pane.vx + (pane.vw - width) / 2 : canvas.x + (canvas.width - width) / 2)
+            // around you: at the top of the view (the inset holds the bottom corner, the dot the middle)
+            y: pane.aroundOn ? pane.vy + pane.u(12) : canvas.y + (atTop ? highY : lowY)
 
             function answer() {
                 var f = pane.hud.markFlash || ""  // the hud itself: `flash` may not be re-evaluated yet
@@ -407,7 +494,8 @@ Window {
         RefLegend {
             id: legend
             objectName: "paneRefLegend"
-            visible: canvas.refShown && !pane.loading && !markChip.visible && !pane.small  // a key's answer gets the whole line
+            // (not under "around you": the reference is the inset's, and the line is the guidance's)
+            visible: canvas.refShown && !pane.loading && !markChip.visible && !pane.small && !pane.aroundShown
             k: pane.k
             anchors { right: parent.right; rightMargin: pane.u(16); verticalCenter: footer.verticalCenter }
         }
@@ -421,8 +509,16 @@ Window {
             gens: n.generator || 0
             gates: n.exit_gate || 0
             pallets: n.pallet || 0
+            word: n.word || "noted"
             k: pane.k
+            compact: pane.aroundShown  // "7 ◆ before the hook": a count per kind, short enough to share the line
+            // one line, one message: the hint is the guidance; the tally joins it only when it fits beside it
+            // whole, and never next to an urgent line (heartbeat, chase, gates)
+            readonly property bool urgent: pane.terror.active === true || pane.gates
+            readonly property bool fits: hintMetrics.width + width + pane.u(16) + pane.u(12) + pane.u(16) <= pane.width
+            // (none under the review route: it draws every find of the trial)
             visible: gens + gates + pallets > 0 && !pane.loading && !pane.idle && !markChip.visible && !pane.small
+                     && !pane.reviewRoute && (!pane.aroundShown || (fits && !urgent))
             anchors { right: legend.visible ? legend.left : parent.right; verticalCenter: footer.verticalCenter
                       rightMargin: legend.visible ? pane.u(12) : pane.u(16) }
         }
@@ -442,6 +538,7 @@ Window {
                       rightMargin: rightOf ? pane.u(12) : pane.u(16) }
         }
 
+        TextMetrics { id: hintMetrics; font: footer.font; text: footer.text }
         Text {
             id: footer
             objectName: "paneHint"

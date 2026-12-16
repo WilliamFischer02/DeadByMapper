@@ -193,6 +193,7 @@ def rig(qt, monkeypatch, tmp_path):
     settings.learn.auto_digest = False
     settings.ui.pane_mode = "on"
     settings.ui.map_view = "2d"  # each test switches to 3-D itself
+    settings.ui.pane_center = "map"  # the map view under an estimate ("around you": tests/test_ui_around_pane.py)
     app = app_mod.App("live", settings)
     app.start()
     bridge = AppBridge(app)

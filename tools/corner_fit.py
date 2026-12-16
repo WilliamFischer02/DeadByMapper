@@ -738,6 +738,9 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
     if a.selftest:
         return selftest()
+    if a.out and _inside_user_folder(a.out):
+        print(f"refusing to write into the user folder: {a.out}")
+        return 2
     if a.session:
         res = analyse_session(a.session, a.trial_index, a.map, a.dpc, a.knowledge)
         print(res["verdict"])
@@ -763,7 +766,7 @@ def main(argv: list[str] | None = None) -> int:
             f" outside {c.outside_share:.2f} corners {c.assignment} score {c.score:.1f}"
         )
     if a.out:
-        a.out.write_text(json.dumps(asdict(r), indent=1))
+        a.out.write_text(json.dumps(asdict(r), indent=1), encoding="utf-8")
     return 0
 
 

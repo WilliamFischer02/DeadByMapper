@@ -11,6 +11,11 @@ Item {
     property real sigmaPx: 0
     property real squash: 1
     property string poseStatus: "no_map"
+    // "around you" makes the player the strongest mark: a bigger dot in a dark ring and a longer, brighter cone
+    property real dot: 12
+    property real darkRing: 0
+    property real coneR: 30
+    property color coneColor: theme.playerCone
     readonly property bool locked: poseStatus === "locked"
     readonly property real haloR: Math.max(10, Math.min(sigmaPx * 1.4, 90))
     width: 0
@@ -46,32 +51,41 @@ Item {
             rotation: p.heading
             Behavior on rotation { RotationAnimation { duration: 90; direction: RotationAnimation.Shortest } }
             Shape {
-                x: -26; y: -30
-                width: 52; height: 30
+                id: cone
+                readonly property real rr: p.coneR
+                readonly property real hw: Math.ceil(rr * Math.sin(Math.PI * 30 / 180))
+                x: -hw; y: -rr
+                width: 2 * hw; height: rr
                 preferredRendererType: Shape.CurveRenderer
                 ShapePath {
                     strokeColor: "transparent"
                     fillGradient: LinearGradient {
-                        x1: 26; y1: 30; x2: 26; y2: 0
-                        GradientStop { position: 0.0; color: theme.playerCone }
+                        x1: cone.hw; y1: cone.rr; x2: cone.hw; y2: 0
+                        GradientStop { position: 0.0; color: p.coneColor }
                         GradientStop { position: 1.0; color: theme.playerClear }
                     }
-                    startX: 26; startY: 30
-                    PathLine { x: 26 - 30 * Math.sin(Math.PI * 30 / 180); y: 30 - 30 * Math.cos(Math.PI * 30 / 180) }
+                    startX: cone.hw; startY: cone.rr
+                    PathLine { x: cone.hw - cone.rr * Math.sin(Math.PI * 30 / 180); y: cone.rr - cone.rr * Math.cos(Math.PI * 30 / 180) }
                     PathArc {
-                        x: 26 + 30 * Math.sin(Math.PI * 30 / 180); y: 30 - 30 * Math.cos(Math.PI * 30 / 180)
-                        radiusX: 30; radiusY: 30
+                        x: cone.hw + cone.rr * Math.sin(Math.PI * 30 / 180); y: cone.rr - cone.rr * Math.cos(Math.PI * 30 / 180)
+                        radiusX: cone.rr; radiusY: cone.rr
                     }
-                    PathLine { x: 26; y: 30 }
+                    PathLine { x: cone.hw; y: cone.rr }
                 }
             }
         }
     }
 
-    // the dot
+    // the dot (and, around you, a dark ring that lifts it off any ground)
     Rectangle {
-        width: 12; height: 12; radius: 6
-        x: -6; y: -6
+        visible: p.darkRing > 0
+        width: p.dot + 2 * p.darkRing; height: width; radius: width / 2
+        x: -width / 2; y: -height / 2
+        color: theme.onLight
+    }
+    Rectangle {
+        width: p.dot; height: p.dot; radius: p.dot / 2
+        x: -p.dot / 2; y: -p.dot / 2
         color: theme.player
         border.color: theme.onLight
         border.width: 2

@@ -51,6 +51,9 @@ OKABE_ITO = {
     "regionEdge": "#B3F2F5F8",  # dashed rim, 70 %
     "trail": "#66F2F5F8",
     "route": "#B3F2F5F8",  # post-match route, 70 % (the whole trial, drawn bolder than the live trail)
+    "trailRibbon": "#47F2F5F8",  # "around you" in 3-D: the trail as a ribbon on the tilted ground, 28 %
+    "aroundGrid": "#0FFFFFFF",  # "around you": the light ground grid that moves under the dot, 6 %
+    "aroundGridMajor": "#1AFFFFFF",  # ... every 4th line, 10 %
     # 3-D map (ui/map3d, docs/UI_DESIGN.md "3-D map"): faces are these tokens with RGB scaled per facing
     # (ui/map3d/live.py: top 1.0 / south wall 0.74 / sides and inside 0.52) - no other colour is made up
     "m3dStruct": "#8595A8",  # walls, roofs, stairs, window frames: the roof tone; walls darker by facing
@@ -84,6 +87,7 @@ OKABE_ITO = {
     "gateCandidate": "#6156B4E9",  # possible (unconfirmed) gate spot, 38 %
     "playerHalo": "#38F2F5F8",  # uncertainty halo centre, 22 %
     "playerCone": "#73F2F5F8",  # heading cone base, 45 %
+    "playerConeStrong": "#C7F2F5F8",  # "around you": the cone of the strongest mark on the pane, 78 %
     "playerClear": "#00F2F5F8",  # gradient end: same hue at 0 % (no grey fringe)
     "badgeVerified": "#2E009E73",
     "badgePartial": "#29F5B83D",

@@ -21,9 +21,15 @@ Item {
     clip: true
     // zoomed, shapes reach past the canvas: the software scene graph (offscreen QA) does not clip Shapes - one
     // layer at 1:1 does (as the inset and PageScroll); the hardware backends clip by themselves
-    layer.enabled: zt > 0 && GraphicsInfo.api === GraphicsInfo.Software && Screen.devicePixelRatio === 1
+    // (and as the pane's inset: its soft area reaches past the small box). A software layer has no alpha: the inset gets
+    // an opaque backing in the inset frame's colour there (offscreen QA only)
+    readonly property bool softLayer: GraphicsInfo.api === GraphicsInfo.Software && (inset || zt > 0) && Screen.devicePixelRatio === 1
+    layer.enabled: softLayer
 
     property bool live: true
+    // the pane's small corner map while "around you" is shown (MinimapWindow): the map, the soft area and the
+    // finds pinned on it only - no grid, labels, scale bar, edge tab, ghost rings, taps or breadcrumb
+    property bool inset: false
     property real k: 1
     property bool small: false  // the smallest pane: no map text but the scale bar (tile letters, structure labels)
     property real glass: bridge.paneOpacity
@@ -319,10 +325,12 @@ Item {
         return out
     }
 
+    Rectangle { anchors.fill: parent; visible: cv.inset && cv.softLayer; color: theme.paneBase }
+
     // ------------------------------------------------------------ tap-to-fix ("I am here")
     MouseArea {
         anchors.fill: parent
-        enabled: cv.live && !cv.idle && !bridge.clickThrough && cv.hasMap
+        enabled: cv.live && !cv.idle && !bridge.clickThrough && cv.hasMap && !cv.inset
         onClicked: (mouse) => bridge.tapMap((mouse.x - cv.ox) / cv.s, (mouse.y - cv.oy) / cv.sy)
     }
 
@@ -369,7 +377,7 @@ Item {
     // one faint square = one 8 m border-wall segment (the game's own distance unit); under the tiles
     // switch every second line is the 16 m tile lattice, a step brighter
     Repeater {
-        model: cv.hasMap && !cv.turned ? Math.floor((cv.mapW - cv.gx0) / 8) + 1 : 0
+        model: cv.hasMap && !cv.turned && !cv.inset ? Math.floor((cv.mapW - cv.gx0) / 8) + 1 : 0
         Rectangle {
             readonly property real at: cv.gx0 + index * 8
             x: cv.snap(cv.px(at)); y: cv.oy
@@ -379,7 +387,7 @@ Item {
         }
     }
     Repeater {
-        model: cv.hasMap && !cv.turned ? Math.floor((cv.mapH - cv.gy0) / 8) + 1 : 0
+        model: cv.hasMap && !cv.turned && !cv.inset ? Math.floor((cv.mapH - cv.gy0) / 8) + 1 : 0
         Rectangle {
             readonly property real at: cv.gy0 + index * 8
             x: cv.ox; y: cv.snap(cv.py(at))
@@ -517,7 +525,7 @@ Item {
 
     // scale bar on a small dark backing (legible over any scene behind; map labels use the same backing)
     Item {
-        visible: cv.hasMap
+        visible: cv.hasMap && !cv.inset
         x: cv.ox + 4
         y: Math.round(cv.oy + cv.fitH * cv.sy) - Math.round(22 * cv.k)
         Rectangle {
@@ -653,7 +661,7 @@ Item {
             if (dy < 0) tt = Math.min(tt, (m - fy) / dy)
             return Math.max(0, tt)
         }
-        visible: cv.nextGen !== null && cv.zt > 0.5 && !cv.inView(gx, gy, gs + 4 * cv.k)
+        visible: cv.nextGen !== null && cv.zt > 0.5 && !cv.inset && !cv.inView(gx, gy, gs + 4 * cv.k)
         x: Math.round(fx + t * (gx - fx) - r)
         y: Math.round(fy + t * (gy - fy) - r)
         width: 2 * r; height: 2 * r
@@ -729,7 +737,7 @@ Item {
     // ------------------------------------------------------------ trail (last ~40 s)
     Shape {
         anchors.fill: parent
-        visible: cv.live && !cv.relative && !cv.loading && bridge.trail.length > 1 && cv.showDot
+        visible: cv.live && !cv.relative && !cv.loading && !cv.inset && bridge.trail.length > 1 && cv.showDot
         opacity: cv.governed ? cv.fade : 1
         preferredRendererType: Shape.CurveRenderer
         ShapePath {
@@ -758,7 +766,7 @@ Item {
 
     // ------------------------------------------------------------ alternative hypotheses (tap to confirm)
     Repeater {
-        model: !cv.live || cv.relative || cv.loading || cv.review || !cv.showDot ? [] : bridge.hypotheses
+        model: !cv.live || cv.inset || cv.relative || cv.loading || cv.review || !cv.showDot ? [] : bridge.hypotheses
         Rectangle {
             width: 2 * Math.round(7 * cv.k); height: width; radius: width / 2
             x: Math.round(cv.px(modelData.x) - width / 2); y: Math.round(cv.py(modelData.y) - width / 2)
@@ -836,7 +844,7 @@ Item {
     Item {
         id: crumbs
         anchors.fill: parent
-        visible: cv.live && !cv.idle && cv.relative && !cv.hasMap && !cv.loading
+        visible: cv.live && !cv.idle && cv.relative && !cv.hasMap && !cv.loading && !cv.inset
         readonly property real k: 2.4 * cv.k  // px per metre
         function toPath(pts) {
             var out = []
@@ -897,7 +905,7 @@ Item {
         readonly property real size: Math.round(0.36 * Math.min(cv.width, cv.height))
         readonly property real si: size / 24  // 24 m across
         readonly property var at: bridge.map3dAt || ({})
-        visible: cv.live && cv.view3d && cv.m3d.wallsAt === "inset" && (cv.m3d.inset || []).length > 0
+        visible: cv.live && cv.view3d && !cv.inset && !bridge.aroundOn && cv.m3d.wallsAt === "inset" && (cv.m3d.inset || []).length > 0
                  && at.x !== undefined
         x: 6; y: cv.height - size - 6
         width: size; height: size

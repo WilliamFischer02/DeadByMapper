@@ -587,7 +587,7 @@ gates: "nothing appears in 3-D that 2-D would refuse" holds by construction, not
 | ground (2-D) | the canvas's own outline fill and 8 m grid, squashed | drawn first; what stands on the ground covers the grid |
 | `base` | the outer wall in 6 m pieces (`OUTER_WALL_H` 3.5 m; a piece facing the viewer 0.5 m, so it never hides the floor) with a light top edge (`m3dWallTop`); buildings; a short ground shadow (`m3dShadow`, down-right); two-floor maps as plates | three tones per solid from `m3dStruct`: roof / top 1.0 (a north roof slope 0.86), south wall 0.74, sides and inside 0.52; dark 1 px edges (`m3dEdge`). Reference buildings / shack (`fixed: false`) are translucent volumes (`m3dRefFill`, 45 %) with a dashed `refStroke` edge and a half shadow - on the pane only under TILES, as in 2-D. Faces edge-on to the view (east / west walls at yaw 0) have no area and are not drawn |
 | `objects` | learned generator / gate spots (`learned_*`, confidence from their spread: 1 at <= 2 m, 0.5 at 4 m), perceived ones (worked on / found), the finds of this trial WITH a pin (dropped pallet, vault window, gate, basement, generator) | models standing on the ground in the 2-D colours; a generator has a flat diamond base mark at its true spot and its 2-D badge stands on the model's top (`genTop`); a learned spot's alpha = 0.3 + 0.7 x confidence; an `approx` pin is dashed and translucent; an authored candidate gets no model. Under ~10 px per model (`symbolM * s < 10`) there are no models, only the flat glyphs: nothing piles up at 270 px |
-| `walls` / `inset` | walls the depth lane observed (`live.ObservedMap`, ROUTE frame) | the player's hue (`m3dSeen`), alpha by confidence (dashed below 0.5). On the map only with a LOCKED dot (through the pose's route -> map transform); otherwise in the "around you" inset (bottom left, 24 m across, centred on the player, route-frame orientation, tilted like the map) |
+| `walls` / `inset` | walls the depth lane observed (`live.ObservedMap`, ROUTE frame) | the player's hue (`m3dSeen`), alpha by confidence (dashed below 0.5). On the map only with a LOCKED dot (through the pose's route -> map transform); otherwise in a walls inset (bottom left, 24 m across, centred on the player, route-frame orientation, tilted like the map) - only while the map view is shown without a dot (`ui.pane_center` "map"); the "around you" view is their place later |
 
 - Two floors: the upper floor is a plate floating above the ground floor (dashed plumb lines at its corners show
   the gap). Pane: the floor is not known (no floor state yet) - every plate a ghost, nothing preferred. Maps page:
@@ -611,6 +611,91 @@ gates: "nothing appears in 3-D that 2-D would refuse" holds by construction, not
   only the scenes asked for, `--dash-size WxH` sizes the dashboard. Older scenes: `places_3d`, `walls_3d`,
   `places_3d_estimate`, `area_3d`, `walls_inset`, `maps_3d*`. The prototype view `Map3DView.qml` and `map3d.proto`
   stay a prototype.
+
+## Around you (`ui.pane_center` "you" | "map", default "you"; CENTRE on the Minimap card)
+Where the player is on the PUBLISHED map is earned in a third to half of the trials at best, after minutes; where
+they are relative to their OWN trail and finds is known from the first step. So in a trial, whenever the pose is not
+LOCKED, the pane centres on the player (`AroundView.qml`, `ui/around.py`, `bridge.around` / `aroundAt` / `aroundOn`):
+
+- A sharp dot with its cone in the middle, always (from the first second; before any pose at the route's origin). The
+  world moves under it (one translation, nothing rebuilt per frame). Status word AROUND YOU; the hint says what it
+  is ("Around you — your own trail", "Your own trail since the hook") or, with an unfinished generator outside the
+  view, the answer first: "Generator ~30 m — your own trail". The pip stays hollow: this is not LOCKED. Before any
+  turn is counted the cone points up (up IS the start look).
+- The route frame: up = the way the player looked at the start of the trial. Never north, no clock numbers, no map
+  callouts, no conversion between the route frame and the map frame (`route_pose` reads `rel_xy`, never x / y).
+- This SEGMENT's trail (closed 20 m pieces, each fading as a whole, plus the open piece to the dot) and finds
+  (generators incl. done / stood, gates, dropped pallets, vaults, the basement area), a light 8 m ground grid, a scale
+  bar (the only text on the map). 3-D: the same tilted ground (`sy = s sin t`), finds as our models
+  (`live.find_model`, one copy per find, built once), the trail as a ribbon.
+- Zoom: 25-40 m from the dot to the nearer edge, fitted to the nearest unfinished generator (x 1.15 + 3 m), changed
+  only when the wanted radius moves 4 m. Generators not done and gates outside the view become edge pointers (the
+  find's glyph in a dark disc with a pointer; the nearest unfinished generator first, ringed, the rest quieter;
+  at most 4). No number on the map: the first pointer's distance is in the hint, in coarse steps (5 m below 30 m,
+  10 m below 100 m, then 50 m; never finer than 5 m).
+- The published map (with its soft area, or its outline and nothing when there is no position) is a small inset in
+  the bottom-right corner, captioned "rough area" / "estimate" / "no position yet" under it; pointers slide out of
+  its box. No inset without map geometry. While it says "no position yet" it is ~60 % as wide (never narrower than
+  its caption). The quality bars are not shown here: they rate the map position, which this view does not claim.
+- The player is the strongest mark: a 16 px dot in a 2.5 px dark ring, a 44 px cone at `playerConeStrong` (x k);
+  3-D find models at 3/4 size. Finds carry no soft base or dashed rim: one calm fade by length walked.
+- LOCKED (a dot the governor allows, `around.pose_locked`) held 3 s: the map view takes over (the inset grows back
+  into the view, 250 ms, the around view fades); no lock for 5 s: back. A lock that comes and goes never flaps.
+  `ui.pane_center` "map": the map as before (soft area all trial).
+
+**Honesty (measured).** Everything here is dead-reckoned. On 13 picture-confirmed revisits in 10 recorded trials
+(interaction stops whose frames match, ORB >= 60 inliers; the dead-reckoned route at each PC's learned turn rate) a
+find was 0.8-4.5 m off after 9-51 m walked (median 2.5 m), 2.9-9.2 m after 74-110 m, 10 m after 328 m and 42-57 m
+after 565-695 m (11 of the 13 are generator to generator: 5 within 50 m walked, median 2.5 m, max 3.5 m; 4 at
+51-110 m, median 3.7 m, max 9.2 m; 10.1 m at 328 m; 42 m at 695 m). `err90 = 3 m + 9 % of the length walked since the
+last visit` bounds all but one of them. A find
+(and a trail piece) is sharp while err90 <= 6 m (~33 m walked), then fades to 30 % at err90 = 30 m (300 m) and is
+not drawn beyond 40 m (~410 m: wider than the view; counted instead). No soft base (the owner's review: calm, one
+fade). A visit refreshes it: it is drawn where the player stood
+at the LAST visit (`DiscoveredView.lx/ly`), sharp again. A carry, a hook or an unhook (the killer moved the player)
+starts a new segment (`MatchSnapshot.segment`; 9 revisits across one were 18-85 m off): finds and trail of earlier
+segments are never drawn and never merged with new ones; the footer tally counts them ("◆◆◆ before the hook").
+An unhook ends the hook and is worded as the hook ("since the hook", "before the hook").
+The tally says "before the hook" only when EVERY undrawn find is from an earlier segment, and "drawn" means really on
+screen: inside the view radius or with a pointer (a 5th pointer, a pallet out of view, a faded find are counted). The
+hint gives the first pointer's distance only while its err90 is under half of it; with a turn rate that is still a
+guess or wide (`calibration.rough`) the quiet line is "Turn rate not learned yet" / "still being learned" (never next
+to an urgent one). **Only the player's own running trial** (review 16): the view is on for `match` and
+`MatchSnapshot.own_trial` and no outcome. IN_MATCH after the own death / escape without a loading screen between is
+SPECTATE (another player's camera): `own_trial` false, nothing found, walked or segmented, the own trial's outcome,
+finds and route kept; a loading screen makes the next trial the player's own. Without own-end evidence a re-entered
+trial stays the player's own. When the view goes off, its content stays through the 250 ms fade-out.
+
+**After the trial (escaped / died / over, not LOCKED).** The pane shows the whole trial's OWN route in the route frame
+(`bridge.aroundReview`, `around.review_view`): every segment as walked, broken where it broke (a segment a relink
+ties to the last one in its frame, the others as dead-reckoned), the finds on it (merged ones once), a hollow ring at
+the start and the player's dot at the end, fitted above the inset; 2-D and 3-D. Never on the map; the map inset only
+when it holds an area. No pointers, no tally (every find is drawn). Without a route the hint drops "this was your
+route" ("You escaped" is the status word).
+**Footer: one line, one message.** Under "around you" the tally is compact ("7 ◆ 2 ▬ before the hook": a count per
+kind) and joins the hint only when both fit whole and the hint is not urgent (heartbeat, chase, gates); the
+"reference, may differ" legend belongs to the inset and is not shown here.
+**Relinks (model and view, no event wiring yet).** `MatchModel.relink(seg_a, seg_b, turn_deg, shift_m, spread_m)`:
+the player is recognised back at a place of an earlier segment (also across a hook or carry). The earlier segment's
+trail and finds come back into the current frame (`DiscoveredView.ax / ay`, `MatchSnapshot.linked_trails`), their
+error raised by the spread (`fade(walked, spread)`; chains a-b-c add their spreads), finds of one kind within the
+spread merge into the current / firmer one (`merged_into`, the current one never moves), a second relink of the pair
+that agrees keeps the first, one that contradicts (> 15 deg or > the two spreads) removes the link and the pair stays
+apart for the trial (never averaged). A returning find gets a pointer without a distance. In the view the returning
+trail and finds fade in once over 0.5 s; nothing already shown moves.
+
+QA: `around_start` (the first second), `around_2d` / `around_3d` (a 150 m walk: three generators, a pallet, a gate,
+pointers, fading), `around_area_3d` (the inset under a rough area), `around_hook_2d` (after a hook), `around_footer`
+(a heartbeat after a hook at 360 px: the urgent line alone), `around_relink_2d` / `_3d` (the first segment back after
+the hook), `around_review_2d` / `_3d` (escaped: the whole route; 3-D with the area inset).
+**Never rest on the clip.** The software scene graph let the trail and models spill over the header at 150 / 200 %
+(the laptop's screen is scaled), so the view cuts its own geometry: trail and grid are cut (Liang-Barsky,
+`around.clip_polyline` / `AroundView.clipRuns`) against the canvas as seen from the dot's place re-taken every
+0.6 m, shrunk by 0.6 m - inside whatever the dot does until the next cut, rebuilt per 0.6 m walked, never per frame;
+a find is drawn only while its whole mark (3-D: its model's box) is inside, else a generator / gate gets a pin.
+Pins: one per find off screen, same-kind pins within two pin widths join (a count), other kinds slide apart.
+`qa_scenes --around-bleed` grabs the pane with and without the view and counts pixels that differ outside the
+canvas (animations left out); `tests/test_ui_around_bleed.py` runs it at scale 2 and wants 0.
 
 ## Visual QA workflow for agents
 ```

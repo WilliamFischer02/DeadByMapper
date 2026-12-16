@@ -6,11 +6,20 @@ import argparse
 import contextlib
 import logging
 import logging.handlers
+import os
 import sys
 import time
 from pathlib import Path
 
 from . import __version__
+
+# BEFORE anything imports numpy: OpenBLAS otherwise starts one thread per core and reserves a buffer for each of
+# them - 757 MB of commit for ``import numpy`` on the 24-core laptop, in the app AND in the waiting recorder (50 MB
+# with two threads, measured 2026-12-16). Nothing live multiplies matrices large enough to need more. A value the
+# user or a script has set wins.
+BLAS_THREADS = "2"
+for _var in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
+    os.environ.setdefault(_var, BLAS_THREADS)
 
 
 def _setup_logging(level: str, filename: str = "deadbymapper.log") -> None:

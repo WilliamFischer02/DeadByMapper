@@ -311,6 +311,11 @@
           "title": "Map View",
           "type": "string"
         },
+        "pane_center": {
+          "default": "you",
+          "title": "Pane Center",
+          "type": "string"
+        },
         "dashboard_x": {
           "anyOf": [
             {

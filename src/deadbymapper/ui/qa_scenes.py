@@ -121,6 +121,16 @@ SCENES = (
     "cmp_maps_midwich_2d",
     "cmp_maps_midwich_3d",
     "cmp_maps_arena_north",
+    "around_start",  # "around you": a trial's first second, no pose yet - the dot, the map as an inset
+    "around_2d",  # three generators along a 150 m walk, a gate seen, pallets: a pointer, fading, soft bases
+    "around_3d",
+    "around_area_3d",  # the same while the map shows a rough area (the inset's caption)
+    "around_hook_2d",  # after a hook: a new segment, the earlier finds only counted
+    "around_footer",  # after a hook with a heartbeat at 360 px: one line, the urgent hint wins
+    "around_relink_2d",  # the first segment recognised again after the hook: its trail and finds come back
+    "around_relink_3d",
+    "around_review_2d",  # escaped after a hook: the whole trial's own route, broken at the hook, start and end
+    "around_review_3d",
 )
 ARENA = "test_realm.test_arena"
 THOMPSON = "coldwind_farm.thompson_house"  # a real outline-only map: no generator / gate spots
@@ -749,6 +759,113 @@ class Director:
                     self.app.bus.publish(PlaceObserved(ts_ns=ts, kind=kind, act_ns=stamps[j], source="qa"))
         time.sleep(0.3)
 
+    def around(
+        self,
+        map_id: str,
+        *,
+        hook: bool = False,
+        area: bool = False,
+        walk: bool = True,
+        relink: bool = False,
+        escape: bool = False,
+        heartbeat: bool = False,
+    ) -> None:
+        """A fresh trial for the "around you" view: route-frame poses only (relative, NO FIX) or an AREA pose;
+        generators worked on along a winding 150 m walk, an exit gate stood at, a pallet dropped; ``hook``: then
+        carried and hooked, unhooked, a little walk and one generator; ``relink``: the place of the first segment is
+        recognised again (turn 30 deg, the old trail comes back beside the player); ``escape``: then the player
+        escapes (the review); ``heartbeat``: the killer's heartbeat at the end."""
+        from deadbymapper.core.events import (
+            CheckpointObserved,
+            MatchState,
+            MatchStateChanged,
+            PlaceObserved,
+            PlayerStatus,
+            PlayerStatusObserved,
+            PoseEstimate,
+            PoseStatus,
+            Role,
+            UserMapOverride,
+        )
+
+        self.pub(MatchStateChanged(ts_ns=self.now(), state=MatchState.MENU))
+        self.pub(MatchStateChanged(ts_ns=self.now(), state=MatchState.LOADING))
+        self.pub(MatchStateChanged(ts_ns=self.now(), state=MatchState.IN_MATCH, role=Role.SURVIVOR))
+        self.pub(UserMapOverride(ts_ns=self.now(), map_id=map_id))
+        if not walk:
+            return
+        pts = [(0.0, 0.0)]
+        hd = 0.0
+        for i in range(300):  # 0.5 m steps, a slow turn and a wiggle
+            hd += 2.4 if i < 120 else (-3.0 if i < 200 else 1.5)
+            r = math.radians(hd)
+            pts.append((pts[-1][0] + 0.5 * math.sin(r), pts[-1][1] - 0.5 * math.cos(r)))
+        events = {
+            20: ("cp", "generator"),
+            110: ("cp", "generator"),
+            170: ("place", "pallet_dropped"),
+            215: ("cp", "exit_gate"),
+            280: ("cp", "generator"),
+        }
+
+        def pose(ts: int, x: float, y: float, h: float) -> Any:
+            if area:
+                return PoseEstimate(
+                    ts_ns=ts,
+                    status=PoseStatus.SEARCHING,
+                    x=x + 40.0,
+                    y=y + 60.0,
+                    heading_deg=h,
+                    heading_sigma_deg=30.0,
+                    sigma_m=14.0,
+                    confidence=0.2,
+                    psi_deg=0.0,
+                    rel_xy=(x, y),
+                    display="area",
+                    regions=((x + 40.0, y + 60.0, 16.0, 0.5), (x + 70.0, y + 30.0, 12.0, 0.25)),
+                )
+            return PoseEstimate(ts_ns=ts, status=PoseStatus.NO_FIX, x=x, y=y, heading_deg=h, relative=True)
+
+        for i, (x, y) in enumerate(pts):
+            nx, ny = pts[min(i + 1, len(pts) - 1)]
+            h = math.degrees(math.atan2(nx - x, -(ny - y))) % 360
+            ts = self.now() + 120_000_000
+            self.t = ts
+            self.app.bus.publish(pose(ts, x, y, h))
+            ev = events.get(i)
+            if ev and ev[0] == "cp":
+                self.app.bus.publish(CheckpointObserved(ts_ns=ts + 1, kind=ev[1], source="label", confidence=0.9))
+            elif ev:
+                self.app.bus.publish(PlaceObserved(ts_ns=ts + 1, kind=ev[1], act_ns=ts, source="qa"))
+            if i % 50 == 0:
+                time.sleep(0.02)
+        if hook:
+            for st in (PlayerStatus.DOWNED, PlayerStatus.CARRIED, PlayerStatus.HOOKED, PlayerStatus.INJURED):
+                self.pub(PlayerStatusObserved(ts_ns=self.now(), status=st))
+            x, y = pts[-1]
+            for i in range(40):
+                ts = self.now() + 120_000_000
+                self.t = ts
+                self.app.bus.publish(pose(ts, x - 0.5 * i, y + 0.2 * i, 250.0))
+                if i == 10:
+                    self.app.bus.publish(CheckpointObserved(ts_ns=ts + 1, kind="generator", source="label"))
+        time.sleep(0.3)
+        if relink:
+            from deadbymapper.world.match_model import link_apply
+
+            snap = self.app.model.snapshot()
+            q = snap.seg_trail[-1]
+            p_old = pts[150]
+            target = (q[0] + 9.0, q[1] - 7.0)
+            turned = link_apply((30.0, 0.0, 0.0), p_old[0], p_old[1])
+            self.app.model.relink(0, snap.segment, 30.0, (target[0] - turned[0], target[1] - turned[1]), 4.0)
+            time.sleep(0.2)
+        if heartbeat:
+            self.terror(2, 110.0)
+        if escape:
+            self.pub(PlayerStatusObserved(ts_ns=self.now(), status=PlayerStatus.ESCAPED))
+        time.sleep(0.2)
+
     def underlay(self) -> None:
         from deadbymapper.config.paths import overlays_dir
         from deadbymapper.core.events import (
@@ -771,6 +888,73 @@ class Director:
         self.walk([(40.0 + i, 40.0 + i * 0.5) for i in range(8)])
 
 
+def _fresh_grab(qapp: Any, win: Any) -> Any:
+    """The window as the scene is NOW: the software scene graph repaints only what changed and its grab returns
+    that backing store, so a shape once drawn past its clip stayed in the PNG scenes later. A 1 px resize round
+    trip gives a new, cleared backing store and a full repaint."""
+    w0, h0 = win.width(), win.height()
+    win.resize(w0 + 1, h0)
+    qapp.processEvents()
+    win.resize(w0, h0)
+    for _ in range(3):
+        qapp.processEvents()
+    return win.grabWindow()
+
+
+def around_bleed(qapp: Any) -> int | None:
+    """Pixels the "around you" view changes OUTSIDE its own canvas on the pane (header, footer, borders, corners):
+    the pane grabbed with and without the view, compared outside the canvas rectangle (+1 device px). None when
+    the view is not on the pane. The view cuts its own geometry; this proves it at the scale it runs at."""
+    from PySide6.QtCore import QObject, QPointF
+    from PySide6.QtQuick import QQuickItem, QQuickWindow
+
+    win = next((w for w in qapp.topLevelWindows() if w.title() == PANE_TITLE and isinstance(w, QQuickWindow)), None)
+    av = win.findChild(QObject, "aroundView") if win is not None else None
+    if not isinstance(av, QQuickItem) or not av.isVisible():
+        return None
+    # with, without, without, with: what changes between two grabs of the SAME state is an animation (the busy
+    # pip's pulse) and is left out
+    with_view = _fresh_grab(qapp, win)
+    av.setProperty("qaHide", True)
+    without = _fresh_grab(qapp, win)
+    without2 = _fresh_grab(qapp, win)
+    av.setProperty("qaHide", False)
+    with2 = _fresh_grab(qapp, win)
+    qapp.processEvents()
+    dpr = win.devicePixelRatio()
+    tl = av.mapToScene(QPointF(0, 0))
+    x0, y0 = int(tl.x() * dpr) - 1, int(tl.y() * dpr) - 1
+    x1, y1 = int((tl.x() + av.width()) * dpr) + 1, int((tl.y() + av.height()) * dpr) + 1
+    import numpy as np
+
+    def arr(img: Any) -> Any:
+        img = img.convertToFormat(img.Format.Format_ARGB32)
+        raw = np.frombuffer(img.constBits(), dtype=np.uint8, count=img.sizeInBytes())
+        rows = raw.reshape(img.height(), img.bytesPerLine())[:, : 4 * img.width()]
+        return rows.reshape(img.height(), img.width(), 4).copy()  # a copy: the converted image dies with this call
+
+    a, b, a2, b2 = arr(with_view), arr(without), arr(with2), arr(without2)
+    h = min(m.shape[0] for m in (a, b, a2, b2))
+    w = min(m.shape[1] for m in (a, b, a2, b2))
+
+    def ne(p: Any, q: Any) -> Any:
+        return np.any(p[:h, :w] != q[:h, :w], axis=2)
+
+    moving = ne(a, a2) | ne(b, b2)
+    if moving.any():  # widen by a few px: an animation's edge may be still in one pair and not in the other
+        ys, xs = np.nonzero(moving)
+        for yy, xx in zip(ys.tolist(), xs.tolist(), strict=True):
+            moving[max(0, yy - 4) : yy + 5, max(0, xx - 4) : xx + 5] = True
+    diff = ne(a, b) & ~moving
+    diff[max(0, y0) : max(0, y1 + 1), max(0, x0) : max(0, x1 + 1)] = False
+    if diff.any() and os.environ.get("DBM_QA_BLEED_DEBUG"):
+        ys, xs = np.nonzero(diff)
+        print(
+            "bleed px (x, y) e.g.", list(zip(xs[:12].tolist(), ys[:12].tolist(), strict=True)), "rect", (x0, y0, x1, y1)
+        )
+    return int(diff.sum())
+
+
 def _grab(qapp: Any, out: Path, scene: str, windows: tuple[str, ...]) -> list[Path]:
     from PySide6.QtQuick import QQuickWindow
 
@@ -779,7 +963,7 @@ def _grab(qapp: Any, out: Path, scene: str, windows: tuple[str, ...]) -> list[Pa
     for win in qapp.topLevelWindows():
         name = names.get(win.title())
         if name in windows and isinstance(win, QQuickWindow) and win.isVisible():
-            img = win.grabWindow()
+            img = _fresh_grab(qapp, win)
             path = out / f"{scene}_{name}.png"
             img.save(str(path))
             saved.append(path)
@@ -812,6 +996,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--opacity", type=float, default=None, help="override settings.ui.pane_opacity")
     ap.add_argument("--pane-size", type=int, default=None, help="override settings.ui.pane_size (270 ... 630)")
     ap.add_argument("--dash-size", default=None, help="the dashboard's size, WxH (e.g. 960x680)")
+    ap.add_argument(
+        "--around-bleed", action="store_true", help="fail (exit 3) when the around-you view draws outside its canvas"
+    )
     ap.add_argument(
         "--fast",
         action="store_true",
@@ -1099,6 +1286,17 @@ def main(argv: list[str] | None = None) -> int:
 
         return go
 
+    def around(view: str, **kw: Any) -> Callable[[], None]:
+        def go() -> None:
+            bridge.set_observed(None)
+            bridge.setPaneWindow("overlay")
+            bridge.setPaneMode("auto")
+            bridge.setPaneCenter("you")
+            bridge.setMapView(view)
+            director.around(THOMPSON, **kw)
+
+        return go
+
     def cmp_maps(map_id: str, view: str, yaw: float | None = None) -> Callable[[], None]:
         def go() -> None:
             from PySide6.QtCore import QObject
@@ -1222,6 +1420,16 @@ def main(argv: list[str] | None = None) -> int:
         "cmp_maps_midwich_2d": (cmp_maps(MIDWICH, "2d"), ("dashboard",)),
         "cmp_maps_midwich_3d": (cmp_maps(MIDWICH, "3d"), ("dashboard",)),
         "cmp_maps_arena_north": (cmp_maps(ARENA, "3d", 0.0), ("dashboard",)),
+        "around_start": (around("2d", walk=False), ("pane",)),
+        "around_2d": (around("2d"), ("pane",)),
+        "around_3d": (around("3d"), ("pane",)),
+        "around_area_3d": (around("3d", area=True), ("pane",)),
+        "around_hook_2d": (around("2d", hook=True), ("pane",)),
+        "around_footer": (around("2d", hook=True, heartbeat=True), ("pane",)),
+        "around_relink_2d": (around("2d", hook=True, relink=True), ("pane",)),
+        "around_relink_3d": (around("3d", hook=True, relink=True), ("pane",)),
+        "around_review_2d": (around("2d", hook=True, relink=True, escape=True), ("pane",)),
+        "around_review_3d": (around("3d", hook=True, escape=True, area=True), ("pane",)),
     }
     delays = {
         "switch_mid": 0.18,
@@ -1238,6 +1446,7 @@ def main(argv: list[str] | None = None) -> int:
         for win in qapp.topLevelWindows():
             if win.title() == DASH_TITLE:
                 win.resize(dw, dh)
+    bleed = False
     try:
         for name in SCENES:  # fixed order: the scenes are one trial's timeline
             if args.fast and name not in args.scenes:
@@ -1247,6 +1456,10 @@ def main(argv: list[str] | None = None) -> int:
             pump(delays.get(name, 1.2))
             if name not in args.scenes:
                 continue
+            if args.around_bleed and name.startswith("around"):
+                n = around_bleed(qapp)
+                print(f"bleed {name}: {n}")
+                bleed = bleed or bool(n)
             for path in _grab(qapp, args.out, name, wins):
                 print(path)
                 if path.name.endswith("_pane.png"):
@@ -1262,7 +1475,7 @@ def main(argv: list[str] | None = None) -> int:
     if warnings:
         print("QML warnings:\n" + "\n".join(warnings), file=sys.stderr)
         return 2
-    return 0
+    return 3 if bleed else 0
 
 
 if __name__ == "__main__":
