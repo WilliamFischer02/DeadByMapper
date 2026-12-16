@@ -220,3 +220,29 @@ def test_a_lost_heading_marked_kept_is_still_placed_by_the_players_points(trial)
     got = ap.propose_placed(carried, lmap(), [], RouteEdit(anchors=anchors))
     a0, a1 = got[0].pieces[1]
     assert float(np.median(np.hypot(got[0].x[a0:a1] - x[a0:a1], got[0].y[a0:a1] - y[a0:a1]))) < 4.0
+
+
+def test_proposals_hand_out_plain_floats_and_ask_next_takes_windows(trial):
+    inp, _x, _y = trial
+    learned = [{"kind": "generator", "x": gx, "y": gy, "sigma": 2.0, "weight": 1.0, "members": ["a#0", "b#0"]}
+               for gx, gy in GENS]  # fmt: skip
+    props = ap.propose(inp, lmap(), learned)
+    assert props
+    e = props[0].edit
+    assert all(type(v) is float for v in (e.x0, e.y0, e.psi, e.scale, props[0].share))
+    assert all(type(v) is float for a in e.anchors for v in (a.t, a.x, a.y))
+    t0, t1 = float(inp.t[0]), float(inp.t[-1])
+    q = ap.ask_next(inp, lmap(), learned, showable=[(t0 + 0.6 * (t1 - t0), t1)])
+    assert q is None or (type(q.t) is float and q.t >= t0 + 0.6 * (t1 - t0))
+
+
+def test_ask_next_raises_on_failure_and_propose_does_not(trial, monkeypatch):
+    inp, _x, _y = trial
+
+    def boom(*_a, **_k):
+        raise ValueError("boom")
+
+    monkeypatch.setattr(ap, "_run", boom)
+    assert ap.propose(inp, lmap(), []) == ()
+    with pytest.raises(ValueError):
+        ap.ask_next(inp, lmap(), [])

@@ -30,6 +30,7 @@ Evidence terms (``Terms``; each can be switched off for the bench's ablation):
 
 from __future__ import annotations
 
+import logging
 import math
 from collections import OrderedDict
 from collections.abc import Callable, Sequence
@@ -47,6 +48,8 @@ from . import outline as outline_mod
 from . import route_edit as re_
 from .route_edit import Anchor, Gap, Proposal, Question, RouteEdit, RouteInput
 from .route_objects import APPLY_SURE
+
+log = logging.getLogger(__name__)
 
 F32 = NDArray[np.float32]
 F64 = NDArray[np.float64]
@@ -873,6 +876,7 @@ def propose(
         got = _run(inp, m, spots, edit, limit, *_exit(inp), DEFAULT_TERMS, None, (learned, exclude))[0]
         return tuple(p.proposal for p in got)
     except (ValueError, TypeError, ArithmeticError, IndexError, KeyError, AttributeError, cv2.error):
+        log.exception("route_autoplace.propose failed (%s); no proposals", getattr(m, "id", "?"))
         return ()
 
 
@@ -1125,7 +1129,7 @@ def ask_next(
     edit: RouteEdit | None = None,
     proposals: Sequence[Proposal] | None = None,
     *,
-    showable: Callable[[float], bool] | None = None,
+    showable: Callable[[float], bool] | Sequence[tuple[float, float]] | None = None,
     exclude: Any = None,
 ) -> Question | None:
     """The one moment whose place would help most, or None when the placements agree within ``ASK_SPREAD_M``.
@@ -1133,16 +1137,29 @@ def ask_next(
     Order (docs/research/2026-12-16/outlook.md P1: the FIRST question must not be the most-spread moment): a piece the
     player has not touched is asked at its first generator stop (a moment they recognise), else at its start - the
     longest such piece first; after that, the moment where the placements lie farthest apart. Never inside a gap,
-    never near a point already set, never where ``showable(t)`` is False. ``proposals`` is accepted for the page's
-    convenience; the spread comes from the run ``propose`` made for the same objects (kept in memory)."""
+    never near a point already set, never where there is no picture: ``showable`` is a predicate ``showable(t)`` or the
+    (t0, t1) windows that can be shown. ``proposals`` is accepted for the page's convenience; the spread comes from the
+    run ``propose`` made for the same objects (kept in memory).
+
+    None means "nothing left to ask" (or nothing to say: no outline, two floors, odd input). A failure is logged and
+    RAISED - the page must not read it as "placed well enough"."""
     del proposals
-    try:
-        spots = learned_places(learned, exclude)
-        if spots is None or m is None or m.is_multi_floor or not _input_ok(inp):
-            return None
-        return _ask(inp, m, spots, edit, showable, *_exit(inp), (learned, exclude))
-    except (ValueError, TypeError, ArithmeticError, IndexError, KeyError, AttributeError, cv2.error):
+    spots = learned_places(learned, exclude)
+    if spots is None or m is None or m.is_multi_floor or not _input_ok(inp):
         return None
+    try:
+        return _ask(inp, m, spots, edit, _shown(showable), *_exit(inp), (learned, exclude))
+    except Exception:
+        log.exception("route_autoplace.ask_next failed (%s)", getattr(m, "id", "?"))
+        raise
+
+
+def _shown(showable: Any) -> Callable[[float], bool] | None:
+    """A predicate from what the page hands: None, a callable, or a sequence of (t0, t1) windows with a picture."""
+    if showable is None or callable(showable):
+        return showable
+    wins = [(float(a), float(b)) for a, b in showable]
+    return lambda t: any(a <= t <= b for a, b in wins)
 
 
 def _ask(
@@ -1184,7 +1201,7 @@ def _ask(
             if ok(t):
                 why = ("Where was this generator? One point places this part of the route." if t - 1.0 in gens
                        else "Where were you here? One point places this part of the route.")  # fmt: skip
-                return Question(round(t, 2), why, round(float(spread(np.array([t]))[0]), 1))
+                return Question(round(float(t), 2), why, round(float(spread(np.array([t]))[0]), 1))
     # 2. the moment where the placements lie farthest apart
     order = np.argsort(-np.where(np.isfinite(sp), sp, -1.0))
     for k in order:
@@ -1192,7 +1209,7 @@ def _ask(
             break
         t = float(ts[k])
         if ok(t):
-            return Question(round(t, 2), "Where were you here? Here the possible placements lie furthest apart.",
+            return Question(round(float(t), 2), "Where were you here? Here the possible placements lie furthest apart.",
                             round(float(sp[k]), 1))  # fmt: skip
     return None
 
@@ -1361,7 +1378,7 @@ def _placed(
     anchors = _auto_anchors(pr, poses, x, y)
     x0, y0, psi, sc = poses[0]
     edit = RouteEdit(
-        x0, y0, psi % 360.0, sc, anchors,
+        float(x0), float(y0), float(psi) % 360.0, float(sc), anchors,
         pr.edit.joins if pr.edit is not None else (), pr.edit.splits if pr.edit is not None else (),
     )  # fmt: skip
     prop = Proposal(edit, round(float(min(max(share, 0.0), 1.0)), 4), _reasons(pr, share, x, y, pshare))
@@ -1387,7 +1404,7 @@ def _auto_anchors(pr: _Problem, poses: list[tuple[float, float, float, float]], 
             t = float(inp.t[i])
             if any(abs(a.t - t) < 0.05 for a in out):
                 continue
-            out.append(Anchor(round(t, 2), "point", float(x[i]), float(y[i]), 4.0, None, "auto"))
+            out.append(Anchor(round(t, 2), "point", float(x[i]), float(y[i]), 4.0, None, "auto"))  # plain floats
     return tuple(sorted(out, key=lambda a: a.t))
 
 
