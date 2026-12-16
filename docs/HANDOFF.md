@@ -18,8 +18,8 @@ what's next, what we need from the user. Details go in DECISIONS.md, ROADMAP.md 
 ## 2026-12-16 (night) - M14 - recorder without the app, finds without keys, 3-D map, and what can pin the player at all
 **Asked:** a pinpoint all match, 3-D, training bars, small windows, projection of the view onto the map, automatic checkpoints and route
 fitting, an independent recorder, many research agents, then an optimisation round. Owner opens / closes the app on request.
-**State:** `m14/integration` = `780f5bf`, 1409 passed / 2 skipped, built (exe sha256 4e5c2f4c...), smoke test exit 0. NOT installed yet: the
-owner's app was open. Safe copy of the build in the session scratchpad. Background recorder installed and running (built from `53f371a`),
+**State:** `780f5bf`: 1409 passed / 2 skipped, built (exe sha256 4e5c2f4c...), smoke test exit 0, NOT installed (the owner's app was open);
+the next build replaces it. Safe copy of the build in the session scratchpad. Background recorder installed and running (built from `53f371a`),
 it has not recorded a real match yet.
 **Merged:**
 - `m14/recorder`: `DeadByMapper.exe --recorder` (own install folder, `scripts/recorder.ps1 install|start|stop|status|update`), records while
@@ -43,10 +43,22 @@ it has not recorded a real match yet.
 - Reconstruction from video (MapAnything, Apache-2.0): right speed over 10-30 s, no usable shape over a whole trial.
 - A generator detector (RT-DETRv2, trained on our own pseudo-labels) finds close generators (28 of 32, 1 false in 144 frames) and runs once a
   second on the Intel GPU; it has never seen a distant one.
-**Running:** "around you" view (`m14/ui`), recognising the main building and the shack (`m14/landmarks`), distant labels (`m14/objects`),
-video reconstruction of two more trials (`m14/odometry`), corner marks (`m14/observability`).
-**Next:** install `780f5bf` when the owner has closed the app, then `recorder.ps1 update`; merge into main; "around you" as the next version;
-then the optimisation / structure round the owner asked for.
+**Second half of the night (after `780f5bf`), all on `m14/integration`:**
+- "Around you" (`ui/around.py`, `AroundView.qml`, segments in `match_model`): dot, own trail and finds from the first second; the map is an
+  inset until LOCKED. On two replayed trials the dot was there in 15 of 15 shots. Coming back to a generator: 2.5 m off after up to 42 m walked,
+  3.7 m after 51-110 m, 10-57 m beyond 300 m (n = 3); the fade follows 3 m + 9 % of the metres walked. A carry or hook starts a new segment.
+- Moving / standing gate from `perception/body_motion.py`, ON: 278 -> 51 flips on a replayed trial; route lost to the gate 6.0 -> 0.8 % (laptop),
+  4.4 -> 0.6 % (desktop), held out; no LOCKED on 31 recorded trials before or after; simulator 1 wrong run of 15 locked (old), 0 of 18 (new).
+  Open: it lets more still samples through (44.5 against 28.9 %); keys held against a wall were never measured.
+- A spectated trial is not the player's (`own_trial`); a lobby or loading screen makes the next one theirs.
+- `m14/integrity`: seven faults found by a read-only structure review, all confirmed with failing tests first.
+- BLAS pool capped in `__main__` (757 -> 50 MB of commit per process). Perf lane's ranked list: scratchpad only, the rest of it is below.
+- `tools/corner_fit.py --session`: F8 pressed in four outer corners in a row = a true pose track offline (turn rate, speed, outline scale).
+**Running:** endless animations out of the UI (`m14/ui`; the idle app uses half a core for a pulsing pip), loop closures live (`m14/landmarks`),
+aggregate once per batch (`m14/integrity`), review 17.
+**Next:** full suite, build, install when the owner closes the app, `recorder.ps1 update`, merge into main. Then loop closures (revisit gap halved on
+8 held-out trials, 0 wrong links; only 2 of 22 breaks linked so far), capture at 15 fps after a live check, the rest of the perf list, split of
+`bridge.py`, dead settings, test and research modules out of the exe.
 **Needs from the user:** close the app once; look at the 3-D map and the side screen; later perhaps F8 at outer corners (instructions follow).
 
 ---

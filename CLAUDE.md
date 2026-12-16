@@ -435,3 +435,9 @@ quit, tell me the folder name." Recordings land in `%LOCALAPPDATA%\DeadByMapper\
   spots" is at best slot-level, and a wrong list gives confident wrong placements (`m14/observability`, `m14/autofit`).
 - Any automatic label for a picture is checked for the OWN CHARACTER: she stands in front of everything, and two of three labellers boxed or
   tracked her instead of the generator.
+- `import numpy` reserves a buffer per core (757 MB of commit on 24 cores): every process that imports it caps OPENBLAS / OMP / MKL threads BEFORE the
+  import (`__main__`, the worker). Look at commit (private bytes), not at the working set: the owner's learner died with a MemoryError at 8 GB "free".
+- An animation with `Animation.Infinite` repaints its whole window at the screen's rate for ever, also when nobody looks.
+- Straight from the scoreboard into a trial is SPECTATE: another player's camera, REPAIR labels and status. Only a lobby or a loading screen makes the next
+  trial the player's own (`MatchModel.own_trial`); blinding the player's own trial would be the worse fault, so either of the two is enough.
+- Long lane jobs on the owner's PC: 8 GB of commit free before a start, batches from disk, and a watch on the job: one training run held 13.5 GB.
