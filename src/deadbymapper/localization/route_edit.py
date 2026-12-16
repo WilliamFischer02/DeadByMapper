@@ -59,6 +59,11 @@ class RouteInput:
     length: F64  # (N,) metres walked so far
     gaps: tuple[Gap, ...] = ()
     stops: tuple[tuple[float, float, str], ...] = ()  # (t0, t1, "generator" | "exit_gate" | ...)
+    # (N,) SIGNED cumulative counted camera heading (deg, route frame; counts made while hooked dropped). A wrong turn
+    # rate is an error of k x this; None = not known (a solver then bends by distance).
+    yaw: F64 | None = None
+    counter: tuple[tuple[float, int], ...] = ()  # HUD generator counter readings (t, remaining): what is done, and when
+    marks: tuple[tuple[float, str], ...] = ()  # the player's own F9 / F10 presses (t, "generator" | "exit_gate")
 
     @property
     def pieces(self) -> list[tuple[int, int]]:
@@ -179,7 +184,7 @@ class ObjectGroup:
     """One generator / gate and every visit to it, whatever side it was worked on from."""
 
     kind: str
-    visits: tuple[float, ...]  # t0 of its stops, in order
+    visits: tuple[float, ...]  # in order: t0 of its stops and t of the player's marks (RouteInput.marks) at it
     sure: float = 1.0  # how sure the merge is (1 for a single visit)
     why: str = ""  # one plain sentence for the page
 
@@ -218,6 +223,8 @@ class Solved:
     objects: tuple[ObjectGroup, ...] = ()
     issues: tuple[Issue, ...] = ()
     residual_m: dict[float, float] = field(default_factory=dict)  # anchor time -> how far the route misses it
+    # what this trial's turn rate and length had to be corrected by: "turn", "turn_sigma", "length", "length_sigma"
+    scales: dict[str, float] = field(default_factory=dict)
 
     def at(self, t: float, times: F64) -> tuple[float, float]:
         return float(np.interp(t, times, self.x)), float(np.interp(t, times, self.y))
@@ -242,35 +249,13 @@ class Question:
 
 
 # --------------------------------------------------------------------- entry points (reference versions until merged)
-def group_objects(inp: RouteInput, edit: RouteEdit | None = None, *, merge_m: float = 6.0) -> tuple[ObjectGroup, ...]:
-    """REFERENCE (lane ``tether`` replaces it): visits within ``merge_m`` in one piece, then joins and splits."""
-    piece = {i: k for k, (a, b) in enumerate(inp.pieces) for i in (a, b - 1)}
-    starts = sorted(piece)
-    groups: list[tuple[str, int, float, float, list[float]]] = []
-    joins, splits = (edit.joins, edit.splits) if edit is not None else ((), ())
+def group_objects(inp: RouteInput, edit: RouteEdit | None = None) -> tuple[ObjectGroup, ...]:
+    """The trial's generators and gates, every visit in one: ``localization/route_objects.group`` (lane ``tether``) -
+    the live pane's rule replayed over the whole trial (stops, ``inp.marks``, ``inp.counter``), then the player's joins
+    and splits. A group with ``sure`` below ``route_objects.APPLY_SURE`` is a proposal."""
+    from .route_objects import group
 
-    def same(a: float, b: float) -> bool:
-        return any(a in j and b in j for j in joins)
-
-    for t0, _t1, what in inp.stops:
-        if what not in ("generator", "exit_gate"):
-            continue
-        x, y = float(np.interp(t0, inp.t, inp.x)), float(np.interp(t0, inp.t, inp.y))
-        i = int(np.searchsorted(inp.t, t0))
-        p = piece[starts[max(int(np.searchsorted(starts, i, side="right")) - 1, 0)]] if starts else 0
-        hit = next(
-            (
-                g for g in groups
-                if g[0] == what and (any(same(v, t0) for v in g[4]) or (
-                    t0 not in splits and g[1] == p and math.hypot(g[2] - x, g[3] - y) < merge_m))
-            ),
-            None,
-        )  # fmt: skip
-        if hit is not None:
-            hit[4].append(t0)
-        else:
-            groups.append((what, p, x, y, [t0]))
-    return tuple(ObjectGroup(g[0], tuple(g[4])) for g in groups)
+    return group(inp, edit)
 
 
 def _rigid(p: F64, q: F64, w: F64, psi: float, scale: float) -> tuple[float, float, float]:
