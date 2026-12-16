@@ -66,12 +66,15 @@ from .prompt_reader import BAR_VISIBLE, ProgressReader, progress_bar_score
 from .screen_features import analysis_gray
 from .screen_text import TextSpotter, UiStrings, load_ui_strings
 from .state_classifier import ScreenClassifier, ScreenReading, StoreFactory
+from .state_machine import AGREE as SM_AGREE
 from .state_machine import MENU_ENDS_TRIAL_NS
+from .state_machine import MIN_CONF as SM_MIN_CONF
 
 TRIAL_LABELS = ("intro", "in_match")
 # a trial whose intro was missed still began on screen if the HUD follows a loading screen this closely
 REAL_START_AFTER_LOADING_NS = 60_000_000_000
-END_LABELS = ("tally", "lobby")  # end a trial on two agreeing reads; "menu" only after MENU_ENDS_TRIAL_NS
+END_LABELS = ("tally", "lobby")  # end a trial on two agreeing reads; "menu" only after MENU_ENDS_TRIAL_NS;
+# "loading" on SM_AGREE reads in a row, as the live state machine
 TITLE_WINDOW_S = 15.0  # read the title during the intro and the first seconds of the trial
 # own states in which the player cannot be working on anything (a running action ends at once)
 OWNED_STATES = frozenset({PlayerStatus.DOWNED, PlayerStatus.CARRIED, PlayerStatus.HOOKED, PlayerStatus.DEAD})
@@ -170,6 +173,7 @@ class PerceptionPipeline:
         self.menu_since_ns: int | None = None  # a menu has been showing during the trial since then
         self.trial_index = -1
         self._end_votes = 0
+        self._loading_run = 0  # loading reads in a row during the trial (see process)
         self._last_gens_ns = -(10**18)
         self._last_portrait_ns = -(10**18)
         self._last_collapse_ns = -(10**18)
@@ -194,6 +198,7 @@ class PerceptionPipeline:
         self.menu_since_ns = None
         self.trial_index += 1
         self._end_votes = 0
+        self._loading_run = 0
         self.gens.reset()
         self.portraits.reset(learn_refs=real_start)
         self.progress.reset()
@@ -370,12 +375,22 @@ class PerceptionPipeline:
         label = reading.label
         if label == "loading":
             self._last_loading_ns = ts_ns
+        if self.in_trial and label != "unknown" and reading.to_event().confidence >= SM_MIN_CONF:
+            # the live state machine's row of agreeing reads, for "loading" (an Esc menu, the HUD, a scoreboard
+            # break it; unknown and weak reads neither count nor break it)
+            self._loading_run = self._loading_run + 1 if label == "loading" else 0
         if label in TRIAL_LABELS and not self.in_trial:
             real = label == "intro" or ts_ns - self._last_loading_ns <= REAL_START_AFTER_LOADING_NS
             self._start_trial(ts_ns, real_start=real)
         elif self.in_trial and label in END_LABELS:
             self._end_votes += 1
             if self._end_votes >= 2:
+                self._end_trial(ts_ns, out)
+        elif self.in_trial and label == "loading":
+            # Scoreboard and lobby both missed: the next trial's loading screen ends this one - on the reads the
+            # live state machine needs (SM_AGREE in a row), never on one misread frame (the next trial would
+            # otherwise get no title window: it never "began").
+            if self._loading_run >= SM_AGREE:
                 self._end_trial(ts_ns, out)
         elif self.in_trial and label == "menu":
             # The game's Esc menu drawn over the trial (same rule as the live state machine): the
