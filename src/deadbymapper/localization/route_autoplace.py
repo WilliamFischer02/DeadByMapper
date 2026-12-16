@@ -91,7 +91,7 @@ ANCHOR_MODEL_M = 1.5  # the player's anchor against a rigid piece on a 2 m grid
 LINK_SLACK_M = 3.0  # the gap limit is a speed x time bound; the ends are where the player stood
 LINK_EDGE_M = 3.0  # soft edge beyond it
 GAP_HEAD_EPS = 0.2  # across a gap: kept heading (Gap.heading_sigma) or, this often, anything (0.05-0.4 alike, docs)
-SOFT_RADIAL = True  # the gap's soft limit as a Gaussian radial term (False: flat up to the hard limit)
+SOFT_RADIAL = False  # the gap's soft limit as a Gaussian radial term (False: flat up to the hard limit); OFF with it
 SOFT_95_SIGMAS = 2.4477  # a 2-D Gaussian holds 95 % within this many sigmas
 GENS_SAME_M = 4.0  # two generator groups of different pieces this close are one generator (re-visited) ...
 GENS_APART_M = 12.0  # ... and different generators stand at least this far apart (layout_learning.AUTO_GEN_GAP_M)
@@ -128,7 +128,9 @@ class Terms:
     links: float = 1.0
     gens_apart: float = 1.0
     two_gates: float = 1.0
-    gap_heading: float = 1.0  # the counted heading kept across a carry / hook (Gap.heading_sigma); 0 = a free turn
+    # the counted heading kept across a carry / hook (Gap.heading_sigma); 0 = a free turn. OFF: it added confident
+    # wrong placements on fresh seeds in the free AND the kept world (docs/LOCALIZATION.md, round 2)
+    gap_heading: float = 0.0
 
 
 DEFAULT_TERMS = Terms()

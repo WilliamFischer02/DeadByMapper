@@ -198,26 +198,35 @@ def _carried(inp, turn_deg, heading_sigma):
     return RouteInput(inp.t, rx, ry, inp.length, (gap,), inp.stops), i0, i1
 
 
-def test_the_kept_heading_carries_a_piece_nobody_placed(trial):
+HEADING = ap.Terms(gap_heading=1.0)  # round 2's kept heading: built, measured, OFF by default
+
+
+def test_the_kept_heading_is_off_by_default():
+    assert ap.DEFAULT_TERMS.gap_heading == 0.0 and ap.SOFT_RADIAL is False
+
+
+def test_the_kept_heading_carries_a_piece_nobody_placed(trial, monkeypatch):
     """The counted heading survives the carry (Gap.heading_sigma): two points in the first piece place the second one
     too - its turn is the first piece's, its start within the soft limit of where the carry began."""
     inp, x, y = trial
+    monkeypatch.setattr(ap, "SOFT_RADIAL", True)
     carried, i0, _i1 = _carried(inp, 0.0, 14.0)
     anchors = tuple(Anchor(float(inp.t[k]), "point", float(x[k]), float(y[k])) for k in (20, i0 - 20))
-    got = ap.propose_placed(carried, lmap(), [], RouteEdit(anchors=anchors))
+    got = ap.propose_placed(carried, lmap(), [], RouteEdit(anchors=anchors), terms=HEADING)
     assert got and len(got[0].pieces) == 2
     a0, a1 = got[0].pieces[1]
     assert float(np.median(np.hypot(got[0].x[a0:a1] - x[a0:a1], got[0].y[a0:a1] - y[a0:a1]))) < 8.0
 
 
-def test_a_lost_heading_marked_kept_is_still_placed_by_the_players_points(trial):
+def test_a_lost_heading_marked_kept_is_still_placed_by_the_players_points(trial, monkeypatch):
     """The heading was NOT kept (120 deg off) although the gap says so: the outlier share lets the player's points
     win."""
     inp, x, y = trial
+    monkeypatch.setattr(ap, "SOFT_RADIAL", True)
     carried, _i0, i1 = _carried(inp, 120.0, 14.0)
     n = len(inp.t)
     anchors = tuple(Anchor(float(inp.t[k]), "point", float(x[k]), float(y[k])) for k in (i1 + 30, n - 20))
-    got = ap.propose_placed(carried, lmap(), [], RouteEdit(anchors=anchors))
+    got = ap.propose_placed(carried, lmap(), [], RouteEdit(anchors=anchors), terms=HEADING)
     a0, a1 = got[0].pieces[1]
     assert float(np.median(np.hypot(got[0].x[a0:a1] - x[a0:a1], got[0].y[a0:a1] - y[a0:a1]))) < 4.0
 

@@ -781,13 +781,14 @@ def main() -> int:
     q = sub.add_parser("real")
     q.add_argument("--knowledge", required=True)
     q.add_argument("--pinned", default="2026-12-15_221311#0")
-    q.add_argument("--baseline", action="store_true", help="round 1: a gap is a free turn, flat to the hard limit")
+    for sub_p in (s, q):
+        sub_p.add_argument("--heading", action="store_true", help="the kept heading across gaps + the soft radial term")
     args = ap_.parse_args()
     _below_normal()
-    if getattr(args, "cmd", "") == "real" and args.baseline:
+    if getattr(args, "heading", False):  # round 2's kept heading (off by default): every "mine" / real row with it
         global REAL_TERMS  # noqa: PLW0603 - a bench switch
-        REAL_TERMS = replace(ap.DEFAULT_TERMS, gap_heading=0.0)
-        ap.SOFT_RADIAL = False
+        ap.DEFAULT_TERMS = REAL_TERMS = replace(ap.DEFAULT_TERMS, gap_heading=1.0)
+        ap.SOFT_RADIAL = True
     cmds = {"sim": sim, "report": report, "cost": cost, "real": real, "ask": ask, "ask-report": ask_report}
     return cmds[args.cmd](args)
 
