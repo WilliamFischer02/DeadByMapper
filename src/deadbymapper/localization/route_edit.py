@@ -1,0 +1,302 @@
+"""A route on its map and what the player said about it - THE CONTRACT of M16 (lead).
+
+Four lanes meet here: the solver (``solve``), the object grouping (``group_objects``), the automatic placement
+(``propose``) and the Routes page, which only draws what these return. Pure data and functions, no I/O.
+
+**Why a new model.** ``route_bend`` gives every stretch between two stops its own turn and stretch, computed from its
+two end points. On the owner's first pinned trial (2026-12-15_221311) the generator after two carries was 70 m off and
+the gate 97 m off, because the heading is LOST in a carry; to connect them the bend turned one whole stretch by 174 deg
+and the next by 143 deg - including the part walked before the carry, which had been right. So:
+
+* A route is a list of PIECES. A carry / hook ends a piece: how the next one lies to it is unknown, except that the
+  killer cannot have walked farther than ``Gap.limit_m``. Pieces are turned and moved on their own.
+* Inside a piece the recorded shape is nearly right. It may give way smoothly, by what dead reckoning really gets wrong
+  (a slow heading drift, a few per cent of length), never by a kink, a tear or a mirror.
+* An ANCHOR is the player's word: "at trial second t I was HERE". Generators, gates, corners, any moment (a keyframe).
+* Anchors that cannot all be true are REPORTED (``Issue``), never forced by folding the route.
+
+Frames: route and map metres, +x right, +y down; angles in degrees clockwise; times in trial seconds.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+import numpy as np
+from numpy.typing import NDArray
+
+F64 = NDArray[np.float64]
+
+ANCHOR_KINDS = ("generator", "exit_gate", "corner", "point")  # "corner": stood in a corner; "point": any moment
+BREAK_STATUSES = ("carried", "hooked")  # the camera or the feet are not the player's: the heading is lost across them
+CARRIED_MPS = 3.68  # data/game/movement.json carried_by_killer_mps
+MAX_GENERATORS = 7  # generators in a 1v4 trial
+MAX_GATES = 2  # exit gates in a trial
+MAX_ANCHORS = 128
+
+
+# ------------------------------------------------------------------------------------------------- what goes in
+@dataclass(frozen=True, slots=True)
+class Gap:
+    """From the first moment of a carry / hook to the player's first own step after it."""
+
+    t0: float
+    t1: float
+    why: str  # "carry" | "hook"
+    limit_m: float  # farthest the killer can have taken the player
+
+
+@dataclass(frozen=True, slots=True)
+class RouteInput:
+    """One trial's dead-reckoned route (route frame) and what happened on it."""
+
+    t: F64  # (N,) seconds, increasing
+    x: F64
+    y: F64
+    length: F64  # (N,) metres walked so far
+    gaps: tuple[Gap, ...] = ()
+    stops: tuple[tuple[float, float, str], ...] = ()  # (t0, t1, "generator" | "exit_gate" | ...)
+
+    @property
+    def pieces(self) -> list[tuple[int, int]]:
+        """Sample ranges [i0, i1) walked by the player, between the gaps. Never empty for a route with samples."""
+        out, at = [], 0
+        for g in self.gaps:
+            i0, i1 = (int(np.searchsorted(self.t, v, side=s)) for v, s in ((g.t0, "right"), (g.t1, "left")))
+            if i0 > at:
+                out.append((at, i0))
+            at = max(at, i1)
+        if at < len(self.t):
+            out.append((at, len(self.t)))
+        return out
+
+
+def gaps_from(statuses: Sequence[tuple[float, str]], end_t: float, *, carried_mps: float = CARRIED_MPS) -> list[Gap]:
+    """Own-status changes -> gaps: each run of carried / hooked is one gap."""
+    out: list[Gap] = []
+    st = sorted((float(t), str(s)) for t, s in statuses)
+    k = 0
+    while k < len(st):
+        if st[k][1] not in BREAK_STATUSES:
+            k += 1
+            continue
+        t0, carried, why = st[k][0], 0.0, "hook"
+        while k < len(st) and st[k][1] in BREAK_STATUSES:
+            t1 = st[k + 1][0] if k + 1 < len(st) else end_t
+            if st[k][1] == "carried":
+                carried, why = carried + max(0.0, t1 - st[k][0]), "carry"
+            k += 1
+        out.append(Gap(t0, max(t0, t1), why, carried_mps * carried))
+    return out
+
+
+# -------------------------------------------------------------------------------------------- what the player says
+@dataclass(frozen=True, slots=True)
+class Anchor:
+    t: float
+    kind: str
+    x: float  # map metres
+    y: float
+    sigma_m: float = 2.0  # how exactly it is meant; the page offers "exact" / "about here"
+    heading: float | None = None  # camera heading on the map at that moment, if the player gave one
+    source: str = "player"  # "player" | "auto" (a proposal nobody confirmed: never learned from)
+
+    def to_json(self) -> dict[str, Any]:
+        d: dict[str, Any] = {
+            "t": round(self.t, 2), "kind": self.kind, "x": round(self.x, 2), "y": round(self.y, 2),
+            "sigma_m": round(self.sigma_m, 2), "source": self.source,
+        }  # fmt: skip
+        if self.heading is not None:
+            d["heading"] = round(self.heading % 360.0, 1)
+        return d
+
+
+def anchors_from(items: Any) -> tuple[Anchor, ...]:
+    """Anchors from a label file or the page (old ``pins`` too: ``what`` for ``kind``). What is not one is dropped;
+    one per moment, the last wins."""
+    out: dict[float, Anchor] = {}
+    for raw in items if isinstance(items, (list, tuple)) else []:
+        it = raw.to_json() if isinstance(raw, Anchor) else raw
+        if not isinstance(it, dict):
+            continue
+        try:
+            h = it.get("heading")
+            a = Anchor(
+                float(it["t"]),
+                str(it.get("kind") or it.get("what") or "point"),
+                float(it["x"]),
+                float(it["y"]),
+                min(max(float(it.get("sigma_m", 2.0)), 0.25), 25.0),
+                None if h is None else float(h),
+                str(it.get("source", "player")),
+            )
+        except (KeyError, TypeError, ValueError):
+            continue
+        ok = all(math.isfinite(v) for v in (a.t, a.x, a.y, a.sigma_m, a.heading or 0.0))
+        if ok and a.t >= 0.0 and a.kind in ANCHOR_KINDS:
+            out.pop(round(a.t, 2), None)
+            out[round(a.t, 2)] = a
+    return tuple(list(out.values())[-MAX_ANCHORS:])
+
+
+@dataclass(frozen=True, slots=True)
+class RouteEdit:
+    """Everything the player set for one route. This is what the page edits, undoes and saves."""
+
+    x0: float = 0.0
+    y0: float = 0.0
+    psi: float = 0.0
+    scale: float = 1.0
+    anchors: tuple[Anchor, ...] = ()
+    joins: tuple[tuple[float, ...], ...] = ()  # stop times the player said are ONE object
+    splits: tuple[float, ...] = ()  # stop times the player said are NOT the object they were merged into
+
+
+# ------------------------------------------------------------------------------------------------- what comes out
+@dataclass(frozen=True, slots=True)
+class ObjectGroup:
+    """One generator / gate and every visit to it, whatever side it was worked on from."""
+
+    kind: str
+    visits: tuple[float, ...]  # t0 of its stops, in order
+    sure: float = 1.0  # how sure the merge is (1 for a single visit)
+    why: str = ""  # one plain sentence for the page
+
+
+@dataclass(frozen=True, slots=True)
+class Link:
+    """A gap on the map: drawn dashed, never as walked path."""
+
+    t0: float
+    t1: float
+    ax: float
+    ay: float
+    bx: float
+    by: float
+    why: str
+    limit_m: float
+    ok: bool  # within what the killer can have walked
+
+
+@dataclass(frozen=True, slots=True)
+class Issue:
+    """Something that cannot be right, for the page to say and to point at. The route is NOT folded to hide it."""
+
+    t: float
+    kind: str  # "anchor_conflict" | "gap_too_long" | "gate_off_wall" | "third_gate" | "outside" | "too_many_gens"
+    text: str  # one plain sentence
+
+
+@dataclass(frozen=True)
+class Solved:
+    x: F64  # (N,) map metres per input sample (inside a gap: the straight link)
+    y: F64
+    turn: F64  # (N,) degrees clockwise from the recorded heading to the map heading
+    strain: F64  # (N,) 0 = the recorded shape, 1 = as far as dead reckoning can be wrong, above = suspicious
+    links: tuple[Link, ...] = ()
+    objects: tuple[ObjectGroup, ...] = ()
+    issues: tuple[Issue, ...] = ()
+    residual_m: dict[float, float] = field(default_factory=dict)  # anchor time -> how far the route misses it
+
+    def at(self, t: float, times: F64) -> tuple[float, float]:
+        return float(np.interp(t, times, self.x)), float(np.interp(t, times, self.y))
+
+
+@dataclass(frozen=True, slots=True)
+class Proposal:
+    """One automatic placement, best first. Shown, never learned from until the player saves it."""
+
+    edit: RouteEdit  # its anchors have source "auto"
+    share: float  # share of the evidence among ALL placements tried (0..1): the honest confidence
+    reasons: tuple[str, ...] = ()  # plain sentences: "5 of 6 generators on known places", "the gate is at the wall"
+
+
+# --------------------------------------------------------------------- entry points (reference versions until merged)
+def group_objects(inp: RouteInput, edit: RouteEdit | None = None, *, merge_m: float = 6.0) -> tuple[ObjectGroup, ...]:
+    """REFERENCE (lane ``tether`` replaces it): visits within ``merge_m`` in one piece, then the player's joins/splits."""
+    piece = {i: k for k, (a, b) in enumerate(inp.pieces) for i in (a, b - 1)}
+    starts = sorted(i for i in piece)
+    groups: list[tuple[str, int, float, float, list[float]]] = []
+    joins, splits = (edit.joins, edit.splits) if edit is not None else ((), ())
+
+    def same(a: float, b: float) -> bool:
+        return any(a in j and b in j for j in joins)
+
+    for t0, _t1, what in inp.stops:
+        if what not in ("generator", "exit_gate"):
+            continue
+        x, y = float(np.interp(t0, inp.t, inp.x)), float(np.interp(t0, inp.t, inp.y))
+        i = int(np.searchsorted(inp.t, t0))
+        p = piece[starts[max(int(np.searchsorted(starts, i, side="right")) - 1, 0)]] if starts else 0
+        hit = next(
+            (
+                g for g in groups
+                if g[0] == what and (any(same(v, t0) for v in g[4]) or (
+                    t0 not in splits and g[1] == p and math.hypot(g[2] - x, g[3] - y) < merge_m))
+            ),
+            None,
+        )  # fmt: skip
+        if hit is not None:
+            hit[4].append(t0)
+        else:
+            groups.append((what, p, x, y, [t0]))
+    return tuple(ObjectGroup(g[0], tuple(g[4])) for g in groups)
+
+
+def _rigid(p: F64, q: F64, w: F64, psi: float, scale: float) -> tuple[float, float, float]:
+    """Turn (deg) and shift that bring ``p`` (scaled) onto ``q``; with one point the turn stays ``psi``."""
+    mp, mq = (w[:, None] * p).sum(0) / w.sum(), (w[:, None] * q).sum(0) / w.sum()
+    a, b = p - mp, q - mq
+    c, s = float((w * (a * b).sum(1)).sum()), float((w * (a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0])).sum())
+    if math.hypot(c, s) > 1e-6 and float(np.abs(a).max()) > 2.0:
+        psi = math.degrees(math.atan2(s, c))
+    r = math.radians(psi)
+    co, si = scale * math.cos(r), scale * math.sin(r)
+    return psi, float(mq[0] - (co * mp[0] - si * mp[1])), float(mq[1] - (si * mp[0] + co * mp[1]))
+
+
+def solve(inp: RouteInput, edit: RouteEdit, outline: F64 | None = None) -> Solved:
+    """REFERENCE (lane ``solver`` replaces it): every piece is moved and turned as a RIGID whole onto its own anchors;
+    a piece with none keeps the turn of the piece before it and starts where that one ended."""
+    n = len(inp.t)
+    x, y, turn = np.zeros(n), np.zeros(n), np.zeros(n)
+    psi, tx, ty = edit.psi, edit.x0, edit.y0
+    end: tuple[float, float] | None = None
+    links: list[Link] = []
+    issues: list[Issue] = []
+    miss: dict[float, float] = {}
+    for k, (i0, i1) in enumerate(inp.pieces):
+        mine = [a for a in edit.anchors if inp.t[i0] <= a.t <= inp.t[i1 - 1]]
+        if mine:
+            p = np.array([(np.interp(a.t, inp.t, inp.x), np.interp(a.t, inp.t, inp.y)) for a in mine])
+            q = np.array([(a.x, a.y) for a in mine])
+            psi, tx, ty = _rigid(p, q, np.array([1.0 / a.sigma_m**2 for a in mine]), psi, edit.scale)
+        elif end is not None:
+            r = math.radians(psi)
+            co, si = edit.scale * math.cos(r), edit.scale * math.sin(r)
+            tx, ty = end[0] - (co * inp.x[i0] - si * inp.y[i0]), end[1] - (si * inp.x[i0] + co * inp.y[i0])
+        r = math.radians(psi)
+        co, si = edit.scale * math.cos(r), edit.scale * math.sin(r)
+        x[i0:i1], y[i0:i1] = co * inp.x[i0:i1] - si * inp.y[i0:i1] + tx, si * inp.x[i0:i1] + co * inp.y[i0:i1] + ty
+        turn[i0:i1] = psi % 360.0
+        for a in mine:
+            miss[a.t] = math.hypot(
+                float(np.interp(a.t, inp.t[i0:i1], x[i0:i1])) - a.x, float(np.interp(a.t, inp.t[i0:i1], y[i0:i1])) - a.y
+            )
+            if miss[a.t] > 3.0 * a.sigma_m:
+                issues.append(Issue(a.t, "anchor_conflict", f"The route misses this point by {miss[a.t]:.0f} m."))
+        if end is not None:
+            g = inp.gaps[min(k - 1, len(inp.gaps) - 1)]
+            ax, ay, bx, by = *end, float(x[i0]), float(y[i0])
+            ok = math.hypot(bx - ax, by - ay) <= g.limit_m + 3.0
+            links.append(Link(g.t0, g.t1, ax, ay, bx, by, g.why, g.limit_m, ok))
+            j0 = inp.pieces[k - 1][1]
+            x[j0:i0], y[j0:i0] = np.linspace(ax, bx, i0 - j0 + 2)[1:-1], np.linspace(ay, by, i0 - j0 + 2)[1:-1]
+            turn[j0:i0] = turn[j0 - 1]
+            if not ok:
+                issues.append(Issue(g.t1, "gap_too_long", "The killer cannot have carried you this far."))
+        end = float(x[i1 - 1]), float(y[i1 - 1])
+    return Solved(x, y, turn, np.zeros(n), tuple(links), group_objects(inp, edit), tuple(issues), miss)
