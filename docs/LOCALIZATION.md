@@ -1100,8 +1100,10 @@ peak turn rate and flicks, pushing against a still picture, vaults / pallets fro
 **Not used, on purpose**: the live optical-flow yaw (`MotionObserved.yaw_rate_dps`) as a "picture turned
 without the mouse" detector - measured on the recorded trials its gain is 0.04-0.28 of the counted turn and
 own-camera 30 s windows reach 637 deg of "unexplained" turn at p95 against a carried median of 243: it cannot
-tell a carry from a flick. The stored video and the picture heading audit (214-430 s per trial) are not read
-in v1 (cost); haste, a vault lunge and a fall are not separated from `unknown` (no evidence stream for them).
+tell a carry from a flick. The stored video is read only for the stretches that came out wrong (round 8b
+below); haste, a vault lunge and a fall are not separated from `unknown` (no evidence stream for them).
+Generators are numbered like the Routes page: the N-th generator STOP at the knot's first moment (two stops with
+no walk between them are one knot but two numbers; counting knots put every later number one off).
 
 | constant | value | why |
 |---|---|---|
@@ -1167,6 +1169,64 @@ locked runs wrong, 1.02 ms per tick.
 
 Not verified: any real pin (the owner has not moved a generator yet), `PIN_SIGMA_M`, the walk constant, and
 whether real carries turn the camera the way `Realism.carry_turn` does.
+
+## Round 8b (2026-12-15, lane `m13/leg-review`): the footage of a stretch that came out wrong
+The owner: "observe the footage during, before, and after the time of the moved generator". `leg_footage` (a
+learner after `leg_review`, same input stamp) looks at the stored picture of the stretches whose direction is off
+or whose cause is `unknown` - first +-`END_S` (10 s) around each moved generator, then along the stretch - and
+says WHEN the counted heading left the picture, by how much, with a sigma and the number of view pairs behind it,
+and whether movement keys were held while the picture stood still. `localization/leg_picture.py` is pure (the
+heading audit's method: ORB keyframes, gain-free losses of pairs whose views overlap, the robust drift curve of
+`heading_drift.solve_drift`); `learning/footage.py` reads frames (only inside `ui.playback.safe_video_windows`,
+the name column blacked out before anything looks, nothing stored but numbers). The events-only review is
+written first (the page has an answer at once); a digest stopped inside the footage leaves the footage owed for
+the session (`tests/test_leg_footage.py`). No video any more: the stretch says so and the review stands.
+
+| constant | value | why |
+|---|---|---|
+| `BUDGET_S` | 150 s per session | at the worker's idle priority, two threads: ~0.2 s of work per second of trial measured (800 keypoints), so 5-10 stretches with their ends |
+| `END_S` | 10 s | before / during / after a moved generator |
+| `KF_N` | 800 | keypoints per keyframe: 400 left 41 % of the moments of one trial without a usable pair, 800 31 % |
+| `PAIR_WIN_S`, `PAIR_MAX` | 15 s, 16 | pairs per keyframe (the 6 nearest + spread): bounds the matching cost |
+| `JUMP_MIN_DEG` | 15 deg | chosen on 5 tuning trials |
+| `JUMP_MIN_COVER`, `JUMP_MIN_VIEWS` | 10 pairs, 3 keyframes | 3-7-pair "jumps" were most findings on untouched footage; pairs share keyframes, so the independent count is the distinct frames on the poorer side |
+| `SIGMA_FLOOR_DEG` | 2.5 deg | in quadrature: with 1.0 only 73 % of measured sizes were within 2 sigma, with 2.5 89-96 % |
+| `STILL_PARALLAX_DEG`, `STILL_MIN_S` | 0.15 deg, 2 s | standing frames show 0.0-0.2 deg residual motion, running 1-8 |
+
+**Validation on REAL recordings** (`tools/bench_leg_picture.py`): the picture's shifts do not depend on the
+counts, so the recorded counts were corrupted by a known amount at a known moment - 35 or 20 degrees dropped at a
+random moment of a leg-like window (20-80 s), 1.08 over 30 s, nothing (control) - and the forward key injected
+over standing spans. 150 s of own play per trial (from 30 s, before the first down / carry). Tuned on 5 trials
+(2026-11-09_222643, 2026-11-11_004523, 172957, 180136, 2026-12-14_164517 trial 0), scored on 5 others
+(2026-11-11_010429, 174648, 2026-11-12_222953, 2026-12-14_164517 trial 1, 194422) with the thresholds frozen.
+Two draws of random moments on the held-out trials (the second is the committed tool's):
+
+| held-out (5 trials, 120 drops each draw) | draw 1 | draw 2 |
+|---|---|---|
+| dropped counts found at their moment, right size (+-12 deg) | 50/120 (42 %) | 36/120 (30 %) |
+| moments some usable view pair spans | 92/120 (77 %) | 76/120 (63 %) |
+| found, of those | 50/92 (54 %) | 36/76 (47 %) |
+| measured size within 2 sigma | 48/50 (96 %) | 33/36 (92 %) |
+| jumps reported elsewhere in corrupted windows | 0 | 0 |
+| jumps on untouched windows (60 per draw, 47-48 min) | 1 | 3 |
+| scale 1.08 over 30 s read as a jump | 0/60 | 0/60 |
+| keys held over a standing span found / still-with-keys on untouched footage | 9/9 / 0 | 9/9 / 0 |
+
+Read: when it speaks it is right about the moment and the size (no misplaced jump in 240 corrupted windows,
+sizes calibrated). It is deaf for a third of the moments: across a flick of 150-250 deg between two keyframes
+(15 fps recordings) no view overlaps, and a loss there is invisible until the player looks back - the "top-band
+correlation cannot follow flicks" limit of the heading audit, again. The jumps on untouched footage (0.02-0.08
+per minute) may be real heading losses (the heading audit measured 10-25 deg within a minute) or false; nothing
+tells them apart. Hence `PICTURE_CAUSES` stays OFF: the picture is a sentence beside the review ("At 3:12 the
+picture turned 35 degrees without the mouse (+- 3, 30 views)"), the leg's cause stays the events' own.
+
+Cost: measuring 25-44 s per 150 s of trial at nice 15 with two threads (0.17-0.29 s per trial second); the check
+itself 30-150 ms per stretch. End to end on 4 real trials (pins turned 35 deg after the second generator, so 8
+stretches wanted the picture; the counts themselves untouched): 36.8 s for one 86 s stretch, 76.8 s for two,
+and the budget stopped two sessions at 150 s with 8 of 9 / 5 of 6 windows measured - real stretches are long
+(50-400 s between moved generators). 6 of 8 said "says too little to check the direction", 1 "agrees", 1 an
+18 deg parting (+- 3, 22 views) on untouched counts - the same unknowable kind as the control jumps above. Not verified: a real stretch with real pins; the 4:3 / 5:4 / 16:10 layouts beyond
+the two laptop trials; the StaticMask of the heading audit (status icons that stay put) is not applied.
 
 ## Simulator benchmarks (2026-11-10, round 2; before = round-1 code 4f5c871 with the same simulator and bench)
 Outline columns: runs (of 20) whose dot was ever within 5 m of the truth, median [p25-p75] time when

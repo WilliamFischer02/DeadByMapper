@@ -181,3 +181,21 @@ def test_placement_rotation_is_the_reference_for_turn():
     assert all(lg.cause == "inherited" for lg in rv.legs[1:])
     js = rv.legs[0].to_json()
     assert {"t0", "t1", "cause", "text", "turn_deg", "stretch", "sure"} <= set(js)
+
+
+def test_generators_are_numbered_like_the_routes_page_when_two_stops_share_one_knot():
+    # two repairs with no walk between them are ONE knot (route_bend.SAME_STOP_M) but two generator stops on the
+    # page (ui.playback.load_playback counts every generator stop): the stop after them is generator 4, not 3
+    plan = [("walk", 3, 0), ("stop", 4, 0), ("walk", 9, 100), ("stop", 4, 0), ("stop", 4, 0), ("walk", 9, 120),
+            ("stop", 4, 0), ("walk", 9, -60), ("stop", 4, 0)]  # fmt: skip
+    s, stops = build(plan)
+    assert len(stops) == 5
+    pins = truth_pins(s, stops)
+    pins = [p for k, p in enumerate(pins) if k != 2]  # the second stop of the shared knot is not moved
+    rv = review(s, stops, pins)
+    assert [(lg.from_label, lg.to_label) for lg in rv.legs] == [
+        ("generator 1", "generator 2"),
+        ("generator 2", "generator 4"),
+        ("generator 4", "generator 5"),
+    ]
+    assert "generator 4" in rv.legs[1].text

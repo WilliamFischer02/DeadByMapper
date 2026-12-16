@@ -11,6 +11,7 @@ Extraction order comes from each learner's ``requires``, not from the order here
 | ``mouse_yaw`` | localization | degrees of camera turn per mouse count |
 | ``trial_tracks`` | localization | the routes walked and where the player stopped to interact |
 | ``leg_review`` | localization | why the counted path missed the generators the player moved (Routes page) |
+| ``leg_footage`` | localization | the stored picture of the stretches ``leg_review`` found wrong (evidence) |
 """
 
 from __future__ import annotations
