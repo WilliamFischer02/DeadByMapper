@@ -103,6 +103,7 @@ class Anchor:
     sigma_m: float = 2.0  # how exactly it is meant; the page offers "exact" / "about here"
     heading: float | None = None  # camera heading on the map at that moment, if the player gave one
     source: str = "player"  # "player" | "auto" (a proposal nobody confirmed: never learned from)
+    locked: bool = False  # the page does not move it by accident; the solver treats it like any other
 
     def to_json(self) -> dict[str, Any]:
         d: dict[str, Any] = {
@@ -111,6 +112,8 @@ class Anchor:
         }  # fmt: skip
         if self.heading is not None:
             d["heading"] = round(self.heading % 360.0, 1)
+        if self.locked:
+            d["locked"] = True
         return d
 
 
@@ -132,6 +135,7 @@ def anchors_from(items: Any) -> tuple[Anchor, ...]:
                 min(max(float(it.get("sigma_m", 2.0)), 0.25), 25.0),
                 None if h is None else float(h),
                 str(it.get("source", "player")),
+                it.get("locked") is True,
             )
         except (KeyError, TypeError, ValueError):
             continue
