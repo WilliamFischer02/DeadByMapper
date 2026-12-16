@@ -1229,6 +1229,77 @@ and the budget stopped two sessions at 150 s with 8 of 9 / 5 of 6 windows measur
 18 deg parting (+- 3, 22 views) on untouched counts - the same unknowable kind as the control jumps above. Not verified: a real stretch with real pins; the 4:3 / 5:4 / 16:10 layouts beyond
 the two laptop trials; the StaticMask of the heading audit (status icons that stay put) is not applied.
 
+## Object grouping (2026-12-16, M16 lane `tether`, `localization/route_objects.py`)
+One generator worked on from several sides, or revisited after the route drifted, is ONE object - on the live pane
+(`world/match_model.py` `_visit` calls `route_objects.decide`), after the trial and on the Routes page
+(`route_edit.group_objects(inp, edit=None)` = `route_objects.group`: the same rule replayed over the whole trial - the
+stops, the player's F9 / F10 presses `inp.marks` as visits without an end, the HUD readings `inp.counter` - then the
+player's joins and splits; an empty `counter` / `marks` means "not known": nothing is taken for done). `tests/test_route_objects.py` pins that the live MatchModel ends a simulated trial with the offline groups.
+
+**Rule.** A new generator / gate visit is compared with every earlier object of its kind whose LAST visit lies in the same
+route piece (match-model segment). Likelihood ratio of "the same" (Rayleigh, sigma below) against "another one" (a 40 m
+disc that keeps the minimum gap, blurred by the same drift); posterior over all candidates and "new"; merged at
+`MERGE_P`. A done generator (counter dropped while the player was at it, let go within 3 s) is 20x less likely to be it
+- except right at it, where the minimum gap decides (the drop was a teammate's; it is reopened). Two done groups are never
+one. One more object than exist (8 generators, 3 gates) joins the likeliest pair: in one piece by the ratio, across a
+carry / hook only pairs that pass the ring test (an unknown turn about the carry point keeps the distance to it, give or
+take the carry limit + 3 sigma); `sure` = the pair's share of the evidence. Across a break a merge is a PROPOSAL
+(`sure` <= 0.6 < `APPLY_SURE`) unless one pair holds >= 99 % of it. The why sentence says the drift ("the route drifted
+about N m between them") and `route_objects.issues` turns it into `third_gate` / `too_many_gens`.
+
+| constant | value | why |
+|---|---|---|
+| `SIDE_SIGMA_M` / `DRIFT_PER_M` | 2.5 m / 0.042 per m | Rayleigh fit of `ui/around.py`'s MEASURED revisit errors (p90 3 m + 9 %, median 2.5 m + 3.5 % of the walked length; 13 picture-confirmed revisits); the four repair sides of one generator stand ~4-5 m apart |
+| `DRIFT_PER_TURN` | 0 | the path direction per metre is dominated by strafing (median 22 deg per metre walked over 127 revisit pairs of the owner's trials) - no evidence beyond the walked length. `RouteInput.yaw` (the signed counted camera heading) exists since the M16 contract; no turn term is built on it yet |
+| `GEN_MIN_GAP_M` | 12 m | ASSUMPTION (`turn_scale.DIFF_MIN_GAP_M`). Closest picture-confirmed DIFFERENT pairs: 10.8 m after 56 m walked (Eyrie, 2026-12-14_213709), 12.2 m after 101 m (RPD, 2026-12-14_195606) - consistent with >= 12 m within the drift, not a proof |
+| `GATE_SIDE_SIGMA_M` / `GATE_MIN_GAP_M` | 4 m / 24 m | a gate is ~8 m wide (switch and way out) / GUESS: the two gates stand in different stretches of the wall |
+| `DONE_FACTOR` | 0.05 | GUESS; picture: a REPAIR 7.3 m from a done generator after 52 m was another one (Dead Dawg 2026-11-10_224642) |
+| `MERGE_P` = `APPLY_SURE` | 0.8 | set before scoring (not tuned on the pairs below) |
+| `CROSS_SURE_MAX` / `COUNT_CERTAIN` | 0.6 / 0.99 | a merge across a carry is never applied by itself |
+| `SAME_VISIT_S` | 6 s | resumed within 6 s and within 2 sigma + 2 m: one visit (not counted twice) |
+| `match_model.RETETHER_SPREAD` | on | display only, see below |
+
+Time between visits is used only for `SAME_VISIT_S`: the walked length carries the drift (picture: 250 s and 285 m apart,
+8 m off, the same generator - Torment Creek), and the old 20 s window split such revisits. Changed on purpose:
+`test_far_or_late_or_done_generators_are_other_ones` ("late" = 13 m after a 40 m walk instead of 7.7 m after 40 s with
+8 m walked, which is now the same generator: `test_back_at_it_after_standing_long_is_still_the_same_one`).
+
+**The owner's 50 trials** (knowledge/evidence/trial_tracks, read-only; scratch `m16/tether/measure.py`): 283 generator
+stops -> objects: old reference (6 m from the first place, one piece) 209, old live rule (+ 10 m within 20 s) 207, new
+197 (198 with the two proposals kept apart). Trials above 7: stops 12, reference 1, old live 1 (Mother's Dwelling
+2026-11-10_165507), new 0 (applied only: that one, its 8th object is a proposal). Exit gates above 2: old 1, new 0.
+**Pictures** (own trial picture only, `playback.safe_video_windows` + name mask, 24 pairs, nothing left the scratch
+folder): merges the new rule makes and an old rule did not - 11 of 11 judged the same generator (0 wrong; 1 unsure,
+1 not viewable: no safe window); of 7 near pairs nobody merges (< 15 m, one piece) 5 different, 1 the same (missed:
+9.6 m after 74 m with a different generator 10.8 m away competing), 1 unsure. The old live rule missed 7 of the 12
+picture-confirmed same pairs, the old reference 10. Proposals: Mother's Dwelling 8th generator (19 m after 614 m,
+sure 0.41) looks like a different generator - correctly only a proposal; Sanctum's third gate (across a carry, 0.5) unsure.
+
+**Simulator** (`tools/bench_route_objects.py`, `sim/route_visits.py`, 100 seeds x 600 s, one carry + hook, 3 gate visits;
+"off/m" = median metres off per metre walked of true revisits; the owner's median is 0.035):
+| drift | off/m | stops / gens | objects ref / old live / new | wrong merges ref / old / new | missed in one piece ref / old / new | missed across a carry (all) | gates (max) |
+|---|---|---|---|---|---|---|---|
+| 2 % | 0.037 | 5.18 / 3.55 | 3.72 / 3.70 / 3.68 | 0 / 0 / 0 | 4 / 2 / 0 | 13 | 2 |
+| 5 % | 0.055 | | 3.82 / 3.78 / 3.70 | 0 / 0 / 0 | 14 / 10 / 2 | 13 | 2 |
+| 10 % | 0.089 | | 3.93 / 3.86 / 3.81 | 2 / 2 / 1 | 27 / 20 / 14 | 13 | 2 |
+`group()` costs 0.4 ms per trial (median).
+
+**Re-tethering live** (`match_model._retether`, `RETETHER_SPREAD`): back at a generator of the same segment, the drawn
+past moves onto the present by the drift's share of the offset since the LAST visit's recorded place (drift variance /
+(drift + side variance)) - a touch draws the find at the visit, so a later revisit corrects only what drifted after it;
+a carry ends the segment and with it any shift of the older one - in full up to
+the last visit and linearly less to nothing at the player: the trail runs back into the generator, which is drawn once.
+The recorded places (`rx`, `ry`) stay; `lx`, `ly` and `seg_trail` move. Never an input to the localizer, the display
+governor or LOCKED (no event is published). Around-you error at the revisit, before -> after (bench, p90):
+| drift | trail between the visits | the object's first place | finds before it |
+|---|---|---|---|
+| 2 % | 1.9 -> 2.1 m | 2.1 -> 2.0 m | 6.0 -> 6.1 m |
+| 5 % | 4.5 -> 3.5 m | 4.1 -> 2.6 m | 14.1 -> 15.2 m |
+| 10 % | 6.7 -> 4.3 m | 5.6 -> 3.2 m | 25.5 -> 26.0 m |
+Medians move by <= 0.3 m. Older finds do not gain (their error is the heading, which a translation cannot mend); they move
+with the trail so that they stay on it. Not wired: a live merge by COUNTING (8th generator / 3rd gate) - wrong merges are
+worse live, and on the owner's trials the new rule never needs one inside a segment.
+
 ## Simulator benchmarks (2026-11-10, round 2; before = round-1 code 4f5c871 with the same simulator and bench)
 Outline columns: runs (of 20) whose dot was ever within 5 m of the truth, median [p25-p75] time when
 it first was; "settled" = from then on >= 80 % of samples within 5 m; FALSE-LOCKED = LOCKED samples
