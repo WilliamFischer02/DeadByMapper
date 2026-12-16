@@ -267,7 +267,7 @@ def test_a_route_nobody_placed_opens_on_the_best_guess_and_keeps_the_players_key
     )
     v = s.view()
     assert v["origin"] == "proposal" and v["placement"]["x0"] == 30 and not v["dirty"]
-    assert v["proposals"][0]["word"] == "fairly sure" and v["proposals"][0]["active"]
+    assert v["proposals"][0]["word"] == "a guess" and v["proposals"][0]["active"]  # 0.7: right 40 % (placer bench)
     s.apply("add_key", {"t": 5.0})
     s.apply("proposal", {"i": 1})
     assert s.edit.x0 == 60 and len(s.edit.anchors) == 1 and s.view()["undoWords"] == "Undo: use guess 2"
@@ -430,7 +430,7 @@ def test_a_guess_is_one_calm_line_until_the_player_touches_a_piece_then_only_its
     s = _session(data)  # nobody placed it: it opens where it starts (a guess)
     s.set_opening(RouteEdit(80.0, 70.0, 0.0, 1.0))  # half of it off the map
     v = s.view()
-    assert v["issues"] == [] and v["guessLine"].startswith("A guess. Put two keyframes on each piece")
+    assert v["issues"] == [] and v["guessLine"].startswith("A guess. Put two or three keyframes on each piece")
     assert v["links"][0]["label"] == "Carried 3 s"  # no metres: the pieces lie where they happen to lie
     assert v["links"][0]["ok"] is True and v["links"][0]["known"] is False
     s.apply("add_key", {"t": 20.0})  # a keyframe in piece 2
@@ -582,3 +582,80 @@ def test_a_saved_route_opens_as_saved_even_when_its_keyframes_would_size_it():
     assert not v["dirty"] and v["placement"]["scale"] == 1.0 and v["autoSize"] is False
     s.apply("reset", {"target": "route"})
     assert not s.view()["dirty"]
+
+
+def test_share_words_never_overclaim():
+    """Lane placer's bench on fresh seeds: 0.8-1 right 75 %, 0.5-0.8 about 40 %, below 0.4 under 10 %."""
+    assert [red.share_word(x) for x in (0.95, 0.8, 0.79, 0.5, 0.49, 0.1)] == [
+        "likely",
+        "likely",
+        "a guess",
+        "a guess",
+        "a wild guess",
+        "a wild guess",
+    ]
+    assert red.share_word(0.9, keys=True) == "fits your keyframes" and red.share_word(0.6, keys=True) == "a guess"
+    assert "sure" not in " ".join(red.share_word(x / 20, k) for x in range(21) for k in (False, True))
+
+
+_LATE = (Proposal(RouteEdit(70.0, 40.0, 90.0), 0.85), Proposal(RouteEdit(20.0, 20.0, 0.0), 0.1))
+
+
+def test_a_late_placement_lands_by_itself_only_on_an_untouched_route_with_nothing_to_undo():
+    s = _session()
+    s.looking = True
+    assert s.view()["guessLine"] == red.LOOKING_LINE  # one calm line while it is worked out
+    assert s.set_proposals(_LATE) is True
+    s.looking = False
+    v = s.view()
+    assert v["origin"] == "proposal" and v["placement"]["x0"] == 70.0 and v["fitSeq"] == 1
+    assert s.undo_stack == [] and not v["canUndo"] and not v["dirty"]
+    # ... and our own guess is not saved with one click: the player changes it or vouches for it
+    assert v["canSave"] is False and v["canAccept"] is True
+    s.apply("accept")
+    v = s.view()
+    assert v["canSave"] is True and v["canAccept"] is False and s.undo_stack == []
+
+
+@pytest.mark.parametrize("first", ["touch", "add_key", "guide_start", "transform"])
+def test_a_late_placement_after_any_interaction_only_fills_the_cards(first):
+    s = _session()
+    before = s.edit
+    args = (
+        {"t": 5.0} if first == "add_key" else {"target": "route", "dx": 0.0, "dy": 0.0} if first == "transform" else {}
+    )
+    s.apply(first, args)
+    moved = s.edit
+    assert s.set_proposals(_LATE) is False
+    v = s.view()
+    assert (s.edit.x0, s.edit.y0, s.edit.psi) == (moved.x0, moved.y0, moved.psi) and v["fitSeq"] == 0
+    assert len(v["proposals"]) == 2 and v["origin"] != "proposal"
+    assert (before.x0, before.y0) == (moved.x0, moved.y0) or first == "transform"
+
+
+def test_a_late_placement_in_the_middle_of_a_drag_moves_nothing():
+    s = _session()
+    s.apply("begin", {"words": "move the whole route"})
+    s.apply(
+        "transform",
+        {"target": "route", "rel": "gesture", "dx": 4.0, "dy": 0.0, "dpsi": 0.0, "k": 1.0, "px": 0.0, "py": 0.0},
+    )
+    mid = s.edit
+    assert s.set_proposals(_LATE) is False and s.edit == mid
+    s.apply(
+        "transform",
+        {"target": "route", "rel": "gesture", "dx": 8.0, "dy": 0.0, "dpsi": 0.0, "k": 1.0, "px": 0.0, "py": 0.0},
+    )
+    s.apply("end")
+    assert s.edit.x0 == pytest.approx(mid.x0 + 4.0) and s.view()["undoWords"] == "Undo: move the whole route"
+    assert s.view()["canSave"] is True  # a change of the player's may be saved
+
+
+def test_placements_that_agree_do_not_end_the_questions_while_a_piece_has_no_point_of_the_players():
+    """ask_next says None when the automatic placements agree; that does not make them right (shares under 0.5 on
+    real trials): a piece the player has not placed is still asked, in the page's own order."""
+    s = _session(saved=RouteEdit(10.0, 10.0, 0.0, 1.0), showable=((0.0, 30.0),), external_asker=True)
+    s.apply("guide_start")
+    assert s.set_question(s.guide_seq, None)
+    g = s.view()["guide"]
+    assert g["end"] != "good" and g["t"] >= 0.0 and g["blind"]

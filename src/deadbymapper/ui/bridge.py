@@ -1344,6 +1344,7 @@ class AppBridge(QObject):
         mp = self._registry_map(data.map_id)
         layout = self._app.knowledge.section("map_layout") or {}
         learned = (layout.get("by_map") or {}).get(data.map_id, {}) if isinstance(layout, dict) else {}
+        sess.looking = True  # one calm line until it lands; a late result never moves a route the player touched
         self._run(
             self._proposals.run, sess.key, sess.inp, mp, learned, sess.exclude, name="ui.routes.propose"
         )  # the job, not the bridge
@@ -1381,8 +1382,10 @@ class AppBridge(QObject):
             return
         key, props = got
         sess = self._editors.get(key)
-        if sess is not None and props:
-            sess.set_proposals(props)
+        if sess is not None:
+            sess.looking = False
+            if props:
+                sess.set_proposals(props)  # lands on the map only if the player has not interacted at all
             self._bump_edit()
 
     def _bump_edit(self) -> None:
@@ -1395,6 +1398,12 @@ class AppBridge(QObject):
         build reads them), every keyframe, the joins and the splits."""
         sess = self._editors.get(key)
         if sess is None or "#" not in key or not self._play_allowed:
+            return
+        if sess.saved is None and not sess.can_save:  # our own untouched guess would teach the map itself
+            sess.message = (
+                "Change the guess, or press \u201cThis is right\u201d, before saving: saving teaches the map."
+            )
+            self._bump_edit()
             return
         session, trial = key.rsplit("#", 1)
         a = sess.save_args()

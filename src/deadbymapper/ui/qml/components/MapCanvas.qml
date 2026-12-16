@@ -559,13 +559,13 @@ Item {
     property var hostPlaces: []
     Item {
         objectName: "refLegend"
-        visible: cv.legendInside && (cv.refShown || cv.hostPlaces.length > 0)
-        width: legendRow.width + 12; height: Math.round(18 * cv.k)
-        // right-aligned beside the scale bar; on a narrow map one row up (never cut off at the canvas edge)
+        // right-aligned beside the scale bar; on a map too narrow for both it is left out (never over the route)
         readonly property real rightX: Math.round(cv.ox + cv.fitW * cv.s) - width - 4
         readonly property bool besideBar: rightX >= scaleBar.x + scaleBar.width + 6
-        x: besideBar ? rightX : Math.max(4, Math.min(rightX, Math.round(cv.ox) + 4))
-        y: Math.round(cv.oy + cv.fitH * cv.sy) - Math.round((besideBar ? 22 : 44) * cv.k)
+        visible: cv.legendInside && (cv.refShown || cv.hostPlaces.length > 0) && besideBar
+        width: legendRow.width + 12; height: Math.round(18 * cv.k)
+        x: rightX
+        y: Math.round(cv.oy + cv.fitH * cv.sy) - Math.round(22 * cv.k)
         Rectangle { anchors.fill: parent; radius: 4; color: theme.mapLabelBack }
         Row {
             id: legendRow

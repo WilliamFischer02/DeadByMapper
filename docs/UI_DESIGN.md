@@ -419,7 +419,7 @@ an indicator of the player's position along the route based on the timecode of t
     "Reset this" per selection; hold "Compare with saved" (or C) to see the saved placement; unsaved work survives a
     list reload and switching trials ("Not saved" in the list); issues sit at their place on the map (triangle) and the
     summary line says the first one (worst first) with its advice and "(N more, marked on the map)". A GUESS nobody has
-    touched shows no warnings, only "A guess. Put two keyframes on each piece, or use Help me place it."; after that,
+    touched shows no warnings, only "A guess. Put two or three keyframes on each piece, or use Help me place it."; after that,
     only issues of the pieces the player touched. A keyframe that does not fit the others: "Look at it", "About here",
     "Delete". Strain (`Solved.strain`, per sample) is drawn only where clearly above 1 (>= 1.5; a wider band, not
     colour only); a click on it says "Stretched 2.8 × more than walking explains: one more keyframe here would settle
@@ -438,17 +438,33 @@ an indicator of the player's position along the route based on the timecode of t
     merge can be wrong), both undoable; the same row in the inspector. Counting's sentences (an eighth generator, a
     third gate) come from `route_objects.issues`. A gate off the wall: "Put it on the wall".
   - **Opening**: on the saved placement, else the best automatic guess; on a trial nobody placed "Help me place it" is
-    the primary button beside the guesses (Save becomes the bright one once something changed); the guesses as small
-    cards above the map ("1 · a rough guess", the chosen one underlined), and "Fit to my keyframes" (keep the keyframes, find the best fit). Saving
-    ("Save — teaches the map") is the only thing that teaches; saved with anchors, joins and splits.
+    the primary button beside the guesses; the guesses as small cards above the map ("1 · a guess", the chosen one
+    underlined), and "Fit to my keyframes" (keep the keyframes, find the best fit). The automatic placement
+    (`route_autoplace.propose`, 0.5-3 s off the Qt thread) LANDS BY ITSELF only while the player has not interacted with
+    the route at all: a press on the map, a key on the page, "I was here", Help me place it, a size / turn field,
+    zooming or panning ends that (`EditSession.interacted`; the page sends `touch` for what it handles itself). A later
+    result only fills the cards. While it is worked out, one calm line: "Looking for the best placement…". When it
+    lands on an untouched route: nothing to undo, no animation, the view fitted once (`fitSeq`). The row of cards is
+    always there on a timed route (a row appearing moved the map under a press), and while a press lasts the map and
+    the work area keep their size (`RoutePlacer.gestureOn`). Share words never overclaim (placer bench on fresh seeds:
+    0.8-1 right 75 %, 0.5-0.8 about 40 %, below 0.4 under 10 %; no real trial reached 0.5): >= 0.8 "likely" ("fits your
+    keyframes" when the player's keyframes went in), 0.5-0.8 "a guess", below "a wild guess". "I was here" on a guess's
+    own (dim) point replaces it.
+  - **Saving** ("Save — teaches the map") is the only thing that teaches; saved with anchors, joins and splits. An
+    UNTOUCHED guess cannot be saved with one click (it would teach the map our own guess): Save is off until the player
+    changed something or pressed "This is right" on the guess row (`canSave`, `accept`; the bridge refuses too).
   - **Help me place it** (a button, never forced): the page shows a few seconds around one moment and asks "Where were
     you here?"; click the spot, Confirm (Enter) - or "Not sure, another one", "Not a place I know", Back, Stop. While a
     question is open the program's route and guesses are HIDDEN (built blind in Python, nothing to leak); keyframes made
     so are `blind`. The panel says what is left ("Piece 2: within about 6 m") and when it is good enough. Questions
-    from `route_autoplace.ask_next` off the Qt thread, else start / end / middle of the longest unanswered piece.
-  - **First use**: a 3-step hint over the map until "Got it" (`ui.routes_hint_done`), again from "?".
+    from `route_autoplace.ask_next` off the Qt thread, else start / end / middle of the longest unanswered piece. When
+    ask_next has nothing to ask (the automatic placements agree) while a piece has no point of the player's, the page
+    still asks for that piece in its own order: agreeing guesses are not a placed route.
+  - **First use**: a 3-step hint over the map until "Got it" (`ui.routes_hint_done`), again from "?". It and the calm
+    line ask for two or three keyframes on each piece (three: median 4.4 m off, two: 7.1 m - placer bench).
   - **Small windows**: video and map stay side by side down to a 900x600 window (one guess card there, the page
-    scrolls for the buttons); the loupe magnifies under the pointer while dragging a keyframe.
+    scrolls for the buttons); the loupe magnifies under the pointer while dragging a keyframe. A map too narrow for
+    the legend beside the scale bar leaves the legend out (never over the route).
 - **Why it was off**: with two or more moved generators saved, the digest worker compares the stretches between them with the
   recording (`learning/learners/leg_review.py`) and then with its footage (`leg_footage.py`). The summary line (three lines high then) first says that it is looking, then how
   many stretches were right / explained / unclear; a selected generator shows its stretch's own sentence.

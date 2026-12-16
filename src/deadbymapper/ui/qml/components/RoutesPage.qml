@@ -166,7 +166,8 @@ Item {
         if (sel.state === "auto") return "Placed automatically. Correct it only if it is clearly off."
         if (ev.origin === "proposal") {
             var p = (ev.proposals || []).filter(q => q.active)[0]
-            return "A guess (" + (p ? p.word : "") + ")" + (p && p.why ? ": " + p.why : ".") + " Nothing is learned until you save."
+            return "Guess " + (p ? (p.i + 1) + ", " + p.word : "") + (p && p.why ? ": " + p.why : ".")
+                + (ev.accepted ? " You said it is right: Save teaches the map." : " Nothing is learned until you change it or say it is right.")
         }
         return "Starts in the middle of the map. Pause in a corner, press \u201cI was here\u201d, drag the point there."
     }
@@ -356,7 +357,13 @@ Item {
             readonly property int gap: 16
             readonly property int summaryH: 34
             readonly property int bottomH: summaryH + 8 + actionsRow.height
-            readonly property int mainH: height - bottomH - 12
+            // the work area keeps its size while a press on the map lasts (the button row below may wrap when the
+            // route becomes "changed" mid-drag: the map would move under the mouse)
+            readonly property int freeMainH: height - bottomH - 12
+            property int heldMainH: 0
+            onFreeMainHChanged: if (!placer.gestureOn) heldMainH = freeMainH
+            Component.onCompleted: heldMainH = freeMainH
+            readonly property int mainH: placer.gestureOn ? heldMainH : freeMainH
             // side by side down to the smallest window: stacked, the map would be a strip
             readonly property bool wide: width >= 460  // 900x600 window: ~500 px here, map and video both above the fold
             readonly property int extrasH: stripH + 8 + 16 + 8 + under.height + 8
@@ -400,8 +407,9 @@ Item {
                 Row {
                     id: proposalStrip
                     objectName: "proposals"
-                    visible: !page.blind && page.ev.ok === true && ((page.ev.proposals || []).length > 1
-                             || page.ev.origin === "proposal" || page.ev.playerKeys >= 2 || page.helpFirst)
+                    // always there on a timed route: a row that appears when the guesses land would move the map
+                    // under a press (the late-proposal race, 2026-12-16)
+                    visible: !page.blind && page.ev.ok === true && page.ev.timed === true
                     width: parent.width
                     height: 28
                     spacing: 4
@@ -428,6 +436,16 @@ Item {
                         font.family: theme.font
                         font.pixelSize: 12
                     }
+                    Text {
+                        objectName: "lookingForPlacement"
+                        height: 28
+                        verticalAlignment: Text.AlignVCenter
+                        visible: page.ev.looking === true && (page.ev.proposals || []).length === 0
+                        text: "Looking for the best placement\u2026"
+                        color: theme.textDim
+                        font.family: theme.font
+                        font.pixelSize: 12
+                    }
                     Repeater {
                         model: (page.ev.proposals || []).slice(0, mapCol.width >= 420 ? (page.helpFirst ? 3 : 4) : (page.helpFirst ? 0 : 1))
                         ActionButton {
@@ -440,6 +458,17 @@ Item {
                             Accessible.name: "Guess " + (index + 1) + ", " + modelData.word + ". " + (modelData.reasons || []).join(" ")
                             onClicked: page.edit("proposal", { i: modelData.i })
                         }
+                    }
+                    ActionButton {
+                        // our own guess is never saved with one click: the player vouches for it first
+                        objectName: "acceptGuess"
+                        visible: page.ev.canAccept === true
+                        height: 28
+                        pad: 10
+                        text: "This is right"
+                        enabledLook: page.editable
+                        Accessible.name: "This guess is right: allow saving it, which teaches the map"
+                        onClicked: page.edit("accept")
                     }
                     ActionButton {
                         objectName: "bestFit"
@@ -457,8 +486,14 @@ Item {
                     id: placer
                     objectName: "routePlacer"
                     y: body.stripH > 0 ? body.stripH + 8 : 0
-                    width: parent.width
-                    height: Math.max(120, parent.height - y - 8 - caption.height - 8 - under.height)
+                    readonly property real freeW: parent.width
+                    readonly property real freeH: Math.max(120, parent.height - y - 8 - caption.height - 8 - under.height)
+                    onFreeWChanged: if (!gestureOn) heldW = freeW
+                    onFreeHChanged: if (!gestureOn) heldH = freeH
+                    onGestureOnChanged: if (!gestureOn) { heldW = freeW; heldH = freeH; body.heldMainH = body.freeMainH }
+                    Component.onCompleted: { heldW = freeW; heldH = freeH }
+                    width: gestureOn ? heldW : freeW  // the map keeps its scale while a press lasts
+                    height: gestureOn ? heldH : freeH
                     ev: page.ev
                     view: page.view
                     pb: page.pbSel
@@ -492,7 +527,7 @@ Item {
                         Repeater {
                             model: ["Pause the video where you know where you were, ideally in a corner of the map.",
                                     "Press “I was here” (K): a point appears on the route.",
-                                    "Drag it to where you really were. Do the same in a second corner: the route falls into place."]
+                                    "Drag it to where you really were. Do the same in two or three places on each piece: the route falls into place."]
                             Row {
                                 spacing: 8
                                 Rectangle {
@@ -705,9 +740,10 @@ Item {
                         id: saveBtn
                         objectName: "placeRoute"
                         text: page.sel !== null && page.sel.state === "placed" ? "Save placement" : "Save — teaches the map"
-                        primary: page.dirty || page.lost > 0  // the bright button once there is something to save
+                        primary: page.ev.canSave === true || page.lost > 0  // bright once there is something to save
                         minWidth: 140
-                        enabledLook: page.editable && !page.blind && (page.dirty || page.lost > 0 || page.sel.state !== "placed")
+                        // an untouched guess is never saved with one click (it would teach the map our own guess)
+                        enabledLook: page.editable && !page.blind && (page.ev.canSave === true || page.lost > 0)
                         Accessible.name: "Save. Saving is the only thing that teaches the map."
                         onClicked: bridge.saveRoute(page.sel.key)
                     }

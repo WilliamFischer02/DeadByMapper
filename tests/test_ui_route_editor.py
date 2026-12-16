@@ -45,7 +45,7 @@ class Page:
 
     def __init__(
         self, qt, live, *, video: bool = False, two_gens: bool = False, turn_late: bool = False,  # noqa: F811
-        placed=(30.0, 90.0, 0.0, 0.4),
+        placed=(30.0, 90.0, 0.0, 0.4), wait_placer: bool = True,
     ):  # fmt: skip
         from PySide6.QtCore import QObject, QUrl
         from PySide6.QtQml import QQmlApplicationEngine
@@ -86,6 +86,12 @@ class Page:
         self.placer = self.dash.findChild(QObject, "routePlacer")
         self.canvas = next(c for c in self.placer.childItems() if c.metaObject().className().startswith("MapCanvas"))
         assert self.wait(lambda: self.placer.property("timed") and self.placer.property("hasMap"))
+        if wait_placer:  # the automatic placement takes 0.5-3 s: a gesture test waits for it, never races it
+            assert self.wait(lambda: self.sess() is not None and not self.sess().looking, 15.0)
+            self.pump(2)
+
+    def sess(self):
+        return self.bridge._editors.get(KEY)
 
     def close(self):
         from PySide6.QtCore import qInstallMessageHandler
@@ -190,9 +196,10 @@ def test_i_was_here_then_drag_places_the_route_and_one_undo_takes_the_drag_back(
     assert a["miss"] < 0.5 and a["source"] == "player"
     base = page.ev()["placement"]
     per_px = 1.0 / page.canvas.property("s")
-    page.drag(page.pixel(a["x"], a["y"]), page.pixel(a["x"] + 8.0, a["y"] + 6.0), mods=_alt())  # Alt: no snapping
+    # away from the outer wall: QTest moves carry no Alt, and the snap radius is 10 px (7 m on this small map)
+    page.drag(page.pixel(a["x"], a["y"]), page.pixel(a["x"] + 8.0, a["y"] - 6.0), mods=_alt())
     b = page.anchor(5.0)
-    assert (b["x"], b["y"]) == pytest.approx((a["x"] + 8.0, a["y"] + 6.0), abs=2 * per_px)
+    assert (b["x"], b["y"]) == pytest.approx((a["x"] + 8.0, a["y"] - 6.0), abs=2 * per_px)
     assert math.dist(page.route_at(5.0), (b["x"], b["y"])) < 0.5  # the route went with it
     ev = page.ev()
     assert ev["placement"] == base  # the placement numbers stay: the keyframe moved the route
@@ -453,3 +460,87 @@ def test_a_drop_never_moves_a_piece_that_was_not_touched_and_has_two_keyframes(p
     moved = max(math.dist((before["xs"][k], before["ys"][k]), (ev["xs"][k], ev["ys"][k])) for k in after)
     assert moved <= 1.0, f"the untouched piece moved {moved:.2f} m"
     assert page.warnings == []
+
+
+def _slow_placer(monkeypatch, gate):
+    """Lane placer's propose() as slow as it really is (0.5-3 s): it answers only when ``gate`` is set."""
+    from deadbymapper.localization.route_edit import Proposal, RouteEdit
+    from deadbymapper.ui import route_editor as red
+
+    def slow(inp, mp, learned, exclude=None, *, strict=False):
+        assert gate.wait(20.0)
+        return (Proposal(RouteEdit(70.0, 30.0, 90.0, 0.4), 0.85), Proposal(RouteEdit(20.0, 20.0, 0.0, 0.4), 0.1))
+
+    monkeypatch.setattr(red, "placer_proposals", slow)
+
+
+@pytest.mark.gui
+def test_a_late_placement_never_moves_the_route_under_a_press_even_mid_drag(qt, live, monkeypatch):  # noqa: F811
+    """The race the placer merge exposed: a generator is being dragged when the automatic placement lands. It only
+    fills the guess cards; the drop lands where the mouse let go and the route did not jump."""
+    import threading
+
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+
+    gate = threading.Event()
+    _slow_placer(monkeypatch, gate)
+    page = Page(qt, live, two_gens=True, placed=None, wait_placer=False)
+    try:
+        assert page.sess().looking and page.find("lookingForPlacement").property("visible") is True
+        assert page.find("placementSummary").property("text") == "Looking for the best placement\u2026"
+        opened = page.ev()["placement"]
+        g = next(o for o in page.ev()["objects"] if 34.0 in o["visits"])
+        a, b = page.pixel(g["x"], g["y"]), page.pixel(g["x"] + 9.0, g["y"] + 12.0)
+        QTest.mousePress(page.dash, Qt.LeftButton, Qt.NoModifier, a)
+        for k in range(1, 4):
+            QTest.mouseMove(page.dash, QPoint(a.x() + (b.x() - a.x()) * k // 6, a.y() + (b.y() - a.y()) * k // 6))
+            page.pump(1)
+        gate.set()  # the placement lands in the middle of the drag
+        assert page.wait(lambda: not page.sess().looking and len(page.ev()["proposals"]) == 2)
+        for k in range(4, 7):
+            QTest.mouseMove(page.dash, QPoint(a.x() + (b.x() - a.x()) * k // 6, a.y() + (b.y() - a.y()) * k // 6))
+            page.pump(1)
+        QTest.mouseRelease(page.dash, Qt.LeftButton, Qt.NoModifier, b)
+        page.pump(3)
+        ev = page.ev()
+        per_px = 1.0 / page.canvas.property("s")
+        put = next(o for o in ev["objects"] if 34.0 in o["visits"])
+        assert (put["x"], put["y"]) == pytest.approx((g["x"] + 9.0, g["y"] + 12.0), abs=2 * per_px)
+        assert ev["placement"] == opened and ev["origin"] != "proposal" and ev["fitSeq"] == 0
+        assert ev["undoWords"] == "Undo: move the generator" and ev["canSave"] is True
+        assert page.warnings == []
+    finally:
+        gate.set()
+        page.close()
+
+
+@pytest.mark.gui
+def test_an_untouched_route_takes_the_late_placement_with_nothing_to_undo_and_save_waits(qt, live, monkeypatch):  # noqa: F811
+    import threading
+
+    gate = threading.Event()
+    _slow_placer(monkeypatch, gate)
+    page = Page(qt, live, placed=None, wait_placer=False)
+    try:
+        save = page.find("placeRoute")
+        assert save.property("enabledLook") is False  # nothing of the player's yet
+        gate.set()
+        assert page.wait(lambda: page.ev()["origin"] == "proposal" and not page.sess().looking)
+        page.pump(2)
+        ev = page.ev()
+        assert ev["placement"]["x0"] == 70.0 and ev["fitSeq"] == 1 and page.canvas.property("userZoom") == 1
+        assert not ev["canUndo"] and page.sess().undo_stack == []
+        assert ev["proposals"][0]["word"] == "likely"
+        # our own guess is not saved with one click: "This is right" first
+        assert save.property("enabledLook") is False and page.find("acceptGuess").property("visible") is True
+        page.bridge.saveRoute(KEY)
+        page.pump(2)
+        assert page.bridge.routes["items"][0]["state"] != "placed" and "This is right" in page.ev()["message"]
+        page.click("acceptGuess")
+        assert page.wait(lambda: save.property("enabledLook") is True)
+        assert page.find("acceptGuess").property("visible") is False
+        assert page.warnings == []
+    finally:
+        gate.set()
+        page.close()
