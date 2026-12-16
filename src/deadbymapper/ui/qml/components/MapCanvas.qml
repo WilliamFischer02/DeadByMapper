@@ -530,11 +530,13 @@ Item {
 
     // scale bar on a small dark backing (legible over any scene behind; map labels use the same backing)
     Item {
+        id: scaleBar
         visible: cv.hasMap && !cv.inset
         x: cv.ox + 4
         y: Math.round(cv.oy + cv.fitH * cv.sy) - Math.round(22 * cv.k)
+        width: Math.round(8 * cv.s) + scaleTxt.implicitWidth + 17
         Rectangle {
-            width: Math.round(8 * cv.s) + scaleTxt.implicitWidth + 17; height: Math.round(18 * cv.k)
+            width: scaleBar.width; height: Math.round(18 * cv.k)
             radius: 4
             color: theme.onLight
             opacity: 0.7
@@ -559,8 +561,11 @@ Item {
         objectName: "refLegend"
         visible: cv.legendInside && (cv.refShown || cv.hostPlaces.length > 0)
         width: legendRow.width + 12; height: Math.round(18 * cv.k)
-        x: Math.round(cv.ox + cv.fitW * cv.s) - width - 4
-        y: Math.round(cv.oy + cv.fitH * cv.sy) - Math.round(22 * cv.k)
+        // right-aligned beside the scale bar; on a narrow map one row up (never cut off at the canvas edge)
+        readonly property real rightX: Math.round(cv.ox + cv.fitW * cv.s) - width - 4
+        readonly property bool besideBar: rightX >= scaleBar.x + scaleBar.width + 6
+        x: besideBar ? rightX : Math.max(4, Math.min(rightX, Math.round(cv.ox) + 4))
+        y: Math.round(cv.oy + cv.fitH * cv.sy) - Math.round((besideBar ? 22 : 44) * cv.k)
         Rectangle { anchors.fill: parent; radius: 4; color: theme.mapLabelBack }
         Row {
             id: legendRow

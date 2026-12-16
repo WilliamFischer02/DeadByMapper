@@ -17,13 +17,16 @@ Safety (docs/UI_DESIGN.md "Routes: the editor"):
 
 from __future__ import annotations
 
-import inspect
+import json
 import logging
 import math
+import os
 import threading
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
+from itertools import pairwise
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -39,13 +42,19 @@ SIGMA_EXACT = 2.0  # "exact" (the contract's default)
 SIGMA_ABOUT = 6.0  # "about here"
 SIGMA_OBJECT = 1.5  # a generator / gate visit: whichever side it was worked on from, it is this close to its middle
 SIGMA_HANDLE = 4.0  # the two points that hold a piece the player moved or turned by hand
+HOLD_NEAR_S = 3.0  # a hold point this close in time to an existing keyframe is not needed
+SIGMA_HOLD = SIGMA_OBJECT  # ... held as firmly as a generator the player put (never firmer than their word)
 SAME_KEY_S = 0.5  # "I was here" this close to a keyframe selects it instead of adding one
 COALESCE_S = 0.8  # repeated keys with the same words within this are one undo step
 SIZE_RANGE = (0.4, 2.0)
 UNDO_MAX = 200
 CORNER_DEG = 25.0  # an outline vertex whose walls turn by more than this is a corner
 KEY_SIZE_SPAN_M = 15.0  # keyframes at least this far apart in one piece can tell the route's size
-STRAIN_BENT, STRAIN_WRONG = 0.6, 1.0
+# Solved.strain per sample: 1 = as far as dead reckoning can plausibly be wrong. Drawn only where CLEARLY above that
+# (1.5: bent beyond what walking explains; 3: cannot be right), only stretches of a few samples (not one noisy point)
+STRAIN_BENT, STRAIN_WRONG = 1.5, 3.0
+STRAIN_MIN_SAMPLES = 3
+SIZE_STRAIN_SAME = 1.25  # every piece's median strain within this factor of the others: the size, said once
 GATE_AT_WALL_M = 4.0  # (playback.GATE_AT_WALL_M)
 HANDLE_AT = (0.2, 0.8)  # where along a piece (share of its length) its two hand-placement points sit
 # "Help me place it": pieces shorter than this are not asked about; questions this far apart; good under GUIDE_GOOD_M
@@ -66,6 +75,19 @@ ISSUE_ADVICE = {
     "too_many_gens": "A trial has seven generators: drag one onto another that is the same.",
     "solve_failed": "The last change could not be drawn; undo it.",
 }
+
+
+# worst first: what makes the route impossible, then what is off the map, then what counting says
+ISSUE_RANK = {
+    "solve_failed": 0,
+    "gap_too_long": 1,
+    "anchor_conflict": 2,
+    "outside": 3,
+    "third_gate": 4,
+    "too_many_gens": 5,
+    "gate_off_wall": 6,
+}
+GUESS_LINE = "A guess. Put two keyframes on each piece, or use Help me place it."
 
 
 def fmt_t(t: float) -> str:
@@ -221,6 +243,8 @@ def input_from_playback(data: Any) -> RouteInput:
         t, x, y, length, statuses=list(getattr(data, "statuses", ()) or ()), stops=stops,
         heading_t=st if has_cam else None, heading_deg=cam if has_cam else None,
         counter=list(getattr(data, "counter", ()) or ()), marks=marks, end_t=duration,
+        # the trial's moments (gates powered, a gate opened): from when the route may run past the outer wall
+        cues=[(float(k["t"]), str(k["kind"])) for k in (getattr(data, "ticks", ()) or ()) if "t" in k and "kind" in k],
     )  # fmt: skip
 
 
@@ -311,21 +335,45 @@ def proposals_from_suggestions(suggestions: Sequence[dict[str, Any]]) -> tuple[P
     return tuple(sorted(out, key=lambda p: -p.share))
 
 
-def placer_proposals(inp: RouteInput, mp: Any, learned: Any) -> tuple[Proposal, ...] | None:
-    """Lane ``placer``'s ``propose`` when it is there; None otherwise (the caller falls back to the suggestions)."""
+def placer_proposals(
+    inp: RouteInput, mp: Any, learned: Any, exclude: tuple[str, int] | None = None, *, strict: bool = False
+) -> tuple[Proposal, ...] | None:
+    """Lane ``placer``'s ``propose`` when it is there; None otherwise (the caller falls back to the suggestions).
+    ``exclude`` = (session, trial start_ns): a trial placed before must not vote for its own placement. A TypeError
+    is a broken contract, not a reason to fall back quietly: logged as an error, raised with ``strict`` (tests)."""
     try:
         from ..localization import route_autoplace  # type: ignore[attr-defined]
     except ImportError:
         return None
     try:
-        got = route_autoplace.propose(inp, mp, learned, edit=None, limit=5)
+        got = route_autoplace.propose(inp, mp, learned, None, 5, exclude=exclude)
     except TypeError:
-        log.warning("route_autoplace.propose has another signature: the page uses the suggestions")
+        log.exception("route_autoplace.propose does not take (inp, map, learned, edit, limit, exclude=)")
+        if strict:
+            raise
         return None
     except Exception:
         log.exception("automatic placement failed")
         return None
     return tuple(p for p in got if isinstance(p, Proposal))
+
+
+def next_question(
+    inp: RouteInput, mp: Any, learned: Any, edit: RouteEdit, proposals: tuple[Proposal, ...],
+    showable: tuple[tuple[float, float], ...], exclude: tuple[str, int] | None = None,
+) -> Question | None:  # fmt: skip
+    """Lane ``placer``'s ``ask_next`` (raises when it is missing or fails: the caller asks in its own order). A
+    TypeError (another signature) is logged as an error of its own."""
+    from ..localization import route_autoplace  # type: ignore[attr-defined]
+
+    try:
+        got = route_autoplace.ask_next(inp, mp, learned, edit, proposals, showable=showable, exclude=exclude)
+    except TypeError:
+        log.exception(
+            "route_autoplace.ask_next does not take (inp, map, learned, edit, proposals, showable=, exclude=)"
+        )
+        raise
+    return got if isinstance(got, Question) else None
 
 
 class ProposalJob:
@@ -336,8 +384,8 @@ class ProposalJob:
         self._lock = threading.Lock()
         self._result: tuple[str, tuple[Proposal, ...]] | None = None
 
-    def run(self, key: str, inp: RouteInput, mp: Any, learned: Any) -> None:
-        props = placer_proposals(inp, mp, learned) or ()
+    def run(self, key: str, inp: RouteInput, mp: Any, learned: Any, exclude: tuple[str, int] | None = None) -> None:
+        props = placer_proposals(inp, mp, learned, exclude) or ()
         with self._lock:
             self._result = (key, tuple(props))
 
@@ -364,13 +412,11 @@ class QuestionJob:
         self._result: tuple[str, int, Question | None, bool] | None = None
 
     def run(self, key: str, seq: int, inp: RouteInput, mp: Any, learned: Any, edit: RouteEdit,
-            proposals: tuple[Proposal, ...], showable: tuple[tuple[float, float], ...]) -> None:  # fmt: skip
+            proposals: tuple[Proposal, ...], showable: tuple[tuple[float, float], ...],
+            exclude: tuple[str, int] | None = None) -> None:  # fmt: skip
         ok, q = True, None
         try:
-            from ..localization import route_autoplace  # type: ignore[attr-defined]
-
-            got = route_autoplace.ask_next(inp, mp, learned, edit, proposals, showable=showable)
-            q = got if isinstance(got, Question) else None
+            q = next_question(inp, mp, learned, edit, proposals, showable, exclude)
         except Exception:
             log.exception("choosing the next question failed: the page asks in its own order")
             ok = False
@@ -385,17 +431,6 @@ class QuestionJob:
 
 def share_word(share: float) -> str:
     return "fairly sure" if share >= 0.6 else "a rough guess" if share >= 0.25 else "a wild guess"
-
-
-def stores_keyframes() -> bool:
-    """Does this build's ``place_trial`` keep keyframes (``anchors``)? Otherwise only generators and gates (``pins``).
-    TEMPORARY ADAPTER (lead: remove once lane ``solver`` is merged: ``place_trial(anchors=, joins=, splits=)``)."""
-    try:
-        from ..learning import placement
-
-        return "anchors" in inspect.signature(placement.place_trial).parameters
-    except (ImportError, TypeError, ValueError):
-        return False
 
 
 # ================================================================================================= session
@@ -421,7 +456,6 @@ class EditSession:
     marks: tuple[tuple[float, str], ...] = ()  # the player's hotkey marks (t, kind): F10 gates count as gates
     leave_from: int = -1  # first drawn vertex from which an escape may leave the map (playback.exit_from)
     untimed_stops: tuple[tuple[float, float, str], ...] = ()  # route-frame stops of an untimed route (drawn only)
-    keeps_keyframes: bool = False
     proposals: tuple[Proposal, ...] = ()
     state: State = field(init=False)
     opened: State = field(init=False)
@@ -436,6 +470,9 @@ class EditSession:
     wall_dismissed: set[float] = field(default_factory=set)  # keyframes whose wall question was put away
     # "Help me place it" (docs/UI_DESIGN.md "Routes", outlook.md 4.1 / 4.2): one moment at a time, the route HIDDEN
     showable: tuple[tuple[float, float], ...] = ()  # trial-time windows whose picture may be shown
+    exclude: tuple[str, int] | None = (
+        None  # (session, trial start_ns): its own placement does not vote (route_autoplace)
+    )
     external_asker: bool = False  # lane placer's ask_next chooses the questions (the bridge runs it off the Qt thread)
     guide_on: bool = False
     guide_q: Question | None = None
@@ -488,6 +525,19 @@ class EditSession:
         """Where a route nobody placed starts (the suggestion, or the middle of the map): no change of the player's."""
         self.state = self.opened = self._normal(replace(self.state, edit=edit))
 
+    def restore_draft(self, edit: RouteEdit, when: str = "") -> None:
+        """Unsaved work of an earlier run (the app was ended without asking): back as it was, unsaved, one undo step
+        from the opening state."""
+        before = self.state
+        st = self._normal(replace(self.state, edit=edit))
+        if st.edit == before.edit:
+            return
+        self.undo_stack.append(("bring back the unsaved changes", before))
+        self.state = st
+        self._cache = None
+        day = f" ({when[:10]} {when[11:16]})" if len(when) >= 16 else ""
+        self.message = f"Your unsaved changes from last time{day} are back. Save them, or Reset."
+
     def set_proposals(self, proposals: Sequence[Proposal]) -> None:
         """Automatic placements, best first. A route nobody placed and nobody touched opens on the best one."""
         self.proposals = tuple(proposals)
@@ -501,22 +551,30 @@ class EditSession:
         self.origin = "placed"
 
     # ------------------------------------------------------------------------------------------------ changes
-    def _normal(self, st: State) -> State:
+    def _normal(self, st: State, prev: State | None = None) -> State:
         """What every state must be: anchors in time order, locks / handles only of anchors that exist, the size from
-        the keyframes when it follows them (and turned on by itself the first time two corners can tell it)."""
+        the keyframes when it follows them - turned on by itself only by a CHANGE (``prev``) that lets two corners tell
+        it for the first time. Opening a saved route, a proposal or a draft never resizes it: a saved route opened
+        "Changed - not saved" at 1.53 x its size (Coal Tower, 2026-12-16)."""
         e = st.edit
         anchors = tuple(sorted(e.anchors, key=lambda a: a.t))
         times = {a.t for a in anchors}
         auto = st.auto_size
         ks = keyframe_scale(self.inp, anchors) if self.timed else None
-        if ks is not None and not auto and not st.size_by_hand:
+        if (
+            ks is not None
+            and not auto
+            and not st.size_by_hand
+            and prev is not None
+            and keyframe_scale(self.inp, prev.edit.anchors) is None
+        ):
             auto = True
         scale = ks if (auto and ks is not None) else e.scale
         e = replace(e, anchors=anchors, scale=float(min(max(scale, SIZE_RANGE[0]), SIZE_RANGE[1])), psi=e.psi % 360.0)
         return replace(st, edit=e, handles=st.handles & times, auto_size=auto)
 
     def _change(self, words: str, new: State, *, coalesce: bool = False) -> None:
-        new = self._normal(new)
+        new = self._normal(new, self.state)
         if new == self.state:
             return
         if self._gesture is None:
@@ -731,6 +789,48 @@ class EditSession:
             st, edit=replace(st.edit, anchors=(*st.edit.anchors, *add)), handles=st.handles | {h.t for h in add}
         )
 
+    def _hold_neighbourhood(self, st: State, visits: Sequence[float]) -> State:
+        """One generator / gate moved: only its NEIGHBOURHOOD bends. The stops before and after it in its piece and
+        the piece's ends are held where they are drawn (handles, which changes nothing drawn), unless a keyframe
+        already holds that stretch. Only in a piece the player has put somewhere (a saved placement, a keyframe, a move
+        by hand): on a guess the one point they know carries its piece along, as it should.
+
+        TEMPORARY (M16, lead's call): a stand-in for locality the solver does not guarantee yet (lane solver:
+        idempotence, continuity during a drag, locality between pieces, a stable per-trial scale). Holds only the
+        dragged piece. When route_solve keeps an untouched stretch still by itself, delete this method, its one call in
+        ``_move_object`` and HOLD_NEAR_S / SIGMA_HOLD; the guard stays:
+        tests/test_ui_route_editor.py::test_a_drop_never_moves_a_piece_that_was_not_touched_and_has_two_keyframes."""
+        if not self.timed:
+            return st
+        touched = self._touched(st)
+        sol = self._solve(st.edit)[0]
+        have = [x.t for x in st.edit.anchors]
+        mine = {round(v, 2) for v in visits}
+        stops = sorted({round(t0, 2) for t0, _t1, w in self.inp.stops if w in ("generator", "exit_gate")} - mine)
+        add: list[Anchor] = []
+        for k in sorted({piece_index(self.inp, v) for v in visits}):
+            if touched is not None and k not in touched:
+                continue
+            i0, i1 = self.inp.pieces[k]
+            t0, t1 = float(self.inp.t[i0]), float(self.inp.t[i1 - 1])
+            first, last = (
+                min(v for v in visits if piece_index(self.inp, v) == k),
+                max(v for v in visits if piece_index(self.inp, v) == k),
+            )
+            before = [t for t in stops if t0 <= t < first]
+            after = [t for t in stops if last < t <= t1]
+            holds = [t0, t1, *before[-1:], *after[:1]]
+            for tt in holds:
+                if any(abs(tt - h) < HOLD_NEAR_S for h in [*have, *visits, *(x.t for x in add)]):
+                    continue
+                x, y = sol.at(tt, self.inp.t)
+                add.append(Anchor(round(tt, 2), "point", round(x, 2), round(y, 2), SIGMA_HOLD))
+        if add:
+            st = replace(
+                st, edit=replace(st.edit, anchors=(*st.edit.anchors, *add)), handles=st.handles | {h.t for h in add}
+            )
+        return st
+
     def _op_transform(self, a: dict[str, Any]) -> None:
         target = str(a.get("target") or "route")
         dx, dy = float(a.get("dx", 0.0)), float(a.get("dy", 0.0))
@@ -927,6 +1027,7 @@ class EditSession:
             x, y, what = snap_point(self.outline, self.corners, x, y, snap_m, corner=False)
             if what:
                 self.snapped = {"what": what, "x": round(x, 2), "y": round(y, 2)}
+        st = self._hold_neighbourhood(st, g.visits)
         was = {round(v, 2): self._anchor(st, v) for v in g.visits}
         put = [
             Anchor(
@@ -942,7 +1043,11 @@ class EditSession:
         ]
         self._change(
             words or f"move {self._name(g)}",
-            replace(st, edit=replace(st.edit, anchors=(*self._without(st, g.visits), *put))),
+            replace(
+                st,
+                edit=replace(st.edit, anchors=(*self._without(st, g.visits), *put)),
+                handles=frozenset(h for h in st.handles if all(abs(h - v) >= 0.005 for v in g.visits)),
+            ),
             coalesce=coalesce,
         )
 
@@ -1219,6 +1324,21 @@ class EditSession:
     def solved(self) -> Solved:
         return self._solve(self.edit)[0]
 
+    def _touched(self, st: State) -> set[int] | None:
+        """The pieces the player has put somewhere (None: all of them). A saved placement is the player's; a guess is
+        nobody's until a keyframe is made, an object or a piece is moved, or the whole route is moved by hand."""
+        if self.origin == "placed" or not self.timed:
+            return None
+        e = st.edit
+
+        def spot(r: RouteEdit) -> tuple[float, ...]:
+            return (round(r.x0, 3), round(r.y0, 3), round(r.psi % 360.0, 2), round(r.scale, 4))
+
+        guesses = {spot(self.opened.edit), *(spot(_with_proposal(e, p.edit)) for p in self.proposals)}
+        if spot(e) not in guesses:
+            return None
+        return {piece_index(self.inp, x.t) for x in e.anchors if x.source != "auto"}
+
     # ------------------------------------------------------------------------------------------------ view
     def view(self) -> dict[str, Any]:
         """Everything the page draws, plain types only. Indices run into the DRAWN polyline (``pb.path``)."""
@@ -1261,11 +1381,15 @@ class EditSession:
         else:
             rp, rwhy = (float(xs.mean()), float(ys.mean())) if len(xs) else (0.0, 0.0), "about its middle"
         links = []
+        mine_k = {piece_index(inp, x.t) for x in edit.anchors if x.source != "auto"}
         for lk in sol.links:
             dist = math.hypot(lk.bx - lk.ax, lk.by - lk.ay)
             word = WHY_WORD.get(lk.why, lk.why.capitalize())
-            label = f"{word} {lk.t1 - lk.t0:.0f} s · {dist:.0f} m"
-            if not lk.ok:
+            ka, kb = piece_index(inp, lk.t0), piece_index(inp, lk.t1)
+            # a distance only between two pieces the PLAYER put somewhere: otherwise it is where they happen to lie
+            known = ka in mine_k and kb in mine_k
+            label = f"{word} {lk.t1 - lk.t0:.0f} s" + (f" · {dist:.0f} m" if known else "")
+            if known and not lk.ok:
                 label += f" (the killer walks {lk.limit_m:.0f} m at most)"
             links.append(
                 {
@@ -1278,13 +1402,17 @@ class EditSession:
                     "why": lk.why,
                     "limit": round(lk.limit_m, 1),
                     "dist": round(dist, 1),
-                    "ok": bool(lk.ok),
+                    "known": known,
+                    "ok": bool(lk.ok) or not known,
                     "label": label,
+                    "pieceA": ka,
+                    "pieceB": kb,
                 }
             )
         objects, gens_xy, gates_xy = self._objects_view(st, sol)
         anchors = []
         object_kinds = ("generator", "exit_gate")
+        stop_ts = {round(t0, 2) for t0, _t1, w in inp.stops if w in object_kinds}
         for x in edit.anchors:
             rx, ry = sol.at(x.t, inp.t)
             miss = float(sol.residual_m.get(x.t, math.hypot(rx - x.x, ry - x.y)))
@@ -1300,6 +1428,8 @@ class EditSession:
                     "exact": x.sigma_m <= SIGMA_EXACT + 1e-6,
                     "locked": x.t in _locked(st),
                     "handle": x.t in st.handles,
+                    # a hold the page put on a generator / gate stop: the object's marker is the thing to click
+                    "hidden": x.t in st.handles and round(x.t, 2) in stop_ts,
                     "source": x.source,
                     "miss": round(miss, 1),
                     "missWord": miss_word(miss),
@@ -1316,10 +1446,20 @@ class EditSession:
                 }
             )
         strain = np.asarray(sol.strain, dtype=np.float64) if len(sol.strain) == len(xs) else np.zeros(len(xs))
-        level = np.where(strain >= STRAIN_WRONG, 2, np.where(strain >= STRAIN_BENT, 1, 0))
+        stretches = _stretches(strain, inp, [x.t for x in edit.anchors if x.t not in st.handles])
+        size_line = size_strain(strain, inp, sol.scales)
+        if size_line:  # the size, not a place: no piece is blamed (and nothing drawn for it)
+            stretches = [sx for sx in stretches if not sx["whole"]]
+        level = np.zeros(len(strain), dtype=np.int64)
+        for sx in stretches:  # drawn only where a stretch is (a whole piece's strain: where a keyframe would help)
+            seg = strain[sx["i0"] : sx["i1"] + 1]
+            level[sx["i0"] : sx["i1"] + 1] = np.where(seg >= STRAIN_WRONG, 2, 1)
         runs = _level_runs(level)
         check = self._check(sol, gens_xy, gates_xy)
-        issues = self._issues(st, sol, objects, check)
+        touched = self._touched(st)
+        issues = [i for i in self._issues(st, sol, objects, check) if touched is None or i["piece"] in touched]
+        issues.sort(key=lambda i: (ISSUE_RANK.get(i["kind"], 9), i["t"]))
+        guess_line = GUESS_LINE if touched is not None and not touched and self.timed else ""
         sz = edit.scale
         size_word = (
             "from your keyframes"
@@ -1338,7 +1478,11 @@ class EditSession:
             "objects": objects,
             "anchors": anchors,
             "issues": issues,
+            "guessLine": guess_line,
+            "touched": sorted(touched) if touched is not None else [-1],
             "strainRuns": runs,
+            "stretches": stretches,
+            "sizeLine": size_line,
             "placement": {
                 "x0": round(edit.x0, 3),
                 "y0": round(edit.y0, 3),
@@ -1371,7 +1515,6 @@ class EditSession:
                 }
                 for i, p in enumerate(self.proposals)
             ],
-            "keepsKeyframes": self.keeps_keyframes,
             "playerKeys": sum(1 for x in edit.anchors if x.source == "player" and x.t not in st.handles),
             "ms": round(ms, 2),
         }
@@ -1452,7 +1595,8 @@ class EditSession:
             for v in g.visits:
                 vx, vy = sol.at(v, self.inp.t)
                 spokes.append({"t": v, "x": round(vx, 2), "y": round(vy, 2)})
-            anchored = any(self._anchor(st, v) is not None for v in g.visits)
+            # the player's word on it (a hold the page put there to keep the stretch still is not)
+            anchored = any(self._anchor(st, v) is not None and round(v, 2) not in st.handles for v in g.visits)
             locked = any(v in _locked(st) for v in g.visits)
             word = KIND_WORD.get(g.kind, g.kind)
             label = f"{word} {n}" + (f" · visited {len(g.visits)} times" if len(g.visits) > 1 else "")
@@ -1517,7 +1661,10 @@ class EditSession:
     ) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []
 
-        def add(t: float, kind: str, text: str, x: float, y: float, action: dict[str, Any] | None = None) -> None:
+        def add(
+            t: float, kind: str, text: str, x: float, y: float, action: dict[str, Any] | None = None,
+            actions: list[dict[str, Any]] | None = None,
+        ) -> None:  # fmt: skip
             out.append(
                 {
                     "t": round(t, 2),
@@ -1526,17 +1673,31 @@ class EditSession:
                     "advice": ISSUE_ADVICE.get(kind, ""),
                     "x": round(x, 2),
                     "y": round(y, 2),
+                    "piece": piece_index(self.inp, t) if self.timed else 0,
                     "action": action or {},
+                    "actions": actions if actions is not None else ([action] if action else []),
                 }
             )
 
         for i in sol.issues:
             x, y = sol.at(i.t, self.inp.t)
             action: dict[str, Any] = {}
+            actions: list[dict[str, Any]] | None = None
+            if i.kind == "anchor_conflict" and any(abs(i.t - h) < 0.005 for h in st.handles):
+                continue  # a point the page added to hold a stretch: the player's own point next to it says it
             if i.kind == "anchor_conflict":
+                # a keyframe that does not fit the others: look at it (select + the video there), loosen it, or drop it
                 a = self._anchor(st, i.t)
-                if a is not None and a.sigma_m <= SIGMA_EXACT + 1e-6 and a.t not in _locked(st):
-                    action = {"op": "set_anchor", "args": {"t": a.t, "exact": False}, "label": "Make it “about here”"}
+                actions = []
+                if a is not None:
+                    actions.append({"select": f"anchor:{a.t}", "seek": a.t, "label": "Look at it"})
+                    if a.t not in _locked(st):
+                        if a.sigma_m <= SIGMA_EXACT + 1e-6:
+                            actions.append(
+                                {"op": "set_anchor", "args": {"t": a.t, "exact": False}, "label": "About here"}
+                            )
+                        actions.append({"op": "delete_anchor", "args": {"t": a.t}, "label": "Delete"})
+                action = actions[0] if actions else {}
             elif i.kind == "gap_too_long":
                 k = piece_index(self.inp, i.t)
                 action = {"select": f"piece:{k}", "label": f"Select piece {k + 1}"}
@@ -1544,7 +1705,7 @@ class EditSession:
                 g = next((o for o in objects if i.t in o["visits"]), None)
                 if g is not None:
                     x, y, action = g["x"], g["y"], {"select": f"object:{g['id']}", "label": "Look at it"}
-            add(i.t, i.kind, i.text, x, y, action)
+            add(i.t, i.kind, i.text, x, y, action, actions)
         have = {i["kind"] for i in out}
         gates = [o for o in objects if o["kind"] == "exit_gate" and not o.get("static")]
         gens = [o for o in objects if o["kind"] == "generator" and not o.get("static")]
@@ -1605,7 +1766,7 @@ class EditSession:
     # ------------------------------------------------------------------------------------------------ save
     def save_args(self) -> dict[str, Any]:
         """What ``place_trial`` gets: the placement, generators / gates the player put (``pins``, every build reads
-        them) and - for a build that keeps them - every keyframe, the joins and the splits."""
+        them), every keyframe, the joins and the splits."""
         from ..localization.route_bend import Pin
 
         e = self.edit
@@ -1718,16 +1879,15 @@ def fallback_question(
 
 
 def scale_words(scales: dict[str, float]) -> str:
-    """The solver's fitted corrections in words (only when they are worth saying)."""
+    """The solver's fitted corrections in words (only when they are worth saying). ``turn`` is route_solve's k (heading
+    error = k x counted turn: 0 = the turns were right), ``length`` the fitted size with walking = 1."""
     out = []
-    turn = scales.get("turn")
-    if turn is not None and math.isfinite(turn) and abs(turn - 1.0) >= 0.02:
-        out.append(
-            f"this trial's turns were counted {abs(1.0 - turn) * 100:.0f} % too {'large' if turn < 1 else 'small'}"
-        )
-    ln = scales.get("length")
-    if ln is not None and math.isfinite(ln) and abs(ln - 1.0) >= 0.03:
-        out.append(f"its distances {abs(1.0 - ln) * 100:.0f} % too {'long' if ln < 1 else 'short'}")
+    k = scales.get("turn")
+    if k is not None and math.isfinite(k) and abs(k) >= 0.02:
+        out.append(f"this trial's turns were counted {abs(k) * 100:.0f} % too {'small' if k > 0 else 'large'}")
+    r = size_ratio(scales)
+    if r is not None and abs(r - 1.0) >= 0.03:
+        out.append(f"its distances {abs(r - 1.0) * 100:.0f} % too {'short' if r > 1 else 'long'}")
     return (out[0][0].upper() + ", ".join(out)[1:] + ".") if out else ""
 
 
@@ -1736,7 +1896,7 @@ def _blind(out: dict[str, Any]) -> None:
     out.update(
         xs=[], ys=[], links=[], objects=[], issues=[], strainRuns=[], proposals=[], check={}, snap={},
         routePivot={"x": 0.0, "y": 0.0, "why": ""}, placement={"x0": 0.0, "y0": 0.0, "psi": 0.0, "scale": 1.0},
-        scaleWords="",
+        scaleWords="", guessLine="", stretches=[], sizeLine="",
     )  # fmt: skip
     out["pieces"] = [{**p, "px": 0.0, "py": 0.0, "turn": 0.0} for p in out["pieces"]]
     out["anchors"] = [
@@ -1752,6 +1912,67 @@ def _locked(st: State) -> frozenset[float]:
 
 def miss_word(m: float) -> str:
     return "on it" if m < 1.0 else f"{m:.0f} m off"
+
+
+def _stretches(strain: np.ndarray, inp: RouteInput, keys: Sequence[float]) -> list[dict[str, Any]]:
+    """Where the route had to bend clearly beyond what walking explains, with the words the page says when one is
+    selected. A run over (nearly) a whole piece is the piece's size or turn, not a place: it is shown and said where one
+    more keyframe would settle it - the longest stretch of the piece without one."""
+    out: list[dict[str, Any]] = []
+    t = inp.t
+    if len(strain) != len(t):
+        return out
+    for k, (p0, p1) in enumerate(inp.pieces):
+        on = np.concatenate([[False], strain[p0:p1] >= STRAIN_BENT, [False]])
+        edges = np.flatnonzero(np.diff(on.astype(np.int8)))
+        for r0, r1 in zip(edges[::2], edges[1::2], strict=True):
+            i0, i1 = p0 + int(r0), p0 + int(r1) - 1
+            if i1 - i0 + 1 < STRAIN_MIN_SAMPLES:
+                continue
+            top = float(strain[i0 : i1 + 1].max())
+            if (i1 - i0 + 1) >= 0.8 * (p1 - p0) and p1 - p0 > 1:
+                marks = sorted({float(t[p0]), float(t[p1 - 1]), *(x for x in keys if t[p0] <= x <= t[p1 - 1])})
+                a, b = max(pairwise(marks), key=lambda ab: ab[1] - ab[0])
+                i0 = int(np.searchsorted(t, a))
+                i1 = max(int(np.searchsorted(t, b, side="right")) - 1, i0)
+                words = (
+                    f"Piece {k + 1} had to bend {top:.1f} × more than walking explains: one more keyframe between "
+                    f"{fmt_t(a)} and {fmt_t(b)} would settle it."
+                )
+            else:
+                words = f"Stretched {top:.1f} × more than walking explains: one more keyframe here would settle it."
+            out.append({"i0": i0, "i1": i1, "t0": round(float(t[i0]), 2), "t1": round(float(t[i1]), 2),
+                        "max": round(top, 1), "piece": k, "words": words,
+                        "whole": words.startswith("Piece ")})  # fmt: skip
+    return out
+
+
+def size_ratio(scales: dict[str, float]) -> float | None:
+    """The drawn size against what the counted walking explains: route_solve's ``scales["length"]`` is the fitted size
+    with walking = 1 (its strain measures ``log`` of it against SPEED_SCALE_SIGMA). None when nothing measured it."""
+    ln = scales.get("length")
+    return float(ln) if ln is not None and math.isfinite(ln) and ln > 0 else None
+
+
+def size_strain(strain: np.ndarray, inp: RouteInput, scales: dict[str, float]) -> str:
+    """Every piece strained about the same: that is the trial's SIZE, not a bad stretch. Said once ("This trial's route
+    is drawn 53 % too large for its walking ...") and no piece is blamed. Empty when the pieces differ or nothing is
+    strained."""
+    if len(strain) != len(inp.t) or not inp.pieces:
+        return ""
+    med = [float(np.median(strain[i0:i1])) for i0, i1 in inp.pieces if i1 - i0 >= STRAIN_MIN_SAMPLES]
+    if not med or min(med) < STRAIN_BENT or max(med) > SIZE_STRAIN_SAME * min(med):
+        return ""
+    r = size_ratio(scales)
+    if r is None or abs(r - 1.0) < 0.03:
+        return "Every piece bends about the same: that is this trial's size, not one wrong place."
+    return (
+        f"This trial's route is drawn {abs(r - 1.0) * 100:.0f} % too {'large' if r > 1 else 'small'} for its walking: "
+        "every piece bends the same, so it is the size (or the walking was counted short), not one wrong place."
+        if r > 1
+        else f"This trial's route is drawn {abs(r - 1.0) * 100:.0f} % too small for its walking: every piece bends "
+        "the same, so it is the size, not one wrong place."
+    )
 
 
 def _level_runs(level: np.ndarray) -> list[dict[str, int]]:
@@ -1794,3 +2015,74 @@ def _rigid_solved(inp: RouteInput, edit: RouteEdit) -> Solved:
     n = len(inp.t)
     issue = re_.Issue(float(inp.t[0]) if n else 0.0, "solve_failed", "The route could not be fitted to your keyframes.")
     return Solved(x, y, np.full(n, edit.psi), np.zeros(n), (), (), (issue,), {})
+
+
+# ------------------------------------------------------------------------------------------------ drafts
+# Unsaved routes when the app is ended without asking (the quit.request file, the recorder's hand-over): kept on disk
+# as drafts and offered again at the next start. Never knowledge: a draft teaches nothing until the player saves it.
+DRAFTS_FILE = "route_drafts.json"
+
+
+def draft_of(sess: EditSession) -> dict[str, Any]:
+    """The session's edit as plain JSON (the list item's ``start`` shape, so ``edit_from_start`` reads it back)."""
+    e = sess.edit
+    return {
+        "x0": e.x0,
+        "y0": e.y0,
+        "psi": e.psi % 360.0,
+        "scale": e.scale,
+        "anchors": [x.to_json() for x in e.anchors],
+        "joins": [list(j) for j in e.joins],
+        "splits": list(e.splits),
+        "saved_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+    }
+
+
+def save_args_of_draft(draft: dict[str, Any]) -> dict[str, Any]:
+    """What ``place_trial`` gets for a draft whose session was never opened in this run (``EditSession.save_args``)."""
+    from ..localization.route_bend import Pin
+
+    e = edit_from_start(draft)
+    return {
+        "x0": e.x0,
+        "y0": e.y0,
+        "psi": e.psi % 360.0,
+        "scale": e.scale,
+        "pins": [
+            Pin(x.t, x.kind, x.x, x.y)
+            for x in e.anchors
+            if x.source == "player" and x.kind in ("generator", "exit_gate")
+        ],
+        "anchors": [x.to_json() for x in e.anchors],
+        "joins": [list(j) for j in e.joins],
+        "splits": list(e.splits),
+    }
+
+
+def read_drafts(folder: Path) -> dict[str, dict[str, Any]]:
+    """The drafts on disk; a file that cannot be read is no drafts (logged), never an error for the page."""
+    path = folder / DRAFTS_FILE
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError):
+        log.exception("could not read the route drafts")
+        return {}
+    return (
+        {str(k): v for k, v in data.items() if isinstance(v, dict) and "#" in str(k)} if isinstance(data, dict) else {}
+    )
+
+
+def write_drafts(folder: Path, drafts: dict[str, dict[str, Any]]) -> None:
+    """Replace the drafts file as a whole (or remove it when there is nothing left)."""
+    path = folder / DRAFTS_FILE
+    try:
+        if not drafts:
+            path.unlink(missing_ok=True)
+            return
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(drafts, indent=1), encoding="utf-8")
+        os.replace(tmp, path)
+    except OSError:
+        log.exception("could not write the route drafts")

@@ -170,6 +170,9 @@ Item {
         }
         return "Starts in the middle of the map. Pause in a corner, press \u201cI was here\u201d, drag the point there."
     }
+    // a trial nobody placed and nothing changed yet: "Help me place it" is the primary action, beside the guesses
+    readonly property bool helpFirst: sel !== null && sel.state !== "placed" && !dirty && ev.timed === true
+                                      && gd.on !== true && !blind
     // ONE line under the map: what is wrong and what to do, else how it sits
     readonly property string summaryLine: {
         if (!sel) return ""
@@ -181,15 +184,19 @@ Item {
         if (lost > 0 && !dirty) return (lost === 1 ? "One generator you moved is" : lost + " generators you moved are")
             + " back on the recorded path, because this trial was analysed again. Move it again if it is wrong, or just save."
         if (reviewLine !== "") return reviewLine
+        if ((ev.guessLine || "") !== "") return ev.guessLine  // a guess nobody placed: one calm line, no warnings
         var iss = ev.issues || []
         if (iss.length) return "\u26a0 " + iss[0].text + (iss[0].advice ? " " + iss[0].advice : "")
             + (iss.length > 1 ? "  (" + (iss.length - 1) + " more, marked on the map)" : "")
-        if (ev.check && (ev.check.line || "") !== "") return ev.check.line + ((ev.scaleWords || "") !== "" ? " " + ev.scaleWords : "")
+        var chk = ev.check && (ev.check.line || "") !== "" ? ev.check.line + ((ev.scaleWords || "") !== "" ? " " + ev.scaleWords : "") : ""
+        if (chk !== "" && ev.check.level === "warn") return chk
+        if ((ev.sizeLine || "") !== "") return ev.sizeLine  // every piece strained alike: the trial's size, said once
+        if (chk !== "") return chk
         return originLine()
     }
     readonly property bool summaryWarn: !busy && ((ev.message || "") !== "" || (ev.issues || []).length > 0
                                                   || (rs.detail || "") !== "" || (lost > 0 && !dirty)
-                                                  || (!!ev.check && ev.check.level === "warn"))
+                                                  || (!!ev.check && ev.check.level === "warn" && (ev.guessLine || "") === ""))
 
     PageScroll {
         id: ps
@@ -394,27 +401,40 @@ Item {
                     id: proposalStrip
                     objectName: "proposals"
                     visible: !page.blind && page.ev.ok === true && ((page.ev.proposals || []).length > 1
-                             || page.ev.origin === "proposal" || page.ev.playerKeys >= 2)
+                             || page.ev.origin === "proposal" || page.ev.playerKeys >= 2 || page.helpFirst)
                     width: parent.width
                     height: 28
                     spacing: 4
                     clip: true
+                    // on a trial nobody placed, the main way in: two good points per piece bring a guess from ~40 m
+                    // to a few metres (measured, M16 outlook)
+                    ActionButton {
+                        objectName: "helpMePlaceTop"
+                        visible: page.helpFirst
+                        height: 28
+                        pad: 12
+                        primary: true
+                        text: "Help me place it"
+                        enabledLook: page.editable && page.gd.canStart === true
+                        Accessible.name: "Help me place it: the app shows a moment and asks where you were"
+                        onClicked: page.edit("guide_start")
+                    }
                     Text {
                         height: 28
                         verticalAlignment: Text.AlignVCenter
-                        visible: mapCol.width >= 420
+                        visible: mapCol.width >= (page.helpFirst ? 560 : 420)
                         text: "Guesses"
                         color: theme.textDim
                         font.family: theme.font
                         font.pixelSize: 12
                     }
                     Repeater {
-                        model: (page.ev.proposals || []).slice(0, mapCol.width >= 420 ? 4 : 1)
+                        model: (page.ev.proposals || []).slice(0, mapCol.width >= 420 ? (page.helpFirst ? 3 : 4) : (page.helpFirst ? 0 : 1))
                         ActionButton {
                             objectName: "proposal" + index
                             height: 28
                             pad: 10
-                            primary: modelData.active
+                            checked: modelData.active
                             text: (index + 1) + " · " + modelData.word
                             enabledLook: page.editable
                             Accessible.name: "Guess " + (index + 1) + ", " + modelData.word + ". " + (modelData.reasons || []).join(" ")
@@ -423,6 +443,7 @@ Item {
                     }
                     ActionButton {
                         objectName: "bestFit"
+                        visible: !page.helpFirst || page.ev.playerKeys >= 2
                         height: 28
                         pad: 10
                         text: "Fit to my keyframes"
@@ -618,7 +639,7 @@ Item {
                     }
                     ActionButton {
                         objectName: "helpMePlace"
-                        visible: page.gd.on !== true
+                        visible: page.gd.on !== true && !page.helpFirst
                         text: "Help me place it"
                         pad: 16
                         enabledLook: page.editable && page.gd.canStart === true
@@ -684,7 +705,7 @@ Item {
                         id: saveBtn
                         objectName: "placeRoute"
                         text: page.sel !== null && page.sel.state === "placed" ? "Save placement" : "Save — teaches the map"
-                        primary: true
+                        primary: page.dirty || page.lost > 0  // the bright button once there is something to save
                         minWidth: 140
                         enabledLook: page.editable && !page.blind && (page.dirty || page.lost > 0 || page.sel.state !== "placed")
                         Accessible.name: "Save. Saving is the only thing that teaches the map."

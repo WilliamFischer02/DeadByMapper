@@ -131,6 +131,12 @@
     "access": "Public",
     "kind": "Signal",
     "returns": "void",
+    "sig": "quitAskChanged()"
+   },
+   {
+    "access": "Public",
+    "kind": "Signal",
+    "returns": "void",
     "sig": "underlayChanged()"
    },
    {
@@ -438,6 +444,12 @@
     "kind": "Slot",
     "returns": "void",
     "sig": "requestQuit()"
+   },
+   {
+    "access": "Public",
+    "kind": "Slot",
+    "returns": "void",
+    "sig": "answerQuit(QString)"
    },
    {
     "access": "Public",
@@ -1005,6 +1017,12 @@
     "type": "QVariantMap",
     "writable": false
    },
+   "quitAsk": {
+    "constant": false,
+    "notify": "quitAskChanged()",
+    "type": "int",
+    "writable": false
+   },
    "quitting": {
     "constant": false,
     "notify": "quittingChanged()",
@@ -1123,6 +1141,7 @@
    "player": "670c6cbcdac48fb8",
    "playing": "fcbcf165908dd18a",
    "quality": "78911ec507b0d0dd",
+   "quitAsk": "5feceb66ffc86f38",
    "quitting": "fcbcf165908dd18a",
    "regions": "99aebaa803851c14",
    "routes": "a07373d5692a9864",
@@ -1199,6 +1218,7 @@
    "player": "8ffd27487deefb81",
    "playing": "fcbcf165908dd18a",
    "quality": "a0c3e7267b533cbc",
+   "quitAsk": "5feceb66ffc86f38",
    "quitting": "fcbcf165908dd18a",
    "regions": "4f53cda18c2baa0c",
    "routes": "a07373d5692a9864",
@@ -1275,6 +1295,7 @@
    "player": "9f5f3c375a7331d7",
    "playing": "fcbcf165908dd18a",
    "quality": "7b261a267850231d",
+   "quitAsk": "5feceb66ffc86f38",
    "quitting": "fcbcf165908dd18a",
    "regions": "4f53cda18c2baa0c",
    "routes": "a07373d5692a9864",
@@ -1351,6 +1372,7 @@
    "player": "ae419fd8b54c0db6",
    "playing": "fcbcf165908dd18a",
    "quality": "67259b6dd7ad2d47",
+   "quitAsk": "5feceb66ffc86f38",
    "quitting": "fcbcf165908dd18a",
    "regions": "4f53cda18c2baa0c",
    "routes": "a07373d5692a9864",
@@ -1427,6 +1449,7 @@
    "player": "5f07bc6208fd45dc",
    "playing": "fcbcf165908dd18a",
    "quality": "bd81dfc65234be7c",
+   "quitAsk": "5feceb66ffc86f38",
    "quitting": "fcbcf165908dd18a",
    "regions": "4f53cda18c2baa0c",
    "routes": "a07373d5692a9864",
@@ -1503,6 +1526,7 @@
    "player": "ae419fd8b54c0db6",
    "playing": "fcbcf165908dd18a",
    "quality": "c97ea5628600ff23",
+   "quitAsk": "5feceb66ffc86f38",
    "quitting": "fcbcf165908dd18a",
    "regions": "4f53cda18c2baa0c",
    "routes": "a07373d5692a9864",

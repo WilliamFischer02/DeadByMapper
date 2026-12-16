@@ -24,10 +24,29 @@ from test_ui_routes_playback import (
 KEY = f"{SID}#0"
 
 
+def _write_turn_late(store) -> None:
+    """Two generators (10 s, 34 s) and a second turn AFTER the carry: 45 degrees left at 50-51 s (the trial's turn scale
+    then bends the second piece too)."""
+    from deadbymapper.localization.track import TrackSamples
+    from test_ui_move_generators import _two_generators
+
+    item = _two_generators()
+    sm = TrackSamples.from_json(item["samples"])
+    t = np.asarray(sm.t_ms)
+    yaw = np.asarray(sm.yaw).copy()
+    yaw = np.where(t < 50_000, yaw, np.where(t < 51_000, 900 - (t - 50_000) * 450 // 1000, 450)).astype(np.int64)
+    item["samples"] = TrackSamples(t, yaw, np.asarray(sm.keys)).to_json()
+    store.write_evidence("trial_tracks", SID, 3, [item])
+    store.write_evidence("trial_timeline", SID, 3, [{"kind": "state", "t_ns": 1, "state": "in_match", "conf": 0.9}])
+
+
 class Page:
     """The dashboard on the Routes page, with the helpers every gesture test needs."""
 
-    def __init__(self, qt, live, *, video: bool = False, two_gens: bool = False, placed=(30.0, 90.0, 0.0, 0.4)):  # noqa: F811
+    def __init__(
+        self, qt, live, *, video: bool = False, two_gens: bool = False, turn_late: bool = False,  # noqa: F811
+        placed=(30.0, 90.0, 0.0, 0.4),
+    ):  # fmt: skip
         from PySide6.QtCore import QObject, QUrl
         from PySide6.QtQml import QQmlApplicationEngine
 
@@ -36,7 +55,9 @@ class Page:
         from deadbymapper.ui.bridge import AppBridge
         from deadbymapper.ui.theme import theme
 
-        if two_gens:
+        if turn_late:
+            _write_turn_late(live.knowledge)
+        elif two_gens:
             _write_two_generators(live.knowledge)
         else:
             _write_knowledge(live.knowledge)
@@ -48,6 +69,13 @@ class Page:
         self.engine = QQmlApplicationEngine()
         self.warnings: list[str] = []
         self.engine.warnings.connect(lambda ws: self.warnings.extend(w.toString() for w in ws))
+        from PySide6.QtCore import qInstallMessageHandler
+
+        def _messages(mode, ctx, msg):  # binding loops do not come through engine.warnings
+            if "Binding loop" in msg or "binding loop" in msg:
+                self.warnings.append(msg)
+
+        self._old_handler = qInstallMessageHandler(_messages)
         self.engine.rootContext().setContextProperty("bridge", self.bridge)
         self.engine.rootContext().setContextProperty("theme", theme())
         self.bridge.install_frame_provider(self.engine)
@@ -60,6 +88,9 @@ class Page:
         assert self.wait(lambda: self.placer.property("timed") and self.placer.property("hasMap"))
 
     def close(self):
+        from PySide6.QtCore import qInstallMessageHandler
+
+        qInstallMessageHandler(self._old_handler)
         self.bridge.flush()
         del self.engine
 
@@ -318,6 +349,62 @@ def test_unsaved_work_survives_a_list_reload_and_another_trial_and_is_tagged(pag
 
 
 @pytest.mark.gui
+def test_closing_with_an_unsaved_route_asks_once_and_a_request_to_quit_keeps_it_as_a_draft(page):
+    """The X asks "Save 1 changed route?" in the page's own style; quit.request / the recorder never wait: the edit
+    is kept as a draft and offered again at the next start."""
+    from deadbymapper.config.paths import user_dir
+    from deadbymapper.ui.route_editor import DRAFTS_FILE, read_drafts
+
+    ended = []
+    page.bridge._end_app = lambda: ended.append(1)
+    page.js("sel = 'route'")
+    page.pump()
+    page.js("nudge(7, 0)")
+    assert page.wait(lambda: page.ev()["dirty"])
+    x0 = page.ev()["placement"]["x0"]
+    page.bridge.requestQuit()
+    assert page.bridge.quitAsk == 1 and not ended
+    bar = page.find("quitQuestion")
+    assert page.wait(lambda: bar.property("visible") is True)
+    page.bridge.answerQuit("keep")
+    assert page.bridge.quitAsk == 0 and not ended and page.ev()["dirty"]
+    page.bridge.quitNow()  # the quit.request file / the recorder's hand-over: no question
+    assert ended == [1] and KEY in read_drafts(user_dir())
+    # the next start: the draft comes back, unsaved, with words, and the list tags it until then
+    item = next(r for r in page.bridge.routes["items"] if r["key"] == KEY)
+    page.bridge._editors.clear()
+    page.bridge._drafts = read_drafts(user_dir())
+    assert KEY in page.bridge.editDirty
+    ev = page.bridge.routeEdit(KEY, "open", item)
+    assert ev["dirty"] and ev["placement"]["x0"] == pytest.approx(x0, abs=0.01)
+    assert ev["message"].startswith("Your unsaved changes from last time")
+    page.bridge.saveRoute(KEY)  # saved: the draft is gone from the disk
+    assert not (user_dir() / DRAFTS_FILE).exists()
+    assert page.warnings == []
+
+
+@pytest.mark.gui
+def test_a_trial_nobody_placed_offers_help_first_and_save_is_bright_only_with_a_change(qt, live):  # noqa: F811
+    page = Page(qt, live, placed=None)
+    try:
+        top, bottom, save = page.find("helpMePlaceTop"), page.find("helpMePlace"), page.find("placeRoute")
+        assert page.wait(lambda: top.property("visible") is True)
+        assert top.property("primary") is True and bottom.property("visible") is False
+        assert save.property("primary") is False
+        ev = page.ev()
+        assert ev["issues"] == [] and ev["guessLine"].startswith("A guess.")
+        assert all(lk["label"].endswith(" s") for lk in ev["links"])  # no metres between pieces nobody placed
+        page.bridge.seekPlayback(5.0)
+        assert page.wait(lambda: abs(page.bridge.playPos - 5.0) < 0.01)
+        page.click("iWasHere")
+        assert page.wait(lambda: page.ev()["dirty"])
+        assert page.wait(lambda: save.property("primary") is True and top.property("visible") is False)
+        assert page.warnings == []
+    finally:
+        page.close()
+
+
+@pytest.mark.gui
 def test_nothing_is_edited_while_a_trial_runs(page):
     page.bridge._poll_playback("match")
     out = page.bridge.routeEdit(KEY, "add_key", {"t": 5.0})
@@ -330,3 +417,39 @@ def _alt():
     from PySide6.QtCore import Qt
 
     return Qt.AltModifier
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize("page", [{"video": True}], indirect=True)
+def test_the_video_fits_its_box_without_a_binding_loop(page):
+    """The installed build logged a binding loop on TrialPlayback's fitW (the Image's implicit size fed its width)."""
+    frame = page.find("playbackFrame")
+    page.bridge.seekPlayback(3.0)
+    assert page.wait(lambda: page.bridge.playFrame > 0 and frame.property("visible"))
+    for w, h in ((1280, 800), (900, 600), (1600, 1000), (1000, 700)):
+        page.dash.resize(w, h)
+        page.pump(6)
+        assert frame.property("width") > 0
+    assert page.warnings == []
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize("page", [{"turn_late": True}], indirect=True)
+def test_a_drop_never_moves_a_piece_that_was_not_touched_and_has_two_keyframes(page):
+    """Pieces: 0-40 s and 45-60 s (carried 40-45 s, a turn after it). Two keyframes hold the second piece; a generator
+    of the first is dragged 16 m: no point after the carry moves by more than 1 m (0.43 m). Asked as an xfail until the
+    solver is local; it passes here since the page stopped resizing a saved route on open (1.06 m before: the size
+    followed the moved generator and moved every piece). On Coal Tower 2026-12-15_221311 the solver still moves an
+    untouched stretch by 10 m with holds alone (idempotence, lane solver)."""
+    for t in (54.0, 59.0):  # both late in the piece: its start (45-54 s) is held by nothing but the solve
+        assert page.bridge.routeEdit(KEY, "add_key", {"t": t})["ok"] is True
+    path = page.bridge.playback["path"]
+    after = [k for k, p in enumerate(path) if p["t"] >= 45.5]
+    before = page.ev()
+    gen = next(o for o in before["objects"] if o["kind"] == "generator" and min(o["visits"]) < 30.0)
+    page.drag(page.pixel(gen["x"], gen["y"]), page.pixel(gen["x"] + 15.0, gen["y"] + 5.0), steps=8, mods=_alt())
+    ev = page.ev()
+    assert ev["undoWords"].startswith("Undo: move")
+    moved = max(math.dist((before["xs"][k], before["ys"][k]), (ev["xs"][k], ev["ys"][k])) for k in after)
+    assert moved <= 1.0, f"the untouched piece moved {moved:.2f} m"
+    assert page.warnings == []
