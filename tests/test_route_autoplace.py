@@ -260,8 +260,4 @@ def test_ask_next_raises_on_failure_and_propose_does_not(trial, monkeypatch):
 def test_the_share_calibration_keeps_the_order():
     raw = np.linspace(0.001, 0.999, 400)
     cal = [ap._calibrated(float(p)) for p in raw]
-    assert all(b > a for a, b in pairs(cal))
-
-
-def pairs(v):
-    return zip(v, v[1:], strict=False)
+    assert all(b > a for a, b in pairwise(cal))
