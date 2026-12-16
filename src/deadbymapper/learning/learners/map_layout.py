@@ -24,6 +24,8 @@ from ...localization.layout_learning import (
     ALIGN_MIN_CONF,
     batch_trial,
     candidates_from_json,
+    floors_entry,
+    kept_entry,
     layout_entry,
     map_trials,
     merge_learned,
@@ -119,12 +121,15 @@ class MapLayoutLearner:
             if m.is_multi_floor:
                 # the outline is the footprint of all floors, its scale unchecked: nothing is aligned or
                 # learned by itself there yet (review 10; the owner can still place a route by hand)
-                by_map[map_id] = {"trials": n, "waiting_for": "floors", "generators": [], "exit_gates": []}
+                by_map[map_id] = floors_entry(n)
                 continue
             try:
                 by_map[map_id] = layout_entry(m, map_trials(ctx.store, map_id, learner=NAME))
             except Exception:
                 log.exception("map layout failed for %s", map_id)
+                before = (ctx.store.section(NAME).get("by_map") or {}).get(map_id)
+                if before is not None:
+                    by_map[map_id] = kept_entry(ctx.store, before)
         return {"by_map": by_map}
 
     def evaluate(self, evidence: list[dict[str, Any]], knowledge: dict[str, Any]) -> dict[str, float]:

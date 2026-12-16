@@ -214,8 +214,14 @@ class LearnService(Service):
                     self._give_up(name, "the digest worker keeps stopping early")
             self._refresh("waiting", "Waiting for the trial to end")
             return False
-        if session_dir is not None and not report.errors and dg.needs_digest(session_dir, self.store, self.learners):
-            # Finished without an error and still not done: a learner that can never run on this session.
+        if (
+            session_dir is not None
+            and not report.errors
+            and dg.needs_digest(session_dir, self.store, self.learners, stamps=False)
+        ):
+            # Finished without an error and still not done: a learner that can never run on this session. (A
+            # learner's input stamp that changed meanwhile - the player moved a generator during the digest -
+            # is not that: the next poll redoes it.)
             self._give_up(name, "the digest finished but the session is still not learned from")
         self._levels = before
         self._last_gain = tuple(report.gains)

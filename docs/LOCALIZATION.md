@@ -1077,6 +1077,158 @@ the wrong locks: trade curve on 7000-7199 (post-hoc, choosing seeds) - confirmed
 held >= 20 m 64 / 10; mass >= 0.75 65 / 2; **mass >= 0.9: 28 locked / 0 wrong** (seen afterwards on the
 choosing seeds - a CANDIDATE for the next round, to be chosen and scored on fresh seeds; 8000-8199 are spent).
 
+## Round 8 (2026-12-15, lane `m13/leg-review`): why the counted path missed the generators the player moved
+On the Routes page the player moves each generator of a recorded trial to where it really was (pins, lead's
+`route_bend`). `localization/leg_review.py` (pure) compares, for every stretch between two CONSECUTIVE pinned
+stops, the counted chord (rotated by the placement) with the pinned chord; `learning/learners/leg_review.py`
+runs it in the digest worker for every session whose pins exist, and the Routes page reads the result with
+`leg_reviews(store, session, trial)` (only items made for the CURRENT pins; `leg_reviews_pending` says whether
+a review is still owed). A session with no pins costs nothing: the learner's input stamp is empty and no old
+session becomes pending (docs/LEARNING.md "Input stamps").
+
+**Per stretch**: `turn_deg` (direction error), `turn_prev_deg` (the same, relative to the previous stretch:
+what went wrong INSIDE this stretch), `stretch` (pinned / counted length), sigmas from the pin uncertainty,
+`sure`, a machine `cause` and a plain sentence. Causes, first that applies: `too_short` (a chord under 8 m),
+`carried` / `hooked` (the killer's or the clamped hook camera inside the stretch, +-5 s like `mouse_yaw`),
+`downed` (length only), `starved` (>= 30 % of the stretch in starved capture), `input_stall` (>= 3 s of mouse
+counts missing), `floor` (an F6 mark inside the stretch; length only), `turn_rate` (the trial's own turn-rate
+fit explains the error), `inherited` (the stretch itself is right, the error came earlier), `ok`, and
+`unknown` - when nothing in the recording singles out a cause, it says so ("nothing in the recording explains
+it"). Evidence numbers are stored with every item (overlaps, starved fraction, stall seconds, gait fractions,
+peak turn rate and flicks, pushing against a still picture, vaults / pallets from `PlaceObserved`).
+
+**Not used, on purpose**: the live optical-flow yaw (`MotionObserved.yaw_rate_dps`) as a "picture turned
+without the mouse" detector - measured on the recorded trials its gain is 0.04-0.28 of the counted turn and
+own-camera 30 s windows reach 637 deg of "unexplained" turn at p95 against a carried median of 243: it cannot
+tell a carry from a flick. The stored video is read only for the stretches that came out wrong (round 8b
+below); haste, a vault lunge and a fall are not separated from `unknown` (no evidence stream for them).
+Generators are numbered like the Routes page: the N-th generator STOP at the knot's first moment (two stops with
+no walk between them are one knot but two numbers; counting knots put every later number one off).
+
+| constant | value | why |
+|---|---|---|
+| `PIN_SIGMA_M` | 3.0 m | ASSUMPTION: a dragged generator lands within a few metres; no real pins measured yet |
+| `MIN_CHORD_M` | 8 m | below it 2 x 3 m of pin error is > 30 deg of direction: `too_short` |
+| `LOOP_RATIO` | 3 | path / chord above it: a loop, the chord says little about the path (not `sure`) |
+| `SURE_TURN_DEG`, `SURE_LOG_STRETCH` | 10 deg, 0.15 | a stretch is `sure` when its sigmas are below these |
+| `SIG_K` | 2.5 | an error counts when it is this many sigmas out AND over `TURN_OK_DEG` / `STRETCH_OK`; 2.0 named pin noise on 6 % of error-free stretches (tuning seeds), 2.5 on 3 % |
+| `TURN_OK_DEG`, `STRETCH_OK` | 10 deg, 15 % | smaller errors are never a finding, however sure |
+| `PRE_S` | 15 s | evidence window before a stretch (a carry just before the first leg still counts) |
+| `STARVED_FRAC`, `STALL_S` | 0.3, 3 s | judged on the stretch itself, not on `PRE_S` |
+| `FLICK_DPS` | 300 deg/s | counted turn rate reported as a flick (evidence only, never a cause) |
+| `FIT_MIN_PAIRS`, `FIT_SIG_K`, `FIT_MIN_REL` | 3, 2.5, 2 % | turn-rate fit: at least 3 changes between consecutive clean stretches; significant only above 2.5 sigma and 2 % |
+| `HEADING_WALK_DEG2_PER_S` | 4 deg^2/s | ASSUMPTION from the heading audit (10-25 deg lost within a minute): causeless wander grows like a random walk, (15 deg)^2 per minute. Fitted on turns instead of changes with this noise, a wander that followed the counted heading read as a turn-rate error in 22 % of trials with heading jumps; with it, 0 % |
+
+**Learned numbers (item 3) - stored and reported, steering NOTHING** (`USE_TURN_RATE`, `USE_SPEED_SCALE`,
+`USE_CARRY_TURN` all False in the learner; the aggregate keeps per-setting turn-rate measurements combined with
+`mouse_yaw.combine_trials`, a speed scale and the heading lost per carry / hook). No live consumer means no
+false-LOCKED row is owed yet; switching one on needs that row first.
+
+Bench `tools/bench_leg_review.py` (simulator, test arena, 240 s trials, pins = truth + N(0, 2-4 m), placement
+= truth +-1 m / 3 deg; the truth for a stretch = the same review with noise-free pins). Tuned on seeds
+9000-9049; scored ONCE on 9100-9149 (causes) and 9200-9249 (after the carry-loss sigma change). Columns:
+`false err` = error-free stretches that got a cause (wrong RUNS in brackets); `named prec` = named causes that
+are right; `carry rec` = wrong stretches with a carry in their window named carried / hooked / downed; `misnamed` = a
+cause named that the case did not inject.
+
+| case (9100-9149, fresh) | false err (runs) | named prec | carry rec | rate rec | misnamed | sigma cov turn / len |
+|---|---|---|---|---|---|---|
+| clean | 17/294 (6 %) (11) | - | - | - | 0/1 | 92 / 95 % |
+| turn (turn rate off by 4-10 %) | 2/44 (5 %) (2) | 98/98 (100 %) | - | 97/251 (39 %) | - | 94 / 94 % |
+| carry | 13/161 (8 %) (10) | 62/62 (100 %) | 62/73 (85 %) | - | 0/13 | 93 / 95 % |
+| heading jumps | 4/129 (3 %) (3) | - | - | - | 0/83 | 98 / 95 % |
+| haste bursts | 14/270 (5 %) (10) | - | - | - | 0/33 | 93 / 95 % |
+| all realism | 5/47 (11 %) (4) | 81/82 (99 %) | 70/75 (93 %) | 4/37 (11 %) | 0/10 | 97 / 95 % |
+
+Read: a named cause is right 99-100 % of the time; a carry is found in 85-93 % of the stretches it spoiled;
+haste and heading jumps are never misnamed as a carry or a turn rate - they stay `unknown`, as they should.
+The cost is the false findings on error-free stretches (3-8 %, `unknown` on pin noise beyond 2.5 sigma) - the
+honest price of 3 m pins on 8-30 m chords. Turn-rate recall per stretch is low (33-39 %): a 4 % error over a
+40 deg heading change is 2 deg, below anything a 3 m pin can show; the trial-level fit finds it in 63-68 %.
+
+| learned number (9200-9249, fresh) | trials | median sigma | median abs error | within 2 sigma | false significant |
+|---|---|---|---|---|---|
+| turn-rate error eps | 152 | 0.024 | 0.010 | 151/152 (99 %) | 0/111 (0 %) |
+| walking-speed scale | 193 | 0.046 (log) | 0.034 (log) | 176/193 (91 %) | - |
+| heading lost per carry | 62 | 24 deg | 10.6 deg | 50/62 (81 %) | - |
+
+Verdict on item 3: the turn-rate measurement passes (calibrated, no false significance on 111 trials with a
+true rate); the speed scale is slightly over-confident (91 % within 2 sigma); the carry loss is measurable but
+its sigma does not cover 19 % of the trials once other realism switches are on (heading jumps between the
+two stretches) - it fails its bench. All three stay OFF: none has been seen on a real pin, and one pinned trial
+(sigma 0.024) is worth about one `mouse_yaw` closure; wiring the turn rate into `mouse_yaw.combine_trials` as
+one more measurement is the next step, with its own false-LOCKED row.
+
+Real recordings (plausibility only, no pins exist): zero-error pins were put on the generator stops of 23
+recorded trials (27 sessions). Result: only `ok` / `too_short`, never a false cause; 33 of 57 carries fell
+inside a reviewed stretch and all 33 were in its evidence; no `carried` evidence without a carry within 20 s;
+starved evidence on 16 of 129 stretches, all on the four sessions known to be starved (2026-11-10 155752,
+183932, 224642, 231840). Cost per session: parsing the events 0.1-2.7 s, the review 0.02-0.08 s per trial.
+Localizer unchanged: `bench_localization.py` (50 seeds) after = before, 96 % within 3 m after fix 4, 0/29
+locked runs wrong, 1.02 ms per tick.
+
+Not verified: any real pin (the owner has not moved a generator yet), `PIN_SIGMA_M`, the walk constant, and
+whether real carries turn the camera the way `Realism.carry_turn` does.
+
+## Round 8b (2026-12-15, lane `m13/leg-review`): the footage of a stretch that came out wrong
+The owner: "observe the footage during, before, and after the time of the moved generator". `leg_footage` (a
+learner after `leg_review`, same input stamp) looks at the stored picture of the stretches whose direction is off
+or whose cause is `unknown` - first +-`END_S` (10 s) around each moved generator, then along the stretch - and
+says WHEN the counted heading left the picture, by how much, with a sigma and the number of view pairs behind it,
+and whether movement keys were held while the picture stood still. `localization/leg_picture.py` is pure (the
+heading audit's method: ORB keyframes, gain-free losses of pairs whose views overlap, the robust drift curve of
+`heading_drift.solve_drift`); `learning/footage.py` reads frames (only inside `ui.playback.safe_video_windows`,
+the name column blacked out before anything looks, nothing stored but numbers). The events-only review is
+written first (the page has an answer at once); a digest stopped inside the footage leaves the footage owed for
+the session (`tests/test_leg_footage.py`). No video any more: the stretch says so and the review stands.
+
+| constant | value | why |
+|---|---|---|
+| `BUDGET_S` | 150 s of work per session (a pause for a trial is not work; a new move of a generator ends it) | at the worker's idle priority, two threads: ~0.2 s of work per second of trial measured (800 keypoints), so 5-10 stretches with their ends |
+| `END_S` | 10 s | before / during / after a moved generator |
+| `KF_N` | 800 | keypoints per keyframe: 400 left 41 % of the moments of one trial without a usable pair, 800 31 % |
+| `PAIR_WIN_S`, `PAIR_MAX` | 15 s, 16 | pairs per keyframe (the 6 nearest + spread): bounds the matching cost |
+| `JUMP_MIN_DEG` | 15 deg | chosen on 5 tuning trials |
+| `JUMP_MIN_COVER`, `JUMP_MIN_VIEWS` | 10 pairs, 3 keyframes | 3-7-pair "jumps" were most findings on untouched footage; pairs share keyframes, so the independent count is the distinct frames on the poorer side |
+| `SIGMA_FLOOR_DEG` | 2.5 deg | in quadrature: with 1.0 only 73 % of measured sizes were within 2 sigma, with 2.5 89-96 % |
+| `STILL_PARALLAX_DEG`, `STILL_MIN_S` | 0.15 deg, 2 s | standing frames show 0.0-0.2 deg residual motion, running 1-8 |
+
+**Validation on REAL recordings** (`tools/bench_leg_picture.py`): the picture's shifts do not depend on the
+counts, so the recorded counts were corrupted by a known amount at a known moment - 35 or 20 degrees dropped at a
+random moment of a leg-like window (20-80 s), 1.08 over 30 s, nothing (control) - and the forward key injected
+over standing spans. 150 s of own play per trial (from 30 s, before the first down / carry). Tuned on 5 trials
+(2026-11-09_222643, 2026-11-11_004523, 172957, 180136, 2026-12-14_164517 trial 0), scored on 5 others
+(2026-11-11_010429, 174648, 2026-11-12_222953, 2026-12-14_164517 trial 1, 194422) with the thresholds frozen.
+Two draws of random moments on the held-out trials (the second is the committed tool's):
+
+| held-out (5 trials, 120 drops each draw) | draw 1 | draw 2 |
+|---|---|---|
+| dropped counts found at their moment, right size (+-12 deg) | 50/120 (42 %) | 36/120 (30 %) |
+| moments some usable view pair spans | 92/120 (77 %) | 76/120 (63 %) |
+| found, of those | 50/92 (54 %) | 36/76 (47 %) |
+| measured size within 2 sigma | 48/50 (96 %) | 33/36 (92 %) |
+| jumps reported elsewhere in corrupted windows | 0 | 0 |
+| jumps on untouched windows (60 per draw, 47-48 min) | 1 | 3 |
+| scale 1.08 over 30 s read as a jump | 0/60 | 0/60 |
+| keys held over a standing span found / still-with-keys on untouched footage | 9/9 / 0 | 9/9 / 0 |
+
+Read: when it speaks it is right about the moment and the size (no misplaced jump in 240 corrupted windows,
+sizes calibrated). It is deaf for a third of the moments: across a flick of 150-250 deg between two keyframes
+(15 fps recordings) no view overlaps, and a loss there is invisible until the player looks back - the "top-band
+correlation cannot follow flicks" limit of the heading audit, again. The jumps on untouched footage (0.02-0.08
+per minute) may be real heading losses (the heading audit measured 10-25 deg within a minute) or false; nothing
+tells them apart. Hence `PICTURE_CAUSES` stays OFF: the picture is a sentence beside the review ("Footage: at
+3:12 the picture seems to turn about 35 degrees without the mouse"; never that it AGREES - silence proves nothing at this
+recall), the leg's cause stays the events' own.
+
+Cost: measuring 25-44 s per 150 s of trial at nice 15 with two threads (0.17-0.29 s per trial second); the check
+itself 30-150 ms per stretch. End to end on 4 real trials (pins turned 35 deg after the second generator, so 8
+stretches wanted the picture; the counts themselves untouched): 36.8 s for one 86 s stretch, 76.8 s for two,
+and the budget stopped two sessions at 150 s with 8 of 9 / 5 of 6 windows measured - real stretches are long
+(50-400 s between moved generators). 6 of 8 had too little to compare, in 1 nothing stood out, 1 had an
+18 deg parting (+- 3, 22 views) on untouched counts - the same unknowable kind as the control jumps above. Not verified: a real stretch with real pins; the 4:3 / 5:4 / 16:10 layouts beyond
+the two laptop trials; the StaticMask of the heading audit (status icons that stay put) is not applied.
+
 ## Simulator benchmarks (2026-11-10, round 2; before = round-1 code 4f5c871 with the same simulator and bench)
 Outline columns: runs (of 20) whose dot was ever within 5 m of the truth, median [p25-p75] time when
 it first was; "settled" = from then on >= 80 % of samples within 5 m; FALSE-LOCKED = LOCKED samples

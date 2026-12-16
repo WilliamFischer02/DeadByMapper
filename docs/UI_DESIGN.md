@@ -338,6 +338,15 @@ an indicator of the player's position along the route based on the timecode of t
   map box. Size: a row of -10 / -2 / +2 / +10 % under the turn row with the value beside it (keys + / -,
   Ctrl + wheel; 40 - 200 %, same pivot as a turn). Undo / redo (Ctrl+Z / Ctrl+Y, one step per gesture), Reset, and the offline alignment's
   candidates as starting points ("Suggestion 2 of 4 · a rough guess"), never saved by themselves.
+- **One generator at a time** (owner's wish 2026-12-15): drag a generator or exit-gate marker to where it really was. The
+  path to the stop before and to the stop after it turns and stretches to connect them; everything else stays. A moved
+  stop wears the white "yours" keyline, belongs to the MAP (moving or turning the whole route leaves it there), and
+  is saved with the placement. Click selects it (ring, and the video jumps there): "It is right here" confirms it without
+  moving, "Put back" returns it to the recorded route; Alt + arrows 1 m (Shift 5 m), Delete, Escape, undo as usual. It wins
+  over "you" and over the turn handle lying on it. Geometry in `localization/route_bend.py`; QML only applies the legs.
+- **Why it was off**: with two or more moved generators saved, the digest worker compares the stretches between them with the
+  recording (`learning/learners/leg_review.py`) and then with its footage (`leg_footage.py`). The summary line (three lines high then) first says that it is looking, then how
+  many stretches were right / explained / unclear; a selected generator shows its stretch's own sentence.
 - **One summary line** (`bridge.checkPlacement`, plain words): "3 of 5 generator stops are inside
   the map; the exit gate mark is 9 m from the outer wall." / "... part of the route leaves the
   outline." - in `warn` when something is off.

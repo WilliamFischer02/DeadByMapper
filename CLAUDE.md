@@ -411,5 +411,14 @@ quit, tell me the folder name." Recordings land in `%LOCALAPPDATA%\DeadByMapper\
   `map_layout` 11 min for all of them. Measure it on a copy of the knowledge folder, and fix forward (new trials only) where that is enough.
 - Before building something the owner will look at to see an EFFECT, check that the effect is visible: placing a route taught its map, and the
   Learning page showed the first map of the alphabet, unchanged (2026-12-15).
+- A function that runs from a selection change sees the OLD selection's bindings: the placer clamped a saved route with the middle of the
+  route shown before, and it opened 28 m beside its place, "changed" (2026-12-15). Hand it what it needs as arguments.
+- What the player placed by hand refers to evidence that can be extracted again: match it on every read, tell them what no longer
+  matches, and never let it raise (one unmatched pin emptied a whole map's learned spots, review 12).
+- A list the app reloads by itself must not reset what the player is editing (`RoutesPage.sync`), and a digest that is "waiting" has
+  been held by a trial, not ended: no file reading then (`bridge._refresh_after_digest`).
+- A learner that reads something the player edits has an `input_stamp` (only it, only that session, becomes due). Taking it off the
+  record must mark its section owed in the same ledger write: with the input gone the session is never pending again.
+- A check that finds a third of the losses may say what it saw, never that all is well.
 - A text region measured on one resolution cuts the text off on another: the 16:10 result banner is smaller and higher, 0 of 13 laptop
   trials had an outcome and nothing complained. After a new resolution, check each reader for "never fired".

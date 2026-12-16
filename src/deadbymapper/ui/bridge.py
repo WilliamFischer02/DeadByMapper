@@ -33,6 +33,7 @@ from ..core.events import (
     UserTrialControl,
 )
 from ..learning.view import LearnView, map_progress
+from ..localization.route_bend import KNOT_KINDS, pins_from
 from ..world.map_model import MapData
 from .pane_window import PANE_SIZE_STEPS, snap_pane_size
 from .playback import (
@@ -40,6 +41,7 @@ from .playback import (
     PlaybackData,
     PlaybackLoader,
     TrialPlayer,
+    bent_check,
     cursor_at,
     exit_from,
     make_frame_provider,
@@ -739,6 +741,22 @@ class RoutesJob:
         except Exception:
             return None
 
+    def _reviews(self, r: Any) -> dict[str, Any]:
+        """What the digest found out about the stretches between the generators the player moved."""
+        out: dict[str, Any] = {"reviews": [], "reviewPending": False}
+        if len(getattr(r, "pins", ()) or ()) < 2:
+            return out
+        try:
+            from ..learning.learners.leg_footage import footage_pending
+            from ..learning.learners.leg_review import leg_reviews, leg_reviews_pending
+
+            looking = footage_pending(self.knowledge, r.session, r.trial)
+            out["reviews"] = review_lines(leg_reviews(self.knowledge, r.session, r.trial), footage_pending=looking)
+            out["reviewPending"] = leg_reviews_pending(self.knowledge, r.session, r.trial)
+        except Exception:  # never the route list's problem
+            log.exception("could not read why %s#%s was off", r.session, r.trial)
+        return out
+
     def run(self, action: Any) -> None:
         detail = ""
         if action is not None:
@@ -754,7 +772,7 @@ class RoutesJob:
             from ..learning import placement
 
             routes = placement.trial_routes(self.knowledge, self.registry, limit=ROUTES_LIMIT)
-            items = [route_view(r, self._map(r.map_id)) for r in routes]
+            items = [{**route_view(r, self._map(r.map_id)), **self._reviews(r)} for r in routes]
             result: dict[str, Any] = {
                 "state": "ready",
                 "items": items,
@@ -774,6 +792,24 @@ class RoutesJob:
             self._busy = False
             if action is not None:
                 self._acting = max(0, self._acting - 1)
+
+
+def review_lines(legs: list[dict[str, Any]], *, footage_pending: bool = False) -> list[dict[str, Any]]:
+    """The checked stretches for the page: trial seconds of both ends, cause, one sentence - and what the footage of
+    the stretch added to it (``footage``), or that it is still to be looked at (``look``)."""
+    from ..learning.learners.leg_footage import wants_picture
+
+    return [
+        {
+            "t0": _f(g.get("t0")),
+            "t1": _f(g.get("t1")),
+            "cause": str(g.get("cause", "")),
+            "text": str(g.get("text", "")),
+            "footage": str(g.get("picture_text") or ""),
+            "look": footage_pending and wants_picture(g),
+        }
+        for g in legs
+    ]
 
 
 def route_view(r: Any, mp: MapData | None, *, now: float | None = None) -> dict[str, Any]:
@@ -813,7 +849,11 @@ def route_view(r: Any, mp: MapData | None, *, now: float | None = None) -> dict[
             "y0": round(start[1], 2),
             "psi": round(start[2] % 360.0, 1),
             "scale": round(_f(r.scale, 1.0), 3) if r.placed is not None else 1.0,
+            "pins": [p.to_json() for p in r.pins] if r.placed is not None else [],  # stops moved one by one
         },
+        # the bent line on the map, drawn until the timed route is loaded (the bend needs its times)
+        "onMap": [{"x": x, "y": y} for x, y in (r.on_map or ())],
+        "lostPins": _i(r.lost_pins),  # moved stops the route has no stop for any more
         "dpc": _f(r.dpc) if r.dpc else 0.0,
         "origin": origin,
         "confidence": round(min(max(_f(r.suggestion_confidence), 0.0), 1.0), 2),
@@ -867,6 +907,7 @@ def learn_view_dict(lv: LearnView) -> dict[str, Any]:
         "pending": lv.sessions_pending,
         "trials": lv.trials_learned,
         "digestState": lv.digest_state,
+        "auto": lv.auto,  # False: recordings are not learned from by themselves
         "digestDetail": lv.digest_detail,
         "topics": [
             {
@@ -925,6 +966,13 @@ def _realm_key(realm: str) -> str:
 def _r(v: float, q: float = 0.05) -> float:
     v = _f(v, -1.0)
     return round(v / q) * q if v != -1.0 else -1.0
+
+
+def _plain(v: Any) -> list[Any]:
+    """A JavaScript array as a Python list (PySide hands some over as a QJSValue)."""
+    if hasattr(v, "toVariant"):
+        v = v.toVariant()
+    return list(v) if isinstance(v, (list, tuple)) else []
 
 
 def _f(v: Any, default: float = 0.0, nd: int | None = None) -> float:
@@ -1002,6 +1050,7 @@ class AppBridge(QObject):
         self._pane_toggles_seen = app.snapshot().pane_toggles  # in-game minimap key: act on NEW presses only
         self._prev_mode = "idle"
         self._routes = RoutesJob(app.knowledge, app.registry)
+        self._digest_ran = False
         # Watching a trial back: plain objects only (workers never hold this QObject). The decoder runs
         # only while the Routes page is visible, a trial is loaded and no trial is being played.
         self.frame_store = FrameStore()
@@ -1125,6 +1174,7 @@ class AppBridge(QObject):
             self._check_geo.clear()  # the placement check reads the routes' stops
             self._set("routes", routes, self.routesChanged)
         self._poll_playback(mode)
+        self._refresh_after_digest(snap.learn.digest_state)
         self._set("link", self._link(snap), self.linkChanged)
         self._set("chips", self._chips(snap), self.chipsChanged)
         self._set("map", self._map(snap), self.mapChanged)
@@ -1734,7 +1784,10 @@ class AppBridge(QObject):
 
     @Slot(str, int, float, float, float)
     @Slot(str, int, float, float, float, float)
-    def placeRoute(self, session: str, trial: int, x0: float, y0: float, psi_deg: float, scale: float = 1.0) -> None:
+    @Slot(str, int, float, float, float, float, "QVariantList")
+    def placeRoute(
+        self, session: str, trial: int, x0: float, y0: float, psi_deg: float, scale: float = 1.0, pins: Any = ()
+    ) -> None:
         vals = (_f(x0, float("nan")), _f(y0, float("nan")), _f(psi_deg, float("nan")))
         size = _f(scale, float("nan"))
         if not session or not all(math.isfinite(v) for v in (*vals, size)) or size <= 0.0:
@@ -1747,11 +1800,16 @@ class AppBridge(QObject):
             dpc = self._pb_data.dpc  # the timed line is the one drawn; the list may be newer (a digest)
 
         knowledge = self._app.knowledge  # the closure runs on a worker thread: no reference to self
+        digest = getattr(self._app, "digest", None)
+        moved = pins_from(_plain(pins))
+        more: dict[str, Any] = {"pins": moved} if moved else {}
 
         def place() -> None:
             from ..learning import placement
 
-            placement.place_trial(knowledge, session, int(trial), *vals, scale=size, dpc=dpc)
+            placement.place_trial(knowledge, session, int(trial), *vals, scale=size, dpc=dpc, **more)
+            if moved and digest is not None:
+                digest.request()  # look at the stretches between them now, not at the next poll
 
         self._routes_job(place)
 
@@ -1862,9 +1920,24 @@ class AppBridge(QObject):
         if t is not None:
             self.seekPlayback(t)
 
+    @Slot(str, float, float, float, float, "QVariantList", result="QVariantMap")
+    def bendRoute(self, key: str, x0: float, y0: float, psi: float, scale: float, pins: Any) -> dict[str, Any]:
+        """The placement with single stops moved (``pins``: {t, what, x, y} in map metres): the legs the page
+        draws the route with (``route_bend.Leg``) and the times of the stops that were moved."""
+        data = self._pb_data if self._pb_data is not None and self._pb_data.key == key else None
+        vals = (_f(x0, float("nan")), _f(y0, float("nan")), _f(psi, float("nan")), _f(scale, float("nan")))
+        if data is None or not all(math.isfinite(v) for v in vals):
+            return {"legs": [], "pinned": []}
+        bend = data.bend(vals, _plain(pins))
+        movable = [float(s["t"]) for s in data.stops if s["what"] in KNOT_KINDS]
+        return {"legs": [g.to_json() for g in bend.legs], "pinned": [t for t in movable if bend.pinned_near(t)[0]]}
+
     @Slot(str, float, float, float, result="QVariantMap")
     @Slot(str, float, float, float, float, result="QVariantMap")
-    def checkPlacement(self, key: str, x0: float, y0: float, psi_deg: float, scale: float = 1.0) -> dict[str, Any]:
+    @Slot(str, float, float, float, float, "QVariantList", result="QVariantMap")
+    def checkPlacement(
+        self, key: str, x0: float, y0: float, psi_deg: float, scale: float = 1.0, pins: Any = ()
+    ) -> dict[str, Any]:
         """How a placement sits on the map right now (the page asks while the route is moved): generator
         stops inside, the exit-gate mark's distance to the outer wall, the parts of the drawn route that
         leave the outline (index runs into the drawn path) and one plain-language line."""
@@ -1873,7 +1946,12 @@ class AppBridge(QObject):
         if geo is None:
             return {"line": "", "level": "none", "outside": [], "gate": {}, "gensIn": 0, "gens": 0}
         *arrays, leave_from = geo
-        res = placement_check(*arrays, *vals, leave_from=leave_from)
+        data = self._pb_data if self._pb_data is not None and self._pb_data.key == key else None
+        moved = pins_from(_plain(pins)) if data is not None else ()
+        if data is not None and moved:
+            res = bent_check(data, data.bend(vals, moved), arrays[0], leave_from=leave_from)
+        else:
+            res = placement_check(*arrays, *vals, leave_from=leave_from)
         res["gate"] = res["gate"] or {}  # QML: an empty map, never a null
         return res
 
@@ -1913,6 +1991,17 @@ class AppBridge(QObject):
         elif not want and self._trial_player.is_open:
             self._trial_player.close()
         self._poll_player()
+
+    def _refresh_after_digest(self, state: str) -> None:
+        """A digest ENDED: it may have found out why a moved generator was off (and learned spots). Only for a page
+        the player is looking at, and never around a trial: a digest held by a loading trial is "waiting", not
+        ended, and reading every route then would cost the app its first seconds of it (review 12)."""
+        if state == "digesting":
+            self._digest_ran = True
+        elif state == "idle" and self._digest_ran:
+            self._digest_ran = False  # (a page that is not shown asks by itself when it is)
+            if self._pb_active and self._play_allowed and self._s["routes"].get("state") in ("ready", "error"):
+                self._routes_job(None)
 
     def _poll_playback(self, mode: str) -> None:
         if self._pb_key and self._pb_data is None:

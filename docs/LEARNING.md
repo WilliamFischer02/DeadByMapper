@@ -100,6 +100,15 @@ The app starts the digest as a child process: the same executable with `--digest
   `tests/test_digest_worker.py` ends a digest inside every learner in turn, stops one after the
   upstream learner of a chain and ends the purge at its worst moment; each time the next clean digest
   must leave every learner's evidence, a finished session and a rebuilt section.
+- **Input stamps (round 8).** A learner may read something besides its session and upstream evidence - the
+  player's moved generators on the Routes page (`leg_review`). It says so with `input_stamp(store, session) ->
+  str`; the ledger records the stamp with the learner's version, and a different stamp makes just that learner
+  due for just that session (no version bump, no other learner). An empty stamp with nothing on record is no
+  work: such a learner never makes an old session pending. The order is the usual one: the stamp is read
+  BEFORE the extraction, the record (with that stamp) written after the evidence - pins moved meanwhile leave
+  the session pending, and the service's "still pending after a clean digest" check leaves stamped learners
+  out (they are redone at the next poll, not put on hold). `tests/test_leg_review_learner.py` ends and stops a
+  digest inside the re-extraction.
 - The app never starts a worker in a loop: a worker that stops early three times without being told
   to, or a session that is still pending after a clean digest, waits for the next start of the app
   (health `degraded`, with the reason).
@@ -121,6 +130,8 @@ The sensors label each other. One sensor that is certain about a moment labels t
 | Optical flow of the picture vs. mouse counts | degrees per mouse count | `mouse_yaw` | the breadcrumb's shape (no calibration wizard) |
 | Repair progress bar / long holds (vision + input) | "the player stood at a generator here" | `trial_tracks`, `map_layout` | generator spots per map, hence how fast the dot locks |
 | Developer or player ground truth (`knowledge/labels/`) | anything | all | scoring detectors against truth |
+| Generators the player moved on the Routes page (pins) | the counted path between two of them | `leg_review` | why a route went wrong (shown per stretch); turn rate / speed / carry loss stored, not used |
+| The stretches `leg_review` found wrong | the stored picture around and along them | `leg_footage` | when the counted direction left the picture (evidence beside the review; 150 s budget per session) |
 
 Every learner follows one contract (`learning/learner.py`): `extract(session) -> evidence`,
 `aggregate(all evidence) -> knowledge`, `evaluate -> metrics`, `describe -> player-facing words`.
@@ -138,6 +149,10 @@ rotation. After the trial the dashboard can show that route over the map's refer
 drag + one rotate places it. That alignment is stored as a label, and from then on every interaction
 stop of that trial is a landmark observation in map coordinates. After a few trials on a map the
 alignment is automatic (the route is matched against the landmarks already learned).
+
+Single generators can be moved on top of the placement (`"pins"` in the same label, map metres). A moved stop is learned at
+full weight where the player put it. A stop nobody touched counts less the farther its nearest moved neighbour had
+to be moved: the route around it was wrong by about that much.
 
 ## Commands
 ```

@@ -22,7 +22,7 @@ from __future__ import annotations
 import json
 import math
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -36,6 +36,7 @@ from .global_match import LOGP_FLOOR, POS_STEP_M, PSI_STEP_DEG, StartPoseGrid
 from .measurements import EXIT_GATE_STANDOFF_M, GENERATOR_STANDOFF_M
 from .occupancy import Occupancy
 from .path_matcher import LandmarkSet
+from .route_bend import Bend, Pin, pins_from
 from .track import Route, TrackSamples, integrate, thin_route
 
 if TYPE_CHECKING:
@@ -47,6 +48,10 @@ F64 = NDArray[np.float64]
 
 ALIGN_MIN_CONF = 0.75  # best-mode mass needed to use a trial's stops (0.45 let wrong alignments form spots)
 CLUSTER_RADIUS_M = 5.0
+# A spot is CONFIRMED by a trial only where that trial knows its stop better than the cluster is wide: weight
+# 1 / (1 + (drift / 3)^2) at a drift of CLUSTER_RADIUS_M. A stop that may be 40 m off and lies within 5 m of
+# another trial's does so by chance (review 12: a near-zero weight used to count as a whole second trial).
+CONFIRM_MIN_WEIGHT = 1.0 / (1.0 + (CLUSTER_RADIUS_M / 3.0) ** 2)
 COREG_TOL_M = 3.0  # stops of two trials at the same spawn spot agree within this after registration
 COREG_MIN_INLIERS = 3  # two points always fit a rigid transform; three shared spots are evidence
 JOINT_PAIR_MIN_CONF = 0.85  # a lone pair (no loop to check) must be confirmed this strongly by the outline
@@ -120,6 +125,7 @@ class TrialData:
     statuses: list[tuple[float, str]] = field(default_factory=list)
     manual: tuple[float, float, float, float | None] | None = None  # player's (x0, y0, psi, dpc used)
     manual_scale: float = 1.0  # the size the player gave the route (map = scale * R(psi) @ route + (x0, y0))
+    pins: tuple[Pin, ...] = ()  # single stops the player moved to where they really were (route_bend)
     batch: dict[str, Any] | None = None  # evidence item of the batch alignment
     start_logp: F64 | None = None  # (H, P) smoothed start-pose log posterior (map grid geometry)
     cues: list[tuple[float, str]] = field(default_factory=list)  # (t_s, exit_tail.EXIT_TICK_KINDS) if known
@@ -146,6 +152,11 @@ class TrialData:
             if len(self._routes) > 16:
                 self._routes.pop(next(iter(self._routes)))
         return r
+
+    def bend(self, route: Route, placement: tuple[float, float, float, float]) -> Bend:
+        """The route on the map under a placement, with the stops the player moved."""
+        stops = [(float(s.get("t0_s", 0.0)), str(s.get("what", ""))) for s in self.stops]
+        return Bend(route.t_s, route.x, route.y, route.length, stops, placement, self.pins)
 
     def learn_stops(self, route: Route) -> list[tuple[int, str, float, float]]:
         """(sample index, kind, confidence, t0_s) of stops that can become spots."""
@@ -256,6 +267,7 @@ def cluster_stops(
                 else 3.0
             )
             trials = {keys[j] for j in np.flatnonzero(members)}
+            sure = {keys[j] for j in np.flatnonzero(members) if w[j] >= CONFIRM_MIN_WEIGHT}
             out.append(
                 Candidate(
                     kind,
@@ -263,7 +275,7 @@ def cluster_stops(
                     float(c[1]),
                     max(spread, MIN_SIGMA_M),
                     int(members.sum()),
-                    len(trials),
+                    max(len(sure), 1),
                     float(ww.sum()),
                     sorted(trials),
                 )
@@ -659,6 +671,34 @@ def _rigid_points(td: TrialData, al: Alignment, *, weight: float = 1.0) -> list[
     return out
 
 
+def _placed_points(td: TrialData, al: Alignment) -> list[tuple[str, float, float, float, str]]:
+    """Stops of a trial the player placed. A stop they moved is their word for that very stop: full weight, no
+    drift. The others drift from the nearest one they moved (either way along the path), not from the start - and
+    the farther that one had to be moved, the less the route around it is worth: a stop nobody touched beside one
+    that was 40 m off is most likely off as well."""
+    if not td.pins:
+        return _rigid_points(td, al)
+    r = td.route(al.dpc or td.dpc)
+    bend = td.bend(r, (al.x0, al.y0, al.psi, al.scale))
+    fixed = [(k.l, k.moved_m) for k in bend.knots if k.pinned]
+    if not fixed:  # analysed again since: no moved stop is where a stop is now (review 12)
+        return _rigid_points(td, al)
+    out = []
+    for i, kind, conf, t in td.learn_stops(r):
+        x, y = bend.at(t)
+        moved, _d = bend.pinned_near(t)
+        if moved:
+            out.append((kind, x, y, 1.0, td.key))
+            continue
+        here = float(r.length[i])
+        near, off = min(fixed, key=lambda v: abs(v[0] - here))
+        lo, hi = sorted((near, here))
+        n_carry = sum(1 for c in r.carries if lo < float(r.length[min(c.i1, len(r.length) - 1)]) <= hi)
+        drift = math.hypot(STOP_DRIFT_FRAC * (hi - lo), off)
+        out.append((kind, x, y, conf * (CARRY_TRUST**n_carry) / (1.0 + (drift / 3.0) ** 2), td.key))
+    return out
+
+
 def _batch_points(td: TrialData) -> list[tuple[str, float, float, float, str]]:
     assert td.batch is not None
     conf_by_t = {round(t, 2): c for _i, _k, c, t in td.learn_stops(td.route())}
@@ -760,7 +800,7 @@ def learn_map(m: MapData, trials: list[TrialData], *, iterations: int = 2) -> La
             x0, y0, psi, dpc = td.manual
             al = Alignment(x0, y0, psi, 1.0, "manual", dpc or td.dpc, td.manual_scale)
             aligns[td.key] = al
-            points[td.key] = _rigid_points(td, al)
+            points[td.key] = _placed_points(td, al)
         elif td.batch is not None:
             b = td.batch
             al = Alignment(
@@ -1000,6 +1040,22 @@ def alignment_labels(store: KnowledgeStore, session: str) -> dict[int, tuple[flo
     return out
 
 
+def pin_labels(store: KnowledgeStore, session: str) -> dict[int, tuple[Pin, ...]]:
+    """trial -> the stops the player moved one by one (the review screen's alignment label)."""
+    from ..learning.placement import REVIEW_OWNER
+    from ..learning.store import read_json
+
+    items = read_json(store.root / "labels" / f"{session}.{REVIEW_OWNER}.json", None)
+    out: dict[int, tuple[Pin, ...]] = {}
+    for it in items if isinstance(items, list) else []:
+        if isinstance(it, dict) and it.get("kind") == "alignment":
+            try:
+                out[int(it["trial"])] = pins_from(it.get("pins"))
+            except (KeyError, TypeError, ValueError):
+                continue
+    return out
+
+
 def load_start_posterior(store: KnowledgeStore, learner: str, session: str, trial: int) -> F64 | None:
     path = store.root / "evidence" / learner / session / f"start_{trial}.npz"
     if not path.exists():
@@ -1037,12 +1093,29 @@ def map_trials(store: KnowledgeStore, map_id: str, *, learner: str = "map_layout
         placed = labels[sess].get(int(t.get("trial", 0)))
         if placed is not None:
             td.manual, td.manual_scale = placed[:4], placed[4]
+            td.pins = pin_labels(store, sess).get(int(t.get("trial", 0)), ())
         td.batch = batches.get(td.key)
         if td.batch is not None and td.batch_is_stale(td.batch):
             td.batch = None  # made with a turn rate since disproved: neither its shape nor its place counts
         if td.batch is not None:
             td.start_logp = load_start_posterior(store, learner, sess, int(t.get("trial", 0)))
         out.append(td)
+    return out
+
+
+def kept_entry(store: KnowledgeStore, before: dict[str, Any]) -> dict[str, Any]:
+    """A map's earlier knowledge, kept because rebuilding it failed (one odd trial must not empty the live map):
+    marked ``stale``, and without the spots of a placement the player has taken back since (review 12b)."""
+    gone = set()
+    for key, a in (before.get("alignments") or {}).items():
+        sess, _, trial = str(key).rpartition("#")
+        if a.get("source") == "manual" and int(trial or 0) not in alignment_labels(store, sess):
+            gone.add(key)
+    out = {**before, "stale": True, "alignments": {k: a for k, a in (before.get("alignments") or {}).items()
+                                                  if k not in gone}}  # fmt: skip
+    out["aligned"] = sum(1 for a in out["alignments"].values() if float(a.get("conf", 0.0)) >= ALIGN_MIN_CONF)
+    for kind in ("generators", "exit_gates"):
+        out[kind] = [c for c in before.get(kind) or [] if not gone & set(c.get("members") or [])]
     return out
 
 
@@ -1111,6 +1184,7 @@ def routes_for_placement(store: KnowledgeStore, registry: MapRegistry, *, limit:
         dpc = _display_dpc(td)
         r = td.route(dpc)
         xy = thin_route(np.stack([r.x, r.y], axis=1))
+        bend = td.bend(r, (*td.manual[:3], td.manual_scale)) if td.manual is not None and td.pins else None
         stops = []
         for s in td.stops:
             what = str(s.get("what", ""))
@@ -1150,9 +1224,18 @@ def routes_for_placement(store: KnowledgeStore, registry: MapRegistry, *, limit:
                 auto_placed=auto,
                 scale=td.manual_scale if td.manual is not None else 1.0,
                 dpc=dpc,
+                pins=bend.used if bend is not None else (),
+                lost_pins=len(td.pins) - len(bend.used) if bend is not None else 0,
+                on_map=_bent_view(r, bend) if bend is not None and bend.used else None,
             )
         )
     return out
+
+
+def _bent_view(r: Route, bend: Bend) -> tuple[tuple[float, float], ...]:
+    """The bent line in map metres, thinned for display."""
+    xy = thin_route(bend.points(np.stack([r.x, r.y], axis=1), r.length))
+    return tuple((round(float(x), 2), round(float(y), 2)) for x, y in xy)
 
 
 def apply_placement(
@@ -1163,6 +1246,7 @@ def apply_placement(
     *,
     scale: float = 1.0,
     dpc: float | None = None,
+    pins: Sequence[Pin] = (),
 ) -> None:
     """Write (or remove, ``None``) the player's placement of one trial and re-learn that map now.
 
@@ -1207,11 +1291,18 @@ def apply_placement(
                 "dpc": dpc,
                 "scale": round(placed_scale(scale), 4),
                 "placed_unix": round(time.time(), 1),
+                **({"pins": [p.to_json() for p in pins]} if pins else {}),
             }
         )
     write_manual_labels(store, session, items, owner=REVIEW_OWNER)
     if map_id is not None:
         relearn_map(store, map_id)
+
+
+def floors_entry(n_trials: int) -> dict[str, Any]:
+    """What is known of a map with more than one floor: nothing is learned there until the localizer has a floor
+    state (its outline is the footprint of all floors) - neither by the digest nor by saving a placement."""
+    return {"trials": n_trials, "waiting_for": "floors", "generators": [], "exit_gates": []}
 
 
 def relearn_map(store: KnowledgeStore, map_id: str) -> None:
@@ -1223,7 +1314,12 @@ def relearn_map(store: KnowledgeStore, map_id: str) -> None:
         return
     section = store.section("map_layout")
     by_map = dict(section.get("by_map", {}))
-    by_map[map_id] = layout_entry(registry.get(map_id), map_trials(store, map_id))
+    m = registry.get(map_id)
+    if m.is_multi_floor:
+        tracks = [t for t in store.evidence("trial_tracks") if t.get("kind") == "track"]
+        by_map[map_id] = floors_entry(sum(1 for t in tracks if t.get("map_id") == map_id))
+    else:
+        by_map[map_id] = layout_entry(m, map_trials(store, map_id))
     section["by_map"] = by_map
     meta = dict(section.get("_meta", {}))
     meta["relearned_unix"] = time.time()

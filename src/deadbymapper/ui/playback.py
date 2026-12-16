@@ -44,6 +44,7 @@ from typing import Any
 import numpy as np
 
 from ..localization.exit_tail import exit_from_ticks, trailing_exit
+from ..localization.route_bend import KNOT_KINDS, Bend, pins_from, stop_groups
 
 log = logging.getLogger(__name__)
 
@@ -135,6 +136,17 @@ class PlaybackData:
     video_note: str = ""  # why there is no (or not all) video, in words; "" = all there
     frame_w: int = 0
     frame_h: int = 0
+    length: np.ndarray = field(default_factory=lambda: np.zeros(0))  # (N,) path length walked (m)
+
+    def l_at(self, t: float) -> float:
+        """Path length at trial time ``t``: which leg of a bent route a point belongs to."""
+        return round(float(np.interp(t, self.t, self.length)), 2) if len(self.length) else 0.0
+
+    def bend(self, placement: tuple[float, float, float, float], pins: Any = ()) -> Bend:
+        """This route on the map, with the stops the player moved one by one."""
+        stops = [(float(s["t"]), str(s["what"])) for s in self.stops]
+        length = self.length if len(self.length) else np.zeros(len(self.t))
+        return Bend(self.t, self.x, self.y, length, stops, placement, pins_from(pins))
 
     @property
     def duration(self) -> float:
@@ -413,6 +425,7 @@ def cursor_at(data: PlaybackData, t: float, path_t: np.ndarray | None = None) ->
     return {
         "t": round(t, 2),
         "i": max(i, 0) if len(pt) else -1,
+        "l": data.l_at(t),
         "x": round(x, 2),
         "y": round(y, 2),
         "heading": heading,
@@ -627,7 +640,8 @@ def load_playback(store: Any, recordings_root: Path, session: str, trial: int) -
             continue
         t0 = float(s.get("t0_s", 0.0))
         secs = max(float(s.get("t1_s", t0)) - t0, 0.0)
-        px, py = at(t0)
+        # between the samples, like the bend's knots: "it is right here" must not move the stop (review 12)
+        px, py = (round(float(np.interp(t0, t, v)), 2) if len(t) else 0.0 for v in (x, y))
         n = 0
         if what == "generator":
             n_gen += 1
@@ -746,6 +760,7 @@ def load_playback(store: Any, recordings_root: Path, session: str, trial: int) -
         video_note=note,
         frame_w=fw,
         frame_h=fh,
+        length=np.asarray(r.length, dtype=np.float64),
     )
 
 
@@ -755,6 +770,10 @@ def suggestion_word(mass: float) -> str:
 
 def playback_view(data: PlaybackData) -> dict[str, Any]:
     """The QML side of a loaded trial (plain types only)."""
+    # stops the bend treats as one place (no step between them) carry the same number: the page moves them together
+    movable = sorted({float(s["t"]) for s in data.stops if s["what"] in KNOT_KINDS})
+    walked = [float(np.interp(t, data.t, data.length)) if len(data.length) else 0.0 for t in movable]
+    knot = dict(zip(movable, stop_groups(walked), strict=True))
     return {
         "state": "ready",
         "key": data.key,
@@ -762,11 +781,18 @@ def playback_view(data: PlaybackData) -> dict[str, Any]:
         "hasVideo": bool(data.frames),
         "videoNote": data.video_note,
         "aspect": round(data.frame_h / data.frame_w, 4) if data.frame_w > 0 and data.frame_h > 0 else 0.625,
-        "path": [{"x": p[0], "y": p[1], "t": p[2]} for p in data.path],
-        "stops": data.stops,
-        "marks": data.marks,
+        # l = path length walked: says which leg of a bent route the point is on (localization/route_bend.py)
+        "path": [{"x": p[0], "y": p[1], "t": p[2], "l": data.l_at(p[2])} for p in data.path],
+        "stops": [
+            {**s, "l": data.l_at(s["t"]), "movable": s["what"] in KNOT_KINDS, "knot": knot.get(s["t"], -1)}
+            for s in data.stops
+        ],
+        "marks": [{**m, "l": data.l_at(m["t"])} for m in data.marks],
         # drawing order: the basement area under everything, then vault spots, then pallets
-        "places": sorted(data.places, key=lambda p: ("basement", "vault", "pallet").index(p["kind"])),
+        "places": [
+            {**p, "l": data.l_at(p["t"])}
+            for p in sorted(data.places, key=lambda p: ("basement", "vault", "pallet").index(p["kind"]))
+        ],
         "ticks": data.ticks,
         "spans": data.spans,
         "suggestions": [{**s, "word": suggestion_word(s["mass"])} for s in data.suggestions],
@@ -1161,6 +1187,20 @@ def _span(p: np.ndarray) -> float:
     return float(np.ptp(p @ np.stack([np.cos(a), np.sin(a)]), axis=0).max())
 
 
+def bent_check(data: PlaybackData, bend: Bend, outline: np.ndarray, *, leave_from: int = -1) -> dict[str, Any]:
+    """``placement_check`` for a route with moved stops."""
+
+    def at(times: list[float]) -> np.ndarray:
+        return np.array([bend.at(t) for t in times], dtype=np.float64).reshape(-1, 2)
+
+    gens = at([s["t"] for s in data.stops if s["what"] == "generator"])
+    gates = [s["t"] for s in data.stops if s["what"] == "exit_gate"]
+    gates += [m["t"] for m in data.marks if m["kind"] == "exit_gate"]
+    xy = np.array([(p[0], p[1]) for p in data.path], dtype=np.float64).reshape(-1, 2)
+    path = bend.points(xy, np.array([data.l_at(p[2]) for p in data.path]))
+    return check_points(outline, gens, at(gates), path, leave_from=leave_from)
+
+
 def placement_check(
     outline: np.ndarray,
     gens: np.ndarray,
@@ -1174,15 +1214,23 @@ def placement_check(
 ) -> dict[str, Any]:
     """How a placement sits on the map, at a glance: generator stops inside the outline, how far the
     exit-gate mark is from the outer wall (gates are in the outer wall), which parts of the route leave
-    the outline - and ONE plain-language line that sums it up. Inputs are route-frame metres.
+    the outline - and ONE plain-language line that sums it up. Inputs are route-frame metres (``check_points``
+    takes them already on the map: a route with moved stops).
 
     ``leave_from`` (``exit_from``): an escape walks THROUGH the outer wall. The last stretch outside, from
     that point of the route on and no farther than ``exit_tail.EXIT_TAIL_M`` from the wall, is right, not wrong."""
+    g, e, p = (
+        _transform(np.asarray(v, dtype=np.float64).reshape(-1, 2), x0, y0, psi, scale) for v in (gens, gates, path)
+    )
+    return check_points(outline, g, e, p, leave_from=leave_from)
+
+
+def check_points(
+    outline: np.ndarray, g: np.ndarray, e: np.ndarray, p: np.ndarray, *, leave_from: int = -1
+) -> dict[str, Any]:
+    """``placement_check`` for generator stops, gates and path in MAP metres."""
     if len(outline) < 3:
         return {"line": "", "level": "none", "outside": [], "gate": None, "gensIn": 0, "gens": 0}
-    g = _transform(np.asarray(gens, dtype=np.float64).reshape(-1, 2), x0, y0, psi, scale)
-    e = _transform(np.asarray(gates, dtype=np.float64).reshape(-1, 2), x0, y0, psi, scale)
-    p = _transform(np.asarray(path, dtype=np.float64).reshape(-1, 2), x0, y0, psi, scale)
     gens_in = int(_inside(outline, g).sum())
     parts: list[str] = []
     level = "ok"
