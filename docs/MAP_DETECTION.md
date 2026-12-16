@@ -473,6 +473,25 @@ bands are black and static, so they add no flow).
 (docs/DATA_COLLECTION.md S6) - one PNG per picked frame, one panel per candidate model with every box
 and what each reader reads through it; never-OCR regions are blacked out under every candidate.
 
+**The trial's outcome at 16:10 (2026-12-15, branch `m12/outcome`).** No laptop trial had an outcome
+(0 of 13 digested, every desktop trial had one). The MATCH RESULT banner IS on every stored laptop video,
+but it is a smaller banner (18 px tall at 1280 width against 28 px on the November 1920x1080 footage)
+placed higher. The heading sits at y 0.085-0.105 on the post-trial scene, and at 0.135-0.155 when it
+appears in the letterboxed trial picture (escapes: the banner comes while the player still walks out). The
+`match_result` region began at y 0.18, which is 0.162 under the menus' `width` model, so the heading was cut
+off and the heading rule (`RESULT_HEADING`) refused every read. Whether the banner changed with the
+resolution or with a game patch between the two machines' recordings is not known. The region now starts at
+y 0.07 (h 0.24) and covers both banners under `width` / `height` / `stretch` and their union.
+Measured with the live pipeline over the last 30 s of every trial up to 75 s past its end:
+- 1920x1080: 14 of 14 trials give the same outcomes at the same times, identical to before.
+- 2560x1600: 13 of 13 outcomes read and correct against the frames judged by eye (9 dead, 4 escaped). The
+  region was set from the banners measured on 2 of these trials (204348, 212204); the other 11 were held
+  out. No trial began again after the banner within 75 s.
+- On the laptop the trial now ENDS at the banner, as it always did at 1920x1080: 3.1-4.2 s earlier than
+  before for deaths, 5.2-8.6 s earlier for escapes.
+`trial_timeline` keeps version 6 (lead's decision 2026-12-15: no re-digest), so old laptop evidence keeps
+`outcome: ""` (unknown) and new trials get one. `tests/test_match_result_banner.py` pins the measured boxes.
+
 Not verified / open:
 - 16:10 is known for ONE setting (`HUDConstrainedAspectRatio=False`, HUD and menu scale 100): trial HUD
   `box`, menus `width`. Whether `HUDConstrainedAspectRatio=True`, other HUD / menu scales, 4:3 or 21:9

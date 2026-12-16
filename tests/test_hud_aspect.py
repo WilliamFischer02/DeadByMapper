@@ -64,7 +64,7 @@ PINNED = {
         "menu_button": (934, 630, 192, 43),
         "menu_back": (51, 652, 128, 36),
         "tally_buttons": (870, 648, 384, 43),
-        "match_result": (26, 130, 384, 93),
+        "match_result": (26, 50, 384, 173),  # m12/outcome: top moved 0.18 -> 0.07 (the 2026-12 banner)
         "own_name_plate": (858, 0, 371, 86),
         "survivor_status": (58, 274, 64, 230),
         "survivor_names": (122, 274, 153, 230),
@@ -91,7 +91,7 @@ PINNED = {
         "menu_button": (1402, 945, 288, 65),
         "menu_back": (77, 977, 192, 54),
         "tally_buttons": (1306, 972, 576, 65),
-        "match_result": (38, 194, 576, 141),
+        "match_result": (38, 76, 576, 259),
         "own_name_plate": (1286, 0, 557, 130),
         "survivor_status": (86, 410, 96, 346),
         "survivor_names": (182, 410, 231, 346),
