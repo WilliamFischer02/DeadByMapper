@@ -228,6 +228,18 @@ def test_no_game_no_lock_and_a_stale_stop_request_is_ignored(tmp_path):
     assert not (tmp_path / RECORDER_STOP).exists()
 
 
+def test_a_status_time_rounded_into_the_future_still_counts(tmp_path):
+    """The recorder writes its time rounded to 0.1 s: half of all fresh statuses lay up to 0.05 s ahead."""
+    import json
+
+    from deadbymapper.core.single_instance import RECORDER_STATUS, RECORDER_STATUS_FRESH_S
+
+    (tmp_path / RECORDER_STATUS).write_text(json.dumps({"holds_lock": True, "updated_unix": 1000.1}), encoding="utf-8")
+    assert recorder_holds_lock(tmp_path, now=1000.06)
+    assert not recorder_holds_lock(tmp_path, now=1000.1 + RECORDER_STATUS_FRESH_S + 1)
+    assert not recorder_holds_lock(tmp_path, now=900.0)
+
+
 def test_a_launch_gets_the_lock_after_the_session_is_closed_and_finds_its_request_still_there(tmp_path):
     events: list[str] = []
     game = [True]
