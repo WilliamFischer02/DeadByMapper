@@ -580,27 +580,33 @@ class _Problem:
         """(turn kernel within a piece, turn kernel across a kept-heading gap, radial kernel) for the link before."""
         if seg.link == "split":
             return self.theta_kernel(seg.dt_before), None, None
-        k = self.kernel(seg.limit_before, seg.soft_before)
+        k: Any = self.kernel(seg.limit_before, seg.soft_before)
+        if k is not None and seg.soft_before is not None and SOFT_RADIAL:
+            # a Gaussian radial term: separable, far cheaper over 60 turn images; the hard edge lies >= 3 sigma out
+            k = float((seg.soft_before + LINK_SLACK_M) / SOFT_95_SIGMAS / CELL_M)
         if seg.head_before is not None and self.terms.gap_heading > 0:
             return None, self.gap_theta_kernel(float(seg.head_before)), k
         return None, None, k
 
     @staticmethod
-    def _conv_turns(e: F32, k: F32 | None) -> F32:
-        """The radial kernel over every turn image at once (cv2 channels)."""
+    def _conv_turns(e: F32, k: Any) -> F32:
+        """The radial kernel (an array, or a Gaussian's sigma in cells) over every turn image at once (cv2 channels)."""
         if k is None:
             return np.broadcast_to(e.sum(axis=(1, 2), keepdims=True) / (e.shape[1] * e.shape[2]), e.shape).copy()
         out = np.empty_like(e)
         for a in range(0, e.shape[0], 500):
             blk = np.ascontiguousarray(np.moveaxis(e[a : a + 500], 0, -1))
-            r = cv2.filter2D(blk, -1, k, borderType=cv2.BORDER_CONSTANT)
-            out[a : a + 500] = np.moveaxis(r.reshape(blk.shape), -1, 0)
+            out[a : a + 500] = np.moveaxis(_Problem._conv(blk, k).reshape(blk.shape), -1, 0)
         return out
 
     @staticmethod
-    def _conv(img: F32, k: F32 | None) -> F32:
+    def _conv(img: F32, k: Any) -> F32:
         if k is None:
             return np.full_like(img, img.sum() / img.size)
+        if isinstance(k, float):
+            n = int(math.ceil(3.0 * k))
+            g = cv2.getGaussianKernel(2 * n + 1, k, cv2.CV_32F)
+            return cv2.sepFilter2D(img, -1, g, g, borderType=cv2.BORDER_CONSTANT)
         return cv2.filter2D(img, -1, k, borderType=cv2.BORDER_CONSTANT)
 
     @staticmethod
