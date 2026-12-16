@@ -66,6 +66,7 @@ from .display import (
     REASON_CATCHING_UP,
     REASON_FLOORS,
     REASON_NOFIT,
+    REASON_UNSURE,
     REASON_WAIT_GEN,
     DisplayGovernor,
     Placement,
@@ -203,6 +204,14 @@ LOCK_TENURE_SAME_DEG = 20.0  # EST_SAME_DEG
 LOCK_PRIOR_MASS = 0.05  # a cluster this light is still a hypothesis (estimate() drops below 0.02)
 LOCK_PRIOR_HYPS = 6  # clusters looked at before a fix
 LOCK_PRIOR_MIN_MASS = 0.75  # ... and the fix by itself left it this heavy (the LOCKED mass)
+# Round 7 (lane m12/motion): the wrong DOT. On the authored arena under --realism (seeds 7000-7199, chosen there)
+# 67 of 180 runs with a dot showed one > 20 m wrong, 66 of them through CONVERGING (mass >= 0.4, sigma <= 6: drawn
+# as a dot without the governor) - rotated twins after the true hypothesis died (heading jumps, count bursts,
+# obstacles); wrong and right CONVERGING dots differ in heading error (median 99 vs 4 deg), not in mass, fixes or
+# time since a fix. DOT_NEEDS_CONFIRMED draws a dot only for the placement the LOCKED test confirmed (``_hold``:
+# held LOCK_TENURE_M, survived evidence, or tested by a fix); any other dot becomes an area. Bench rows in
+# docs/LOCALIZATION.md "Round 7".
+DOT_NEEDS_CONFIRMED = True
 
 
 class Localizer:
@@ -297,6 +306,7 @@ class Localizer:
         # known spots, until the next _hold call judges the placement the fix left; whether the held one passed
         self._tested: tuple[float, float, list[tuple[float, float, float]]] | None = None
         self._tenure_tested = False
+        self._confirmed_xy: tuple[float, float] | None = None
         self.diag_lock: dict[str, int] = {"tenure_vetoes": 0, "tenure_restarts": 0, "tested_confirms": 0}
         self.diag_tested: list[float] = []  # LOCK_PRIOR: mass right after the fix of each tested placement
         self._last_landmark_ns: dict[InteractionKind, int] = {}
@@ -792,7 +802,9 @@ class Localizer:
         """The input snapshot with HEADING counts: counts made while the camera is clamped (hooked) are
         dropped (``camera_owner``; the same rule as ``track.integrate`` offline)."""
         snap = self.input.snapshot()
-        eff = self._cam_counts.update(snap.yaw_counts, camera_owner.is_clamped(self.player_status))
+        eff = self._cam_counts.update(
+            snap.yaw_counts, camera_owner.DROP_CLAMPED_LIVE and camera_owner.is_clamped(self.player_status)
+        )
         return snap if eff == snap.yaw_counts else dataclasses.replace(snap, yaw_counts=eff)
 
     def _reset_breadcrumb(self) -> None:
@@ -1047,6 +1059,8 @@ class Localizer:
 
     # ------------------------------------------------------------------ exit tail (round 7)
     def _on_cue(self, e: TrialCueObserved) -> None:
+        if e.source == "audio":
+            return  # review 11: sound never opens the wall (no cue is published today; MatchModel prefers the HUD)
         if e.cue == TrialCue.EXIT_GATES_POWERED:
             self._exit_moment("gates_powered")
         elif e.cue == TrialCue.EXIT_GATE_OPENED:
@@ -1302,7 +1316,10 @@ class Localizer:
     # ------------------------------------------------------------------ output
     def current_pose(self, ts_ns: int | None = None) -> PoseEstimate:
         """The estimator's pose (status, the placement it would show) - NOT governed for display, and
-        side-effect free for the governor: benches and the landmark path may call it at any time."""
+        side-effect free for the GOVERNOR. Not free of state: ``_pose`` runs the LOCKED veto's ``_hold`` (its
+        tenure clock and ``_confirmed_xy``), so a bench that calls this at every fix on top of the ticks (as
+        ``tools/bench_localization.py`` does) advances the veto a little more often than live (review 11; the
+        round 7 scores were made with that timing)."""
         ts = self.clock.now_ns() if ts_ns is None else ts_ns
         yaw_counts = self._snap().yaw_counts
         self._gov_in = None
@@ -1368,7 +1385,21 @@ class Localizer:
                 (round(out.x, 2), round(out.y, 2), round(r, 1), round(out.confidence, 4)),
             )
             return dataclasses.replace(out, display="area", regions=regions, reason=REASON_FLOORS)
+        if out.display == DISPLAY_DOT and DOT_NEEDS_CONFIRMED and not self._dot_confirmed(out.x, out.y):
+            # Round 7: a dot only for a CONFIRMED placement (the LOCKED test of round 6: held 40 m, survived new
+            # evidence, or a prediction a fix tested) - an unconfirmed CONVERGING / governed dot becomes an area.
+            r = min(max(2.0 * out.sigma_m if math.isfinite(out.sigma_m) else 40.0, 12.0), 40.0)
+            regions = self.display.regions() or (
+                (round(out.x, 2), round(out.y, 2), round(r, 1), round(out.confidence, 4)),
+            )
+            self.diag_lock["dot_unconfirmed"] = self.diag_lock.get("dot_unconfirmed", 0) + 1
+            return dataclasses.replace(out, display="area", regions=regions, reason=REASON_UNSURE)
         return out
+
+    def _dot_confirmed(self, x: float, y: float) -> bool:
+        """DOT_NEEDS_CONFIRMED: is (x, y) the placement the last read-out confirmed (``_hold``)?"""
+        c = self._confirmed_xy
+        return c is not None and math.hypot(c[0] - x, c[1] - y) <= LOCK_TENURE_SAME_M
 
     def _govern_flat(self, pose: PoseEstimate, ts: int, yaw_counts: int) -> PoseEstimate:
         t = ts / 1e9
@@ -1538,6 +1569,7 @@ class Localizer:
         )
 
     def _pose(self, ts: int) -> PoseEstimate:
+        self._confirmed_xy = None  # set by the filter path's _hold (DOT_NEEDS_CONFIRMED)
         snap = self._snap()
         if self.grid is not None and not self._grid_confirmed:
             return self._grid_pose(ts, snap.yaw_counts)
@@ -1567,6 +1599,7 @@ class Localizer:
         hsig = chosen.heading_sigma_deg if chosen else est.heading_sigma_deg
         self._last_xy = (x, y)
         held_m = self._hold(x, y, wrap_deg(heading - snap.yaw_counts * self.dpc), mass)
+        self._confirmed_xy = (x, y) if held_m >= LOCK_TENURE_M else None
         locked = mass >= 0.75 and sigma <= 3.0
         if locked and held_m < LOCK_TENURE_M:
             locked = False  # the placement has not held long enough (heading-consistency veto, round 6)

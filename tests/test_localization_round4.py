@@ -317,7 +317,8 @@ def test_governor_never_upgrades_a_status_on_bench_seeds(arena, which):
                 assert p.display == "none"
             assert disp.LEVEL[p.display] <= disp.LEVEL[disp.MAX_LEVEL[p.status]]
             if p.status in (PoseStatus.LOCKED, PoseStatus.CONVERGING):
-                assert p.display == "dot"
+                # a dot - or, with DOT_NEEDS_CONFIRMED (round 7), an area when _hold has not confirmed it
+                assert p.display == "dot" or (p.display == "area" and p.reason == disp.REASON_UNSURE)
             if p.display == "area":
                 assert p.regions and all(r > 0 for _x, _y, r, _w in p.regions)
             else:
@@ -493,3 +494,27 @@ def test_a_find_is_not_pinned_or_drawn_through_a_placement_the_governor_hides():
         assert pose_pin_quality(shown) == 1
         assert route_to_map(1.0, 2.0, shown) is not None and bridge_route_to_map(1.0, 2.0, shown) is not None
     assert pose_pin_quality(PoseEstimate(**{**kw, "status": PoseStatus.LOCKED}, display="dot")) == 2
+
+
+def test_dot_needs_confirmed_turns_unconfirmed_dots_into_areas(arena, monkeypatch):
+    """Round 7 switch DOT_NEEDS_CONFIRMED (default ON since round 7): every dot is the placement the LOCKED test
+    confirmed (held LOCK_TENURE_M / evidence / tested) - an unconfirmed CONVERGING pose goes through the governor
+    as an area with the "not sure" reason, nothing is pinned to the map from it, statuses are unchanged, and
+    OFF draws what it drew before."""
+    from deadbymapper.world.match_model import pose_pin_quality, route_to_map
+
+    assert locmod.DOT_NEEDS_CONFIRMED is True
+    plan = TrialPlan(duration_s=150.0, carry_at_s=70.0)
+    res = _with_preamble(arena, arena, seed=3000, plan=plan)
+    loc_on, on = _replay(arena, res, seed=3000)
+    monkeypatch.setattr(locmod, "DOT_NEEDS_CONFIRMED", False)
+    _loc_off, off = _replay(arena, res, seed=3000)
+    assert [p.status for p in on] == [p.status for p in off]
+    downgraded = [(a, b) for a, b in zip(off, on, strict=True) if a.display == "dot" and b.display != "dot"]
+    assert downgraded, "the seed must exercise an unconfirmed dot"
+    for a, b in downgraded:
+        assert b.display == "area" and b.reason == disp.REASON_UNSURE and b.regions
+        assert a.status in (PoseStatus.CONVERGING, PoseStatus.SEARCHING)
+        assert pose_pin_quality(b) == 0 and route_to_map(1.0, 1.0, b) is None  # no find is pinned through it
+    assert all(b.display != "dot" or a.display == "dot" for a, b in zip(off, on, strict=True))
+    assert loc_on.diag_lock.get("dot_unconfirmed", 0) == len(downgraded)
