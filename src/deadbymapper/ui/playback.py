@@ -308,9 +308,11 @@ def recorded_hud_scales(session_dir: Path) -> tuple[float, ...]:
     makes it "not known": the whole range (review 10c)."""
 
     def scale_of(settings: Any) -> float:
-        v = float(settings["HudScaleFactor"]) / 100.0
-        if not MASK_HUD_SCALES[0] <= v <= MASK_HUD_SCALES[-1]:
-            raise ValueError(f"HUD scale {v}")
+        from ..gamelink.game_config import hud_scale
+
+        v = hud_scale(settings)
+        if v is None:
+            raise ValueError("HUD scale unknown")
         return v
 
     def scale_in(folder: Path) -> float:

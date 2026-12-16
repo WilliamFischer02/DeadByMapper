@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import json
 import logging
-import math
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -162,11 +161,22 @@ class AppSnapshot:
 
 def _fov(game_settings: dict[str, str]) -> float:
     """The game's field-of-view setting in degrees (measured to be the HORIZONTAL angle); 95 if unknown."""
-    try:
-        fov = float(game_settings.get("FieldOfView", "95") or 95)
-    except ValueError:
-        return 95.0
-    return fov if 60.0 <= fov <= 130.0 else 95.0
+    from .gamelink.game_config import field_of_view
+
+    fov = field_of_view(game_settings)
+    return 95.0 if fov is None else fov
+
+
+def _perception_hud_scale(game_settings: dict[str, str]) -> tuple[float, str]:
+    """The HUD scale perception reads with, and a health note when it is ASSUMED (unknown: 100 %)."""
+    from .gamelink.game_config import hud_scale
+
+    hud = hud_scale(game_settings)
+    if hud is not None:
+        return hud, ""
+    raw = game_settings.get("HudScaleFactor")
+    why = "not in the game's settings" if raw in (None, "") else f"unusable ({str(raw)[:12]!r})"
+    return 1.0, f"HUD scale {why} - assuming 100 %"
 
 
 def _recorded_game_settings(session_dir: Path) -> dict[str, str]:
@@ -520,10 +530,7 @@ class App:
                 except Exception:  # an unreadable ini must not stop the app: defaults are HUD 100 %, en
                     log.exception("could not read the game's settings - assuming HUD scale 100 %, English")
                     gs = {}
-            try:
-                hud_scale = float(gs.get("HudScaleFactor", "100") or 100) / 100.0
-            except ValueError:
-                hud_scale = 1.0
+            hud_scale, hud_note = _perception_hud_scale(gs)
             self.perception = PerceptionService(
                 self.bus,
                 self.clock,
@@ -538,6 +545,7 @@ class App:
                 # where the HUD layout decided at another aspect ratio is kept (per resolution and HUD scale)
                 calibration_dir=user_dir() / "calibration",
                 keymap=self.keymap,  # the vault / pallet key as bound (player_acts.py reads around its presses)
+                settings_note=hud_note,  # said in the health detail: the HUD scale is assumed
             )
             self.services.add(self.perception)
         pipeline = getattr(self.audio, "pipeline", None)
@@ -788,35 +796,57 @@ class App:
             recorder.write(e)
 
     @staticmethod
-    def _mask_hud_scale() -> float:
-        """The HUD scale the name mask is placed with: the game's setting, held to a sane range (a value
-        of 0 in the file gave a mask of zero area - review 8b); 1.0 when it cannot be read."""
+    def _mask_hud_scale() -> float | None:
+        """The HUD scale the name mask is placed with: the game's setting, or None when it is unknown
+        (unreadable, absent, out of range - a value of 0 in the file gave a mask of zero area, review 8b).
+        Unknown means the WIDEST mask: the name column under every possible HUD scale."""
         try:
-            from .gamelink.game_config import read_perception_settings
+            from .gamelink.game_config import hud_scale, read_perception_settings
 
-            hud = float(read_perception_settings().get("HudScaleFactor", "100") or 100) / 100.0
+            hud = hud_scale(read_perception_settings())
         except Exception:
-            log.warning("HUD scale unreadable - masking names at the default HUD scale", exc_info=True)
-            return 1.0
-        return min(max(hud, 0.5), 1.5) if math.isfinite(hud) else 1.0
+            log.warning("HUD scale unreadable - masking names at every HUD scale", exc_info=True)
+            return None
+        return hud
+
+    @staticmethod
+    def _mask_scales(hud: float | None) -> tuple[float, ...]:
+        from .gamelink.game_config import HUD_SCALES_POSSIBLE
+
+        return HUD_SCALES_POSSIBLE if hud is None else (hud,)
+
+    @staticmethod
+    def _bounding(rect_sets: list[tuple[tuple[float, float, float, float], ...]]) -> tuple:
+        """Per position, the bounding box of the rectangles at that position in every set (one set: as is)."""
+        if len(rect_sets) == 1:
+            return tuple(rect_sets[0])
+        out = []
+        for rects in zip(*rect_sets, strict=True):
+            x0, y0 = min(r[0] for r in rects), min(r[1] for r in rects)
+            x1, y1 = max(r[0] + r[2] for r in rects), max(r[1] + r[3] for r in rects)
+            out.append((x0, y0, x1 - x0, y1 - y0))
+        return tuple(out)
 
     def _stored_video_mask(self) -> tuple[tuple[float, float, float, float], ...]:
         """Rectangles blacked out in stored learn video: the in-trial column of other players' names.
         No detector reads it (it is a ``never_ocr`` region), so nothing is lost by not keeping it.
-        Never fails open: if the regions or the HUD scale cannot be read, the measured default
-        rectangle (HUD scale 100 %) is used - video is not stored unmasked."""
+        Never fails open: if the regions cannot be read, the measured default rectangle (HUD scale
+        100 %) is used - video is not stored unmasked; an unknown HUD scale masks every scale's place."""
         hud = self._mask_hud_scale()
         try:
             from .capture.regions import load_regions
 
             regions = load_regions()
-            out = []
-            for name in STORED_VIDEO_MASK:
-                r = regions[name].scaled(hud)
-                if not (r.w > 0.01 and r.h > 0.01):
-                    raise ValueError(f"{name}: empty mask at HUD scale {hud}")
-                out.append((r.x, r.y, r.w, r.h))
-            return tuple(out)
+            sets = []
+            for s in self._mask_scales(hud):
+                rects = []
+                for name in STORED_VIDEO_MASK:
+                    r = regions[name].scaled(s)
+                    if not (r.w > 0.01 and r.h > 0.01):
+                        raise ValueError(f"{name}: empty mask at HUD scale {s}")
+                    rects.append((r.x, r.y, r.w, r.h))
+                sets.append(tuple(rects))
+            return self._bounding(sets)
         except Exception:
             log.exception("name regions unreadable - masking the default name column")
             return DEFAULT_NAME_MASK
@@ -835,7 +865,8 @@ class App:
 
             pad = 0.01
             out = []
-            for x, y, rw, rh in privacy_mask_rects(STORED_VIDEO_MASK, w, h, hud):
+            sets = [privacy_mask_rects(STORED_VIDEO_MASK, w, h, s) for s in self._mask_scales(hud)]
+            for x, y, rw, rh in self._bounding(sets):
                 x0, y0 = max(0.0, x - pad), max(0.0, y - pad)
                 out.append((x0, y0, min(1.0, x + rw + pad) - x0, min(1.0, y + rh + pad) - y0))
             return tuple(out)

@@ -148,17 +148,13 @@ class TrialTimelineLearner:
         from ...world.map_registry import MapRegistry
 
         cv2.setNumThreads(1)
+        from ...gamelink.game_config import field_of_view, hud_scale
+
         gs = session.game_settings
-        try:
-            hud = float(gs.get("HudScaleFactor", "100") or 100) / 100.0
-        except ValueError:
-            hud = 1.0
+        hud = hud_scale(gs) or 1.0  # unknown (absent, 0, junk): the default, as the live app does
         lang = (gs.get("Language") or "en").lower()
         ocr = self.ocr_factory() if self.ocr_factory else best_backend("en-US" if lang.startswith("en") else None)
-        try:
-            fov = float(gs.get("FieldOfView", "95") or 95)  # horizontal (measured by the localization lane)
-        except ValueError:
-            fov = 95.0
+        fov = field_of_view(gs) or 95.0  # horizontal (measured by the localization lane)
         pipeline = PerceptionPipeline(
             MapRegistry.load(), ocr, hud_scale=hud, hfov_deg=fov, store_factory=_recorded_calibration(gs, hud)
         )

@@ -89,7 +89,9 @@ class PlaceSignaturesLearner:
         cv2.setNumThreads(1)
         learned = learned_deg_per_count(ctx.store, session.game_settings)
         dpc = learned or UNCALIBRATED_DEG_PER_COUNT
-        hfov = float(session.game_settings.get("FieldOfView", 95) or 95)
+        from ...gamelink.game_config import field_of_view
+
+        hfov = field_of_view(session.game_settings) or 95.0
         trace = InputTrace.from_events(session.events)
         out_dir = ctx.sidecar_dir or ctx.store.evidence_dir(self.name, session.id)
         items: list[dict[str, Any]] = []

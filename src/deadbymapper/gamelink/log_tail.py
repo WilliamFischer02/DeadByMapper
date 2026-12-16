@@ -24,6 +24,7 @@ from ..core.bus import EventBus
 from ..core.clock import Clock
 from ..core.events import LogLine
 from ..core.lifecycle import ThreadedService
+from . import game_config
 
 log = logging.getLogger(__name__)
 
@@ -106,8 +107,7 @@ class LogTailer:
 
     def _sniff(self) -> tuple[str, int]:
         """Judge the head of the current file; sets ``readable`` (None while the file is empty)."""
-        with self.path.open("rb") as f:
-            head = f.read(SNIFF_BYTES)
+        head = game_config.read_bytes_shared(self.path, 0, SNIFF_BYTES)  # shared read, handle held for it only
         encoding, bom = _detect_encoding(head[:4])
         usable = len(head) - bom - ((len(head) - bom) % 2 if encoding.startswith("utf-16") else 0)
         body = head[bom : bom + usable]
@@ -151,9 +151,8 @@ class LogTailer:
             return []
         if st.st_size <= self._pos:
             return []
-        with self.path.open("rb") as f:  # CPython opens with FILE_SHARE_READ|FILE_SHARE_WRITE on Windows
-            f.seek(self._pos)
-            data = f.read(min(st.st_size - self._pos, self.max_read))
+        # shared read (read / write / DELETE: the game may rename or delete its log mid-read), held for this read only
+        data = game_config.read_bytes_shared(self.path, self._pos, min(st.st_size - self._pos, self.max_read))
         self._pos += len(data)
         fresh = self._decoder.decode(data)
         if not (_bytes_ok(data) and _text_ok(fresh)):

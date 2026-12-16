@@ -263,7 +263,11 @@ def _candidate(value: float, rel: float, t: Transfer, extra_rel: float, key: str
 def find_learned_entry(by_settings: dict[str, Any], gs: dict[str, str]) -> tuple[str, dict[str, Any]] | None:
     """The knowledge entry learned for these settings: the exact key, else one that differs only in
     fields the older key did not record ("?"). The tightest usable one; None when there is none."""
-    want = settings_key(gs)
+    return find_learned_entry_for_key(by_settings, settings_key(gs))
+
+
+def find_learned_entry_for_key(by_settings: dict[str, Any], want: str) -> tuple[str, dict[str, Any]] | None:
+    """``find_learned_entry`` for a stored settings key (a route stores the key it was recorded under)."""
     dst = parse_key(want) or {}
     exact = by_settings.get(want)
     if not dst and usable_entry(exact) is not None:

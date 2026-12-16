@@ -689,10 +689,12 @@ def test_stored_video_is_never_left_unmasked(monkeypatch):
 
     monkeypatch.setattr(app_mod.App, "_build_live", _fake_live)
     app = App("live", Settings())
+    monkeypatch.setattr(game_config, "read_perception_settings", lambda *a, **k: {"HudScaleFactor": "100"})
     normal = app._stored_video_mask()
     assert len(normal) == 1 and 0.05 < normal[0][0] < 0.15  # the measured name column
     monkeypatch.setattr(game_config, "read_perception_settings", lambda *a, **k: (_ for _ in ()).throw(OSError("ini")))
-    assert app._stored_video_mask() == normal  # HUD scale unreadable: default scale, still masked
+    (wx, wy, ww, wh), (nx, ny, nw, nh) = app._stored_video_mask()[0], normal[0]
+    assert wx <= nx and wy <= ny and wx + ww >= nx + nw and wy + wh >= ny + nh  # unreadable: every scale's place
     monkeypatch.setattr(regions_mod, "load_regions", lambda *a, **k: (_ for _ in ()).throw(ValueError("regions")))
     assert app._stored_video_mask() == app_mod.DEFAULT_NAME_MASK
     x, y, w, h = app_mod.DEFAULT_NAME_MASK[0]
@@ -796,7 +798,7 @@ def test_the_name_mask_never_opens(monkeypatch):
     app = app_mod.App.__new__(app_mod.App)
     for raw in ("0", "-50", "nan", "100000", "junk"):
         monkeypatch.setattr(game_config, "read_perception_settings", lambda raw=raw: {"HudScaleFactor": raw})
-        assert 0.5 <= app_mod.App._mask_hud_scale() <= 1.5
+        assert app_mod.App._mask_hud_scale() is None  # unknown: the widest mask (m14/integrity)
         mask = app_mod.App._stored_video_mask(app)
         assert mask and all(w > 0.01 and h > 0.01 for _x, _y, w, h in mask), raw
         wide = app_mod.App._stored_video_mask_for(app)(1280, 800)
