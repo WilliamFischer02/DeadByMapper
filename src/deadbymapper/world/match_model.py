@@ -279,6 +279,19 @@ class MatchSnapshot:
     segment_cause: str = ""
     walked_m: float = 0.0
     seg_trail: tuple[tuple[float, float, float], ...] = ()
+    # False while the trial on screen is NOT the player's own: IN_MATCH after the player's own death / escape
+    # without a loading screen between (SPECTATE on the scoreboard shows another player's camera). Then nothing is
+    # found, walked or segmented, and the own trial's outcome, finds and route stay as they were (the review). True
+    # again after a loading screen. Without own-end evidence a re-entered trial stays the player's own (a misread
+    # scoreboard must not blind the rest of a running trial).
+    own_trial: bool = True
+
+
+def spectating(prev: MatchState, outcome: str, manual: bool) -> bool:
+    """IN_MATCH entered from ``prev`` is NOT the player's own trial: the player's own end (``outcome``: death /
+    escape, from their status or the result screen) came first and no loading screen since. A trial started by hand
+    is the player's word that it is theirs."""
+    return bool(outcome) and prev != MatchState.LOADING and not manual
 
 
 class MatchModel:
@@ -382,7 +395,16 @@ class MatchModel:
         self._recompute_strategy()
 
     def _on_state(self, e: MatchStateChanged) -> None:
-        if e.state == MatchState.IN_MATCH and self._snap.match_state != MatchState.IN_MATCH:
+        if e.state == MatchState.LOADING and not self._snap.own_trial:
+            self._publish(own_trial=True)  # a loading screen: the next trial is the player's own again
+        entering = e.state == MatchState.IN_MATCH and self._snap.match_state != MatchState.IN_MATCH
+        if entering and spectating(self._snap.match_state, self._snap.outcome, e.manual):
+            # another player's camera after the own end: keep the own trial (outcome, finds, route) as it was
+            self._active_discovery = self._let_go = self._done = None
+            self._active_gen = None
+            self._publish(own_trial=False, match_state=e.state, role=e.role, manual_trial=False)
+            return
+        if entering:
             self._match_start_ns = e.ts_ns
             self._trail.clear()
             self._full_path.clear()
@@ -417,12 +439,15 @@ class MatchModel:
                 cues=(),
                 player_status=PlayerStatus.UNKNOWN,
                 terror=None,
+                own_trial=True,
             )
             if self._snap.map is not None:
                 self._load_map(self._snap.map.id)
         self._publish(match_state=e.state, role=e.role, manual_trial=e.manual and e.state == MatchState.IN_MATCH)
 
     def _on_pose(self, e: PoseEstimate) -> None:
+        if not self._snap.own_trial:
+            return  # a spectated camera: not the player's route
         changes: dict[str, object] = {"pose": e}
         prev = self._snap.pose
         if prev is not None and prev.relative and not e.relative:
@@ -486,6 +511,8 @@ class MatchModel:
                     self._discovered[i] = replace(d, mx=round(xy[0], 2), my=round(xy[1], 2), pin=quality)
 
     def _on_status(self, e: PlayerStatusObserved) -> None:
+        if not self._snap.own_trial:
+            return  # the spectated player's portrait: not the player's own status, outcome or segments
         outcome = {PlayerStatus.DEAD: "dead", PlayerStatus.ESCAPED: "escaped"}.get(e.status, self._snap.outcome)
         if e.status in STATUS_COLUMN_ONLY:
             self._hud_status_seen = True  # slot 0 of the status column; the teammates are the slots below
@@ -502,6 +529,8 @@ class MatchModel:
         self._publish(player_status=e.status, outcome=outcome)
 
     def _on_interaction(self, e: InteractionObserved) -> None:
+        if not self._snap.own_trial:
+            return  # the spectated player's REPAIR label is not a find of the player's own
         self._publish(active_interaction=e.kind if e.active else None)
         if e.active and e.kind in DISCOVERABLE:
             # "I started working on it" IS the discovery: log it where the player stands, in route
@@ -529,7 +558,7 @@ class MatchModel:
     def _on_checkpoint(self, e: CheckpointObserved) -> None:
         """The player stands at a generator or an exit gate (no key needed): a find where they stand. It never
         becomes the ACTIVE one - a checkpoint has no end, and a teammate's generator would complete it later."""
-        if e.kind not in MARKABLE:
+        if e.kind not in MARKABLE or not self._snap.own_trial:
             return
         rel = self._rel_pose()
         if rel is not None:
@@ -558,6 +587,8 @@ class MatchModel:
         return i
 
     def _on_object(self, e: ObjectSighted) -> None:
+        if not self._snap.own_trial:
+            return
         """Something recognised on screen (vision): remember where it is so the player does not have
         to - the classic case is an exit gate seen in passing. Needs a range to be placed."""
         if e.kind not in SIGHTABLE or e.range_m is None or e.confidence < 0.5:
@@ -569,6 +600,8 @@ class MatchModel:
         self._discover(e.kind, rel[0] + math.sin(h) * e.range_m, rel[1] - math.cos(h) * e.range_m, e.ts_ns, "seen")
 
     def _on_place(self, e: PlaceObserved) -> None:
+        if not self._snap.own_trial:
+            return
         """The player dropped a pallet, vaulted, or came out of the basement. The marker goes where they stood
         THEN: the event arrives seconds later, when they may be 15 m further on."""
         at = (e.act_ns or e.ts_ns) - (int(BASEMENT_LEAD_S * 1e9) if e.kind == "basement_exit" else 0)
@@ -710,7 +743,7 @@ class MatchModel:
         # worked on (merged with one within DISCOVERY_MERGE_M), whatever the map knows - an outline-only map
         # has no spots to confirm, and the press must still count and be answered (2026-12-14). It does not
         # start an interaction (we don't know when it ends: gen-counter completions are not attributed to it).
-        if self._snap.match_state == MatchState.IN_MATCH:
+        if self._snap.match_state == MatchState.IN_MATCH and self._snap.own_trial:
             find = -1
             if e.kind in MARKABLE:
                 rel = self._rel_pose()
