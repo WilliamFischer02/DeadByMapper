@@ -82,18 +82,24 @@ def test_a_clean_route_with_honest_pins_is_ok_everywhere():
     assert rv.speed_scale is not None and rv.speed_scale[0] == pytest.approx(1.0, abs=0.08)
 
 
+LONG = [("walk", 3, 0), ("stop", 4, 0)] + [x for _ in range(11) for x in (("walk", 9, 130), ("stop", 4, 0))]
+
+
 def test_a_wrong_turn_rate_is_found_and_measured():
-    s, stops = build(ZIGZAG)
-    rv = review(s, stops, truth_pins(s, stops, dpc_true=DPC * 1.08))
+    s, stops = build(LONG)
+    rv = review(s, stops, truth_pins(s, stops, dpc_true=DPC * 1.10))
     assert rv.turn_rate is not None and rv.turn_rate.significant
-    assert rv.turn_rate.eps == pytest.approx(0.08, abs=0.01)
+    assert rv.turn_rate.eps == pytest.approx(0.10, abs=0.01)
+    # a wrong turn rate is not found where there is none
+    clean = review(s, stops, truth_pins(s, stops, noise=lr.PIN_SIGMA_M))
+    assert clean.turn_rate is not None and not clean.turn_rate.significant
     causes = [lg.cause for lg in rv.legs]
     assert "turn_rate" in causes and "carried" not in causes
     assert "turn rate" in next(lg.text for lg in rv.legs if lg.cause == "turn_rate")
 
 
 def test_a_carry_that_turned_the_camera_is_named_and_later_stretches_inherit_it():
-    s, stops = build(ZIGZAG)
+    s, stops = build([*ZIGZAG, ("walk", 9, 100), ("stop", 4, 0), ("walk", 9, -120), ("stop", 4, 0)])
     t_carry = (stops[2][0] + stops[3][0]) / 2  # in the walk between generator 3 and 4
     statuses = [(t_carry - 1.0, "downed"), (t_carry, "carried"), (t_carry + 1.5, "injured")]
     pins = truth_pins(s, stops, rotate_after=(t_carry, 60.0), shift_after=(t_carry, 4.0, -3.0))
@@ -107,6 +113,7 @@ def test_a_carry_that_turned_the_camera_is_named_and_later_stretches_inherit_it(
     assert by["generator 2"].cause == "ok" and by["generator 3"].cause == "ok"
     # the carry starts a new counted frame: its size is measured between the stretches around it
     assert rv.gap_turns and rv.gap_turns[0]["kinds"] == ["carried", "downed"]
+    assert rv.gap_turns[0]["turn_deg"] == pytest.approx(60.0, abs=3.0)  # the carry's turn, measured
 
 
 def test_an_unexplained_error_says_unknown():
@@ -131,7 +138,7 @@ def test_speed_error_shows_as_stretch_and_floor_marks_explain_a_short_one():
     rv = review(s, stops, truth_pins(s, stops, speed=1.35))
     assert all(lg.stretch_cause == "unknown" and lg.stretch == pytest.approx(1.35, abs=0.12) for lg in rv.legs[1:])
     assert "longer than counted" in rv.legs[1].text
-    rv2 = review(s, stops, truth_pins(s, stops, speed=0.7), lr.LegContext(floor_marks=[stops[2][0] + 3.0]))
+    rv2 = review(s, stops, truth_pins(s, stops, speed=0.55), lr.LegContext(floor_marks=[stops[2][0] + 3.0]))
     assert next(lg for lg in rv2.legs if lg.to_label == "generator 4").cause == "floor"
 
 

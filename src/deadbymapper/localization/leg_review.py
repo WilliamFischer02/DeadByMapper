@@ -61,7 +61,7 @@ MIN_CHORD_M = 8.0  # a stretch shorter than this (counted or true) has no direct
 LOOP_RATIO = 3.0  # path / counted chord above this: the stretch loops back, its chord is a poor summary
 SURE_TURN_DEG = 10.0  # "sure": the turn is known this well (1 sigma) ...
 SURE_LOG_STRETCH = 0.15  # ... and the stretch within ~15 %
-SIG_K = 2.0  # an error counts when it is this many sigmas out ...
+SIG_K = 2.5  # an error counts when it is this many sigmas out (bench_leg_review: 2.0 named pin noise in 6 %)
 TURN_OK_DEG = 10.0  # ... and larger than this (the heading audit: 3-20 deg per minute without any cause)
 STRETCH_OK = 0.15  # ... or the length is off by more than 15 %
 PRE_S = 15.0  # causes are looked for this long before the first stop of a stretch too
@@ -74,8 +74,9 @@ OWN_STATUSES = frozenset({"healthy", "injured", "unknown"})  # = mouse_yaw.CAMER
 FLICK_DPS = 300.0  # counted turn faster than this is a flick (evidence only: H3 was not supported)
 # Trial-level turn-rate fit (``fit_turn_rate``): enough clean stretches, turned through enough, and an error
 # that is clearly not zero.
-FIT_MIN_LEGS = 3
+FIT_MIN_PAIRS = 3  # changes between consecutive clean stretches
 FIT_MIN_DOF = 1
+HEADING_WALK_DEG2_PER_S = 4.0  # ASSUMPTION: causeless heading wander ~ (15 deg)^2 per minute (heading audit)
 FIT_SIG_K = 2.5
 FIT_MIN_REL = 0.02
 FIT_CAUCHY_C = 2.5
@@ -185,6 +186,16 @@ def labelled_foreign(statuses: Sequence[tuple[float, str]], end_s: float) -> lis
         cur, cur_t = s, t
     if cur not in OWN_STATUSES:
         out.append((cur_t - STATUS_MARGIN_S, max(end_s, cur_t) + STATUS_MARGIN_S, cur))
+    return out
+
+
+def merge_spans(iv: Sequence[tuple[float, float]]) -> list[tuple[float, float]]:
+    out: list[tuple[float, float]] = []
+    for a, b in sorted(iv):
+        if out and a <= out[-1][1]:
+            out[-1] = (out[-1][0], max(out[-1][1], b))
+        else:
+            out.append((a, b))
     return out
 
 
@@ -338,13 +349,13 @@ def review_trial(
     heading = counted_heading(route, samples, dpc, ctx.statuses)
     end_s = float(route.t_s[-1])
     foreign = labelled_foreign(ctx.statuses, end_s)
-    breaks = [(a, b) for a, b, k in foreign if k in FOREIGN_TURN]
+    breaks = merge_spans([(a, b) for a, b, k in foreign if k in FOREIGN_TURN])
     legs: list[LegReview] = []
-    seg = 0
     for a, b in pairwise(pinned):
         m = _measure(a, b, placement, route, heading)
-        if legs and overlap_s(legs[-1].t1 - 1e-3, a.t + 1e-3, breaks) > 0:
-            seg += 1  # a carry / hook between the last stretch and this one: a new counted frame
+        # the counted frame starts again after every carry / hook: a stretch's segment = the breaks begun before it
+        # (the stretch that contains one keeps the old number; it is not clean and stays out of every fit)
+        seg = sum(1 for x, _y in breaks if x < a.t)
         win0 = 0.0 if not legs else max(0.0, a.t - PRE_S)
         ev = _evidence(win0, b.t, ctx, foreign, route, samples, dpc, a.t)
         dv, dw = float(m["dv"] or 0.0), float(m["dw"] or 0.0)
@@ -383,53 +394,51 @@ def _clean(leg: LegReview) -> bool:
 
 
 def fit_turn_rate(legs: Sequence[LegReview]) -> TurnRateFit | None:
-    """eps of turn_k = a_segment + eps * heading_k over the clean, sure stretches (Cauchy-reweighted least
-    squares, per-segment intercepts: across a carry / hook the counted frame starts again). None when fewer
-    than FIT_MIN_LEGS clean stretches or no degree of freedom is left to check the fit."""
+    """eps of turn_k = a_segment + eps * heading_k over the clean, sure stretches.
+
+    Fitted on the CHANGES between consecutive clean stretches of one segment (across a carry / hook the counted
+    frame starts again): dturn = eps * dheading + noise. The heading also wanders without any cause (the heading
+    audit: 10-25 deg within a minute) like a random walk, so the noise of a change grows with the time between the
+    two stretches (``HEADING_WALK_DEG2_PER_S``) - fitted on the turns themselves, a wander that happened to follow
+    the counted heading read as a turn-rate error in 22 % of simulated trials with heading jumps. Cauchy-reweighted,
+    the sigma inflated by the scatter (chi2 / dof > 1). None with fewer than FIT_MIN_PAIRS changes."""
     use = [lg for lg in legs if _clean(lg) and lg.turn_deg is not None]
-    segs: dict[int, list[LegReview]] = {}
-    for lg in use:
-        segs.setdefault(lg.segment, []).append(lg)
-    segs = {k: v for k, v in segs.items() if len(v) >= 2}
-    n = sum(len(v) for v in segs.values())
-    dof = n - len(segs) - 1
-    if n < FIT_MIN_LEGS or dof < FIT_MIN_DOF:
+    dh, dt, var, keys = [], [], [], []
+    for p, q in pairwise(use):
+        if p.segment != q.segment:
+            continue
+        gap = 0.5 * (q.t0 + q.t1) - 0.5 * (p.t0 + p.t1)
+        dh.append(q.heading_mean_deg - p.heading_mean_deg)
+        dt.append(wrap180((q.turn_deg or 0.0) - (p.turn_deg or 0.0)))
+        var.append(q.sigma_turn_deg**2 + p.sigma_turn_deg**2 + HEADING_WALK_DEG2_PER_S * max(gap, 0.0))
+        keys.append(q.segment)
+    n = len(dh)
+    dof = n - 1
+    if n < FIT_MIN_PAIRS or dof < FIT_MIN_DOF:
         return None
-    H, T, S, G = [], [], [], []
-    seg_ids = list(segs)
-    for gi, v in enumerate(segs.values()):
-        ref = v[0].turn_deg or 0.0
-        for lg in v:
-            H.append(lg.heading_mean_deg)
-            T.append(ref + wrap180((lg.turn_deg or 0.0) - ref))  # unwrapped within the segment
-            S.append(lg.sigma_turn_deg)
-            G.append(gi)
-    h, t, s, g = np.array(H), np.array(T), np.array(S), np.array(G)
-    w0 = 1.0 / s**2
+    x, y, sd = np.array(dh), np.array(dt), np.sqrt(np.array(var))
+    w0 = 1.0 / sd**2
     rob = np.ones_like(w0)
-    eps, sxx, res = 0.0, 0.0, np.zeros_like(t)
+    eps, sxx, res = 0.0, 0.0, np.zeros_like(y)
     for _ in range(8):
         w = w0 * rob
-        hc, tc = h.copy(), t.copy()
-        for gi in set(G):
-            mk = g == gi
-            hc[mk] -= np.sum(w[mk] * h[mk]) / np.sum(w[mk])
-            tc[mk] -= np.sum(w[mk] * t[mk]) / np.sum(w[mk])
-        sxx = float(np.sum(w * hc**2))
+        sxx = float(np.sum(w * x**2))
         if sxx <= 1e-9:
             return None
-        eps = float(np.sum(w * hc * tc) / sxx)
-        res = tc - eps * hc
-        rob = 1.0 / (1.0 + (res / (FIT_CAUCHY_C * s)) ** 2)
-    w = w0 * rob
-    icp = {
-        seg_ids[gi]: wrap180(float(np.sum(w[g == gi] * (t[g == gi] - eps * h[g == gi])) / np.sum(w[g == gi])))
-        for gi in set(G)
-    }
+        eps = float(np.sum(w * x * y) / sxx)
+        res = y - eps * x
+        rob = 1.0 / (1.0 + (res / (FIT_CAUCHY_C * sd)) ** 2)
     chi2 = float(np.sum(w0 * rob * res**2)) / dof
     sigma = math.sqrt(max(1.0, chi2) / sxx)
     spread = math.sqrt(sxx / float(np.sum(w0 * rob)))
     sig = abs(eps) > FIT_SIG_K * sigma and abs(eps) > FIT_MIN_REL
+    icp: dict[int, float] = {}
+    for sg in {lg.segment for lg in use}:
+        mine = [lg for lg in use if lg.segment == sg]
+        ref = mine[0].turn_deg or 0.0
+        r = [ref + wrap180((lg.turn_deg or 0.0) - ref) - eps * lg.heading_mean_deg for lg in mine]
+        ww = [1.0 / lg.sigma_turn_deg**2 for lg in mine]
+        icp[sg] = wrap180(float(np.average(r, weights=ww)))
     return TurnRateFit(eps, sigma, n, dof, sig, spread, icp)
 
 
@@ -445,18 +454,33 @@ def _speed_scale(legs: Sequence[LegReview]) -> tuple[float, float, int] | None:
 
 
 def _gap_turns(legs: Sequence[LegReview], fit: TurnRateFit | None) -> list[dict[str, Any]]:
-    """The direction change between two checked stretches with a carry / hook between them: the size of one
-    heading loss (minus what the turn-rate error explains when it is known)."""
+    """The direction lost across ONE carry / hook: the last clean stretch before it against the first clean one
+    after it (segments s and s + 1), minus what the trial's turn-rate error explains when it is known. Its sigma
+    includes the causeless wander over the time between the two (HEADING_WALK_DEG2_PER_S)."""
     out = []
-    for p, q in pairwise(legs):
-        if q.segment == p.segment or q.turn_prev_deg is None or not (p.sure and q.sure):
+    clean = [lg for lg in legs if _clean(lg) and lg.turn_deg is not None]
+    for s in sorted({lg.segment for lg in clean}):
+        before = [lg for lg in clean if lg.segment == s]
+        after = [lg for lg in clean if lg.segment == s + 1]
+        if not before or not after:
             continue
-        d = q.turn_prev_deg
+        p, q = before[-1], after[0]
+        d = wrap180((q.turn_deg or 0.0) - (p.turn_deg or 0.0))
         if fit is not None and fit.significant:
             d = wrap180(d - fit.eps * (q.heading_mean_deg - p.heading_mean_deg))
-        kinds = sorted({k[:-2] for k in q.evidence if k.endswith("_s") and k[:-2] in FOREIGN_DIST})
-        out.append({"t0": round(p.t1, 2), "kinds": kinds, "turn_deg": round(d, 1),
-                    "sigma_deg": round(q.sigma_turn_prev_deg, 1)})  # fmt: skip
+        kinds = sorted(
+            {
+                k[:-2]
+                for lg in legs
+                if p.t1 <= lg.t0 < q.t0
+                for k in lg.evidence
+                if k[:-2] in FOREIGN_DIST and k.endswith("_s")
+            }
+        )
+        gap = max(0.5 * (q.t0 + q.t1 - p.t0 - p.t1), 0.0)
+        sig = math.sqrt(p.sigma_turn_deg**2 + q.sigma_turn_deg**2 + HEADING_WALK_DEG2_PER_S * gap)
+        out.append({"t0": round(p.t1, 2), "t1": round(q.t0, 2), "kinds": kinds, "turn_deg": round(d, 1),
+                    "sigma_deg": round(sig, 1)})  # fmt: skip
     return out
 
 
