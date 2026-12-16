@@ -244,7 +244,8 @@ class CheckpointTracker:
 
 
 # --------------------------------------------------------------------------- reading the offer row
-OFFER_HZ = 2.0  # offers stay on screen while the player stands there (>= 1 s in the recordings)
+OFFER_HZ = 3.0  # chosen on the laptop sessions (m14): 3 Hz found a 1.3 s offer that 2 Hz missed (2026-12-15_203427
+# 419.3 s; mean delay after the first touch 0.23 -> 0.11 s over 80 visits); the ink gate keeps the cost ~1.4 ms a read
 
 
 def load_offer_vocab(lang: str = "en", path=None) -> tuple[str, ...]:

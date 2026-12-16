@@ -154,3 +154,39 @@ def test_reads_with_a_close_runner_up_count_for_no_map(registry):
         bus.publish(MapCandidate(ts_ns=10 + k, map_id=rpd, confidence=0.80, source=MapSource.OCR_INTRO))
         bus.publish(MapCandidate(ts_ns=10 + k, map_id=east, confidence=0.78, source=MapSource.OCR_INTRO))
     assert not got
+
+
+def test_a_title_cut_off_by_the_box_is_read_again_through_a_wider_box(registry):
+    """2026-12-14_195606: the box ended inside "EAST WING"; the cut title matched three RPD maps (no decision)."""
+    from deadbymapper.perception.ocr import OcrResult
+
+    east = "raccoon_city.raccoon_city_police_station_east_wing"
+
+    class Cut(MarkerOcr):
+        def __init__(self):
+            super().__init__()
+            self.widths = []
+
+        def read(self, image_bgr):
+            if not super().read(image_bgr):
+                return []
+            self.widths.append(image_bgr.shape[1])
+            line = (
+                "RACCOON CITY POLICE STATION EAST WING"
+                if image_bgr.shape[1] > 560
+                else "RACCOON CITY POLICE STATION EAS"
+            )
+            return [OcrResult(line, 1.0), OcrResult("RACCOON CITY", 1.0)]
+
+    ocr = Cut()
+    rd = MapTitleReader(load_regions()["intro_map_title"], TextSpotter(ocr), registry)
+    cands = rd.update(intro_frame(), 1)
+    assert cands[0].map_id == east and cands[0].confidence > 0.97
+    assert len(ocr.widths) == 2  # one more look, only because a longer map name starts with the cut one
+
+    ocr2 = MarkerOcr()  # Azarov's Resting Place: no longer name begins with it - one look
+    calls = []
+    orig = ocr2.read
+    ocr2.read = lambda img: calls.append(img.shape[1]) or orig(img)
+    MapTitleReader(load_regions()["intro_map_title"], TextSpotter(ocr2), registry).update(intro_frame(), 1)
+    assert len(calls) == 1

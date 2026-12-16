@@ -287,3 +287,35 @@ def test_the_service_hands_the_movement_keys_to_the_pipeline(registry):
     bus.publish(KeyEvent(ts_ns=21, vk=0x57, down=True))  # W is not bound to movement here
     svc.step(np.zeros((720, 1280, 3), np.uint8), 30)
     assert svc.pipeline._moving is False
+
+
+def test_the_offline_timeline_replays_the_recorded_movement_keys():
+    from deadbymapper.core.events import KeyEvent
+    from deadbymapper.learning.learners.trial_timeline import _with_movement
+
+    class Session:
+        def __init__(self, keys):
+            self.keys = keys
+
+        def events_of(self, cls):
+            assert cls is KeyEvent
+            return self.keys
+
+    class Pipe:
+        def __init__(self):
+            self.moves = []
+
+        def on_move(self, held):
+            self.moves.append(held)
+
+    frames = [(_t(t), None) for t in range(6)]
+    keys = [KeyEvent(ts_ns=_t(1.5), vk=0x57, down=True), KeyEvent(ts_ns=_t(3.5), vk=0x57, down=False)]
+    keys += [KeyEvent(ts_ns=_t(0.5), vk=0x70, down=True)]  # F1: not a movement key
+    p = Pipe()
+    assert [ts for ts, _ in _with_movement(Session(sorted(keys, key=lambda e: e.ts_ns)), p, iter(frames))] == [
+        ts for ts, _ in frames
+    ]
+    assert p.moves == [False, False, True, True, False, False]
+    p2 = Pipe()
+    list(_with_movement(Session([]), p2, iter(frames)))
+    assert p2.moves == []  # no keys recorded: movement unknown, the tracker falls back to the time gap

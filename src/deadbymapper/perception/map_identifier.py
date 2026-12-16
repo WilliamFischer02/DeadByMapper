@@ -62,7 +62,7 @@ class MapIdentifier:
         self.current: str | None = None
         self.current_source: MapSource | None = None
         self._ocr_votes: dict[str, list[float]] = defaultdict(list)
-        self._tops: dict[int, tuple[str | None, float]] = {}  # per title read (its ts): the best candidate (weak consensus)
+        self._tops: dict[int, tuple[str | None, float]] = {}  # per title read (ts): its sole candidate
         self.shown: str | None = None  # the map the rest of the app holds (whoever published it)
         self._state = MatchState.OFFLINE
         self._left_trial_ns: int | None = None  # IN_MATCH was left then and no map has come since

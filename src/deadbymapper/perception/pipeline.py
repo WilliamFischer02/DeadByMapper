@@ -23,7 +23,7 @@ dead - the language-free bar must not keep a repair alive through a RECOVER bar.
 
 Checkpoints (checkpoints.py, m14): every generator / gate switch / hook the player stands at, ONE per visit,
 in ``FrameResult.checkpoints``. Evidence: the action label (one read is enough - no debounce), the offer row
-"REPAIR" / "OPEN ESCAPE" at the bottom centre (2 Hz, behind a cheap ink gate) - the prompt alone means the
+"REPAIR" / "OPEN ESCAPE" at the bottom centre (3 Hz, behind a cheap ink gate) - the prompt alone means the
 player is within arm's reach. The bar keeps a visit alive, never opens one. Only in a trial that began on
 screen (not SPECTATE), never after the own death / escape; movement keys (``on_move``) decide a pause.
 

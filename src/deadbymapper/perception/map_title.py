@@ -17,7 +17,7 @@ chat line that happens to contain a map name must neither identify a map nor be 
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
@@ -43,6 +43,7 @@ WEAK_MIN = 60.0
 # >= UNLISTED_AGREE) give an id derived from a hash of the line - the text itself is never kept or stored. Grass
 # fragments of a known title do not agree with each other and give nothing (2026-12-14_210756).
 UNLISTED_READS = 3
+TRUNCATED_EXTRA = 0.16  # how much wider the second look is when the title may be cut off by the box
 UNLISTED_LETTERS = 6
 UNLISTED_AGREE = 90.0
 UNLISTED_SALT = "dbm-unlisted-v1|"
@@ -145,12 +146,22 @@ class MapTitleReader:
         self.period_ns = int(1e9 / hz)
         self._last_ns = -(10**18)
         self.reads: list[TitleRead] = []
+        self._prefix_cache: dict[str, bool] = {}
         self.reset()
 
     def reset(self) -> None:
         self.reads.clear()
         self._unmatched: list[str] = []  # normalised unmatched title lines - in memory, this trial only, never stored
         self.title_seen = False  # a title-like line was on screen this trial (an unreadable one included)
+
+    def _longer_names(self, map_id: str) -> bool:
+        """Is another map's name this map's name plus more words (RPD -> RPD East Wing / West Wing)?"""
+        if map_id not in self._prefix_cache:
+            name = normalize_name(self.registry.get(map_id).name)
+            self._prefix_cache[map_id] = any(
+                normalize_name(m.name).startswith(name + " ") for m in self.registry.all() if m.id != map_id
+            )
+        return self._prefix_cache[map_id]
 
     def unlisted_id(self) -> str | None:
         """The id of an unlisted map when this trial's title read clearly as something the registry lacks."""
@@ -180,6 +191,15 @@ class MapTitleReader:
                 break  # as good as a title read gets: the other boxes cannot add anything
         if not any_title:
             return []
+        if out and self._longer_names(out[0].map_id):
+            # the title may run past the box: "RACCOON CITY POLICE STATION EAST WING" ends at 0.51 of the width,
+            # the box at 0.43 (2026-12-14_195606: three RPD maps, no decision). Read once more through a box
+            # TRUNCATED_EXTRA wider - only then: a wider box over grass lost two titles out of two (m14 bench).
+            base = self.region
+            wide = replace(base, w=min(base.w + TRUNCATED_EXTRA, 1.0 - base.x))
+            _t, got, read = self._read(image_bgr, ts_ns, wide)
+            if got and got[0].confidence > out[0].confidence:
+                out, best = got, read
         self.reads.append(best or TitleRead(ts_ns, "", "", None, 0.0, None))
         # the best candidate plus close runners-up (so MapIdentifier can raise MapAmbiguous); far
         # runners-up would only add noise to its votes
