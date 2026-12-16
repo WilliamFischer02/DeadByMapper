@@ -60,6 +60,7 @@ GRID_MARGIN_M = 6.0  # a piece's first sample lies at most this far outside the 
 PATH_STEP_M = 4.0  # one outline point per this much path (autofit OUT_STEP_M)
 MIN_PIECE_M = 3.0  # a piece shorter than this with nothing on it is folded into the gap around it
 SEG_M = 80.0  # a piece is cut into segments of at most this much path (0 = rigid pieces) ...
+MAX_SEGMENTS = 14  # ... and at most about this many in a trial (cost of the longest real trials; docs)
 HEAD_CORE_DEG = 4.0  # ... whose turns differ by a core (turn-rate error over one segment) ...
 HEAD_JUMP_DEG = 20.0  # ... or a jump (heading audit: 10-25 deg; simulator: 15 deg every 40 s) ...
 HEAD_JUMP_RATE_S = 1.0 / 60.0  # ... at this rate (autofit HEADING_JUMP_RATE_S)
@@ -86,7 +87,7 @@ BUILDING_TRUST = 0.2  # the main building usually holds a generator (unverified 
 ANCHOR_MODEL_M = 1.5  # the player's anchor against a rigid piece on a 2 m grid
 LINK_SLACK_M = 3.0  # the gap limit is a speed x time bound; the ends are where the player stood
 LINK_EDGE_M = 3.0  # soft edge beyond it
-GAP_HEAD_EPS = 0.2  # across a gap: the kept heading (Gap.heading_sigma) with this share of "anything" (tuned, docs)
+GAP_HEAD_EPS = 0.2  # across a gap: the kept heading (Gap.heading_sigma) with this share of "anything" (0.05 / 0.2 / 0.4 alike on the tuning seeds)
 SOFT_RADIAL = True  # the gap's soft limit as a Gaussian radial term (False: flat up to the hard limit)
 SOFT_95_SIGMAS = 2.4477  # a 2-D Gaussian holds 95 % within this many sigmas
 GENS_SAME_M = 4.0  # two generator groups of different pieces this close are one generator (re-visited) ...
@@ -325,6 +326,8 @@ class _Seg:
 
 def _segments(inp: RouteInput, edit: RouteEdit | None, exit_t: float | None, groups: Sequence[Any]) -> list[_Seg]:
     pieces = inp.pieces
+    walked = float(sum(inp.length[b - 1] - inp.length[a] for a, b in pieces))
+    seg_m = max(SEG_M, walked / MAX_SEGMENTS) if SEG_M > 0 else 0.0  # cost: a long trial gets longer segments
     gap_of: list[Gap | None] = [None]
     if len(pieces) > 1:
         # the gap between piece k-1 and k: the one that starts at or after the end of piece k-1
@@ -358,7 +361,7 @@ def _segments(inp: RouteInput, edit: RouteEdit | None, exit_t: float | None, gro
             # nothing to place: the next gap starts here (its limit grows by this piece's length)
             carry_extra += (g_before.limit_m if g_before is not None else 0.0) + Lp
             continue
-        n_seg = max(1, int(math.ceil(Lp / SEG_M))) if SEG_M > 0 else 1
+        n_seg = max(1, int(math.ceil(Lp / seg_m))) if seg_m > 0 else 1
         cuts = (
             [p0]
             + [
@@ -904,7 +907,7 @@ def _run(
     """The proposals and the posterior spread of the route's place per moment (``ask_next``). The last two runs are
     kept in memory, keyed by the identity of the input objects (the page asks both for one opened trial)."""
     src = ident if ident is not None else (learned_spots, None)
-    consts = (SEG_M, SCALE_BANK, LIST_TRUST, TEMPER, GAP_HEAD_EPS, SOFT_RADIAL)
+    consts = (SEG_M, MAX_SEGMENTS, SCALE_BANK, LIST_TRUST, TEMPER, GAP_HEAD_EPS, SOFT_RADIAL)
     key = (id(inp), id(m), m.id, id(src[0]), src[1], edit, int(limit), exit_t, escaped, terms, consts)
     hit = _RUNS.get(key)
     if hit is not None:
@@ -1242,7 +1245,6 @@ def _radial_log(d: Any, limit: float, soft: float | None) -> Any:
         return hard
     sig = (soft + LINK_SLACK_M) / SOFT_95_SIGMAS
     return hard - 0.5 * (np.asarray(d) / sig) ** 2
-
 
 
 def _cross_terms(

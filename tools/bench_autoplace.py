@@ -64,6 +64,8 @@ from deadbymapper.world.map_model import ExitGateCandidate, MapData, SpawnCandid
 from deadbymapper.world.map_registry import MapRegistry  # noqa: E402
 
 DPC = 0.05
+KEPT_SIGMA_DEG = 14.0  # route_edit.KEPT_HEADING_SIGMA_DEG (lane carry)
+KEPT_OUTLIER = 0.1  # the kept worlds: a carry loses the heading this often
 SPEED_ERR = 0.04  # the route's size: uniform +-4 % per trial (haste 3-10 %, hindered, walk/crouch misread)
 YAW_ERR = 0.05  # mis-calibrated turn rate, uniform +-5 % per trial (the owner's learned sigma is about 7 %)
 RIGHT_M = 8.0
@@ -85,7 +87,7 @@ WRONG_MAP = {  # a different outline of similar size
     "red_forest.mothers_dwelling": "forsaken_boneyard.eyrie_of_crows",
     "ormond.ormond_lake_mine": "decimated_borgo.shattered_square",
 }
-ABLATE = ("outline", "gates", "escape", "learned", "published", "links", "gens_apart", "two_gates")
+ABLATE = ("outline", "gates", "escape", "learned", "published", "links", "gens_apart", "two_gates", "gap_heading")
 # module constants switched for a row: "rigid" = whole pieces (no segments), "scale1" = no size bank
 CONST_ROWS: dict[str, dict[str, Any]] = {"rigid": {"SEG_M": 0.0}, "bank3": {"SCALE_BANK": (0.94, 1.0, 1.06)},
                                          "seg120": {"SEG_M": 120.0}, "seg50": {"SEG_M": 50.0},
@@ -168,7 +170,18 @@ def route_input(td: Any, dpc: float | None = None) -> RouteInput:
     )  # fmt: skip
 
 
-def make_trial(seed: int, reg: MapRegistry, *, extra_gap: bool) -> Trial:
+def kept_turn(rng: np.random.Generator) -> float:
+    """The heading error a carry + hook leaves in the "kept" worlds: N(0, 14 deg), an outlier (anywhere) in 10 %."""
+    if rng.random() < KEPT_OUTLIER:
+        return float(rng.uniform(-180.0, 180.0))
+    return float(rng.normal(0.0, KEPT_SIGMA_DEG))
+
+
+def make_trial(seed: int, reg: MapRegistry, *, extra_gap: bool, world: str = "free") -> Trial:
+    """``world``: "free" - the carried camera is the killer's and the unhook a new view (heading lost, the round-1
+    simulator); "kept" - the counted heading survives carry + hook (N(0, 14 deg), 10 % outliers; lane carry);
+    "kept10" - kept, with the believed turn rate 10 % off. Every gap claims the kept heading (Gap.heading_sigma)."""
+    wrng = np.random.default_rng(seed + 777)  # world draws apart: map, places and plan are the same in every world
     map_id = MAPS[seed % len(MAPS)]
     m = reg.get(map_id)
     base = m.model_copy(
@@ -191,12 +204,17 @@ def make_trial(seed: int, reg: MapRegistry, *, extra_gap: bool) -> Trial:
         duration_s=float(rng.uniform(260, 420)), carry_at_s=carry, end_at_gate=escape,
         escape_m=10.0 if escape else None, power_cue=escape, counter=True,
     )  # fmt: skip
-    rz = replace(Realism.from_names([]), measured_camera=True, carry_turn=True)
+    if world == "free":
+        rz = replace(Realism.from_names([]), measured_camera=True, carry_turn=True)
+    else:
+        rz = replace(Realism.from_names([]), measured_camera=False, carry_turn=True, carry_turn_deg=kept_turn(wrng))
     speed = 4.0 * float(1.0 + rng.uniform(-SPEED_ERR, SPEED_ERR))  # true speed; every solver assumes 4.0 m/s
     res = run_trial_scenario(
         truth, seed=seed, plan=plan, deg_per_count_true=DPC, emit_preamble=False, realism=rz, run_speed=speed
     )
     dpc = DPC * float(1.0 + rng.uniform(-YAW_ERR, YAW_ERR))  # the turn rate the app believes: off by up to YAW_ERR
+    if world == "kept10":
+        dpc = DPC * (1.1 if wrng.random() < 0.5 else 0.9)
     td = track_from_sim(res, dpc, f"sim#{seed}", k_sigma=0.05).data
     inp = route_input(td, dpc)
     exit_t, escaped = inp.exit_t, inp.escaped
@@ -205,11 +223,11 @@ def make_trial(seed: int, reg: MapRegistry, *, extra_gap: bool) -> Trial:
     tx = np.interp(inp.t, t_rel, np.array([p[1] for p in res.truth]))
     ty = np.interp(inp.t, t_rel, np.array([p[2] for p in res.truth]))
     if extra_gap:
-        inp = add_gap(inp, np.random.default_rng(seed + 991))
+        inp = add_gap(inp, np.random.default_rng(seed + 991), turn=None if world == "free" else kept_turn(wrng))
     return Trial(seed, map_id, base, occ, places, td, inp, exit_t, escaped, tx, ty, extra_gap)
 
 
-def add_gap(inp: RouteInput, rng: np.random.Generator, dur: float = 8.0) -> RouteInput:
+def add_gap(inp: RouteInput, rng: np.random.Generator, dur: float = 8.0, turn: float | None = None) -> RouteInput:
     """One more carry: the route frozen for ``dur`` s at a moment the player walks (inside no gap), the rest turned by a
     random angle about the freeze point. The truth walks on (<= 4 m/s), so the limit is 4 m/s x dur."""
     t, x, y = inp.t, inp.x.copy(), inp.y.copy()
@@ -226,13 +244,14 @@ def add_gap(inp: RouteInput, rng: np.random.Generator, dur: float = 8.0) -> Rout
             break
     else:
         return inp
-    a = math.radians(float(rng.uniform(30, 330)))
+    a = math.radians(float(rng.uniform(30, 330)) if turn is None else turn)
     c, s = math.cos(a), math.sin(a)
     dx, dy = x[i1:] - x[i1], y[i1:] - y[i1]
     x[i1:], y[i1:] = x[i0] + c * dx - s * dy, y[i0] + s * dx + c * dy
     x[i0:i1], y[i0:i1] = x[i0], y[i0]
-    gaps = tuple(sorted((*inp.gaps, Gap(float(t[i0]), float(t[i1]), "carry", 4.0 * dur)), key=lambda g: g.t0))
-    return RouteInput(t, x, y, inp.length, gaps, inp.stops)
+    g = Gap(float(t[i0]), float(t[i1]), "carry", 4.0 * dur, 0.8 * 4.0 * dur, KEPT_SIGMA_DEG)
+    gaps = tuple(sorted((*inp.gaps, g), key=lambda gp: gp.t0))
+    return replace(inp, x=x, y=y, gaps=gaps)
 
 
 def app_list(tr: Trial, kind: str, rng: np.random.Generator) -> list[Candidate]:
@@ -339,7 +358,15 @@ def run_mine(tr: Trial, m: MapData, learned: list, edit: RouteEdit | None, terms
     if not pl:
         return {"ms": ms, "share": 0.0, "first": False, "all": False, "top3": False, "n": 0}
     rights = [piece_right(tr.inp, p.x, p.y, tr.tx, tr.ty) for p in pl]
+    turn_ok, err = [], []
+    for i0, i1 in tr.inp.pieces:  # the best proposal's turn alone (whatever its place) and its median miss, per piece
+        b = pl[0]
+        q = np.stack([tr.tx[i0:i1], tr.ty[i0:i1]], 1)
+        turn_ok.append(abs(_rot_deg(np.stack([b.x[i0:i1], b.y[i0:i1]], 1), q)) <= RIGHT_DEG)
+        err.append(round(float(np.median(np.hypot(b.x[i0:i1] - tr.tx[i0:i1], b.y[i0:i1] - tr.ty[i0:i1]))), 1))
     return {
+        "turn_ok": turn_ok,
+        "err": err,
         "ms": round(ms, 1),
         "share": pl[0].proposal.share,
         "shares": [p.proposal.share for p in pl],
@@ -375,9 +402,10 @@ def sim(args: argparse.Namespace) -> int:
     for seed in range(args.seed0, args.seed0 + args.seeds):
         extra = bool(seed % 3 == 2) if args.gaps else False
         t_start = time.perf_counter()
-        tr = make_trial(seed, reg, extra_gap=extra)
+        tr = make_trial(seed, reg, extra_gap=extra, world=args.world)
         rec: dict[str, Any] = {
-            "seed": seed, "map": tr.map_id, "pieces": len(tr.inp.pieces), "extra_gap": extra, "escaped": tr.escaped,
+            "world": args.world, "seed": seed, "map": tr.map_id, "pieces": len(tr.inp.pieces), "extra_gap": extra,
+            "escaped": tr.escaped,
             "gens": sum(1 for s in tr.inp.stops if s[2] == "generator"), "dur": float(tr.inp.t[-1]),
         }  # fmt: skip
         rng = np.random.default_rng(seed + 31337)
@@ -388,6 +416,14 @@ def sim(args: argparse.Namespace) -> int:
         other = reg.get(WRONG_MAP[tr.map_id]).model_copy(update={"expected": None})
         wm = run_mine(tr, other, [], None, ap.DEFAULT_TERMS)
         rows["mine/wrongmap"] = {"share": wm["share"], "ms": wm["ms"]}
+        if args.baseline:  # round 1: a gap is a free turn, flat up to the hard limit
+            with const({"SOFT_RADIAL": False}):
+                fr = replace(ap.DEFAULT_TERMS, gap_heading=0.0)
+                for k in ("none", "pool", "miss25", "shuffled"):
+                    rows[f"free/{k}"] = run_mine(tr, tr.base, lists[k], None, fr)
+                for lk in ("none", "miss25"):
+                    edit = anchors_for(tr, 3, np.random.default_rng(seed * 10 + 3))
+                    rows[f"free-anchors3/{lk}"] = run_mine(tr, tr.base, lists[lk], edit, fr)
         if args.ablate:
             for term in ABLATE:
                 terms = replace(ap.DEFAULT_TERMS, **{term: 0.0})
@@ -400,7 +436,7 @@ def sim(args: argparse.Namespace) -> int:
                             rows[f"ablate/trust1-{lk}"] = run_mine(tr, tr.base, lists[lk], None, ap.DEFAULT_TERMS)
         if args.anchors:
             for lk in ("none", "miss25"):
-                for k in (1, 2, 3):
+                for k in (int(v) for v in args.anchor_k.split(",")):
                     edit = anchors_for(tr, k, np.random.default_rng(seed * 10 + k))
                     rows[f"anchors{k}/{lk}"] = run_mine(tr, tr.base, lists[lk], edit, ap.DEFAULT_TERMS)
         if args.today:
@@ -725,6 +761,9 @@ def main() -> int:
     s.add_argument("--no-today", dest="today", action="store_false")
     s.add_argument("--no-gaps", dest="gaps", action="store_false")
     s.add_argument("--autofit", action="store_true")
+    s.add_argument("--world", choices=("free", "kept", "kept10"), default="free")
+    s.add_argument("--baseline", action="store_true")
+    s.add_argument("--anchor-k", default="1,2,3")
     r = sub.add_parser("report")
     r.add_argument("jsonl")
     c = sub.add_parser("cost")
