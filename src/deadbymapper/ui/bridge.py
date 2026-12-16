@@ -21,8 +21,6 @@ from ..app import App, AppSnapshot
 from ..config.paths import overlays_dir
 from ..core.events import (
     MatchState,
-    PlayerStatus,
-    PoseStatus,
     Role,
     UserFix,
     UserHeadingFix,
@@ -50,7 +48,7 @@ from .playback import (
 )
 from .quality import checkpoints_of, quality_view
 from .views.calibration import DPC_MAX, DPC_MIN, calibration_view_dict, parse_turn_rate
-from .views.common import _f, _i, _plain, _r
+from .views.common import _f, _i, _plain
 from .views.finds import (
     BASEMENT_AREA_M,
     MAPPED_STATUSES,
@@ -65,6 +63,18 @@ from .views.finds import (
 from .views.health import chips_view, link_view
 from .views.learning import FOOTAGE_GB, activity_view, learn_view_dict, map_training
 from .views.library import TEST_GROUP, library_view, pickable_maps
+from .views.live import (
+    beat_at,
+    crumbs_view,
+    gates_view,
+    gens_view,
+    hud_view,
+    hyp_view,
+    player_view,
+    route_points_view,
+    terror_view,
+    trail_view,
+)
 from .views.map3d_layers import (
     EMPTY_MAP3D,
     _inside,
@@ -131,7 +141,6 @@ log = logging.getLogger(__name__)
 
 
 SETTINGS_SAVE_DELAY_MS = 600  # slider drags write settings.json once, after the hand stops
-ROUTE_POINTS = 360  # post-match route: enough for a smooth polyline, cheap for the scene graph
 MODE_BY_STATE = {
     MatchState.LOADING: "loading",
     MatchState.IN_MATCH: "match",
@@ -141,17 +150,6 @@ MODE_BY_STATE = {
 
 # F9 / F10 / F8: how long the pane confirms a press ("Generator noted"), long enough for one glance.
 MARK_FLASH_S = 2.0
-BEAT_LOW = 0.45  # the heartbeat meter's low between beats
-
-
-def beat_at(t_ms: float, bpm: float) -> float:
-    """The beat at ``t_ms``: one per 60 / bpm s, 110 ms at full, then down to BEAT_LOW (OutCubic); 0.05 steps."""
-    period = 60000.0 / max(bpm, 30.0)
-    ph = t_ms % period
-    if ph < 110.0:
-        return 1.0
-    u = min(1.0, (ph - 110.0) / max(220.0, period - 110.0))
-    return round((1.0 - (1.0 - BEAT_LOW) * (1.0 - (1.0 - u) ** 3)) * 20.0) / 20.0
 
 
 AROUND_FADE_S = 0.3  # the "around you" view's fade-out (250 ms in QML) and a little: its content stays that long
@@ -400,36 +398,8 @@ class AppBridge(QObject):
         self._set("link", link_view(snap), self.linkChanged)
         self._set("chips", chips_view(snap), self.chipsChanged)
         self._set("map", self._map(snap), self.mapChanged)
-        self._set(
-            "gens",
-            [
-                {
-                    "id": g.id,
-                    "x": _f(g.x),
-                    "y": _f(g.y),
-                    "state": g.state,
-                    "sigma": _f(g.sigma_m, -1.0),
-                    "fixed": bool(g.fixed),
-                    "rank": _i(g.recommended_rank or 0),
-                }
-                for g in m.gens
-            ],
-            self.gensChanged,
-        )
-        self._set(
-            "gates",
-            [
-                {
-                    "id": g.id,
-                    "x": _f(g.x),
-                    "y": _f(g.y),
-                    "state": g.state,
-                    "facing": _f(g.facing_deg, -1.0),
-                }
-                for g in m.gates
-            ],
-            self.gatesChanged,
-        )
+        self._set("gens", gens_view(m.gens), self.gensChanged)
+        self._set("gates", gates_view(m.gates), self.gatesChanged)
         self._set("player", self._player(snap), self.playerChanged)
         self._set("regions", regions_view(m.pose), self.regionsChanged)
         self._refresh_around(snap, mode)
@@ -448,11 +418,12 @@ class AppBridge(QObject):
             self._mark_seen = m.mark_seq
             self._mark_until = time.monotonic() + MARK_FLASH_S
         if self._tick % 3 == 0 or new_mark:
-            self._set("trail", self._route_view() if mode == "review" else self._trail(m), self.trailChanged)
+            trail = self._route_view() if mode == "review" else trail_view(m.pose, self._app.localizer)
+            self._set("trail", trail, self.trailChanged)
             pose = m.pose
             if pose is not None and pose.relative:
                 path = list(self._app.localizer.rel_path[-300:])  # slice copy: safe across threads (GIL)
-                self._set("crumbs", [{"x": _f(x, 0.0, 2), "y": _f(y, 0.0, 2)} for _t, x, y in path], self.crumbsChanged)
+                self._set("crumbs", crumbs_view(path), self.crumbsChanged)
             elif self._s["crumbs"]:
                 self._set("crumbs", [], self.crumbsChanged)
             view = discovered_view(m.discovered, pose, m.gens, m.gates)
@@ -465,38 +436,14 @@ class AppBridge(QObject):
                 noted["word"] = ar.tally_word(m.discovered, self._drawn, _i(m.segment), m.segment_cause)
             self._set("noted", {**noted_view(m.discovered, self._drawn), **noted}, self.notedChanged)
         if self._tick % 6 == 0:
-            p = m.pose
-            hyp = []
-            if p is not None and p.status in (PoseStatus.SEARCHING, PoseStatus.CONVERGING, PoseStatus.LOST):
-                hyp = [
-                    {"x": _r(x, 0.5), "y": _r(y, 0.5), "w": _f(w, 0.0, 2)}
-                    for x, y, w in p.hypotheses[1:]
-                    if _f(w) > 0.06 and _f(x, -1.0) != -1.0 and _f(y, -1.0) != -1.0
-                ]
-            self._set("hyp", hyp, self.hypothesesChanged)
-        t = m.terror
-        terror = (
-            {
-                "active": True,
-                "tier": max(0, min(3, _i(t.tier))),
-                "inner": _f(t.inner_m, 0.0, 2),
-                "outer": _f(t.outer_m, 0.0, 2),
-                "chase": bool(t.in_chase),
-                "bpm": _f(t.bpm, 0.0, 1),
-                "lullaby": bool(t.lullaby),
-                # False: presence/intensity only - never show a distance in metres for it
-                "calibrated": bool(getattr(t, "calibrated", False)),
-            }
-            if t is not None and _f(t.age_s, 99.0) < 3.0
-            else {"active": False}
-        )
+            self._set("hyp", hyp_view(m.pose), self.hypothesesChanged)
+        terror = terror_view(m.terror)
         self._set("terror", terror, self.terrorChanged)
         # the heartbeat's beat, stepped at 10 Hz IN this refresh: it lands in the same frame as everything else the
         # tick changes, so the pane still repaints at most 30 times a second (a QML tween or timer would add its own)
         if self._tick % 3 == 0:
             bpm = _f(terror.get("bpm"), 0.0) if terror.get("active") and not terror.get("chase") else 0.0
             self._set("heartBeat", beat_at(time.monotonic() * 1000.0, bpm) if bpm > 0 else 1.0, self.heartBeatChanged)
-        top = m.strategy.ranking[0] if m.strategy and m.strategy.ranking else None
         flashing = time.monotonic() < self._mark_until and m.match_state == MatchState.IN_MATCH
         if m.match_state == MatchState.IN_MATCH:
             self._last_elapsed = _i(_f(m.match_elapsed_s))  # kept after the trial for the "Last trial" card
@@ -504,36 +451,16 @@ class AppBridge(QObject):
         if last is not None and (last.cue, last.ts_ns) != self._cue_key:
             self._cue_key = (last.cue, last.ts_ns)
             self._cue_seq += 1
-        self._set(
-            "hud",
-            {
-                "gensRemaining": _i(m.gens_remaining, -1) if m.gens_remaining is not None else -1,
-                # False: counted down from 5 by trial sounds; the HUD counter has not confirmed it yet
-                "gensConfirmed": bool(m.gens_counter_seen),
-                "gatesPowered": bool(m.gates_powered),
-                "survivorsLost": _i(m.survivors_lost),
-                "outcome": m.outcome,
-                "playerStatus": m.player_status.value if m.player_status != PlayerStatus.UNKNOWN else "",
-                "lastCue": last.cue if last is not None else "",
-                "cueSeq": self._cue_seq,
-                "gensDone": sum(1 for g in m.gens if g.state == "completed"),
-                "elapsed": self._last_elapsed,
-                "next": top.gen_id if top else "",
-                "nextReason": top.reasons[0] if top else "",
-                "interaction": m.active_interaction.value if m.active_interaction else "",
-                "calibrated": bool(snap.calibrated),
-                "ambiguous": list(snap.ambiguous_maps),
-                "trialManual": bool(m.manual_trial),
-                "inTrial": m.match_state == MatchState.IN_MATCH,
-                # the last F9 / F10 / F8 press, confirmed on the pane for MARK_FLASH_S ("" = nothing to show)
-                "markSeq": _i(m.mark_seq),
-                "markFlash": m.mark_kind if flashing else "",
-                "markWhere": mark_where(m.discovered, m.mark_find, self._drawn, self._s["discovered"]["frame"])
-                if flashing
-                else "",
-            },
-            self.hudChanged,
+        hud = hud_view(
+            m,
+            snap,
+            cue_seq=self._cue_seq,
+            elapsed=self._last_elapsed,
+            flashing=flashing,
+            drawn=self._drawn,
+            frame=self._s["discovered"]["frame"],
         )
+        self._set("hud", hud, self.hudChanged)
         map_id = m.map.id if m.map is not None else ""
         if self._tick % 30 == 1 or map_id != self._underlay_map:
             self._underlay_map = map_id
@@ -551,44 +478,8 @@ class AppBridge(QObject):
         key = (len(path), path[-1][0] if path else -1.0)
         if key != self._route_key:
             self._route_key = key
-            step = max(1, math.ceil(len(path) / ROUTE_POINTS))
-            pts = path[::step]
-            if path and pts[-1] != path[-1]:
-                pts.append(path[-1])
-            self._route = [{"x": _f(x, 0.0, 2), "y": _f(y, 0.0, 2)} for _t, x, y in pts] if len(pts) > 1 else []
+            self._route = route_points_view(path)
         return self._route
-
-    def _trail(self, m: Any) -> list[dict[str, float]]:
-        """Recent route = the dead-reckoned breadcrumb mapped through the CURRENT hypothesis.
-        Smooth by construction (no estimator jitter) and it snaps as a whole if the lock changes.
-        Round 4: only where the pane may draw a dot (``display`` "dot", or "" from an ungoverned pose), and
-        through ``Localizer.route_points`` - the route at the turn scale the estimate uses."""
-        p = m.pose
-        if p is None or p.relative or p.psi_deg is None or p.rel_xy is None or p.status not in MAPPED_STATUSES:
-            return []
-        if getattr(p, "display", "") in ("none", "area"):
-            return []  # an area is not a place: no crisp line through one of its guesses
-        route = getattr(self._app.localizer, "route_points", None)
-        if callable(route):
-            pts = route()
-            if len(pts) >= 2:
-                return [{"x": _f(x, 0.0, 2), "y": _f(y, 0.0, 2)} for x, y in pts]
-        path = list(self._app.localizer.rel_path[-400:])  # ~40 s of movement at 10 Hz
-        if len(path) < 2:
-            return []
-        psi = math.radians(_f(p.psi_deg))
-        c, s = math.cos(psi), math.sin(psi)
-        rx, ry = _f(p.rel_xy[0]), _f(p.rel_xy[1])
-        px, py = _f(p.x, float("nan")), _f(p.y, float("nan"))
-        if not (math.isfinite(px) and math.isfinite(py)):
-            return []
-        step = max(1, len(path) // 160)
-        out = [
-            {"x": _f(c * (x - rx) - s * (y - ry) + px, 0.0, 2), "y": _f(s * (x - rx) + c * (y - ry) + py, 0.0, 2)}
-            for _t, x, y in path[::step]
-        ]
-        out.append({"x": round(px, 2), "y": round(py, 2)})
-        return out
 
     def _map(self, snap: AppSnapshot) -> dict[str, Any]:
         # 30 times a second: rebuilt only when the map object changes (the detail layer has hundreds
@@ -942,54 +833,8 @@ class AppBridge(QObject):
             return None
 
     def _player(self, snap: AppSnapshot) -> dict[str, Any]:
-        p = snap.match.pose
-        if p is None:
-            return {
-                "status": "no_map",
-                "x": 0.0,
-                "y": 0.0,
-                "heading": -1.0,
-                "sigma": -1.0,
-                "conf": 0.0,
-                "relative": True,
-                "display": "none",
-                "switchSeq": 0,
-                "reason": "",
-            }
-        x, y = _f(p.x, float("nan")), _f(p.y, float("nan"))
-        display = str(getattr(p, "display", "") or "")
-        relative = bool(p.relative) or not (math.isfinite(x) and math.isfinite(y))  # no usable fix: breadcrumb
-        # Round 4: "area" / "none" = the pane may not draw a dot. MapCanvas reads ``display`` itself: soft
-        # regions (``bridge.regions``) for "area", nothing of the player for "none", plus ``reason``.
-        heading = _f(p.heading_deg, -1.0)
-        if display in ("area", "none") and self._s["map"].get("w"):
-            # nothing of the player's position is drawn on a map under "area" / "none" (soft regions come from
-            # bridge.regions, "around you" from bridge.aroundAt): the dict changes only with what IS shown, and
-            # the pane repaints only when its content changes (perf review: a `player` emit on every pose)
-            return {
-                "display": display,
-                "switchSeq": _i(getattr(p, "switch_seq", 0)),
-                "reason": str(getattr(p, "reason", "") or ""),
-                "status": p.status.value,
-                "x": 0.0,
-                "y": 0.0,
-                "heading": -1.0,
-                "sigma": -1.0,
-                "conf": 0.0,
-                "relative": relative,
-            }
-        return {
-            "display": display,
-            "switchSeq": _i(getattr(p, "switch_seq", 0)),
-            "reason": str(getattr(p, "reason", "") or ""),
-            "status": p.status.value,
-            "x": round(x, 2) if math.isfinite(x) else 0.0,
-            "y": round(y, 2) if math.isfinite(y) else 0.0,
-            "heading": round(heading % 360.0, 1) if heading >= 0 and _f(p.heading_sigma_deg, 180.0) < 60 else -1.0,
-            "sigma": _f(p.sigma_m, -1.0, 2),
-            "conf": _f(p.confidence, 0.0, 2),
-            "relative": relative,
-        }
+        # a method on purpose: tests call it on a stand-in with ``_s``, and qa_scenes' bridge overrides it
+        return player_view(snap.match.pose, self._s["map"].get("w"))
 
     def _library(self, snap: AppSnapshot) -> dict[str, Any]:
         reg = self._app.registry
