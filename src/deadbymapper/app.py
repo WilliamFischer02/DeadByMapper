@@ -41,6 +41,7 @@ from .core.events import (
     MatchState,
     MatchStateChanged,
     MotionObserved,
+    PlaceObserved,
     PlayerStatusObserved,
     PoseEstimate,
     ScreenObserved,
@@ -105,6 +106,7 @@ REDERIVED_IN_MEDIA_REPLAY: tuple[type, ...] = (
     GenCounterObserved,
     InteractionObserved,
     PlayerStatusObserved,
+    PlaceObserved,
     MotionObserved,
     HeadingAnchorObserved,
     TerrorRadiusObserved,
@@ -524,6 +526,7 @@ class App:
                 gate_models=self._gate_models,
                 # where the HUD layout decided at another aspect ratio is kept (per resolution and HUD scale)
                 calibration_dir=user_dir() / "calibration",
+                keymap=self.keymap,  # the vault / pallet key as bound (player_acts.py reads around its presses)
             )
             self.services.add(self.perception)
         pipeline = getattr(self.audio, "pipeline", None)

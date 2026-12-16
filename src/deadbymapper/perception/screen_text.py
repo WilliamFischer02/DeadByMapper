@@ -154,7 +154,13 @@ class TextSpotter:
             raise PermissionError(f"region {region.name!r} holds player names and is never OCR'd")
         if not self.available:
             return []
-        crop = self._crop(image_bgr, region)
+        return self._read_crop(self._crop(image_bgr, region), region, binarize=binarize)
+
+    def _read_crop(self, crop: np.ndarray, region: Region, *, binarize: bool = False) -> list[str]:
+        if region.never_ocr:
+            raise PermissionError(f"region {region.name!r} holds player names and is never OCR'd")
+        if not self.available:
+            return []
         if crop.size == 0:
             return []
         if binarize:
@@ -179,6 +185,22 @@ class TextSpotter:
         found = find_phrases(self._read(image_bgr, region), vocab)
         if not found and binarize_fallback:
             found = find_phrases(self._read(image_bgr, region, binarize=True), vocab)
+        return found
+
+    def masked_crop(self, image_bgr: np.ndarray, region: Region) -> np.ndarray:
+        """The region's pixels with every possible place of a player name blacked out - a view or a copy:
+        ``.copy()`` it to keep it. For readers that must read a moment LATER (perception/player_acts.py)."""
+        if region.never_ocr:
+            raise PermissionError(f"region {region.name!r} holds player names and is never OCR'd")
+        return self._crop(image_bgr, region)
+
+    def phrases_in_crop(
+        self, crop_bgr: np.ndarray, region: Region, vocab: tuple[str, ...], *, binarize_fallback: bool = False
+    ) -> tuple[str, ...]:
+        """``phrases`` on a crop made by ``masked_crop`` (same region): the names are already blacked out."""
+        found = find_phrases(self._read_crop(crop_bgr, region), vocab)
+        if not found and binarize_fallback:
+            found = find_phrases(self._read_crop(crop_bgr, region, binarize=True), vocab)
         return found
 
     def lines(self, image_bgr: np.ndarray, region: Region) -> list[str]:
