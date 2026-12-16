@@ -1,4 +1,8 @@
-"""A route whose generators were moved one by one (Routes page): the path between them follows.
+"""A route whose generators were moved one by one (the old Routes page): the path between them follows.
+
+RETIRED for drawing and learning (M16: ``route_solve`` draws, ``layout_learning`` learns from keyframes). It stays
+only for the ``leg_review`` / ``leg_footage`` learners, whose evidence is defined on these knots and legs (changing
+that is a learner version bump: the lead's call). Old labels are read with ``old_labels``.
 
 The player's placement (offset, turn, size) puts the WHOLE dead-reckoned route on the map. On top of it the
 player can move single stops to where they really were. Each moved stop is a ``Pin`` in MAP metres; every
@@ -28,48 +32,18 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
+from .old_labels import PIN_KINDS, PIN_MATCH_S, Pin, pins_from
+
+__all__ = ["KNOT_KINDS", "PIN_MATCH_S", "Bend", "Knot", "Leg", "Pin", "pins_from", "stop_groups"]
+
 F64 = NDArray[np.float64]
 
-KNOT_KINDS = ("generator", "exit_gate")  # stops that can be moved on their own
-PIN_MATCH_S = 2.0  # a pin belongs to the stop of its kind that begins within this time of it
+KNOT_KINDS = PIN_KINDS  # stops that can be moved on their own
 SAME_STOP_M = 1.5  # stops with less path than this between them are one visit (the player never left)
 LEG_SCALE = (0.5, 2.0)  # the stretch of one leg; the rest is spread along it
 # A leg that ends near where it began has no direction to compare: below the first distance (m) it is not
 # turned or stretched at all, from the second on fully - in between it fades, so a drag never makes it jump.
 LEG_DIRECTION_M = (2.0, 6.0)
-MAX_PINS = 64
-
-
-@dataclass(frozen=True, slots=True)
-class Pin:
-    """The player's word: the stop that began at trial second ``t`` was at (x, y) on the map."""
-
-    t: float
-    what: str
-    x: float
-    y: float
-
-    def to_json(self) -> dict[str, Any]:
-        return {"t": round(self.t, 2), "what": self.what, "x": round(self.x, 2), "y": round(self.y, 2)}
-
-
-def pins_from(items: Any) -> tuple[Pin, ...]:
-    """Pins from a label file or the page; anything that is not one is dropped. One per moment, the last wins."""
-    out: dict[float, Pin] = {}
-    for raw in items if isinstance(items, (list, tuple)) else []:
-        it = raw.to_json() if isinstance(raw, Pin) else raw
-        if not isinstance(it, dict):
-            continue
-        try:
-            p = Pin(float(it["t"]), str(it.get("what", "generator")), float(it["x"]), float(it["y"]))
-        except (KeyError, TypeError, ValueError):
-            continue
-        if p.what in KNOT_KINDS and all(math.isfinite(v) for v in (p.t, p.x, p.y)) and p.t >= 0.0:
-            out.pop(round(p.t, 2), None)
-            out[round(p.t, 2)] = p
-    return tuple(list(out.values())[-MAX_PINS:])
-
-
 @dataclass(frozen=True, slots=True)
 class Knot:
     t: float

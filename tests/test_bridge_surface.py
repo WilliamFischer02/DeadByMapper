@@ -5,7 +5,7 @@ Pinned in ``tests/fixtures/bridge_surface.json``:
     * every Property (name, type, notify signal, constant), every Signal and every Slot signature, read through
       the QMetaObject of an AppBridge built on a DEMO app and on a hand-made AppSnapshot (both must agree);
     * the value of every property for six fixed snapshots (menu, estimate, lock, "around you", area, review), and
-      the results of the pure slots (routeMap, map3dFor, parseTurnRate, checkPlacement, bendRoute) - as a SHA-256
+      the results of the pure slots (routeMap, map3dFor, parseTurnRate, checkPlacement) - as a SHA-256
       of their canonical JSON (timings, the ``ms`` keys, left out).
 
 The fake app is deterministic: a manual clock, a frozen snapshot, a localizer and model that only hand back fixed
@@ -446,7 +446,6 @@ def _slot_results(bridge: Any) -> dict[str, str]:
             bridge.parseTurnRate("9", "deg"),
         ],
         "checkPlacement(unknown)": bridge.checkPlacement("x#1", 0.0, 0.0, 0.0),
-        "bendRoute(unknown)": bridge.bendRoute("x#1", 0.0, 0.0, 0.0, 1.0, []),
     }
     return {k: _digest(v) for k, v in out.items()}
 
