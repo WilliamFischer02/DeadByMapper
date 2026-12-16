@@ -1218,7 +1218,7 @@ sizes calibrated). It is deaf for a third of the moments: across a flick of 150-
 correlation cannot follow flicks" limit of the heading audit, again. The jumps on untouched footage (0.02-0.08
 per minute) may be real heading losses (the heading audit measured 10-25 deg within a minute) or false; nothing
 tells them apart. Hence `PICTURE_CAUSES` stays OFF: the picture is a sentence beside the review ("At 3:12 the
-picture turned 35 degrees without the mouse (+- 3, 30 views)"), the leg's cause stays the events' own.
+picture turned about 35 degrees without the mouse"; it never says that the picture AGREES - silence proves nothing at this recall), the leg's cause stays the events' own.
 
 Cost: measuring 25-44 s per 150 s of trial at nice 15 with two threads (0.17-0.29 s per trial second); the check
 itself 30-150 ms per stretch. End to end on 4 real trials (pins turned 35 deg after the second generator, so 8

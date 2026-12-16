@@ -171,7 +171,7 @@ def picture_cause(leg: dict[str, Any]) -> None:
         return
     leg["cause"] = "picture_turn"
     base = str(leg.get("text") or "").split(": ", 1)[0]
-    pt = str(leg.get("picture_text") or "")
+    pt = str(leg.get("picture_text") or "").removeprefix("Footage: ")
     leg["text"] = f"{base}: {pt[:1].lower()}{pt[1:]}" if base and pt else pt
 
 

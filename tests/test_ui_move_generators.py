@@ -46,6 +46,15 @@ def _review_like_the_digest_does(store, session_dir) -> None:
     store.write_evidence(NAME, SID, LegReviewLearner.version, items)
 
 
+def _footage_like_the_digest_does(store, session_dir) -> None:
+    from deadbymapper.learning.learners.leg_footage import NAME, LegFootageLearner, footage_session
+    from deadbymapper.learning.session import SessionData
+
+    reviews = store.evidence_doc("leg_review", SID)["items"]
+    items = footage_session(store, SessionData(session_dir), [_two_generators()], reviews, [])
+    store.write_evidence(NAME, SID, LegFootageLearner.version, items)
+
+
 @pytest.mark.gui
 def test_a_generator_is_dragged_the_path_follows_and_it_is_saved(qt, live):  # noqa: F811
     import os
@@ -171,7 +180,13 @@ def test_a_generator_is_dragged_the_path_follows_and_it_is_saved(qt, live):  # n
         _pump(qt, bridge, 2)
         text = bridge.routes["items"][0]["reviews"][0]["text"]
         assert text.startswith("Between generator 1 and generator 2 ")
-        assert dash.findChild(QObject, "placementSummary").property("text") == text  # generator 1 is selected
+        line = dash.findChild(QObject, "placementSummary")  # generator 1 is selected; its footage is still owed
+        assert line.property("text") == text + " Looking at the footage…"
+        _footage_like_the_digest_does(live.knowledge, recordings_dir() / SID)
+        bridge.refreshRoutes()
+        assert _wait(qt, bridge, lambda: bridge.routes["items"][0]["reviews"][0]["footage"])
+        _pump(qt, bridge, 2)
+        assert line.property("text") == text + " Footage: the video of this trial is gone."
         # "put back": the stop returns to the recorded route
         x, y = where(34.0)
         QTest.mouseClick(dash, Qt.LeftButton, Qt.NoModifier, pixel(x, y))

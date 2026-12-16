@@ -97,19 +97,23 @@ Item {
 
     // why the path was off around the selected generator, or how many stretches were looked at: what the app
     // found in the recording once generators were moved and saved (learning/learners/leg_review.py)
+    // only while the app is at it or about to be: a deleted recording is never looked at again
+    readonly property bool learning: {
+        var lv = bridge.learn || ({})
+        return lv.auto !== false && (lv.pending > 0 || lv.digestState === "digesting" || lv.digestState === "waiting")
+    }
+    function stretch(r) {
+        return r.text + (r.footage ? " " + r.footage : r.look && learning ? " Looking at the footage…" : "")
+    }
     readonly property string reviewLine: {
         if (!sel || changed) return ""
         var rv = sel.reviews || [], i
-        if (sel.reviewPending === true) {
-            // only while the app is at it or about to be: a deleted recording is never looked at again
-            var lv = bridge.learn || ({})
-            return lv.auto !== false && (lv.pending > 0 || lv.digestState === "digesting" || lv.digestState === "waiting")
-                ? "Looking for why the path was off between the generators you moved…" : ""
-        }
+        if (sel.reviewPending === true)
+            return learning ? "Looking for why the path was off between the generators you moved…" : ""
         if (!rv.length) return ""
         if (placer.selT >= 0) {
-            for (i = 0; i < rv.length; ++i) if (Math.abs(rv[i].t1 - placer.selT) < 0.05) return rv[i].text
-            for (i = 0; i < rv.length; ++i) if (Math.abs(rv[i].t0 - placer.selT) < 0.05) return rv[i].text
+            for (i = 0; i < rv.length; ++i) if (Math.abs(rv[i].t1 - placer.selT) < 0.05) return stretch(rv[i])
+            for (i = 0; i < rv.length; ++i) if (Math.abs(rv[i].t0 - placer.selT) < 0.05) return stretch(rv[i])
         }
         var right = 0, unsure = 0
         for (i = 0; i < rv.length; ++i) {
@@ -273,8 +277,8 @@ Item {
             id: body
             anchors.fill: parent
             readonly property int gap: 16
-            // two lines once generators were moved: the reason a stretch was off is a whole sentence
-            readonly property int summaryH: page.sel !== null && ((page.sel.start.pins || []).length > 1 || page.lost > 0) ? 32 : 18
+            // three lines once generators were moved: why a stretch was off, and what its footage shows
+            readonly property int summaryH: page.sel !== null && ((page.sel.start.pins || []).length > 1 || page.lost > 0) ? 46 : 18
             readonly property int bottomH: summaryH + 8 + 32
             readonly property int mainH: height - bottomH - 12
             // side by side down to the smallest window (568 px here): stacked, the map would be a strip
@@ -415,7 +419,7 @@ Item {
                 height: body.summaryH
                 verticalAlignment: Text.AlignVCenter
                 wrapMode: Text.WordWrap
-                maximumLineCount: body.summaryH > 18 ? 2 : 1
+                maximumLineCount: body.summaryH > 18 ? 3 : 1
                 elide: Text.ElideRight
                 text: page.busy ? "Saving and re-learning the map…"
                     : (page.rs.detail || "") !== "" ? page.rs.detail

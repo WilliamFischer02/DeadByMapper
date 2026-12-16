@@ -272,27 +272,31 @@ def leg_windows(t_a: float, t_b: float, end_s: float = END_S) -> list[tuple[str,
 
 
 def picture_sentence(check: dict[str, Any], t_offset_s: float = 0.0) -> str:
-    """One sentence for the page, from a ``PictureCheck.to_json`` (times shown as m:ss of the trial)."""
+    """One sentence for the page, from a ``PictureCheck.to_json`` (times shown as m:ss of the trial). It never says
+    that the picture AGREES: the check finds 30-42 % of known losses (round 8b), silence proves nothing."""
 
     def clock(t: float) -> str:
         t = max(0.0, t + t_offset_s)
         return f"{int(t // 60)}:{int(t % 60):02d}"
 
     if not check.get("video", True):
-        return "The video of this trial is gone, so the picture could not be checked."
+        return "Footage: the video of this trial is gone."
     jumps = check.get("jumps") or []
     if jumps:
         j = max(jumps, key=lambda x: abs(x["size_deg"]))
         no_mouse = abs(j.get("counted_turn_deg", 0.0)) < 5.0
         what = (
-            f"the picture turned {abs(j['size_deg']):.0f} degrees without the mouse"
+            f"the picture turned about {abs(j['size_deg']):.0f} degrees without the mouse"
             if no_mouse
-            else f"the picture and the mouse parted by {abs(j['size_deg']):.0f} degrees"
+            else f"the picture and the mouse parted by about {abs(j['size_deg']):.0f} degrees"
         )
-        return f"At {clock(j['t0'])} {what} (+- {j['sigma_deg']:.0f}, {j['pairs']} views)."  # fmt: skip
+        return f"Footage: at {clock(j['t0'])} {what}."
     if check.get("still_keys_s", 0.0) >= STILL_MIN_S:
         a, _b = check["still_spans"][0]
-        return f"From {clock(a)} the keys were held for {check['still_keys_s']:.0f} s but the picture stood still."
+        held = f"{check['still_keys_s']:.0f} s"
+        return f"Footage: from {clock(a)} the keys were held for {held} but the picture stood still."
+    if check.get("complete") is False:
+        return "Footage: only part of this stretch was looked at, and nothing stood out."
     if check.get("observed", 0.0) < 0.5:
-        return "The picture of this stretch says too little to check the direction."
-    return "The picture agrees with the counted direction here."
+        return "Footage: too little of this stretch can be compared."
+    return "Footage: no moment stood out where the picture and the mouse parted."

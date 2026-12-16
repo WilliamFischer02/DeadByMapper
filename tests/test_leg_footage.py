@@ -48,7 +48,8 @@ def test_clean_footage_says_nothing():
     kfs, shifts, h = synthetic()
     chk = lp.check_window(kfs, shifts, h, 0.0, 60.0)
     assert chk.jumps == [] and chk.observed_frac > 0.9 and abs(chk.drift_deg) < 2.0 and chk.still_spans == []
-    assert lp.picture_sentence(chk.to_json()) == "The picture agrees with the counted direction here."
+    assert lp.picture_sentence(chk.to_json()) == "Footage: no moment stood out where the picture and the mouse parted."
+    assert "only part" in lp.picture_sentence({**chk.to_json(), "complete": False})
 
 
 @pytest.mark.parametrize("deg", [30.0, -25.0])
@@ -60,7 +61,7 @@ def test_lost_counts_are_found_at_their_moment_with_their_size(deg):
     assert j.t0_s - 0.5 <= 31.0 <= j.t1_s + 0.5
     assert abs(j.size_deg + deg) <= 2 * j.sigma_deg + 1.0 and j.cover >= lp.JUMP_MIN_COVER and j.frames > 10
     text = lp.picture_sentence(chk.to_json())
-    assert text.startswith("At 0:2") and f"{abs(deg):.0f} degrees" in text
+    assert text.startswith("Footage: at 0:2") and f"{abs(deg):.0f} degrees" in text
 
 
 def test_keys_held_while_the_picture_stands_still():
@@ -227,7 +228,7 @@ def test_the_pictures_turn_is_evidence_only_until_its_bench_passes(monkeypatch):
     lf.picture_cause(leg)
     assert leg["cause"] == "picture_turn"
     assert leg["text"] == ("Between generator 2 and generator 3 the direction was off by 40 degrees: at 3:10 the "
-                           "picture turned 35 degrees without the mouse (+- 3, 30 views).")  # fmt: skip
+                           "picture turned about 35 degrees without the mouse.")  # fmt: skip
     carried = {"cause": "carried", "turn_cause": "carried", "text": "x", "picture": leg["picture"]}
     lf.picture_cause(carried)
     assert carried["cause"] == "carried"  # the events' own cause is never replaced

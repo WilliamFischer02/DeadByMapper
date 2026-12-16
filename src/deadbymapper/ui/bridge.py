@@ -747,9 +747,11 @@ class RoutesJob:
         if len(getattr(r, "pins", ()) or ()) < 2:
             return out
         try:
+            from ..learning.learners.leg_footage import footage_pending
             from ..learning.learners.leg_review import leg_reviews, leg_reviews_pending
 
-            out["reviews"] = review_lines(leg_reviews(self.knowledge, r.session, r.trial))
+            looking = footage_pending(self.knowledge, r.session, r.trial)
+            out["reviews"] = review_lines(leg_reviews(self.knowledge, r.session, r.trial), footage_pending=looking)
             out["reviewPending"] = leg_reviews_pending(self.knowledge, r.session, r.trial)
         except Exception:  # never the route list's problem
             log.exception("could not read why %s#%s was off", r.session, r.trial)
@@ -792,10 +794,20 @@ class RoutesJob:
                 self._acting = max(0, self._acting - 1)
 
 
-def review_lines(legs: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The checked stretches for the page: trial seconds of both ends, cause and one sentence."""
+def review_lines(legs: list[dict[str, Any]], *, footage_pending: bool = False) -> list[dict[str, Any]]:
+    """The checked stretches for the page: trial seconds of both ends, cause, one sentence - and what the footage of
+    the stretch added to it (``footage``), or that it is still to be looked at (``look``)."""
+    from ..learning.learners.leg_footage import wants_picture
+
     return [
-        {"t0": _f(g.get("t0")), "t1": _f(g.get("t1")), "cause": str(g.get("cause", "")), "text": str(g.get("text", ""))}
+        {
+            "t0": _f(g.get("t0")),
+            "t1": _f(g.get("t1")),
+            "cause": str(g.get("cause", "")),
+            "text": str(g.get("text", "")),
+            "footage": str(g.get("picture_text") or ""),
+            "look": footage_pending and wants_picture(g),
+        }
         for g in legs
     ]
 
