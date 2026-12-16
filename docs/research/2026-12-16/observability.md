@@ -8,9 +8,32 @@ SIMULATION - no recording, no game data was used, and no simulator result is a r
 
 ---------------------------------------------------------------------------------------------------------
 
-## 0. The answer in ten lines
+## 0. The answer in nine points
 
-@@SUMMARY@@
+All numbers are SIMULATION with an ideal observer on the repo's real outlines (section 2), 100 seeds per row.
+1. **The pose is not observable within 90 s on a survivor's evidence, even for an ideal observer.** The best realistic
+   combinations give a correct unique pose by 90 s in 29-32 % of trials (rows C4, H8, K5); only a complete interior
+   map gives 97 %, and none can exist because tiles are random. Realistic target: correct in about half the trials by
+   2-2.5 minutes, an honest "area" before that.
+2. **The outline alone gives ~0 bits in 4 minutes**, at any heading quality (1 deg/min, perfect speed: 0.2 bits). The
+   limit is lack of constraint, not symmetry. Revisits: 0.07-0.11 per 90 s, and they carry no absolute bits.
+3. **Generators**: a repair is worth ~3 bits against a sigma-2 m list, 1 at 5 m, 0.3 at 10 m. A published-quality list
+   (chance level) gives 0.1-1.3 bits in 3 minutes and not one unique run in 300. Generators sit on random tiles, so no
+   list can beat ~5 m (slot level): **the sigma-2 rows are out of reach**.
+4. **Best buy: recognise the main building and the shack** (fixed, unique). With slot-level generator spots they lift
+   correct-by-90 s from 4 % to 29 % and unique-by-4 min from 36 to 86 (K5 vs C10) - the sigma-2 level without a sigma-2
+   list. Only with MEASURED positions: a box 10 m off makes 9 of 27 first locks wrong (K6).
+5. **Second**: heading at 5 deg/min (visual odometry) doubles it (C9 -> C8: 9 -> 19 %); **third**: depth rays + blocked +
+   sightings as second witnesses at checkpoints (C2 -> C8 -> C4: 0 -> 19 -> 32 %). Each alone, on the outline: ~1 bit.
+6. **Wrong locks come from wrong lists, not from symmetry**: 1-3 % of unique runs when every model is right, 9-33 %
+   when 30 % of spots or a landmark are a tile off (M3, H6, M1, K6).
+7. **Learning spots from play** needs 10-20 correctly placed trials per map; with systematic (mirror) placement errors
+   at p >= 0.5 the learned list turns symmetric or mirrored and never gives a correct lock. The owner's placements
+   (chance agreement on 3 of 5 maps) cannot teach a map; ground truth must come first.
+8. **Ground truth, owner alone**: stand in outline corners and press F8 (existing key) in public matches; offline the
+   corner sequence identifies true poses (section 4). One look first at the tutorial bot match (map fixed or not).
+9. **LOCKED** = unique in the outline frame, led by layout-free evidence (outline, main building, shack); evidence on
+   random tiles may only confirm. Show the trial's own local map always, the published map only when LOCKED.
 
 ---------------------------------------------------------------------------------------------------------
 
@@ -140,11 +163,15 @@ fails here fails for every estimator; a row that passes is only a candidate.
   *sightings* = a generator seen at a distance: bearing 10 deg, log-range 0.25 (about 20-25 %), 80 % true / 20 %
   false; *blocked* = "a key held into a wall" with 30 % of blocks at the outer wall (ASSUMPTION: research 2026-12-14
   says ~80 % are against things not in the map); *spawn prior* = 6 spawn spots, sigma 4 m, right in 70 % of trials;
-  *compass mod 90* = heading known modulo 90 deg (an outline wall seen square), *compass 360* = absolute heading.
+  *compass mod 90* = heading known modulo 90 deg (an outline wall seen square), *compass 360* = absolute heading;
+  *unique landmarks* (K rows) = two fixed, unique structures (main building, shack) at simulator-drawn places >= 25 m
+  apart, listed with sigma 3 m; seen at 3-40 m inside the +-45 deg view (a low obstacle hides them 30 % of the time),
+  one reading per landmark at most every 5 s with probability 0.3 per s, bearing 10 deg, log-range 0.25, 90 % true
+  (median 6 readings per 4-minute run; 4 runs in 100 never see one); K6 lists each 10 m from where it stands.
 - **Unique** = >= 0.9 of the posterior inside a 5 m disc. **Wrong** = that disc's centre > 10 m from the truth.
   **Bits** = log2(walkable cells) - entropy of the xy marginal. Thompson has 9728 m2 walkable = 11.2 bits to one 2 m
-  cell; a 5 m disc is ~7 bits, and "unique" (0.9 of the mass in it) was reached at 6-8 bits in the runs. 100 seeds per row (seeds 20000-20099), 240 s per run.
-  Intervals are Wilson 95 %.
+  cell; a 5 m disc is ~7 bits, and "unique" (0.9 of the mass in it) was reached at 6-8 bits in the runs. 100 seeds
+  per row (seeds 20000-20099, the same routes for every row), 240 s per run. Intervals are Wilson 95 %.
 
 ### 2.1 Bits per event
 
@@ -156,8 +183,9 @@ One repair matched against a 14-place list (median over 20 seeds, entropy 11.2-1
 | Badham Preschool | 3.06 | 1.02 | 0.26 |
 
 So a checkpoint is worth log2(places / overlap): about 3 bits at sigma 2 m, 1 bit at 5 m, nothing at 10 m. A unique
-pose needs ~7 bits, and successive checkpoints do not add fully (each one is ambiguous among the same places). **Three precise checkpoints are the minimum, and they come at one per 60-80 s** - so a lock from spots
-alone arrives at 3-4 minutes, never at 90 s. Other sources per 90 s of the "today" route (from the rows below):
+pose needs ~7 bits, and successive checkpoints do not add fully (each one is ambiguous among the same places).
+**Three precise checkpoints are the minimum, and they come at one per 60-80 s** - so a lock from spots alone arrives
+at 3-4 minutes, never at 90 s. Other sources per 90 s of the "today" route (from the rows below):
 outline alone ~0 bits, rays 1 m vs outline ~1.3, a spawn prior ~0.2, rays vs a full interior map ~9.
 
 ### 2.2 Time to a unique pose, and how often it is wrong (Thompson House, 100 seeds per row)
@@ -180,10 +208,11 @@ Outline self-overlap (IoU of the walkable area with itself rotated about its cen
 @@TAB_SYM@@
 
 Two findings. (a) **The symmetry floor is not the binding limit at these horizons**: the outline gives ~0 bits in 4
-minutes on the asymmetric Thompson as on the symmetric Badham (rows R0 / R3: even with 1 deg/min heading and perfect
-speed). A rectangle-ish outline constrains only routes that touch it, and survivors walk between generators, not
+minutes on the asymmetric Thompson as on the symmetric Badham (row R0 on all three; on Thompson R3 adds 1 deg/min
+heading and perfect speed: still 0.2 bits). A rectangle-ish outline constrains only routes that touch it, and survivors walk between generators, not
 along walls. (b) **A spot list breaks the outline's symmetry** (the simulated lists are asymmetric by construction):
-Azarov and Badham do as well as Thompson in every spot row. A REAL list breaks it only if the spots themselves are
+Azarov and Badham do as well as Thompson in every spot row (C4 correct by 90 s: Azarov 43 %, Badham 31 %, Thompson
+32 %). A REAL list breaks it only if the spots themselves are
 not symmetric - a list learned from wrongly placed trials is (section 2.6).
 
 ### 2.4 Revisits
@@ -195,7 +224,42 @@ nothing to recognise.
 
 ### 2.5 The 90-second question
 
-@@NINETY@@
+**No combination of evidence a survivor has reaches a correct unique pose within 90 s in most trials - not even
+for the ideal observer.** Correct unique by 90 s, best rows first (100 seeds each; Thompson unless noted):
+| row | evidence | correct unique by 90 s | unique by 240 s (median time) | first unique wrong |
+|---|---|---|---|---|
+| R11 | rays vs a FULL interior map (does not exist: tiles are random) | 97 % (Azarov 97, Badham 99) | 100 (6 s) | 0 / 100 |
+| C4 | heading 5 + spots **2 m** + blocked + sightings + rays 1 m | 32 % (Azarov 43, Badham 31) | 94 (120 s) | 1 / 94 |
+| H8 | compass mod 90 + heading 1 + spots 2 m + rays 1 m | 29 % | 94 (124 s) | 1 / 94 |
+| K5 | heading 5 + **unique landmarks** 3 m + spots **5 m** + blocked + sightings + rays 1 m | 29 % | 86 (139 s) | 1 / 86 |
+| C8 | heading 5 + spots 2 m + rays 1 m | 19 % | 82 (152 s) | 2 / 82 |
+| C9 | heading today + spots 2 m + rays 1 m | 9 % | 63 (210 s) | 1 / 63 |
+| K4 | compass mod 90 + heading 1 + landmarks + spots 5 m | 8 % | 56 (220 s) | 2 / 56 |
+| K2 | heading 5 + landmarks + spots 5 m | 6 % | 37 (-) | 0 / 37 |
+| C10 | heading 5 + spots 5 m + rays 1 m | 4 % | 36 (-) | 0 / 36 |
+| H4 | compass 90 + heading 1 + spots 2 m + spawn prior | 4 % (Azarov 6, Badham 0) | 74 (194 s) | 3 / 74 |
+| all others | incl. every outline-only, sigma 10 m, published-quality and spawn-only row | 0-2 % | | |
+
+The ~7 bits of a unique pose do not fit into 90 s because a survivor touches ~2 generators in that time and each is
+worth 1-3 bits; the other sources add 1-2 bits per minute. **A realistic target is a correct unique pose in about half of the
+trials by 2-2.5 minutes** (K5 median 139 s, C4 96-130 s), and an honest "area" until then.
+
+**The improvements that matter (paired rows, same seeds):**
+1. **Recognising the unique fixed structures (main building, shack) with VERIFIED positions.** K5 vs C10 (identical
+   but for the landmarks): correct by 90 s 4 % -> 29 %, unique by 240 s 36 -> 86; K2 vs C1: @@C1@@. This is the only
+   way found to reach the C4 level without sigma-2 generator lists (which random tiles rule out, section 3). The
+   catch is row K6: the same evidence with each landmark 10 m from its listed place gives **9 of 27 first locks
+   wrong** (14 runs ever wrong) - the positions must be measured (section 4), not taken from the diagrams.
+2. **Heading at ~5 deg/min (or mod-90 compass + 1 deg/min)** instead of today's jumps: C8 vs C9: 9 % -> 19 % by 90 s,
+   63 -> 82 unique; H8 (compass) 29 %. Heading alone does nothing (outline rows R0, R3: ~0 bits).
+3. **Depth rays + blocked knowledge + generator sightings, together with a spot list**: C2 (spots 2 m alone) 0 % by
+   90 s, 19 unique by 240 s; + rays (C8) 19 % / 82; + blocked + sightings (C4) 32 % / 94. Rays against the outline
+   alone are worth ~1.3 bits in 90 s (R9) - they pay only as a second witness at a checkpoint. @@C3@@
+
+**What adds almost nothing on its own:** a better heading on the outline alone (R0, R3: ~0 bits in 4 min); a spawn prior (R13: 0.1-0.3
+bits; C6 vs C2: 0 % -> 0 % by 90 s); revisits (0.1 per 90 s, no absolute bits); an absolute compass with sigma-5 spots
+(H7: never unique); a published-quality list (P1-P3: 0.1-1.3 bits after 3 minutes, never unique, trusted or not);
+sigma-10 lists (R5: 0.5 bits); @@R4@@
 
 ### 2.6 Learning spots from play (the coordinator's question)
 
@@ -281,7 +345,7 @@ What that does to the evidence (GUESS from the rule, numbers MEASURED in section
 |---|---|---|
 | A. the outline frame | the outer wall (8 m posts), exit gates (on the wall), fixed major tiles (if verified) | yes in principle - but the outline alone gives ~0 bits in 3 minutes (rows R0-R3) and is exactly symmetric on some maps (Azarov 180 deg, Badham 90 deg: section 2.3) |
 | B1. the fixed-structure frame | main building, shack (fixed position, possibly rotated), slot categories | yes - the only unique fixed landmarks; but their positions in our map files are `fixed: false` diagram boxes until verified, and a box 10 m off is row K6 |
-| B2. the random-tile frame | generators, pallets, tile walls (which tile, which rotation: random) | only to slot level (sigma ~5 m); a spot that moved one tile (16 m) with the list claiming 2 m is the M1 / M2 / M3 / H6 rows: **this is where wrong locks come from** |
+| B2. the random-tile frame | generators, pallets, tile walls (which tile, which rotation: random) | only to slot level (sigma ~5 m); a spot that moved one tile (16 m) with the list claiming 2 m is the M1 / M3 / H6 rows: **this is where wrong locks come from** |
 | C. this trial's own frame | the generators found so far, dropped pallets, the route itself | always (it is relative): a local map, no placement claim |
 
 **Proposed definition of "locked" for randomised maps (GUESS, to be benched):**
@@ -329,6 +393,10 @@ So no in-game source of TRUE positions exists. What exists is geometry the playe
 - outline CORNERS: a rectilinear outline has 4-24 of them; standing IN a corner fixes the position to ~1-2 m and the
   heading modulo 90 deg (the two walls), without any detector.
 
+Why this is needed now: the owner's hand placements of one map agree between trials no better than chance on 3 of 5
+maps (section 3), so they are not ground truth, and a list learned from them converges to the mirror on symmetric
+outlines (section 2.6). Truth has to come from geometry the player touches, not from a placement after the fact.
+
 **The cheapest experiment (owner alone, ~45 s per trial, no new code, no new key):**
 0. One look (5 min): in Tutorials, is there a bot match against the AI Trapper, on which map, and is the map the same
    twice in a row (intro title, first frame)? If it is a fixed map, it is the best TEST RANGE there is: same layout
@@ -365,7 +433,7 @@ Ideas in the brief (docs/../BRIEF of M14, the owner's list) that will not delive
 1. **"Try every detected generator against every expected generator place, with drift and slight bending, live and
    offline."** There is no list of expected generator places for any map (CLAUDE.md section 1: "No generator / gate /
    hook spots - they are learned from play"); the published lists are wiki sentences at chance level (section 3), and
-   the P rows (a list of that quality) give @@PROWS@@. With a list of sigma 10 m a repair is worth 0.3 bits, with 5 m
+   the P rows (a list of that quality) give 0.1-1.3 bits after 3 minutes and not one unique run in 300, trusted or not. With a list of sigma 10 m a repair is worth 0.3 bits, with 5 m
    1 bit (section 2.1); a unique pose needs ~7, and generators on random tiles cap any list near sigma 5 m. Bending makes it worse, not
    better: every bend is a degree of freedom that absorbs exactly the misfit that would reject a wrong placement, and
    identical generators make the association all-to-all (section 1.3). It is the right OFFLINE tool once a list with
@@ -374,7 +442,7 @@ Ideas in the brief (docs/../BRIEF of M14, the owner's list) that will not delive
    view knows where the car is and paints the 5 m around it; we do not know where the player is. A painted map in the
    PUBLISHED frame inherits the 10-25 deg/min heading loss (it smears) and every wrong placement (it paints the wrong
    place). As a per-trial ego-centric picture (frame C, section 3) it is honest and possibly nice - but it is not
-   evidence: depth against an outline-only map is one-sided (row R8-R10 vs R11: the full-interior row is the only one
+   evidence: depth against an outline-only map is one-sided (rows R9 / R14 vs R11: the full-interior row is the only one
    where depth pays, and no such maps exist because tiles move).
 3. **"Walls and depth understood; a key held into a wall is not movement."** Worth doing for dead reckoning (it removes
    2-6 m of false travel per push), but as POSITION evidence it is weak on outline maps: most blocks are against
@@ -384,7 +452,7 @@ Ideas in the brief (docs/../BRIEF of M14, the owner's list) that will not delive
    2026-12-14 survey) and tiles are random in their slot - no absolute information, only revisits. The exception is
    the brief's own "shack / main building": fixed per trial (section 3) and UNIQUE. That one is NOT on this list - it
    is the best buy in section 2.5 - with two conditions: their positions in our files are `fixed: false` diagram
-   boxes (a box 10 m off is row K6: @@K6@@), and "possibly rotated" means the detector must say WHICH building,
+   boxes (a box 10 m off is row K6: 9 of 27 first locks wrong), and "possibly rotated" means the detector must say WHICH building,
    not which side of it.
 5. **"Unlisted maps learned" / "how far until this map is good".** Learning needs placed trials; automatic placement
    has never fired on a real or simulated trial (round 6: 0/60). The map improves only through the owner's placements
@@ -393,14 +461,15 @@ Ideas in the brief (docs/../BRIEF of M14, the owner's list) that will not delive
    does to a learned list). A "map quality" number is honest only if it is the expected bits per repair of its spot
    list (section 2.1) - and today that number is 0 for every map.
 6. **Visual odometry for heading** helps only in combination: heading 5 or 1 deg/min with the outline alone is still
-   ~0 bits (rows R2, R3, H1). Its value appears only next to precise spots or a spawn prior (compare C2 / H2 with R7).
+   ~0 bits (rows R0, R3). Its value appears only next to precise spots or a spawn prior (compare C2 / H2 with R7).
 7. **Revisits / place recognition** give no absolute bits (placement-invariant); their only value is drift removal,
    and the repo's recogniser recalls 8/45 (0/14 after a minute). The truth routes of this study offer
-   @@REV@@ revisit opportunities in the first 90 s (section 2.4) - there is nothing to recognise yet.
-8. **"Lock within 90 s".** In 90 s a survivor typically reaches ONE generator (section 2.2: median @@NREP@@ repairs by
-   90 s in the simulated routes, matching the real first-generator times of 14-50 s and 30-90 s per repair): ~3 bits
-   at best. The 11 bits needed do not exist in that window with any evidence the game gives a survivor, except an
-   absolute heading plus a spawn prior plus a precise spot list together, or a complete interior map (not available).
+   0.07-0.11 revisit opportunities in the first 90 s (section 2.4) - there is nothing to recognise yet.
+8. **"Lock within 90 s".** In 90 s a survivor STARTS two generators (section 2.0: median 2 repairs begun by 90 s in
+   the simulated routes, matching the real first-generator times of 14-50 s), each worth 1-3 bits. The ~7 bits of a
+   unique pose are not in that window: the best realistic rows reach a correct unique pose by 90 s in 29-32 % of the
+   trials (C4, H8, K5, section 2.5), the full-interior upper bound in 97 % (no such map exists). Target 2-2.5 minutes
+   for half the trials, and say "area" honestly before that.
 
 **Risks of looking good on the simulator only (this study included):**
 - The generator spot lists, spawn spots and clutter here are drawn by the simulator: random, independent, with a
