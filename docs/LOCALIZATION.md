@@ -1300,6 +1300,74 @@ Medians move by <= 0.3 m. Older finds do not gain (their error is the heading, w
 with the trail so that they stay on it. Not wired: a live merge by COUNTING (8th generator / 3rd gate) - wrong merges are
 worse live, and on the owner's trials the new rule never needs one inside a segment.
 
+## Route solver (2026-12-16, M16 lane `solver`, `localization/route_solve.py`, entry `route_edit.solve`)
+
+The route editor's keyframes ("I was HERE at t") place a recorded route. A route parts at every carry / hook
+(`RouteInput.pieces`); pieces are solved in TIME ORDER and an earlier one never sees a later one (a gap passes on the
+position of the next link and the trial's scales, never a turn). Per piece: (1) a rigid weighted Procrustes fit (one
+keyframe moves the piece, two fix turn and size); (2) an elastic step in which the route gives way the way dead
+reckoning errs - heading and log-length as random walks, a per-trial turn scale k (heading error = k x counted turn,
+`RouteInput.yaw`) - least squares in DUAL form (the system is as large as the measurements: 2 per keyframe, tether,
+link; the increments come back by suffix sums), Gauss-Newton on the exact rotating model, keyframes / tethers / the
+link robust (Huber). Heading and length are integrated, so a solved route cannot tear, kink or mirror. `strain` per
+sample: the bend within 20 s against the walk the law allows (+ 5 deg), the size against the speed scale, k against
+its prior, in units of STRAIN_Z = 3 sigmas (1 = the limit). Impossible demands are reported (`anchor_conflict` names
+the keyframe that fits least, `gap_too_long`), never absorbed. Pure numpy.
+
+| Constant | Value | Why |
+|---|---|---|
+| HEADING_WALK_DEG2_PER_S / _PER_M / _PER_DEG | 4 / 2.7 / 0.1 | heading audit: 10-25 deg lost per minute (same as `leg_review`); per metre at 1.5 m/s; per counted degree at ~2 200 deg counted per minute (leg_review evidence of 2026-12-15_221311) |
+| HEADING_LAW | "time" ("distance" without `yaw`) | bench: "by turn" beats "by time" in 56 % of trials on both seed sets, below the stop rule's 2/3 (outlook 4.3) |
+| TURN_SCALE_SIGMA | 0.074 | learned turn rate +- 7.4 % (mouse_yaw v5); passed on with the posterior computed with the piece's FULL turn / size sigmas (the rigid fit used the same keyframes: counting them twice made k over-sure) |
+| LENGTH_WALK_PER_M | 2e-4 | ASSUMPTION: ~10 % over 50 m (haste, obstacles, vault lunges) |
+| SPEED_SCALE_SIGMA / LENGTH_SCALE_SIGMA / PIECE_SCALE_SPREAD | 0.05 / 0.15 / 0.05 | strain limit from the simulator's speed error; the size prior is wide because real routes were 16-24 % long (outlook 4.3), so two keyframes can fix a size while one wrong one cannot double it; pieces of a trial differ (ASSUMPTION) |
+| FIRST_TURN_SIGMA_DEG / LOST_TURN_SIGMA_DEG | 15 / 90 | the hand placement (ASSUMPTION); a carry turns the camera 139-165 deg (heading audit) |
+| ROOM_TURN_SIGMA_DEG / ROOM_SCALE_SIGMA | 3 / 0.03 | room beyond the rigid fit (a walk must not absorb a 40 deg misplacement two keyframes fix) |
+| RIGID_PRIOR_SIGMAS | 0.5 | the reference turn (placement; after a gap the end correction of the piece before) counts like keyframes spread over half their sigma: close keyframes cannot spin a piece |
+| ANCHOR_HUBER / LINK_HUBER / TETHER_HUBER | 3 / 2 / 2 sigmas | one wrong keyframe bends the route a bounded amount and stays visible as a miss |
+| LINK_SIGMA_M, LINK_TOL_M | 2 m (+ how far the previous end can drift), 3 m or 2 sigma of that drift | the end of a piece is an extrapolation from its last keyframe: walk, its turn / size from its keyframes, k (`_end_var`) |
+| tether sigma | `route_objects.sigma_m(0, kind) / sqrt(sure)`; none below APPLY_SURE | the side an object is worked from; NOT sigma_m(walked): its drift term is the elastic walk |
+| JUMP_EVERY_S / JUMP_SIGMA_DEG | 0 (off) / 20 | rare heading jumps as a change-point test (rank-1 Bayes factor per step against the odds of a jump per 40 s): no measurable effect at k <= 5 keyframes, kept OFF |
+| SOLVE_HZ, GN_ITERS, GN_TOL_M | 2 Hz, 8, 5 cm | keyframe moments kept exactly; 5 cm is below one drawn pixel |
+
+Bench (`tools/bench_route_solve.py`, test arena, every realism switch, one down/carry/hook per trial, turn rate off by
+N(0, 7.4 %), placement +- 2 m / 5 deg, keyframes 2 m rms off; tuned on seeds 1000-1049, scored once on 2000-2049).
+Whole-route median error of walked samples (m), fresh seeds; `any` = k keyframes per piece, `stops` = k generator /
+gate stops of the trial (route_bend's kind):
+
+| k | rigid (`solve_rigid`) | old `route_bend` (stops) | solver | pieces worse than rigid by > 1 m / > 5 m |
+|---|---|---|---|---|
+| any 1 | 21.3 | - | 16.2 | 10 % / 4 % |
+| any 2 | 7.9 | - | 7.1 | 20 % / 5 % |
+| any 3 | 7.9 | - | 4.4 | 7 % / 0 % |
+| any 5 | 6.2 | - | 2.6 | 2 % / 1 % |
+| stops 2 | 18.7 | 19.6 | 14.0 | 23 % / 8 % |
+| stops 3 | 9.7 | 15.6 | 9.4 | 19 % / 6 % |
+| stops 5 | 7.7 | 8.0 | 3.3 | 3 % / 2 % |
+
+One of 5 keyframes per piece 20-40 m wrong: median 2.7 -> 4.0 m (rigid 8.6 m); that keyframe named in 74 %, another
+one in 1 %. Turn scale fitted vs the injected turn-rate error: corr 0.92, median |k - eps| 0.016 against 0.059 for the
+control (another trial's eps). Pieces worse than rigid by > 5 m come mostly from pieces with 1-2 keyframes after a carry
+(a heading jump the keyframes cannot locate, a link to a badly anchored end): not ~0 yet. Latency, one solve per drag
+step, 30 keyframes, laptop at ~45 % load from other lanes: the longest recorded trial (2026-11-10_165507, 1158 s) as the
+page draws it (1500 points) p50 7.9-8.3 ms, p95 9.1-10.6 ms; at full rate (23 158 samples) p95 11-12 ms.
+
+Learning: a placed trial with the player's keyframes is learned from its solved positions (`layout_learning
+._solved_points`): a keyframe on a stop is that stop at full weight; other stops drift from the nearest keyframe of their
+piece (STOP_DRIFT_FRAC, plus how far that keyframe had to be moved), CARRY_TRUST per break, / strain^2 beyond 1;
+keyframes with source "auto" never count. Without keyframes nothing changed (golden test, `tests/test_route_placement.py`).
+
+Case 2026-12-15_221311 (the owner's pins as keyframes): the reference left the last piece 10.1 m from both pins
+because a rigid piece may not change size: counted chord 37.8 m, pinned 58.0 m, (58.0 - 37.8) / 2 = 10.1 m per pin.
+The carry link (72.3 m vs 58.8 m) joins two extrapolations: the end of piece 2 is 65 s past its last pin, the start of
+piece 3 118 m of path before its first. The statuses are complete (downed 288.6 -> carried 294.1 -> hooked 310.1 ->
+injured 329.7; 0.4 m crawled, nothing while carried or hooked); the limit (16.0 s x 3.68 m/s) is consistent; the
+-355 deg counted while hooked lie inside the gap (dropped from `yaw`; in x / y only a constant turn of the piece). The
+short chord is a 38 % size error (beyond anything measured, and real routes erred LONG) or one heading jump of ~43 deg
+inside the stretch (one jump near 409 s can explain it; leg_footage saw -27 deg there, "too little to compare"). This
+session cannot tell the two apart: one more keyframe between 364 and 421 s would. The solver fits both pins (0.1 m)
+and shows strain 2.8 on the piece.
+
 ## Simulator benchmarks (2026-11-10, round 2; before = round-1 code 4f5c871 with the same simulator and bench)
 Outline columns: runs (of 20) whose dot was ever within 5 m of the truth, median [p25-p75] time when
 it first was; "settled" = from then on >= 80 % of samples within 5 m; FALSE-LOCKED = LOCKED samples

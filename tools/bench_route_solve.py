@@ -128,12 +128,12 @@ def pct(a: int, b: int) -> str:
 
 
 def main_table(runs: list[dict]) -> None:
-    print("| anchors | method | runs | median m | p90 m | pieces worse than rigid |")
+    print("| anchors | method | runs | median m | p90 m | pieces worse than rigid by > 1 m / > 5 m |")
     print("|---|---|---|---|---|---|")
     for mode in ("any", "stops"):
         for k in KS:
             acc: dict[str, list[np.ndarray]] = {"placed": [], "rigid": [], "bend": [], "solve": []}
-            worse, pieces = 0, 0
+            worse, worse5, pieces = 0, 0, 0
             for r in runs:
                 rng = np.random.default_rng(r["seed"] * 7 + k + (100 if mode == "stops" else 0))
                 idx = pick_any(r, k, rng) if mode == "any" else pick_stops(r, k, rng)
@@ -151,12 +151,13 @@ def main_table(runs: list[dict]) -> None:
                 for a_, b_ in zip(piece_medians(r, sv.x, sv.y), piece_medians(r, rg.x, rg.y), strict=True):
                     pieces += 1
                     worse += a_ > b_ + 1.0
+                    worse5 += a_ > b_ + 5.0
             for name, v in acc.items():
                 if not v:
                     continue
                 e = np.concatenate(v)
                 med = np.median([np.median(x) for x in v])
-                extra = pct(worse, pieces) if name == "solve" else ""
+                extra = f"{pct(worse, pieces)} / {pct(worse5, pieces)}" if name == "solve" else ""
                 print(f"| {mode} k={k} | {name} | {len(v)} | {med:.1f} | {np.percentile(e, 90):.1f} | {extra} |")
 
 
