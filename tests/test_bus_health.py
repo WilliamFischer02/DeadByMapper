@@ -98,3 +98,92 @@ def test_failure_bookkeeping_is_bounded():
         bus.publish(Tick(ts_ns=i))
     assert len(bus._failures) <= bus_mod.MAX_TRACKED_HANDLERS
     assert len(bus._failing) <= bus_mod.MAX_TRACKED_HANDLERS
+
+
+def _flaky(errors: int):
+    state = {"left": errors}
+
+    def flaky(_e):
+        if state["left"] > 0:
+            state["left"] -= 1
+            raise RuntimeError("boom")
+
+    return flaky, state
+
+
+def test_a_failing_handler_that_works_again_for_a_while_is_ok_again(monkeypatch):
+    """Review 17: a handler stayed "failing" for the whole run after three errors. Well again after
+    RECOVER_SUCCESSES calls in a row AND RECOVER_S without an error - one health event per change, none per call."""
+    now = [1000.0]
+    monkeypatch.setattr(bus_mod.time, "monotonic", lambda: now[0])
+    bus = EventBus(synchronous=True)
+    health = _health(bus)
+    flaky, state = _flaky(KEEPS_RAISING)
+    bus.subscribe(Tick, flaky)
+    for i in range(KEEPS_RAISING):
+        bus.publish(Tick(ts_ns=i))
+    assert [h.status for h in health] == ["degraded"]
+
+    for i in range(bus_mod.RECOVER_SUCCESSES + 50):  # enough calls, too soon
+        bus.publish(Tick(ts_ns=100 + i))
+    assert [h.status for h in health] == ["degraded"]
+    now[0] += bus_mod.RECOVER_S
+    bus.publish(Tick(ts_ns=10_000))
+    assert [h.status for h in health] == ["degraded", "ok"]
+
+    state["left"] = 1  # one new error after recovery: counted, not a health change (the count starts over)
+    for i in range(200):
+        bus.publish(Tick(ts_ns=20_000 + i))
+    assert [h.status for h in health] == ["degraded", "ok"]
+    state["left"] = KEEPS_RAISING
+    for i in range(KEEPS_RAISING):
+        bus.publish(Tick(ts_ns=30_000 + i))
+    assert [h.status for h in health] == ["degraded", "ok", "degraded"]
+
+
+def test_calls_alone_or_time_alone_do_not_recover_a_handler(monkeypatch):
+    now = [0.0]
+    monkeypatch.setattr(bus_mod.time, "monotonic", lambda: now[0])
+    bus = EventBus(synchronous=True)
+    health = _health(bus)
+    flaky, state = _flaky(KEEPS_RAISING)
+    bus.subscribe(Tick, flaky)
+    for i in range(KEEPS_RAISING):
+        bus.publish(Tick(ts_ns=i))
+    now[0] += 10 * bus_mod.RECOVER_S  # long ago, but too few calls since
+    for i in range(bus_mod.RECOVER_SUCCESSES - 1):
+        bus.publish(Tick(ts_ns=100 + i))
+    assert [h.status for h in health] == ["degraded"]
+    state["left"] = 1  # an error resets the run of calls and the clock
+    for i in range(bus_mod.RECOVER_SUCCESSES * 3):
+        bus.publish(Tick(ts_ns=1000 + i))
+    assert [h.status for h in health] == ["degraded"]
+    now[0] += bus_mod.RECOVER_S
+    bus.publish(Tick(ts_ns=5000))
+    assert [h.status for h in health] == ["degraded", "ok"]
+
+
+def test_a_handler_of_the_same_name_that_still_fails_stays_in_the_detail(monkeypatch):
+    now = [0.0]
+    monkeypatch.setattr(bus_mod.time, "monotonic", lambda: now[0])
+    bus = EventBus(synchronous=True)
+    health = _health(bus)
+
+    class Reader:
+        def __init__(self, errors: int) -> None:
+            self.left = errors
+
+        def on_tick(self, _e) -> None:
+            if self.left:
+                self.left -= 1 if self.left > 0 else 0
+                raise RuntimeError("boom")
+
+    a, b = Reader(KEEPS_RAISING), Reader(-1)  # b raises for ever
+    bus.subscribe(Tick, a.on_tick)
+    bus.subscribe(Tick, b.on_tick)
+    for i in range(bus_mod.RECOVER_SUCCESSES + 10):
+        bus.publish(Tick(ts_ns=i))
+    now[0] += bus_mod.RECOVER_S
+    bus.publish(Tick(ts_ns=10_000))
+    assert [h.status for h in health] == ["degraded"] and "Reader.on_tick" in health[-1].detail
+    assert bus._sick and len(bus._sick) == 1  # a recovered, b still failing

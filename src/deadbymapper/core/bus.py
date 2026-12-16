@@ -9,6 +9,7 @@
 * A handler that raises is counted; it never kills the bus. Its FIRST traceback is logged (later ones
   only counted), and a handler that keeps raising (``KEEPS_RAISING`` errors) or a queue that lags more
   than ``LAG_DEGRADED_S`` is said as ``ServiceHealth("bus", "degraded")`` - once per change, never in a loop.
+  A failing handler that has worked again for a while (``RECOVER_SUCCESSES`` calls, ``RECOVER_S``) is ok again.
 """
 
 from __future__ import annotations
@@ -33,6 +34,11 @@ KEEPS_RAISING = 3  # errors of one handler after which the bus says it is degrad
 LAG_DEGRADED_S = 1.0  # an event waited this long in the queue: degraded
 LAG_RECOVERED_S = 0.25  # ... and ok again once events wait less than this
 MAX_TRACKED_HANDLERS = 256  # failure counts kept per handler (beyond that: the total only)
+# A handler that kept raising is well again after this many calls in a row without an error AND this long
+# since its last one (review 17: it stayed "failing" for the whole run). Its count starts again from zero, so
+# it takes KEEPS_RAISING new errors to be failing again: a rare error cannot flip the health back and forth.
+RECOVER_SUCCESSES = 100
+RECOVER_S = 30.0
 
 
 class EventBus:
@@ -49,6 +55,8 @@ class EventBus:
         self.max_lag_s = 0.0  # the longest wait of an event in the queue so far
         self._failures: dict[Any, int] = {}  # handler -> errors (bounded: MAX_TRACKED_HANDLERS)
         self._failing: dict[str, int] = {}  # handlers that keep raising: name -> errors (for the health detail)
+        # the same handlers by key: [calls without an error since the last one, time of the last error, name]
+        self._sick: dict[Any, list[Any]] = {}
         self._lagging = 0.0  # the lag that made the bus degraded; 0 = not lagging
         self._said: tuple[str, str] | None = None  # the last health published
         self._saying = False  # a health event is being dispatched (synchronous bus: no recursion)
@@ -90,19 +98,55 @@ class EventBus:
             self._queue.put((time.monotonic(), event))
 
     def _dispatch(self, event: Event) -> None:
+        if self._sick:  # only while a handler keeps raising: the hot path pays this one check
+            self._dispatch_watching(event)
+            return
         for handler in self._handlers_for(type(event)):
             try:
                 handler(event)
             except Exception:
                 self._failed(handler, event)
 
+    def _dispatch_watching(self, event: Event) -> None:
+        """``_dispatch`` that also counts the calls of failing handlers that did not raise (no event per call)."""
+        sick = self._sick
+        for handler in self._handlers_for(type(event)):
+            try:
+                handler(event)
+            except Exception:
+                self._failed(handler, event)
+                continue
+            try:
+                key: Any = handler
+                entry = sick.get(key)  # one hash per call (the usual handler is hashable)
+            except TypeError:
+                key = id(handler)
+                entry = sick.get(key)
+            if entry is None:
+                continue
+            entry[0] += 1
+            if entry[0] >= RECOVER_SUCCESSES and time.monotonic() - entry[1] >= RECOVER_S:
+                self._recovered(key, entry[2])
+
+    @staticmethod
+    def _key(handler: Handler) -> Any:
+        try:
+            hash(handler)
+        except TypeError:  # an unhashable callable
+            return id(handler)
+        return handler
+
+    def _recovered(self, key: Any, name: str) -> None:
+        del self._sick[key]
+        self._failures.pop(key, None)
+        if not any(e[2] == name for e in self._sick.values()):  # another handler of that name may still fail
+            self._failing.pop(name, None)
+        log.info("[%s] handler %s works again", self._name, name)
+        self._say_health()
+
     def _failed(self, handler: Handler, event: Event) -> None:
         self.error_count += 1
-        key: Any = handler
-        try:
-            hash(key)
-        except TypeError:  # an unhashable callable
-            key = id(handler)
+        key = self._key(handler)
         n = self._failures.get(key, 0) + 1
         if n == 1 and len(self._failures) >= MAX_TRACKED_HANDLERS:
             return  # too many failing handlers to track one by one: counted in the total only
@@ -119,6 +163,8 @@ class EventBus:
             if first and len(self._failing) >= MAX_TRACKED_HANDLERS:
                 return
             self._failing[name] = n
+            if key in self._sick or len(self._sick) < MAX_TRACKED_HANDLERS:  # (many handlers can share a name)
+                self._sick[key] = [0, time.monotonic(), name]
             if first:
                 self._say_health()
 

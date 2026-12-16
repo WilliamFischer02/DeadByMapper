@@ -54,6 +54,23 @@ VERSION_INFO = VSVersionInfo(
     ],
 )
 
+# ---------------------------------------------------------------- our modules no shipped path imports
+# QA renders, prototypes, research and bench code, simulator parts only tests and tools use. Proved by
+# the import graph from deadbymapper.__main__ (+ the learner auto-discovery, the digest worker and the
+# recorder, which __main__ serves): tests/test_packaging_lean.py fails if a shipped module imports one.
+NOT_SHIPPED = [
+    "deadbymapper.capture.dxgi_source",  # a fallback that nothing starts
+    "deadbymapper.perception.camera_cut",  # research: tools/camera_cut_bench.py
+    "deadbymapper.perception.vo_compass",  # research: tools/bench_odometry.py
+    "deadbymapper.sim.camera_views",  # benches and tests (the demo needs sim.demo + sim.simulator only)
+    "deadbymapper.sim.learning_sim",
+    "deadbymapper.sim.maps",
+    "deadbymapper.ui.layout_audit",  # QA renders
+    "deadbymapper.ui.map3d.proto",
+    "deadbymapper.ui.qa_scenes",
+    "deadbymapper.ui.qa_sizes",
+]
+
 a = Analysis(  # noqa: F821
     [str(ROOT / "packaging" / "launcher.py")],
     pathex=[str(ROOT / "src")],
@@ -63,9 +80,10 @@ a = Analysis(  # noqa: F821
         (str(ROOT / "data" / "schemas"), "data/schemas"),
         (str(ROOT / "src" / "deadbymapper" / "ui" / "qml"), "deadbymapper/ui/qml"),
     ],
-    hiddenimports=collect_submodules("deadbymapper")
+    hiddenimports=collect_submodules("deadbymapper", filter=lambda name: name not in NOT_SHIPPED)
     + ["PySide6.QtQml", "PySide6.QtQuick", "PySide6.QtSvg", "PySide6.QtQuickControls2"],
-    excludes=[
+    excludes=NOT_SHIPPED
+    + [
         "tkinter", "matplotlib", "IPython", "pytest", "PySide6.QtWebEngineCore", "PySide6.Qt3DCore",
         # Build-time only; pulled in transitively (numpy.f2py, pkg_resources) and never used at run time.
         "setuptools", "pkg_resources", "distutils", "numpy.f2py",

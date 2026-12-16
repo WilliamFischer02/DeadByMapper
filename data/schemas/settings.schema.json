@@ -35,11 +35,6 @@
     },
     "CaptureSettings": {
       "properties": {
-        "backend": {
-          "default": "auto",
-          "title": "Backend",
-          "type": "string"
-        },
         "capture_fps": {
           "default": 30.0,
           "title": "Capture Fps",
@@ -54,16 +49,6 @@
           "default": 960,
           "title": "Analysis Width",
           "type": "integer"
-        },
-        "hud_scale": {
-          "default": 1.0,
-          "title": "Hud Scale",
-          "type": "number"
-        },
-        "ui_scale": {
-          "default": 1.0,
-          "title": "Ui Scale",
-          "type": "number"
         }
       },
       "title": "CaptureSettings",
@@ -82,28 +67,6 @@
           ],
           "default": null,
           "title": "Survivor Deg Per Count"
-        },
-        "killer_deg_per_count": {
-          "anyOf": [
-            {
-              "type": "number"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Killer Deg Per Count"
-        },
-        "keybind_overrides": {
-          "additionalProperties": {
-            "items": {
-              "type": "integer"
-            },
-            "type": "array"
-          },
-          "title": "Keybind Overrides",
-          "type": "object"
         }
       },
       "title": "InputSettings",
@@ -151,11 +114,6 @@
         "tick_hz": {
           "default": 60.0,
           "title": "Tick Hz",
-          "type": "number"
-        },
-        "default_terror_radius_m": {
-          "default": 32.0,
-          "title": "Default Terror Radius M",
           "type": "number"
         },
         "wall_first": {
@@ -271,25 +229,10 @@
           "title": "Click Through",
           "type": "boolean"
         },
-        "north_up": {
-          "default": true,
-          "title": "North Up",
-          "type": "boolean"
-        },
         "palette": {
           "default": "okabe_ito",
           "title": "Palette",
           "type": "string"
-        },
-        "show_trail_s": {
-          "default": 25.0,
-          "title": "Show Trail S",
-          "type": "number"
-        },
-        "show_hypotheses": {
-          "default": true,
-          "title": "Show Hypotheses",
-          "type": "boolean"
         },
         "map_callouts": {
           "default": "clock",

@@ -366,9 +366,6 @@ def test_scaffold_is_pure_python_without_qt():
 def test_the_app_reaches_the_3d_map_only_through_live():
     """Since m14/ui the 3-D map is switched on (``ui.map_view``); the app imports ``ui.map3d.live`` from the bridge
     only, and the prototype view ``Map3DView`` is still used by nothing but the prototype."""
-    import deadbymapper.ui.map3d as m3d
-
-    assert m3d.ENABLED is True
     qml = SRC / "ui" / "qml"
     users = [
         f.name

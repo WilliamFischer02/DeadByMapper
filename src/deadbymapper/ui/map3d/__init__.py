@@ -22,5 +22,3 @@ Modules (pure Python, no Qt import - the tests pin that):
 The app reaches this package only through ``live`` (from ui/bridge.py), and only while ``ui.map_view`` is "3d"
 (pinned by tests/test_map3d.py).
 """
-
-ENABLED = True
