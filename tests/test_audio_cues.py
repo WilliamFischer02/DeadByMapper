@@ -596,3 +596,21 @@ def test_a_withheld_model_keeps_its_history_and_is_scored_at_once_when_it_starts
         pipe._feed16k(x[i : i + 160], ts)
     assert TrialCue.SURVIVOR_HOOKED in know.detector.last_scores
     know.close()
+
+
+def test_the_replay_eval_tool_scores_withheld_models_too(tmp_path, trained):
+    """Review 18: tools/audio_replay_eval.py read the LIVE detector's hits and models; since withheld models are
+    not scored live (cab3ad0) it printed "no model" for every cue. It builds its own detector with every model."""
+    import importlib.util
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parent.parent / "tools" / "audio_replay_eval.py"
+    spec = importlib.util.spec_from_file_location("audio_replay_eval_under_test", path)
+    assert spec is not None and spec.loader is not None
+    tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tool)
+    withheld = cuelib.CueModel(**{**trained.__dict__, "publish": False, "withheld": "held-out precision 27% < 80%"})
+    store = KnowledgeStore(tmp_path / "k")
+    _write_knowledge(store, [withheld])
+    det = tool.own_cue_detector(store)
+    assert [m.cue for m in det.models] == [TrialCue.GENERATOR_COMPLETED] and det.active
