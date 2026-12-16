@@ -1544,6 +1544,10 @@ class EditSession:
             elif i.kind == "gap_too_long":
                 k = piece_index(self.inp, i.t)
                 action = {"select": f"piece:{k}", "label": f"Select piece {k + 1}"}
+            elif i.kind in ("third_gate", "too_many_gens"):  # counting's (Solved.issues has route_objects.issues)
+                g = next((o for o in objects if i.t in o["visits"]), None)
+                if g is not None:
+                    x, y, action = g["x"], g["y"], {"select": f"object:{g['id']}", "label": "Look at it"}
             add(i.t, i.kind, i.text, x, y, action)
         have = {i["kind"] for i in out}
         gates = [o for o in objects if o["kind"] == "exit_gate" and not o.get("static")]
