@@ -7,6 +7,7 @@ import QtQuick.Shapes
 //   exit_gate  the gate bar: a gate-blue bar on a dark keyline
 //   note       a flag (F8 "note this moment"), `player` ink
 //   floor_change  three steps going up (F6 "I am changing floor here"), `player` ink
+//   minimap    the pane: a square frame with the player's dot (F7 show / hide, key strip only)
 // `g` = the glyph box in px (square); centred in it. Vector only: crisp at every scale.
 Item {
     id: mg
@@ -60,6 +61,20 @@ Item {
             PathLine { x: mg.g - 0.5; y: mg.g * 0.28 }
             PathLine { x: mg.g * 0.25 + 0.75; y: mg.g * 0.56 }
             PathLine { x: mg.g * 0.25 + 0.75; y: 0.5 }
+        }
+    }
+    // minimap (F7 show / hide): the pane itself - a square frame with the player's dot in it
+    Rectangle {
+        visible: mg.kind === "minimap"
+        anchors.fill: parent
+        color: "transparent"
+        border.color: theme.textDim
+        border.width: 1
+        radius: 1
+        Rectangle {
+            anchors.centerIn: parent
+            width: Math.max(2, 2 * Math.round(mg.g * 0.15)); height: width; radius: width / 2
+            color: theme.player
         }
     }
     Shape {
