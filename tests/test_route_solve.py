@@ -350,9 +350,13 @@ def test_a_wrong_turn_rate_is_found_as_the_trial_turn_scale():
 
 def test_a_visit_at_a_moment_that_is_no_stop_is_tethered(monkeypatch):
     """group_objects may put an F9 mark time (no stop) into a group: the solver tethers it like any visit."""
-    tx, ty, inp, _g = make_trial(4, carries=1)
+    tx, ty, inp, _g = make_trial(2, carries=1)
     (a0, a1), (b0, b1) = inp.pieces[:2]
-    va, vb = float(inp.t[a0 + 37]) + 0.03, float(inp.t[b0 + 51]) + 0.07  # between samples, not a stop
+    # a real revisit: the moment of piece 1 nearest (in truth) to some moment of piece 0, shifted between samples
+    d = np.hypot(tx[a0:a1, None] - tx[None, b0:b1], ty[a0:a1, None] - ty[None, b0:b1])
+    ia, ib = np.unravel_index(int(np.argmin(d)), d.shape)
+    assert d[ia, ib] < 2.0
+    va, vb = float(inp.t[a0 + ia]) + 0.03, float(inp.t[b0 + ib]) + 0.07  # not a stop
     monkeypatch.setattr(re_, "group_objects", lambda i, e=None, **k: (ObjectGroup("generator", (va, vb)),))
     out = re_.solve(inp, RouteEdit(anchors=anchors_at(inp, tx, ty, [a0 + 5, a1 - 5], sigma=1.0)))
     assert np.isfinite(out.x).all() and out.objects[0].visits == (va, vb)

@@ -7,7 +7,7 @@
 Simulated survivor trials (sim.simulator.run_trial_scenario, test arena, every realism switch: heading jumps, the killer
 turning the camera in a carry, a per-trial turn-rate offset, late counts, obstacles, haste), a down -> carry -> hook at
 60-110 s, the route counted with a turn rate that is off by N(0, 7.4 %). The player's whole-route placement is the true
-start pose +- 2 m / 5 deg; then they put anchors where they really were, sloppy by N(0, 2 m / sqrt 2) per axis (2 m rms):
+start pose +- 2 m / 5 deg; then they put anchors where they really were, off by 2 m rms:
 
     stops   k generator / gate stops of the trial (route_bend's only kind of point)
     any     k moments per PIECE (keyframes)
@@ -81,7 +81,9 @@ def make_run(m, seed: int, duration: float = 420.0) -> dict | None:
 def noisy(run: dict, i: int, rng: np.random.Generator, off: tuple[float, float] = (0.0, 0.0)) -> Anchor:
     s = 2.0 / math.sqrt(2.0)
     t = float(run["inp"].t[i])
-    return Anchor(t, "point", float(run["tx"][i] + rng.normal(0, s) + off[0]), float(run["ty"][i] + rng.normal(0, s) + off[1]))
+    return Anchor(
+        t, "point", float(run["tx"][i] + rng.normal(0, s) + off[0]), float(run["ty"][i] + rng.normal(0, s) + off[1])
+    )
 
 
 def pick_any(run: dict, k: int, rng: np.random.Generator) -> list[int]:
@@ -192,7 +194,9 @@ def wrong_table(runs: list[dict]) -> None:
 
 
 def laws_table(runs: list[dict]) -> None:
-    print("\n| law (leave one anchor out, k=5 per piece) | hidden-anchor error median | p90 | trials where by-turn beats it |")
+    print(
+        "\n| law (leave one anchor out, k=5 per piece) | hidden-anchor error median | p90 | by-turn beats it |"
+    )
     print("|---|---|---|---|")
     per_law: dict[str, list[float]] = {}
     trial_med: dict[str, list[float]] = {}
@@ -245,7 +249,9 @@ def latency(m, seeds: list[int]) -> None:
             re_.solve(r["inp"], ed)
             ts.append((time.perf_counter() - a0) * 1000.0)
         print(f"seed {seed}: {n} samples, {r['inp'].t[-1]:.0f} s, {len(r['inp'].pieces)} pieces")
-    print(f"solve, 30 anchors: p50 {np.percentile(ts, 50):.1f} ms, p95 {np.percentile(ts, 95):.1f} ms ({len(ts)} solves)")
+    print(
+        f"solve, 30 anchors: p50 {np.percentile(ts, 50):.1f} ms, p95 {np.percentile(ts, 95):.1f} ms ({len(ts)} solves)"
+    )
 
 
 def main() -> None:
