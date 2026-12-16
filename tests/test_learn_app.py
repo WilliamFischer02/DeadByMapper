@@ -502,6 +502,7 @@ def test_a_sacrifice_sound_cannot_lose_a_survivor_the_hud_still_shows():
     assert model.snapshot().survivors_lost == 0
     # ... and the next trial starts with a HUD that has yet to be seen
     bus.publish(MatchStateChanged(ts_ns=100 * S, state=MatchState.POST_MATCH))
+    bus.publish(MatchStateChanged(ts_ns=150 * S, state=MatchState.LOADING))
     bus.publish(MatchStateChanged(ts_ns=200 * S, state=MatchState.IN_MATCH, role=Role.SURVIVOR))
     bus.publish(TrialCueObserved(ts_ns=260 * S, cue=TrialCue.SURVIVOR_SACRIFICED, source="audio"))
     assert model.snapshot().survivors_lost == 1
@@ -577,6 +578,7 @@ def test_generators_and_gates_are_logged_where_the_player_works_on_or_sees_them(
     assert len(model.snapshot().discovered) == 2
     bus.publish(MatchStateChanged(ts_ns=200 * S, state=MatchState.POST_MATCH))
     assert len(model.snapshot().discovered) == 2  # still there for the review
+    bus.publish(MatchStateChanged(ts_ns=250 * S, state=MatchState.LOADING))
     bus.publish(MatchStateChanged(ts_ns=300 * S, state=MatchState.IN_MATCH, role=Role.SURVIVOR))
     assert model.snapshot().discovered == ()
 

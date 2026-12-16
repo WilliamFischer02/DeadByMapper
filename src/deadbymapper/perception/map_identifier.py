@@ -34,6 +34,7 @@ from ..core.events import (
     UserMapOverride,
 )
 from ..world.map_registry import MapRegistry
+from ..world.match_model import SCOREBOARD_MAX_S
 from .map_title import title_consensus
 
 log = logging.getLogger(__name__)
@@ -66,6 +67,7 @@ class MapIdentifier:
         self.shown: str | None = None  # the map the rest of the app holds (whoever published it)
         self._state = MatchState.OFFLINE
         self._left_trial_ns: int | None = None  # IN_MATCH was left then and no map has come since
+        self._only_scoreboard = False  # nothing but the scoreboard has been seen since then
 
     def attach(self, bus: EventBus) -> None:
         self.bus = bus
@@ -96,10 +98,17 @@ class MapIdentifier:
             self._ocr_votes.clear()
             self._tops.clear()
         # ``_left_trial_ns``: the trial the shown map belongs to was left then, and no map has come since.
-        stale = self._left_trial_ns is not None and e.ts_ns - self._left_trial_ns >= NEW_TRIAL_GAP_NS
+        away_ns = e.ts_ns - self._left_trial_ns if self._left_trial_ns is not None else 0
+        stale = self._left_trial_ns is not None and away_ns >= NEW_TRIAL_GAP_NS
+        if e.state != MatchState.IN_MATCH:
+            self._only_scoreboard = e.state == MatchState.POST_MATCH and (
+                prev == MatchState.IN_MATCH or self._only_scoreboard
+            )
         if e.state == MatchState.IN_MATCH:
             if prev != MatchState.IN_MATCH and self._left_trial_ns is not None:
-                if stale:
+                # straight from the scoreboard: SPECTATE or a misread one, the same trial either way (its map and its
+                # finds are the player's review) - the rule of match_model.reentry
+                if stale and not (self._only_scoreboard and away_ns <= SCOREBOARD_MAX_S * 1e9):
                     self._clear(e.ts_ns, "a trial began and its map is not known")
                 self._left_trial_ns = None  # a short gap: the same trial goes on with its map
         elif prev == MatchState.IN_MATCH:

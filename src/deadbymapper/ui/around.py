@@ -46,7 +46,7 @@ TO_YOU_S = 5.0  # no lock for this long: back to "around you"
 AROUND_KINDS = ("generator", "exit_gate", "pallet", "vault", "basement")
 ARROW_KINDS = ("generator", "exit_gate")
 MAX_ARROWS = 4
-CAUSE_WORD = {"carry": "the carry", "hook": "the hook", "unhook": "the hook"}  # an unhook ends a hook
+CAUSE_WORD = {"carry": "the carry", "hook": "the hook", "unhook": "the hook", "screen": "the break"}
 CAUSE_TALLY = {cause: f"before {word}" for cause, word in CAUSE_WORD.items()}  # the pane's tally word
 CENTRES = ("you", "map")
 

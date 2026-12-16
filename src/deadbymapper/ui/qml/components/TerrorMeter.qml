@@ -18,7 +18,6 @@ Item {
     readonly property int lit: chase || !calibrated ? 3 : Math.max(0, Math.min(3, tier))
     readonly property int gap: calibrated || chase ? 4 : 0   // uncalibrated: one continuous bar
     readonly property int segW: Math.floor((width - 2 * gap) / 3)
-    property real beat: 1.0
     height: 4
     visible: active && lit > 0
 
@@ -34,11 +33,7 @@ Item {
         }
     }
 
-    SequentialAnimation on beat {
-        running: tm.visible && !tm.chase && tm.bpm > 0
-        loops: Animation.Infinite
-        NumberAnimation { to: 1.0; duration: 110 }
-        NumberAnimation { to: 0.45; duration: Math.max(220, 60000 / Math.max(tm.bpm, 30) - 110); easing.type: Easing.OutCubic }
-        onStopped: tm.beat = 1.0
-    }
+    // the beat at the measured bpm: bridge.heartBeat, stepped at 10 Hz inside the bridge's own refresh (no tween,
+    // no timer here: the pane repaints at most as often as its content changes)
+    readonly property real beat: visible && !chase && bpm > 0 ? Number(bridge.heartBeat || 1) : 1.0
 }

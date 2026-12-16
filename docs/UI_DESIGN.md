@@ -31,13 +31,20 @@ there is only ever one live copy (`core/single_instance.py`, `bridge.dashboardFo
 - **Uncertainty is spatial.** The halo radius equals sigma, ghost rings show the alternative
   hypotheses, and a breathing pip means "still locating". The pane never shows a confidence
   percentage.
+- **Nothing animates while nothing changes; a waiting state is a still mark** (perf review 2026-12-16: the Game-link
+  pip kept the dashboard at 120 fps with the game closed, the status pip the pane at the screen's 165 Hz all trial).
+  No infinite animation, no free-running timer: a pulse marks a CHANGE of state, at most 3 times, then the mark
+  stands still. The one beat that follows the game (the heartbeat) is stepped at 10 Hz inside the bridge's own
+  refresh, only while shown, so it lands in the frames the content already costs. The pane repaints at most as often
+  as its content changes (30 Hz: the bridge's tick); no tween on the dot or the cone.
 - **Calm by default; motion means "act now".** Only these animate:
-  - the rank-1 generator ring breathes (1.4 s);
-  - a regressing gen pulses (1.1 s);
-  - the terror band and the lit heartbeat-meter segments beat at the measured bpm (chase = solid);
-  - powered exit-gate rings breathe (1.4 s) until the trial ends;
+  - the rank-1 generator ring breathes 3 times when a generator becomes rank 1;
+  - a regressing gen pulses 3 times, then a still ring (1.1 s);
+  - the terror band and the lit heartbeat-meter segments beat at the measured bpm, in 10 Hz steps (chase = solid);
+  - powered exit-gate rings breathe 3 times when the gates are powered;
   - the gens-left number pops once (240 ms) when it drops;
-  - the status pip breathes while loading or locating;
+  - the status pip pulses 3 times when the status word changes while loading or locating, then stands hollow;
+  - a dashboard card pip (Game link waiting, Learn recording) pulses 3 times when its state changes;
   - a switch of the shown placement cross-fades ONCE (400 ms; see "Position display" below);
   - a key's toast appears at once, its glyph pops once per press (240 ms) and it fades out over its last
     400 ms (see "Your keys answer at once").
@@ -536,6 +543,11 @@ The dashboard may be denser, but still uses the same tokens and type ramp:
       - simulate deuteranopia, protanopia and tritanopia on the screenshot;
       - every state is still distinguishable by shape.
 - [ ] 60 fps: QML profiler shows no binding loops and no per-frame JS allocation in MapCanvas.
+- [ ] Frame budget (`tests/test_ui_frame_budget.py`): idle dashboard and pane < 10 frames in 2 s once the start
+      has settled and no animation runs for ever; a walking trial with the heartbeat heard < 35 frames per second
+      per window. A path (Shape) is only handed a new list when what it draws changed: the open piece of trail and
+      the pointers are their own bridge properties (`aroundHead`, `aroundArrows`), the pins persist (a Repeater by
+      count), and `player` stays still under "area" / "none" (nothing of it is drawn).
 - [ ] No AI-generated-looking art: no gradients-for-the-sake-of-it, no glow soup, no random
       decorative blobs, no stock illustrations. Flat, functional, aligned to a 4 px grid.
 
