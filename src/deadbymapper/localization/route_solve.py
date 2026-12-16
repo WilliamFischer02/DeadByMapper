@@ -69,8 +69,9 @@ TETHER_FREE_M = 3.0
 TETHER_SIGMA_M = 1.5
 TETHER_HUBER = 2.0
 # ---- numerics
-SOLVE_HZ = 4.0  # the elastic step runs on the route thinned to this rate (anchor moments are kept exactly)
-GN_ITERS = 6
+SOLVE_HZ = 2.0  # the elastic step runs on the route thinned to this rate (anchor moments are kept exactly)
+GN_ITERS = 8
+GN_TOL_M = 0.01  # Gauss-Newton stops when no measured point moved more than this (3 iterations on the bench)
 # ---- reports
 STRAIN_Z = 3.0  # strain 1 = this many sigmas of the error model
 STRAIN_WINDOW_S = 20.0  # heading strain: the bend within this window against the random walk over it
@@ -96,14 +97,6 @@ def _huber_w(z: float, k: float) -> float:
 
 
 @dataclass
-class _Point:
-    """A position functional: the route at node ``j`` plus ``f`` of step ``j`` (``j`` = the step that holds t)."""
-
-    j: int
-    f: float
-
-
-@dataclass
 class _Meas:
     """One measurement: sum_c w_c * pos(point_c) = z (2-D), weight 1 / sigma^2 per axis."""
 
@@ -126,16 +119,24 @@ class _Piece:
 
 
 class _Prefix:
-    """Prefix sums of w_k, w_k m_k, w_k m_k m_k^T over nodes k (inclusive)."""
+    """Prefix sums of w_k, w_k m_k, w_k m_k m_k^T over nodes k <= n, for the few n that are asked (``at``) only: one
+    pass over the route (``reduceat`` between the asked nodes), for two weightings at once."""
 
-    def __init__(self, w: F64, m: F64) -> None:
-        self.s0 = np.cumsum(w)
-        self.s1 = np.cumsum(w[:, None] * m, axis=0)
-        self.s2 = np.cumsum(w[:, None, None] * (m[:, :, None] * m[:, None, :]), axis=0)
+    def __init__(self, w: F64, v: F64, m: F64, at: I64) -> None:
+        cols = np.stack([np.ones(len(m)), m[:, 0], m[:, 1], m[:, 0] ** 2, m[:, 0] * m[:, 1], m[:, 1] ** 2], axis=1)
+        both = np.concatenate([w[:, None] * cols, v[:, None] * cols], axis=1)
+        self.at = np.unique(at)
+        ends = self.at + 1
+        starts = np.concatenate([[0], ends[:-1]])
+        seg = np.add.reduceat(both, starts, axis=0) if len(starts) else np.zeros((0, 12))
+        seg[starts >= ends] = 0.0
+        self.cum = np.cumsum(seg, axis=0)
 
-    def pair(self, n: I64, mp: F64, mq: F64) -> F64:
+    def pair(self, n: I64, mp: F64, mq: F64, which: int) -> F64:
         """sum_{k <= n} w_k (mp - m_k)(mq - m_k)^T for arrays of pairs: n (P,), mp, mq (P, 2) -> (P, 2, 2)."""
-        s0, s1, s2 = self.s0[n], self.s1[n], self.s2[n]
+        c = self.cum[np.searchsorted(self.at, n), 6 * which : 6 * which + 6]
+        s0, s1 = c[:, 0], c[:, 1:3]
+        s2 = np.stack([np.stack([c[:, 3], c[:, 4]], -1), np.stack([c[:, 4], c[:, 5]], -1)], -2)
         return (
             s0[:, None, None] * (mp[:, :, None] * mq[:, None, :])
             - mp[:, :, None] * s1[:, None, :]
@@ -176,9 +177,13 @@ def solve_route(inp: RouteInput, edit: RouteEdit, outline: F64 | None = None) ->
         t_lo, t_hi = float(t[i0]), float(t[i1 - 1])
         mine = [a_ for a_ in anchors if t_lo <= a_.t <= t_hi]
         gap = _gap_before(inp.gaps, t, pieces, k)
-        pc = _make_piece(t, bx, by, inp.length, i0, i1, [a_.t for a_ in mine], inp.stops)
+        pc = _make_piece(t, bx, by, inp.length, edit.scale, i0, i1, [a_.t for a_ in mine], inp.stops)
         prior_scale = math.exp(scale_log / scale_w) if scale_w > 0 else 1.0
-        theta0, s0, c0 = _rigid_init(pc, t, mine, prior_scale, prev_end if k > 0 else None, gap)
+        follow = None  # no anchors: start where the piece before ended, as far from it as the recorded route says
+        if prev_end is not None:
+            j_end = pieces[k - 1][1] - 1
+            follow = np.array(prev_end) + (pc.base[0] - (bx[j_end], by[j_end]))
+        theta0, s0, c0 = _rigid_init(pc, t, mine, prior_scale, prev_end if k > 0 else None, gap, follow)
         if mine:
             spread = _spread(pc, t, mine)
             if spread > 0.0:
@@ -256,45 +261,46 @@ def _gap_before(gaps: Sequence[Gap], t: F64, pieces: list[tuple[int, int]], k: i
 
 
 def _make_piece(
-    t: F64, bx: F64, by: F64, length: F64, i0: int, i1: int, keep_t: list[float], stops: Sequence[tuple]
+    t: F64, bx: F64, by: F64, length: F64, scale: float, i0: int, i1: int, keep_t: list[float],
+    stops: Sequence[tuple],
 ) -> _Piece:
-    stride = max(int(round((1.0 / SOLVE_HZ) / max(float(np.median(np.diff(t[i0:i1]))) if i1 - i0 > 1 else 1.0, 1e-3))), 1)
-    idx = list(range(i0, i1, stride))
-    for v in keep_t + [float(s[0]) for s in stops if t[i0] <= float(s[0]) <= t[i1 - 1]]:
-        j = int(np.clip(np.searchsorted(t, v, side="right") - 1, i0, i1 - 1))
-        idx += [j, min(j + 1, i1 - 1)]
-    idx.append(i1 - 1)
-    nodes = np.unique(np.array(idx, np.int64))
+    span = float(t[i1 - 1] - t[i0])
+    stride = max(int(round((i1 - i0 - 1) / max(span * SOLVE_HZ, 1.0))), 1) if i1 - i0 > 1 else 1
+    extra = np.array(keep_t + [float(s[0]) for s in stops if t[i0] <= float(s[0]) <= t[i1 - 1]], np.float64)
+    j = np.clip(np.searchsorted(t, extra, side="right") - 1, i0, i1 - 1)
+    nodes = np.unique(np.concatenate([np.arange(i0, i1, stride), j, np.minimum(j + 1, i1 - 1), [i1 - 1]]).astype(np.int64))
     base = np.stack([bx[nodes], by[nodes]], axis=1)
     dt = np.diff(t[nodes]) if len(nodes) > 1 else np.zeros(0)
-    ln = np.asarray(length, np.float64)[nodes]
+    ln = np.asarray(length, np.float64)[nodes] * scale
     ds = np.maximum(np.diff(ln), np.hypot(*np.diff(base, axis=0).T)) if len(nodes) > 1 else np.zeros(0)
     return _Piece(i0, i1, nodes, base, np.maximum(dt, 0.0), ds)
 
 
-def _point(pc: _Piece, t: F64, tv: float) -> _Point:
-    """The node step that holds trial second ``tv`` and how far into it."""
+def _points(pc: _Piece, t: F64, tv: Sequence[float] | F64) -> tuple[I64, F64]:
+    """For trial seconds ``tv``: the node step that holds each and how far into it (0..1)."""
+    tv = np.asarray(tv, np.float64)
     tn = t[pc.nodes]
     if len(tn) < 2:
-        return _Point(0, 0.0)
-    j = int(np.clip(np.searchsorted(tn, tv, side="right") - 1, 0, len(tn) - 2))
-    span = float(tn[j + 1] - tn[j])
-    f = float(np.clip((tv - tn[j]) / span, 0.0, 1.0)) if span > 1e-9 else (1.0 if tv >= tn[j + 1] else 0.0)
-    return _Point(j, f)
+        return np.zeros(len(tv), np.int64), np.zeros(len(tv))
+    j = np.clip(np.searchsorted(tn, tv, side="right") - 1, 0, len(tn) - 2)
+    span = tn[j + 1] - tn[j]
+    f = np.where(span > 1e-9, np.clip((tv - tn[j]) / np.maximum(span, 1e-9), 0.0, 1.0), (tv >= tn[j + 1]) * 1.0)
+    return j.astype(np.int64), f
+
+
+def _base_at(pc: _Piece, t: F64, tv: Sequence[float]) -> F64:
+    """Base map positions at trial seconds ``tv`` (N, 2)."""
+    if len(pc.base) < 2:
+        return np.repeat(pc.base[:1], len(tv), axis=0)
+    j, f = _points(pc, t, tv)
+    return pc.base[j] + f[:, None] * (pc.base[j + 1] - pc.base[j])
 
 
 def _spread(pc: _Piece, t: F64, mine: list[Anchor]) -> float:
     if len(mine) < 2:
         return 0.0
-    p = np.array([_base_at(pc, t, a_.t) for a_ in mine])
+    p = _base_at(pc, t, [a_.t for a_ in mine])
     return float(np.sqrt(((p - p.mean(0)) ** 2).sum(1).mean()))
-
-
-def _base_at(pc: _Piece, t: F64, tv: float) -> F64:
-    pt = _point(pc, t, tv)
-    if len(pc.base) < 2:
-        return pc.base[0]
-    return pc.base[pt.j] + pt.f * (pc.base[pt.j + 1] - pc.base[pt.j])
 
 
 def _rigid_init(
@@ -304,13 +310,13 @@ def _rigid_init(
     prior_scale: float,
     prev_end: tuple[float, float] | None,
     gap: Gap | None,
+    follow: F64 | None = None,
 ) -> tuple[float, float, F64]:
     """(turn rad, size, start position) of the piece relative to the base: the module docstring's step 1."""
     start = pc.base[0]
     if not mine:
-        c0 = np.array(prev_end, np.float64) if prev_end is not None else start.copy()
-        return 0.0, prior_scale, c0
-    p = np.array([_base_at(pc, t, a_.t) for a_ in mine]) - start  # route (base) offsets from the piece start
+        return 0.0, prior_scale, (np.asarray(follow, np.float64) if follow is not None else start.copy())
+    p = _base_at(pc, t, [a_.t for a_ in mine]) - start  # route (base) offsets from the piece start
     q = np.array([(a_.x, a_.y) for a_ in mine])
     w0 = np.array([1.0 / max(a_.sigma_m, 0.25) ** 2 for a_ in mine])
     w = w0.copy()
@@ -416,11 +422,11 @@ def _elastic(
             sol.c = (w[:, None] * np.array([(a_.x, a_.y) for a_ in mine])).sum(0) / w.sum()
         return sol
     # point functionals and measurements
-    pts: list[_Point] = []
+    pts: list[float] = []  # point functionals: trial seconds
     meas: list[_Meas] = []
 
     def pt(tv: float) -> int:
-        pts.append(_point(pc, t, tv))
+        pts.append(tv)
         return len(pts) - 1
 
     for an in mine:
@@ -435,8 +441,7 @@ def _elastic(
                           max(gap.limit_m, 0.0)))  # fmt: skip
     if not meas:
         return sol
-    jp = np.array([p.j for p in pts], np.int64)
-    fp = np.array([p.f for p in pts])
+    jp, fp = _points(pc, t, pts)
     # prior variances per step
     q = HEADING_WALK_DEG2_PER_S * _DEG**2 * pc.dt
     q[0] += (LOST_TURN_SIGMA_DEG if lost else FIRST_TURN_SIGMA_DEG) ** 2 * _DEG**2
@@ -449,11 +454,19 @@ def _elastic(
         for pi, cf in ms.pts:
             lmat[2 * i, 2 * pi] += cf
             lmat[2 * i + 1, 2 * pi + 1] += cf
-    z_all = np.concatenate([ms.z for ms in meas])
+    z2 = np.array([ms.z for ms in meas], np.float64).reshape(n_m, 2)
+    sig = np.array([ms.sigma for ms in meas])
+    huber = np.array([ms.huber for ms in meas])
+    hinge = np.array([ms.hinge for ms in meas])
+    ii, jj = (v.ravel() for v in np.meshgrid(np.arange(len(pts)), np.arange(len(pts)), indexing="ij"))
+    last: F64 | None = None
     for _ in range(GN_ITERS):
         m, _dlt, _ell = _shape(pc, sol)
         st = np.diff(m, axis=0)
         mp = m[jp] + fp[:, None] * st[jp]  # current point positions
+        if last is not None and float(np.abs(mp - last).max()) < GN_TOL_M:
+            break
+        last = mp
         # the linear prediction at the prior mean: h(x) + G (xbar - x), per point
         d0, d1 = np.cumsum(sol.dd), np.cumsum(sol.dd[:, None] * m[:-1], axis=0)
         l0, l1 = np.cumsum(sol.dl), np.cumsum(sol.dl[:, None] * m[:-1], axis=0)
@@ -461,34 +474,25 @@ def _elastic(
         g_dl = mp * l0[jp][:, None] - l1[jp]  # G_ell x_cur
         pred = mp - g_dd - g_dl + (c0 - sol.c)[None, :]
         # kernel between points: J Mq J^T + Mr + sc2 I
-        pq, pr = _Prefix(q, m[:-1]), _Prefix(rr, m[:-1])
-        ii, jj = np.meshgrid(np.arange(len(pts)), np.arange(len(pts)), indexing="ij")
-        nn = np.minimum(jp[ii], jp[jj]).ravel()
-        mq_ = pq.pair(nn, mp[ii.ravel()], mp[jj.ravel()])
-        mr_ = pr.pair(nn, mp[ii.ravel()], mp[jj.ravel()])
-        kq = np.einsum("ab,pbc,dc->pad", _J, mq_, _J)
+        pre = _Prefix(q, rr, m[:-1], jp)
+        nn = np.minimum(jp[ii], jp[jj])
+        mq_ = pre.pair(nn, mp[ii], mp[jj], 0)
+        mr_ = pre.pair(nn, mp[ii], mp[jj], 1)
+        kq = np.stack([np.stack([mq_[:, 1, 1], -mq_[:, 1, 0]], -1), np.stack([-mq_[:, 0, 1], mq_[:, 0, 0]], -1)], -2)
         kk = (kq + mr_ + sc2 * np.eye(2)[None]).reshape(len(pts), len(pts), 2, 2)
         kpts = kk.transpose(0, 2, 1, 3).reshape(2 * len(pts), 2 * len(pts))
         kmat = lmat @ kpts @ lmat.T
         h_cur = (lmat @ mp.reshape(-1)).reshape(n_m, 2)
         zhat = lmat @ pred.reshape(-1)
         # targets and weights (Huber, hinges) from the current residuals
-        z = z_all.copy()
-        winv = np.zeros(2 * n_m)
-        for i, ms in enumerate(meas):
-            r_vec = h_cur[i] - ms.z
-            zz = z[2 * i : 2 * i + 2]
-            if ms.hinge > 0.0:
-                d = float(np.hypot(*r_vec))
-                if d <= ms.hinge:
-                    winv[2 * i : 2 * i + 2] = 1e12  # inactive: no pull
-                    continue
-                zz[:] = ms.z + r_vec * (ms.hinge / d)
-                excess = d - ms.hinge
-            else:
-                excess = float(np.hypot(*r_vec))
-            w = _huber_w(excess / ms.sigma, ms.huber) if ms.huber > 0 else 1.0
-            winv[2 * i : 2 * i + 2] = ms.sigma**2 / max(w, 1e-9)
+        r_vec = h_cur - z2
+        d = np.hypot(r_vec[:, 0], r_vec[:, 1])
+        hinged = hinge > 0.0
+        active = ~hinged | (d > hinge)
+        z = (z2 + np.where((hinged & active)[:, None], r_vec * (hinge / np.maximum(d, 1e-9))[:, None], 0.0)).ravel()
+        excess = np.where(hinged, d - hinge, d) / sig
+        w = np.where((huber > 0) & (excess > huber), huber / np.maximum(excess, 1e-9), 1.0)
+        winv = np.repeat(np.where(active, sig**2 / np.maximum(w, 1e-9), 1e12), 2)
         try:
             mu = np.linalg.solve(kmat + np.diag(winv), z - zhat)
         except np.linalg.LinAlgError:
@@ -496,56 +500,56 @@ def _elastic(
         nu = (lmat.T @ mu).reshape(len(pts), 2)  # dual per point
         # back to increments: dd_k = q_k sum_{p: j_p >= k} nu_p^T J (m_p - m_k); dl_k = r_k sum nu_p^T (m_p - m_k)
         g_n1 = g_n - 1
-        a_s = np.zeros(g_n1)
-        b_s = np.zeros((g_n1, 2))
-        c_s = np.zeros(g_n1)
-        np.add.at(a_s, jp, (nu * _perp(mp)).sum(1))  # nu^T J m_p
-        np.add.at(b_s, jp, nu)
-        np.add.at(c_s, jp, (nu * mp).sum(1))
+        a_s = np.bincount(jp, (nu * _perp(mp)).sum(1), g_n1)  # nu^T J m_p
+        b_s = np.stack([np.bincount(jp, nu[:, 0], g_n1), np.bincount(jp, nu[:, 1], g_n1)], axis=1)
+        c_s = np.bincount(jp, (nu * mp).sum(1), g_n1)
         a_s, c_s = np.cumsum(a_s[::-1])[::-1], np.cumsum(c_s[::-1])[::-1]
         b_s = np.cumsum(b_s[::-1], axis=0)[::-1]
         mk = m[:-1]
         new_dd = q * (a_s - (b_s * _perp(mk)).sum(1))
         new_dl = rr * (c_s - (b_s * mk).sum(1))
         new_c = c0 + sc2 * nu.sum(0)
-        done = max(float(np.abs(new_dd - sol.dd).max()), float(np.abs(new_dl - sol.dl).max())) < 1e-7
         sol = _Sol(theta0, s0, new_dd, new_dl, new_c)
-        if done:
-            break
     return sol
 
 
 def _render(pc: _Piece, t: F64, rx: F64, ry: F64, a: float, b: float, sol: _Sol) -> tuple[F64, F64, F64, F64]:
-    """Every sample of the piece under ``sol`` (heading / length constant along each thinned step: exact at nodes)."""
+    """Every sample of the piece under ``sol`` (heading / length constant along each thinned step: exact at nodes).
+    Also the heading correction and log length per sample (of the step that starts there)."""
     i0, i1 = pc.i0, pc.i1
-    bx, by = a * rx[i0:i1] - b * ry[i0:i1], b * rx[i0:i1] + a * ry[i0:i1]
+    nn = i1 - i0
     if len(pc.nodes) < 2:
-        return np.full(i1 - i0, sol.c[0]), np.full(i1 - i0, sol.c[1]), np.full(i1 - i0, sol.theta0), np.zeros(i1 - i0)
+        return np.full(nn, sol.c[0]), np.full(nn, sol.c[1]), np.full(nn, sol.theta0), np.full(nn, math.log(sol.s0))
     dlt = sol.theta0 + np.cumsum(sol.dd)
     ell = math.log(sol.s0) + np.cumsum(sol.dl)
-    k = np.clip(np.searchsorted(pc.nodes, np.arange(i0, i1), side="right") - 1, 0, len(pc.nodes) - 2)
-    k_step = k[:-1] if i1 - i0 > 1 else k  # sample i -> i+1 lies in node step k[i]
-    sx, sy = np.diff(bx), np.diff(by)
-    d_s, e_s = dlt[k_step[: len(sx)]], np.exp(ell[k_step[: len(sx)]])
-    co, si = np.cos(d_s), np.sin(d_s)
-    x = np.concatenate([[sol.c[0]], sol.c[0] + np.cumsum(e_s * (co * sx - si * sy))])
-    y = np.concatenate([[sol.c[1]], sol.c[1] + np.cumsum(e_s * (si * sx + co * sy))])
-    d_all = dlt[k]
-    l_all = ell[k]
-    return x, y, d_all, l_all
+    co, si, e = np.cos(dlt), np.sin(dlt), np.exp(ell)
+    k = np.repeat(np.arange(len(dlt)), np.diff(pc.nodes))  # sample step i -> i+1 lies in node step k
+    sx, sy = np.diff(a * rx[i0:i1] - b * ry[i0:i1]), np.diff(b * rx[i0:i1] + a * ry[i0:i1])
+    ck, sk, ek = co[k], si[k], e[k]
+    x = np.empty(nn)
+    y = np.empty(nn)
+    x[0], y[0] = sol.c
+    np.cumsum(ek * (ck * sx - sk * sy), out=x[1:])
+    np.cumsum(ek * (sk * sx + ck * sy), out=y[1:])
+    x[1:] += sol.c[0]
+    y[1:] += sol.c[1]
+    kk = np.append(k, len(dlt) - 1)
+    return x, y, dlt[kk], ell[kk]
 
 
 def _strain(pc: _Piece, t: F64, dlt: F64, ell: F64, edit_scale: float) -> F64:
     """Per sample: the heading bend within ``STRAIN_WINDOW_S`` against the heading walk over it, and the size against
-    the trial's speed scale (both in STRAIN_Z sigmas); the larger counts."""
+    the trial's speed scale (both in STRAIN_Z sigmas); the larger counts. Measured at the thinned nodes."""
     if len(t) == 0:
         return np.zeros(0)
+    tn = t[pc.nodes - pc.i0]
+    dn = dlt[pc.nodes - pc.i0]
     half = 0.5 * STRAIN_WINDOW_S
-    lo = np.searchsorted(t, t - half, side="left")
-    hi = np.clip(np.searchsorted(t, t + half, side="right") - 1, 0, len(t) - 1)
-    span = np.maximum(t[hi] - t[lo], 1e-3)
-    sig = np.sqrt(HEADING_WALK_DEG2_PER_S * _DEG**2 * np.maximum(span, STRAIN_WINDOW_S))
-    s_head = np.abs(dlt[hi] - dlt[lo]) / (STRAIN_Z * sig)
+    lo = np.searchsorted(tn, tn - half, side="left")
+    hi = np.clip(np.searchsorted(tn, tn + half, side="right") - 1, 0, len(tn) - 1)
+    span = np.maximum(tn[hi] - tn[lo], STRAIN_WINDOW_S)
+    s_head = np.abs(dn[hi] - dn[lo]) / (STRAIN_Z * np.sqrt(HEADING_WALK_DEG2_PER_S * _DEG**2 * span))
+    step = np.repeat(np.arange(len(tn) - 1), np.diff(pc.nodes)) if len(tn) > 1 else np.zeros(0, np.int64)
+    s_h = s_head[np.append(step, len(tn) - 1)]
     total = ell + math.log(max(edit_scale, 1e-6))
-    s_len = np.abs(total) / (STRAIN_Z * SPEED_SCALE_SIGMA)
-    return np.maximum(s_head, s_len)
+    return np.maximum(s_h, np.abs(total) / (STRAIN_Z * SPEED_SCALE_SIGMA))

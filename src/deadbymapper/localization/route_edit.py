@@ -263,7 +263,15 @@ def _rigid(p: F64, q: F64, w: F64, psi: float, scale: float) -> tuple[float, flo
 
 
 def solve(inp: RouteInput, edit: RouteEdit, outline: F64 | None = None) -> Solved:
-    """REFERENCE (lane ``solver`` replaces it): every piece is moved and turned as a RIGID whole onto its own anchors;
+    """The route on the map under the player's edit: rigid fit per piece, then the elastic step that gives way the way
+    dead reckoning errs (``localization/route_solve.py``; docs/LOCALIZATION.md "Route solver")."""
+    from .route_solve import solve_route
+
+    return solve_route(inp, edit, outline)
+
+
+def solve_rigid(inp: RouteInput, edit: RouteEdit, outline: F64 | None = None) -> Solved:
+    """The first REFERENCE (kept for the bench): every piece is moved and turned as a RIGID whole onto its own anchors;
     a piece with none keeps the turn of the piece before it and starts where that one ended."""
     n = len(inp.t)
     x, y, turn = np.zeros(n), np.zeros(n), np.zeros(n)
