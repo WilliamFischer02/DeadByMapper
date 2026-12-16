@@ -110,7 +110,96 @@ docs/LOCALIZATION.md round 5) - its value is the heading drift it removes (secti
 
 ## 2. Information budget by simulation
 
-@@SECTION2@@
+All numbers in this section are **MEASURED in simulation** by `tools/study_observability.py` (no game data). They are
+upper bounds: the observer is an exact Bayes filter that knows the true error model of every source, so a row that
+fails here fails for every estimator; a row that passes is only a candidate.
+
+### 2.0 Method (what was simulated, and the error models)
+
+- **Maps**: the repo's real outlines (`data/maps/*.json`): Thompson House (main runs), Azarov's Resting Place (exactly
+  180 deg symmetric), Badham Preschool (4-fold symmetric); four more for the symmetry table.
+- **Observer**: exact discretised Bayes filter over (x, y, psi), 2 m cells, 4 deg psi bins, 1 s steps; prior uniform
+  over the walkable outline and psi (or a spawn prior). Outline cost as the repo's localizer (1.2 nats/m beyond 1 m).
+- **Truth routes** (one per seed, shared by every row: paired comparison): spawn, a 5-35 s wander, then generators
+  repaired one after the other (7 spawned of 14 candidate places at >= 14 m spacing, the nearest of 2-3 chosen,
+  30-70 s per repair). Median **2** repairs started by 90 s (93 of 100 routes: exactly 2; 6: one), which matches the
+  real first-generator times (14-50 s) and repair lengths in docs/LOCALIZATION.md.
+- **Heading "today"** (docs/LOCALIZATION.md rounds 3-8): random walk 5 deg/sqrt(min) + jumps N(0, 15 deg) once per 40 s
+  + a per-trial turn-rate offset N(0, 5 %) acting on the net counted yaw (360 deg spin once per 30 s running, looking
+  around during repairs). Other conditions: random walk 15 / 5 / 1 deg/min without jumps. Speed N(1, 4 %), haste
+  1.5x 3 s per minute, a push into an obstacle (0.6-1.5 s) once per minute of walking, counted as movement unless the
+  row has "blocked knowledge". Clutter boxes (one per 120 m2) that are NOT in the map: rays and sightings see them.
+- **Evidence models**: *spots* = a repair matched against a list of all 14 candidate places with sigma 2 / 5 / 10 m (plus
+  1 m stand-off), as a mixture with 5 % "not on the list"; *published-quality list* = 4 of the 14 true places at sigma
+  10 m plus 4 false places (the coordinator's finding: wiki sentences, 0-10 spots per map, hardly better than chance),
+  trusted at 0.3 or (wrongly) at 0.95; *mis-specified* = 30 % of listed spots 16 m (one tile) from the truth while
+  the filter believes the stated sigma; *rays* = 10 depth rays over +-45 deg, 25 m range, every 3 s while moving,
+  Gaussian noise 2 / 1 / 0.5 m, 30 % see-through (a fence, a gap: no reading of the wall behind), one-sided against
+  the outline (a short ray is consistent with anything; only "free space where the outline says wall" is evidence);
+  *full interior* = the same rays against the complete truth raster incl. clutter (an upper bound no map file has);
+  *sightings* = a generator seen at a distance: bearing 10 deg, log-range 0.25 (about 20-25 %), 80 % true / 20 %
+  false; *blocked* = "a key held into a wall" with 30 % of blocks at the outer wall (ASSUMPTION: research 2026-12-14
+  says ~80 % are against things not in the map); *spawn prior* = 6 spawn spots, sigma 4 m, right in 70 % of trials;
+  *compass mod 90* = heading known modulo 90 deg (an outline wall seen square), *compass 360* = absolute heading.
+- **Unique** = >= 0.9 of the posterior inside a 5 m disc. **Wrong** = that disc's centre > 10 m from the truth.
+  **Bits** = log2(walkable cells) - entropy of the xy marginal. Thompson has 9728 m2 walkable = 11.2 bits to one 2 m
+  cell; a 5 m disc is ~7 bits, and "unique" (0.9 of the mass in it) was reached at 6-8 bits in the runs. 100 seeds per row (seeds 20000-20099), 240 s per run.
+  Intervals are Wilson 95 %.
+
+### 2.1 Bits per event
+
+One repair matched against a 14-place list (median over 20 seeds, entropy 11.2-11.5 bits before):
+| map | sigma 2 m | sigma 5 m | sigma 10 m |
+|---|---|---|---|
+| Thompson House | 3.11 | 1.05 | 0.28 |
+| Azarov's Resting Place | 3.31 | 1.22 | 0.34 |
+| Badham Preschool | 3.06 | 1.02 | 0.26 |
+
+So a checkpoint is worth log2(places / overlap): about 3 bits at sigma 2 m, 1 bit at 5 m, nothing at 10 m. A unique
+pose needs ~7 bits, and successive checkpoints do not add fully (each one is ambiguous among the same places). **Three precise checkpoints are the minimum, and they come at one per 60-80 s** - so a lock from spots
+alone arrives at 3-4 minutes, never at 90 s. Other sources per 90 s of the "today" route (from the rows below):
+outline alone ~0 bits, rays 1 m vs outline ~1.3, a spawn prior ~0.2, rays vs a full interior map ~9.
+
+### 2.2 Time to a unique pose, and how often it is wrong (Thompson House, 100 seeds per row)
+
+@@TAB_THOMPSON@@
+
+### 2.3 Symmetric outlines (Azarov 180 deg, Badham 90 deg; 100 seeds per row)
+
+Outline self-overlap (IoU of the walkable area with itself rotated about its centre; 1.0 = indistinguishable):
+| map | 90 deg | 180 deg | 270 deg |
+|---|---|---|---|
+| Thompson House | 0.73 | 0.65 | 0.73 |
+| Azarov's Resting Place | 0.38 | **1.00** | 0.38 |
+| Badham Preschool | **1.00** | **1.00** | **1.00** |
+| Mother's Dwelling | 0.73 | 0.90 | 0.73 |
+| Shelter Woods | 0.87 | 0.87 | 0.87 |
+| Coal Tower | 0.61 | 0.89 | 0.61 |
+| Ormond Lake Mine | 0.89 | 0.83 | 0.89 |
+
+@@TAB_SYM@@
+
+Two findings. (a) **The symmetry floor is not the binding limit at these horizons**: the outline gives ~0 bits in 4
+minutes on the asymmetric Thompson as on the symmetric Badham (rows R0 / R3: even with 1 deg/min heading and perfect
+speed). A rectangle-ish outline constrains only routes that touch it, and survivors walk between generators, not
+along walls. (b) **A spot list breaks the outline's symmetry** (the simulated lists are asymmetric by construction):
+Azarov and Badham do as well as Thompson in every spot row. A REAL list breaks it only if the spots themselves are
+not symmetric - a list learned from wrongly placed trials is (section 2.6).
+
+### 2.4 Revisits
+
+Opportunities in the truth routes (back within 2.5 m of an earlier point, >= 30 s and >= 30 m of route later): **0.11 per run within 90
+s, 0.54 within 240 s** on Thompson (Azarov 0.10 / 0.67, Badham 0.07 / 0.44). A revisit carries no absolute bits (it
+is invariant to where the whole route sits); it only removes drift between two moments. In the first 90 s there is
+nothing to recognise.
+
+### 2.5 The 90-second question
+
+@@NINETY@@
+
+### 2.6 Learning spots from play (the coordinator's question)
+
+@@LEARN@@
 
 ---------------------------------------------------------------------------------------------------------
 

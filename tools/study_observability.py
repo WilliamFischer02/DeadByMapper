@@ -110,6 +110,8 @@ class Row:
     compass: int = (
         0  # absolute heading at the start: 0 = none, 90 = known modulo 90 deg (walls on the tile lattice), 360
     )
+    landmarks: float | None = None  # 2 UNIQUE fixed landmarks (main building, shack) sighted; listed sigma (m)
+    landmarks_off: float = 0.0  # MIS-SPECIFIED: the listed landmark stands this far from the truth (m)
 
 
 def _rows() -> list[Row]:
@@ -214,6 +216,41 @@ def _rows() -> list[Row]:
             spots_sigma=10.0,
             spots_published=True,
             list_trust=0.3,
+        ),
+        r("K1", "outline + 2 unique landmarks sighted (sigma 3 m), heading today", landmarks=3.0),
+        r("K2", "heading 5 + landmarks 3 m + spots 5 m (slot-level)", heading="rw5", landmarks=3.0, spots_sigma=5.0),
+        r(
+            "K3",
+            "heading today + landmarks 3 m + spots 5 m + spawn prior",
+            landmarks=3.0,
+            spots_sigma=5.0,
+            spawn_prior=True,
+        ),
+        r(
+            "K4",
+            "compass mod 90 + heading 1 + landmarks 3 m + spots 5 m",
+            heading="rw1",
+            compass=90,
+            landmarks=3.0,
+            spots_sigma=5.0,
+        ),
+        r(
+            "K5",
+            "heading 5 + landmarks 3 m + spots 5 m + blocked + sightings + rays 1 m",
+            heading="rw5",
+            landmarks=3.0,
+            spots_sigma=5.0,
+            blocked=True,
+            sightings=True,
+            rays_sigma=1.0,
+        ),
+        r(
+            "K6",
+            "MIS-SPECIFIED: K2 with each landmark 10 m from its listed place (believed 3 m)",
+            heading="rw5",
+            landmarks=3.0,
+            landmarks_off=10.0,
+            spots_sigma=5.0,
         ),
         r("H1", "compass mod 90 + heading 1 deg/min, outline only", heading="rw1", compass=90),
         r("H2", "compass mod 90 + heading 1 + spots 2 m", heading="rw1", compass=90, spots_sigma=2.0),
@@ -759,6 +796,24 @@ def run(geo: MapGeo, truth: Truth, row: Row, duration: float) -> RunResult:
             dyj = (listed[j, 1] - cy).ravel()
             cand_r.append(np.hypot(dxj, dyj).astype(np.float32))
             cand_b.append(np.degrees(np.arctan2(dxj, -dyj)).astype(np.float32))  # world bearing to the spot
+    # unique landmarks (main building, shack): own random streams, so every other row's draws stay as they were
+    lm_true = lm_list = None
+    lm_r: list[np.ndarray] = []
+    lm_b: list[np.ndarray] = []
+    lm_last: dict[int, int] = {}
+    lm_rng = np.random.default_rng(truth.rng_seed + 777)
+    if row.landmarks is not None:
+        lrng = np.random.default_rng(truth.rng_seed + 555)
+        lm_true = _sample_points(lrng, geo, 2, 25.0, 4.0)
+        lm_list = lm_true + row.landmarks * lrng.normal(0, 1, (2, 2))
+        if row.landmarks_off > 0:
+            ang = lrng.uniform(0, 2 * math.pi, 2)
+            lm_list = lm_list + row.landmarks_off * np.stack([np.cos(ang), np.sin(ang)], axis=1)
+        for j in range(2):
+            dxj = (lm_list[j, 0] - cx).ravel()
+            dyj = (lm_list[j, 1] - cy).ravel()
+            lm_r.append(np.hypot(dxj, dyj).astype(np.float32))
+            lm_b.append(np.degrees(np.arctan2(dxj, -dyj)).astype(np.float32))
     t0 = time.perf_counter()
     err = float("nan")
     uniq = False
@@ -905,6 +960,32 @@ def run(geo: MapGeo, truth: Truth, row: Row, duration: float) -> RunResult:
                 # (uniform over the 90 deg view and ln 2 .. ln 30 m); 80 % / 20 %
                 peak = 1.0 / (2 * math.pi * sig_b * 0.25)
                 lik = 0.8 * peak * acc / len(listed) + 0.2 / (90.0 * math.log(15.0))
+                B *= lik.astype(np.float32)
+        # ---------------- evidence: a UNIQUE landmark seen (identity known: no association ambiguity)
+        if lm_true is not None:
+            for li in range(len(lm_true)):
+                v = lm_true[li] - p_true
+                rng_m = float(np.hypot(*v))
+                if rng_m > 40.0 or rng_m < 3.0:
+                    continue
+                rel = float(_wrap(_heading_of(v) - truth.cam_w[t]))
+                if abs(rel) > 45.0:
+                    continue
+                if truth_ray(geo, truth.clutter, p_true, _heading_of(v)) < rng_m - 3.0 and lm_rng.uniform() < 0.3:
+                    continue  # a building is tall: a low obstacle hides it only sometimes
+                if t - lm_last.get(li, -99) < 5 or lm_rng.uniform() > 0.3:
+                    continue
+                lm_last[li] = t
+                n_sight += 1
+                b_m = rel + lm_rng.normal(0, 10.0)
+                r_m = rng_m * math.exp(lm_rng.normal(0, 0.2))
+                sig_b = math.hypot(10.0, math.degrees(math.atan2(row.landmarks, max(r_m, 1.0))))  # type: ignore[arg-type]
+                head = (cam_odo + phis + b_m)[:, None]
+                lr = np.exp(-0.5 * ((np.log(np.maximum(lm_r[li], 0.5)) - math.log(r_m)) / 0.25) ** 2)
+                d = (lm_b[li][None, :] - head + 180.0) % 360.0 - 180.0
+                acc = (np.exp(-0.5 * (d / sig_b) ** 2) * lr[None, :]).reshape(NPSI, H, W)
+                peak = 1.0 / (2 * math.pi * sig_b * 0.25)
+                lik = 0.9 * peak * acc + 0.1 / (90.0 * math.log(40.0 / 3.0))
                 B *= lik.astype(np.float32)
         # ---------------- normalise, floor
         s = float(B.sum(dtype=np.float64))
