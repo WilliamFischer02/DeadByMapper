@@ -97,7 +97,9 @@ def run_ui(app: App, *, screenshot_dir: Path | None = None, screenshot_delay_ms:
 
     # Every programmatic exit goes through the bridge, never qapp.quit() directly: the pane window
     # answers a close by hiding, and Qt cancels a quit that a visible window vetoes.
-    quit_app = bridge.requestQuit
+    # A programmatic exit never asks (the quit.request file, the recorder's hand-over, a screenshot run): unsaved
+    # routes become drafts the Routes page offers at the next start. Only the player's X asks (bridge.requestQuit).
+    quit_app = bridge.quitNow
     show_dashboard = bridge.showDashboard
 
     if screenshot_dir is not None:

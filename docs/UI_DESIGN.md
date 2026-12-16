@@ -395,28 +395,51 @@ an indicator of the player's position along the route based on the timecode of t
   - **Keyframes**: "I was here (K)" under the video adds one at the playhead (kind from the moment: generator, gate,
     else point; corner when it lands on an outline corner). Drag it to where you were: it snaps to an outline corner /
     the wall (Alt: no snap); after a snap "Is this the outer wall? Outer wall / Inside the level / Not now" stands at
-    the point - never blocking, never answered by default. One keyframe moves its piece; two in a piece turn and size
-    it. Kinds, Exact / About here (target ring vs. a circle of where it may be), Lock (L; a locked thing never moves,
-    a drag on it says why), Delete. A Keyframes tab and a lane on the timeline list them (click = jump).
+    the point - never blocking, never answered by default. The route BENDS through keyframes (`localization/route_solve`):
+    on a guess one keyframe carries its piece along, two in a piece turn and size it; on a piece the player has put
+    somewhere, moving one generator bends only its neighbourhood in its piece (the stops next to it and the piece's ends
+    are held, as hidden "holds" - a TEMPORARY stand-in in one deletable function, `_hold_neighbourhood`, until the
+    solver is local by itself). Known limit (Coal Tower 2026-12-15_221311): a later piece held by one keyframe takes
+    its turn from the end of the piece before and can still swing (10 m there; holds alone, which change nothing drawn,
+    move it as much: the solver is not yet idempotent). A GUI test pins the page's side: an untouched piece with two
+    keyframes moves <= 1 m when a generator of another piece is dropped. Opening a saved route never resizes it (the
+    size follows keyframes only after a change).
+    Kinds, Exact / About here (target ring vs. a circle of where it may be; "about here" teaches the map a rough place
+    only), Lock (L; a locked thing never moves, a drag on it says why), Delete. A Keyframes tab and a lane on the timeline list them (click = jump).
   - **Independent control**: select the whole route, a piece (tabs on the map, < 3 pieces > in the inspector), a
     keyframe or an object. Move / turn / size about a visible pivot (drag the crosshair to move it); typed numbers
     (`NumField`: Enter commits, Esc reverts, Up / Down 1 m / 1 deg / 1 %, Shift finer); Ctrl+drag moves the selection,
     the grips turn it. A piece after a carry turns alone; size is the whole route's (it is the walking speed). Carries
-    are dashed links with time + metres, amber when the killer could not have carried that far.
+    are dashed links with a small neutral mark; their words ("Carried 23 s") only for the hovered / selected piece, the
+    metres only between two pieces the player placed (else they are only where the pieces happen to lie), amber when the
+    killer could not have carried that far. Piece numbers likewise: in the piece selector and on the hovered piece only;
+    generator labels are placed so that none lies on another or on a marker (the least important is left out).
   - **No accidents**: dragging the empty map PANS (wheel zooms, + / - / fit buttons, F / Home fit), never moves the
     route; the drag shows a ghost of where it was; undo / redo per gesture with words ("Undo: size the whole route");
     "Reset this" per selection; hold "Compare with saved" (or C) to see the saved placement; unsaved work survives a
     list reload and switching trials ("Not saved" in the list); issues sit at their place on the map (triangle) and the
-    summary line says the first one with its advice and "(N more, marked on the map)"; strain is a wider band AND a
-    dashed outside part, not colour only. Nothing is editable while a trial runs ("Placing waits until the trial is over").
+    summary line says the first one (worst first) with its advice and "(N more, marked on the map)". A GUESS nobody has
+    touched shows no warnings, only "A guess. Put two keyframes on each piece, or use Help me place it."; after that,
+    only issues of the pieces the player touched. A keyframe that does not fit the others: "Look at it", "About here",
+    "Delete". Strain (`Solved.strain`, per sample) is drawn only where clearly above 1 (>= 1.5; a wider band, not
+    colour only); a click on it says "Stretched 2.8 × more than walking explains: one more keyframe here would settle
+    it." Strain over (nearly) a whole piece is its size or turn, not a place: drawn and said where the piece's
+    keyframes are farthest apart ("Piece 3 had to bend 2.9 × ...: one more keyframe between 6:04 and 7:01 ..."). When
+    EVERY piece is strained about the same (medians within 1.25 x), that is the trial's size, not a place: no piece is
+    blamed, and the summary says it once ("This trial's route is drawn 53 % too large for its walking: every piece bends
+    the same, so it is the size (or the walking was counted short), not one wrong place."). Closing
+    the dashboard with unsaved routes asks once in the page's style ("Save 1 changed route?  Save / Discard / Keep
+    open"); the quit.request file and the recorder's hand-over never wait: the edits become drafts
+    (`route_drafts.json` in the user folder) that come back, unsaved and said, when their trial is opened. Nothing is editable while a trial runs ("Placing waits until the trial is over").
   - **Generators and gates**: one marker per object (`route_objects.group`) with "visited N times" (an F9 / F10 press
     counts as a visit), click jumps to the visit. Drop one generator on another to join them (one undo step); split a
     visit off. A grouping below `route_objects.APPLY_SURE` is a QUESTION: its visits drawn apart, joined by a dashed
     line, a "?" in the middle, and selected "Same generator?  Yes / No" - two buttons that look alike (the proposed
     merge can be wrong), both undoable; the same row in the inspector. Counting's sentences (an eighth generator, a
     third gate) come from `route_objects.issues`. A gate off the wall: "Put it on the wall".
-  - **Opening**: on the saved placement, else the best automatic guess; the guesses as small cards above the map
-    ("1 · a rough guess"), and "Fit to my keyframes" (keep the keyframes, find the best fit). Saving
+  - **Opening**: on the saved placement, else the best automatic guess; on a trial nobody placed "Help me place it" is
+    the primary button beside the guesses (Save becomes the bright one once something changed); the guesses as small
+    cards above the map ("1 · a rough guess", the chosen one underlined), and "Fit to my keyframes" (keep the keyframes, find the best fit). Saving
     ("Save — teaches the map") is the only thing that teaches; saved with anchors, joins and splits.
   - **Help me place it** (a button, never forced): the page shows a few seconds around one moment and asks "Where were
     you here?"; click the spot, Confirm (Enter) - or "Not sure, another one", "Not a place I know", Back, Stop. While a
