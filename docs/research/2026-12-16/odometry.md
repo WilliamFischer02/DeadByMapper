@@ -173,7 +173,74 @@ one does, and the footage does not provide it at 11-15 fps (above). Not run: DPV
 the game ran; not shippable or not CPU). GUESS: an offline SfM (pycolmap) over a whole trial would register short
 stretches only and break at every flick and carry - worth one try on a recording made at 30 fps with slow turns, not before.
 
-<!-- SECTION 2c -->
+### 2c. Offline reference on whole trials: MapAnything (MEASURED, RTX 5070 laptop, game closed)
+
+Model: `facebook/map-anything-apache-v1` - code Apache 2.0 (https://github.com/facebookresearch/map-anything,
+LICENSE read), weights Apache 2.0 (model card tag). Given the game's horizontal FOV as pinhole intrinsics, 504-px
+frames of the 16:9 trial box, only the other players' name column blacked out (masking the HUD and the own
+character made every model worse: on a 30-s desktop window, yaw gain vs counts 0.84 names-only / 0.64 full mask,
+residual 3.7 / 9.9 deg). Chunks of 32 frames (~2.3 s), 8 overlap. Cost: 4.6-5.0 GB, ~5.3 frames/s, **about 22 GPU-min
+per 10-min trial** (6864 frames 1290 s, 7024 frames 1325 s). DA3-BASE (Apache-2.0) was tried first: it cannot take
+intrinsics without poses and underestimates the FOV under masks (74 deg for 95), so its yaw gain is 0.63-0.74.
+MapAnything accepts intrinsics and FULL poses, not a rotation alone (`mapanything/utils/inference.py`
+`ALLOWED_VIEW_KEYS`), so the mouse could not be given as a rotation prior.
+
+Findings (2 whole laptop trials: 223818 owner scale 1.00, 204348 Dead Dawg Saloon owner scale 1.72; plus the 30-s
+desktop window of 222643 - the desktop trial was stopped at chunk 25 of 293 to give memory and the GPU back):
+- **Chaining a depth scale between chunks is wrong**: one dark chunk collapsed it to 0.004-0.011. Each chunk is metric
+  by itself (link depth ratios median 0.99, p5-p95 0.79-1.25), so the chain keeps scale 1.
+- **The metric scale is the model's, not the game's, and differs per trial**: straight forward sprint (the game's
+  4.0 m/s) over 1-s spans reads 3.94 (desktop window), 4.08-4.28 (223818), 5.20-5.85 m/s (204348). Every use rescales
+  per trial to sprint = 4.0.
+- **Camera pitch** from the VO (own camera): median 13.6 deg (223818) and 17.0 deg (204348) against the depth lane's
+  14.4 deg for the laptop - a check passed by one trial, near by the other.
+- **Yaw vs mouse counts** (1-s spans): gain 0.70-0.84, median residual 8-12 deg per turning second on whole laptop
+  trials (3.7 deg on the desktop window); step-wise (frame to frame) gain 0.89-1.00. The intrinsics were given, so it is
+  not a focal problem; the VO is not a turn-rate measurement. The mouse gives the heading of the reference.
+- **Long-range shape: no.** The chained whole-trial track does not fit the dead-reckoned route at any scale (best
+  fit scale 0.16). Short pieces only: neighbouring chunks disagree by a median 0.16-0.25 m on 0.6-s displacements
+  of ~2 m (17-36 %); mouse-heading vs VO-heading paths differ after 2 / 5 / 10 / 15 s by a median 0.1-0.2 / 0.3-0.7
+  / 0.6-2.5 / 1.0-3.9 m (p90 up to 22 m at 15 s). Trust pieces up to ~5 s; 10-15 s at the median.
+- A generator interrupted and resumed (204348, 165 s / 190 s): reference pivot 0.3 m apart, dead reckoning 1.4 m.
+
+**Where does today's dead-reckoned route go wrong?** (10-s windows with the player's own camera, both in the
+window's start-camera frame, reference rescaled to sprint = 4.0; sum of the end-point differences; each cause
+replaced by the reference alone)
+
+| trial | windows | DR | heading <- VO | speed <- VO | gate <- VO | heading + speed | DR length / ref |
+|---|---|---|---|---|---|---|---|
+| 223818 (scale 1.00) | 46 (7.7 min) | 296 m | 247 (-49) | 244 (-52) | 293 (-3) | 169 | 554 / 488 m (+14 %) |
+| 204348 (scale 1.72) | 50 (8.3 min) | 201 m | 169 (-32) | 155 (-46) | 182 (-19) | 106 | 593 / 569 m (+4 %) |
+
+Read with care: the reference's heading is the VO's, which itself disagrees with the mouse by the residual above, so
+"heading" is an upper bound of what the mouse gets wrong. Per cause and trial: speed and heading each 30-50 m of
+end-point difference per 8 min of 10-s pieces, the gate 3-19 m, carries 28 m of real motion that dead reckoning
+leaves out (1-s reference distance while carried). Over all moving samples the reference covers 744 / 654 m where
+dead reckoning counts 883 / 863 m: **dead reckoning runs 16-24 % LONG**, it never runs short. So the owner's
+placement scales above 1 (1.72 on 204348) are not a speed error of dead reckoning; on 204348 the VO's own metric also
+reads the scene 1.3x larger than the run speed (a property of the map's look or of its outline's metric scale -
+GUESS, one trial). Speeds by situation (1-s spans, keys steady, < 10 deg counted turn, rescaled): sprint forward
+4.0 by construction (healthy and injured alike), walk forward **1.63 m/s (n 57) and 1.71 m/s (n 9)** against the
+2.26 m/s dead reckoning uses, walk diagonal 1.95 / 1.49, sprint diagonal 3.21 / 3.68 (the VO's strafe speeds
+disagree between trials and with the desktop window - the flow features on 31 trials say diagonal = forward, ratio
+0.99, and the diagonal share of each route does not follow the owner's scales, corr 0.23 over 16 trials), 1-2 s after
+a hit 4.3-4.4 m/s (the haste of a hit shows, n 8-12).
+
+**Night job (sketch, not wired):** after a trial, with the game closed and the GPU free: decode the stored trial video
+at its analysis rate, black out the name column, run MapAnything in chunks of 32 / overlap 8 (~22 GPU-min, 5 GB per
+10-min trial on an RTX 5070 laptop; CPU is 10x slower), keep per chunk the metric poses and a 160-px depth with
+confidence (~150 MB per trial, compressed), rescale per trial to sprint = 4.0, take the heading from the mouse. It
+needs torch + CUDA (~4.5 GB venv) and a 2.3 GB weight download: an optional extra, never in the exe. Output serves the
+speed model, short-range labels for distant objects and wall pieces for the depth lane - not a whole-trial map.
+
+**Speed proposal (not applied):** walk = 1.65 m/s (two laptop trials: 1.63, IQR 1.49-1.92, n 57; 1.71, IQR
+1.58-1.74, n 9; i.e. walk / sprint 0.41-0.43 instead of 0.565) - only after the same check on a desktop trial, which
+was not reconstructed. A smaller walk speed shortens dead reckoning further, in the direction the reference says
+(dead reckoning long by 16-24 %).
+
+Outputs for other lanes (scratch only, numbers): `scratchpad/m14/odometry/recon/<trial>/frames_v2.npz` +
+`README_v2.md` (mouse heading, unchained metric chunks, raw chunk poses, 160-px depth + confidence, per-trial
+scale factor, measured trust spans).
 
 ## 3. The cheap absolute compass
 
