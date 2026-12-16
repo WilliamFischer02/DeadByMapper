@@ -52,6 +52,7 @@ from .playback import (
     playback_view,
     step_target,
 )
+from .quality import checkpoints_of, quality_view
 
 log = logging.getLogger(__name__)
 
@@ -1065,6 +1066,7 @@ class AppBridge(QObject):
     playFrameChanged = Signal()
     playCursorChanged = Signal()
     keepMediaChanged = Signal()
+    qualityChanged = Signal()
 
     def __init__(self, app: App, *, refresh_hz: float = 30.0) -> None:
         super().__init__()
@@ -1124,6 +1126,16 @@ class AppBridge(QObject):
             "activity": {},
             "calibration": {},
             "discovered": {"frame": "none", "items": []},
+            "quality": quality_view(
+                mode="idle",
+                player={},
+                map_status="",
+                map_known=False,
+                multi_floor=False,
+                checkpoints=0,
+                last_checkpoint_ns=0,
+                now_ns=0,
+            ),
             "noted": dict.fromkeys(NOTED_KINDS, 0),
             "routes": {"state": "idle", "items": [], "waiting": 0, "detail": ""},
             "playback": {"state": "none", "key": ""},
@@ -1245,6 +1257,8 @@ class AppBridge(QObject):
         )
         self._set("player", self._player(snap), self.playerChanged)
         self._set("regions", regions_view(m.pose), self.regionsChanged)
+        if self._tick % 3 == 0:
+            self._set("quality", self._quality(snap), self.qualityChanged)
         new_mark = m.mark_seq != self._mark_seen
         if new_mark:
             self._mark_seen = m.mark_seq
@@ -1479,6 +1493,25 @@ class AppBridge(QObject):
             self._pane_visible = v
             self.paneChanged.emit()
 
+    def _quality(self, snap: AppSnapshot) -> dict[str, Any]:
+        """How good the position and data are right now (ui/quality.py), for the pane and the Live page."""
+        map_id = str(self._s["map"].get("id") or "")
+        md = self._registry_map(map_id)
+        n, last = checkpoints_of(snap.match.discovered)
+        train = getattr(self, "_training", {}).get(map_id, {})
+        return quality_view(
+            mode=str(self._s["mode"]),
+            player=self._s["player"],
+            map_status=str(md.status) if md is not None else str(self._s["map"].get("status") or ""),
+            map_known=bool(map_id),
+            multi_floor=bool(md is not None and md.is_multi_floor),
+            checkpoints=n,
+            last_checkpoint_ns=last,
+            now_ns=int(self._app.clock.now_ns()),
+            training_stage=str(train.get("stage") or ""),
+            turn_rough=bool(self._s["calibration"].get("rough", False)),
+        )
+
     def _registry_map(self, map_id: str) -> MapData | None:
         reg = self._app.registry
         try:
@@ -1580,6 +1613,8 @@ class AppBridge(QObject):
     quitting = Property(bool, lambda self: getattr(self, "_quitting", False), notify=quittingChanged)
     calibration = Property("QVariantMap", lambda self: self._s["calibration"], notify=calibrationChanged)
     discovered = Property("QVariantMap", lambda self: self._s["discovered"], notify=discoveredChanged)
+    # how good the position and data are, always (ui/quality.py): level 0-3, words, basis, what helps now
+    quality = Property("QVariantMap", lambda self: self._s["quality"], notify=qualityChanged)
     # finds of this trial the pane does NOT draw (no position earned yet): {"generator": n, "exit_gate": m}
     noted = Property("QVariantMap", lambda self: self._s["noted"], notify=notedChanged)
     routes = Property("QVariantMap", lambda self: self._s["routes"], notify=routesChanged)

@@ -192,7 +192,7 @@ guidance > next gen.
 ```
 ┌──────────────────────────────────────┐
 │ COAL TOWER •                  ◆ 5    │  header: map name (caps, 12 px DemiBold), rec dot, gens left
-│ ● LOCKED  ●●●○                       │  status pip + word, survivor pips (only once someone is lost)
+│ ● LOCKED ▂▄▆ 3 checkpoints · 1 min ago ●●●○ │  status pip + word, quality meter + basis, survivor pips
 │ ▬▬▬▬▬▬▬▬▬▬ ▬▬▬▬▬▬▬▬▬▬ ──────────     │  heartbeat meter (here tier 2 of 3), hidden while silent
 │┌────────────────────────────────────┐│
 ││            map canvas              ││  north-up, metres, fit to bbox, 8 m grid
@@ -230,6 +230,29 @@ guidance > next gen.
   numbers / words, tile letters and structure labels, and the footer's "reference, may differ" legend
   and "noted" tally. The scale bar (the only text on the map) stays at 10 px; markers keep their
   shapes; the footer hint line elides.
+
+### Data quality, at all times (`bridge.quality`, `ui/quality.py`)
+Not only when uncertain: during a trial the pane and the Live page always say how good the position
+and its data are.
+- **Level** = three bars of rising height (`QualityMeter`), filled up to 0 none / 1 low / 2 medium /
+  3 high; empty bars stay as dim filled bars. Count + shape carry it, the colour repeats it (muted,
+  amber, blue, the player's colour). The level follows what the pane may DRAW: only a LOCKED dot is high;
+  "area" is low and "none" is none whatever the localizer believes; an estimate / re-locating is low,
+  narrowing down medium; route-only (stub map) and no map are none.
+- **Basis**: checkpoints this trial (generators and exit gates worked on or seen, with a place on the
+  route), the last one's age in coarse words ("just now", "2 min ago"), the map's training stage
+  ("map learning"), "turn rate rough" when it is. No percentages, no metres.
+- **What helps now**: "work on a generator: each one is a checkpoint", "another generator or an exit gate",
+  "keep moving: the route re-locates it", "nothing in game: two floors show an area at most", "map data
+  for this map" - never an unusual action, never a hotkey.
+- Pane: row 2 of the header after the status word - the meter, then the basis (10 px, elided first; the
+  map stage is dropped at size S; the meter never). The survivor pips moved to the right end of that row,
+  next to the generator counter. "What helps" goes into the ONE guidance line only where the hint was
+  already about the estimate ("Rough estimate — helps: another generator or an exit gate"): no second
+  guidance line.
+- Live page (Generator plan card, in a trial): POSITION caption + meter + "estimate · low confidence",
+  "Based on ...", "Helps now: ...".
+- Published change-only (the age word changes once a minute at most).
 
 ### When and as what (`settings.ui.pane_mode`, `settings.ui.pane_window`)
 - **Auto** (default): shown from the loading screen to the scoreboard. **On**: always (to position it,

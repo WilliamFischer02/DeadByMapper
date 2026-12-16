@@ -992,8 +992,8 @@ def main(argv: list[str] | None = None) -> int:
     steps: dict[str, tuple[Callable[[], None], tuple[str, ...]]] = {
         "loading": (director.loading, ("pane",)),
         "nofix": (director.nofix, ("pane",)),
-        "estimate": (director.estimate, ("pane",)),
-        "locked": (director.locked, ("pane",)),
+        "estimate": (director.estimate, ("pane", "dashboard")),  # + the Live page's quality block
+        "locked": (director.locked, ("pane", "dashboard")),
         "gates": (director.gates, ("pane",)),
         "post": (director.post, ("pane", "dashboard")),
         "learn_empty": (director.learn_empty, ("dashboard",)),

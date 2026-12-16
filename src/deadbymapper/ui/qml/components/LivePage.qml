@@ -170,6 +170,60 @@ Item {
                                                                : "The pane showed the route you took. Switch to Learn mode to keep each trial and learn from it.")
                         : "After each trial you see your route, the generators you touched and where the heartbeat started."
                 }
+                // how good the position and its data are - always during a trial, not only when unsure
+                Column {
+                    id: qualityBlock
+                    objectName: "liveQuality"
+                    visible: plan.live_ || live.loading
+                    width: parent.width
+                    spacing: 4
+                    readonly property var q: bridge.quality || ({})
+                    Item {
+                        width: parent.width
+                        height: 18
+                        Text {
+                            id: posCap
+                            height: 18
+                            verticalAlignment: Text.AlignVCenter
+                            text: "POSITION"
+                            color: theme.textMute
+                            font.family: theme.font
+                            font.pixelSize: 11
+                            font.weight: Font.DemiBold
+                            font.letterSpacing: 1.3
+                        }
+                        QualityMeter {
+                            id: posMeter
+                            x: posCap.implicitWidth + 10
+                            y: 4
+                            level: qualityBlock.q.level || 0
+                        }
+                        Text {
+                            x: posMeter.x + posMeter.width + 8
+                            width: parent.width - x
+                            height: 18
+                            verticalAlignment: Text.AlignVCenter
+                            elide: Text.ElideRight
+                            // status, then the confidence in one word ("estimate · low")
+                            text: (qualityBlock.q.status || "no position") + " · " + (qualityBlock.q.word || "none") + " confidence"
+                            color: theme.text
+                            font.family: theme.font
+                            font.pixelSize: 13
+                            font.weight: Font.DemiBold
+                        }
+                    }
+                    Para {
+                        visible: text !== ""
+                        text: (qualityBlock.q.basis || "") !== "" ? "Based on " + qualityBlock.q.basis + "." : ""
+                        font.pixelSize: 12
+                    }
+                    Para {
+                        visible: text !== ""
+                        text: (qualityBlock.q.improve || "") !== "" ? "Helps now: " + qualityBlock.q.improve + "." : ""
+                        color: theme.textMute
+                        font.pixelSize: 12
+                    }
+                }
                 Para {
                     visible: plan.live_ && live.hud.gensConfirmed === false && !live.hud.gatesPowered
                     text: "Counted from the trial's sounds; not yet read from your HUD."
@@ -180,11 +234,6 @@ Item {
                     visible: plan.live_ || plan.hasLast
                     width: parent.width
                     spacing: 20
-                    Stat {
-                        visible: plan.live_
-                        k: "POSITION"
-                        v: (bridge.player.status || "").replace("_", " ")
-                    }
                     Stat {
                         visible: plan.live_
                         k: "HEARTBEAT"
