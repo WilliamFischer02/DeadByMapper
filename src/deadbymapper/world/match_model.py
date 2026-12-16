@@ -280,18 +280,19 @@ class MatchSnapshot:
     walked_m: float = 0.0
     seg_trail: tuple[tuple[float, float, float], ...] = ()
     # False while the trial on screen is NOT the player's own: IN_MATCH after the player's own death / escape
-    # without a loading screen between (SPECTATE on the scoreboard shows another player's camera). Then nothing is
-    # found, walked or segmented, and the own trial's outcome, finds and route stay as they were (the review). True
-    # again after a loading screen. Without own-end evidence a re-entered trial stays the player's own (a misread
-    # scoreboard must not blind the rest of a running trial).
+    # without a lobby or loading screen between (SPECTATE: another player's camera). Then nothing is found,
+    # walked or segmented, and the own trial's outcome, finds and route stay as they were (the review). Without
+    # own-end evidence a re-entered trial stays the player's own (a misread scoreboard must not blind it).
     own_trial: bool = True
 
 
-def spectating(prev: MatchState, outcome: str, manual: bool) -> bool:
-    """IN_MATCH entered from ``prev`` is NOT the player's own trial: the player's own end (``outcome``: death /
-    escape, from their status or the result screen) came first and no loading screen since. A trial started by hand
-    is the player's word that it is theirs."""
-    return bool(outcome) and prev != MatchState.LOADING and not manual
+def spectating(left_the_trial: bool, outcome: str, manual: bool) -> bool:
+    """Is the trial being entered NOT the player's own? The player's own end (``outcome``: death / escape, from
+    their status or the result screen) came first, and neither a lobby nor a loading screen has been seen since
+    (``left_the_trial``): SPECTATE goes straight from the scoreboard into another camera. One of the two is
+    enough - a missed loading screen must not cost the player the dot for a whole trial of their own. A trial
+    started by hand is the player's word that it is theirs."""
+    return bool(outcome) and not left_the_trial and not manual
 
 
 class MatchModel:
@@ -306,6 +307,7 @@ class MatchModel:
         self._full_path: list[tuple[float, float, float]] = []  # (t, x, y) for post-match review
         self._last_trail_t = 0
         self._active_gen: str | None = None
+        self._left_trial = True  # a lobby or loading screen since the last trial (or no trial yet)
         self._match_start_ns: int | None = None
         self._terror_ns: int | None = None
         self._gen_change_ns: int | None = None  # when gens_remaining last dropped (cue de-duplication)
@@ -395,16 +397,19 @@ class MatchModel:
         self._recompute_strategy()
 
     def _on_state(self, e: MatchStateChanged) -> None:
-        if e.state == MatchState.LOADING and not self._snap.own_trial:
-            self._publish(own_trial=True)  # a loading screen: the next trial is the player's own again
+        if e.state in (MatchState.LOADING, MatchState.LOBBY):
+            self._left_trial = True  # whatever trial comes next is the player's own
+            if not self._snap.own_trial:
+                self._publish(own_trial=True)
         entering = e.state == MatchState.IN_MATCH and self._snap.match_state != MatchState.IN_MATCH
-        if entering and spectating(self._snap.match_state, self._snap.outcome, e.manual):
+        if entering and spectating(self._left_trial, self._snap.outcome, e.manual):
             # another player's camera after the own end: keep the own trial (outcome, finds, route) as it was
             self._active_discovery = self._let_go = self._done = None
             self._active_gen = None
             self._publish(own_trial=False, match_state=e.state, role=e.role, manual_trial=False)
             return
         if entering:
+            self._left_trial = False
             self._match_start_ns = e.ts_ns
             self._trail.clear()
             self._full_path.clear()
@@ -587,10 +592,10 @@ class MatchModel:
         return i
 
     def _on_object(self, e: ObjectSighted) -> None:
-        if not self._snap.own_trial:
-            return
         """Something recognised on screen (vision): remember where it is so the player does not have
         to - the classic case is an exit gate seen in passing. Needs a range to be placed."""
+        if not self._snap.own_trial:
+            return
         if e.kind not in SIGHTABLE or e.range_m is None or e.confidence < 0.5:
             return
         rel = self._rel_pose()
@@ -600,10 +605,10 @@ class MatchModel:
         self._discover(e.kind, rel[0] + math.sin(h) * e.range_m, rel[1] - math.cos(h) * e.range_m, e.ts_ns, "seen")
 
     def _on_place(self, e: PlaceObserved) -> None:
-        if not self._snap.own_trial:
-            return
         """The player dropped a pallet, vaulted, or came out of the basement. The marker goes where they stood
         THEN: the event arrives seconds later, when they may be 15 m further on."""
+        if not self._snap.own_trial:
+            return
         at = (e.act_ns or e.ts_ns) - (int(BASEMENT_LEAD_S * 1e9) if e.kind == "basement_exit" else 0)
         if self._snap.match_state != MatchState.IN_MATCH or not self._rel_history:
             return

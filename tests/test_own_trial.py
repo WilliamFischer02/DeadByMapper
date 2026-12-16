@@ -71,3 +71,23 @@ def test_a_trial_started_by_hand_after_the_own_end_is_the_players_word():
     bus.publish(MatchStateChanged(ts_ns=130 * S, state=MatchState.POST_MATCH))
     bus.publish(MatchStateChanged(ts_ns=140 * S, state=MatchState.IN_MATCH, manual=True))
     assert m.snapshot().own_trial and m.snapshot().outcome == ""
+
+
+def test_a_lobby_after_the_own_end_is_enough_when_the_loading_screen_was_missed():
+    """The player died, left through the lobby, and the app did not see the next loading screen: that trial is
+    theirs. Taking it for a spectated one would leave them without a dot for a whole match."""
+    for between in ([MatchState.LOBBY], [MatchState.LOBBY, MatchState.MENU], [MatchState.LOADING, MatchState.MENU]):
+        m, bus = _own_trial_then_death()
+        for k, st in enumerate([MatchState.POST_MATCH, *between]):
+            bus.publish(MatchStateChanged(ts_ns=(130 + 5 * k) * S, state=st))
+        _feed(bus, [_start(210), _at(210.5, 0.0), _cp(211.0)])
+        s = m.snapshot()
+        assert s.own_trial and s.outcome == "" and len(s.discovered) == 1, between
+
+
+def test_a_lobby_after_spectating_ends_it_too():
+    m, bus = _own_trial_then_death()
+    _spectate(bus)
+    bus.publish(MatchStateChanged(ts_ns=200 * S, state=MatchState.LOBBY))
+    _feed(bus, [_start(210), _at(210.5, 0.0), _cp(211.0)])
+    assert m.snapshot().own_trial and len(m.snapshot().discovered) == 1
