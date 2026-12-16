@@ -19,6 +19,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from ..core.events import PlayerStatus
+from . import camera_owner
 from .camera_owner import camera_counts, carry_radius, is_clamped
 from .input_trace import InputTrace
 from .motion_model import SurvivorSpeeds
@@ -256,7 +257,8 @@ def integrate(
     if tr.tp is not None and len(tr.tp) == n:  # the picture said "not translating": stuck, no motion
         moving &= tr.tp[:-1] >= int(round(100 * STUCK_GATE))
     hooked = hooked_series(t_s, statuses)
-    yaw = camera_counts(tr.yaw, hooked) if hooked.any() else tr.yaw  # counts made while hooked are no heading
+    clamp = hooked if camera_owner.DROP_CLAMPED_OFFLINE else np.zeros_like(hooked)
+    yaw = camera_counts(tr.yaw, clamp) if clamp.any() else tr.yaw  # counts made while hooked are no heading
     h = np.radians(yaw[:-1] * deg_per_count + intent)
     d = np.where(moving, speed * speed_scale * dt, 0.0)
     x = np.concatenate([[0.0], np.cumsum(np.sin(h) * d)])

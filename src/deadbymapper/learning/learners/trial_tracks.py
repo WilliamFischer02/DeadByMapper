@@ -141,7 +141,7 @@ class TrialTracksLearner:
     #    the turn-rate prior, never the placeholder while anything is known
     # 5: round 7 - the exit moments per trial ("cues": gates powered / a gate opened / F10 and every generator-counter
     #    reading, for the exit tail of the batch alignment); route_m as track.integrate computes it (without the
-    #    counts made while hooked once camera_owner.DROP_CLAMPED_COUNTS is on - if that switch changes after a
+    #    counts made while hooked once camera_owner.DROP_CLAMPED_OFFLINE is on - if that switch changes after a
     #    build shipped 5, this needs 6)
     version = 5
     requires: tuple[str, ...] = ("trial_timeline",)

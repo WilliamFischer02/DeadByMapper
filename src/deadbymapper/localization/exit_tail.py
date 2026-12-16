@@ -41,6 +41,22 @@ AT_GATE_KINDS = ("stop_exit_gate", "mark_exit_gate")  # only when the generator 
 
 
 # =========================================================================== when
+def counter_readings(counter: Iterable[tuple[float, int]]) -> list[tuple[float, int]]:
+    """The counter readings in time order with every MISREAD 0 taken back: the count never goes up, so a 0
+    followed by any later reading > 0 was not 0 - it stands for that later value (review 11: one 0 at 40 s and
+    a 4 at 41 s opened the wall for the rest of the trial)."""
+    cs = sorted(((float(t), int(r)) for t, r in counter), key=lambda c: c[0])  # stable: ties keep arrival order
+    nxt: int | None = None
+    out: list[tuple[float, int]] = []
+    for t, read in reversed(cs):
+        r = nxt if read == 0 and nxt is not None else read  # a later reading says a generator was still left
+        if read > 0:
+            nxt = read
+        out.append((t, r))
+    out.reverse()
+    return out
+
+
 def exit_open_t(
     moments: Iterable[tuple[float, str]],
     counter: Iterable[tuple[float, int]] = (),
@@ -56,7 +72,7 @@ def exit_open_t(
     if died:
         return None
     ms = sorted((float(t), str(k)) for t, k in moments if k in EXIT_TICK_KINDS)
-    cs = sorted((float(t), int(r)) for t, r in counter)
+    cs = counter_readings(counter)  # a 0 that a later reading contradicts is no power (and vetoes an F10)
     ct = [t for t, _r in cs]
     cr = [r for _t, r in cs]
     best: float | None = None
@@ -149,10 +165,11 @@ class ExitWatch:
         self.died = False
 
     def _decide(self) -> None:
+        """Re-decided on every input: a counter reading > 0 after a 0 takes the 0 back (``counter_readings``),
+        so a tail opened by a misread 0 closes again unless something else showed power."""
         t = exit_open_t(self.moments, self.counter, complete=False)
-        if t is not None:
-            self.allowed_t = t
-            self.why = next((k for tt, k in sorted(self.moments) if tt == t), "gen_counter_0")
+        self.allowed_t = t
+        self.why = "" if t is None else next((k for tt, k in sorted(self.moments) if tt == t), "gen_counter_0")
 
     def allowed(self, t_s: float) -> bool:
         return not self.died and self.allowed_t is not None and t_s >= self.allowed_t

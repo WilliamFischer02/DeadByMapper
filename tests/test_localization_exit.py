@@ -383,3 +383,60 @@ def test_a_misread_death_closes_the_tail_and_a_living_status_reopens_it():
     assert len(loc.feed.exit_spans) == 2
     assert loc._exit_spot(48.0, -10.0) is not None
     assert bus.error_count == 0
+
+
+def test_sound_never_opens_the_wall():
+    """Review 11: a cue from sound (source "audio") does not open the exit tail; the HUD / screen / sim do."""
+    m = strip_landmarks(azarov_like())
+    clock, bus, loc = _localizer(m)
+    _start(m, clock, bus, loc)
+    for cue in (TrialCue.EXIT_GATES_POWERED, TrialCue.EXIT_GATE_OPENED):
+        bus.publish(TrialCueObserved(ts_ns=clock.now_ns(), cue=cue, source="audio"))
+    clock.set_ns(clock.now_ns() + 50_000_000)
+    bus.publish(Tick(ts_ns=clock.now_ns()))
+    assert not loc._exit_open and loc._exit_spot(48.0, -10.0) is None
+    bus.publish(TrialCueObserved(ts_ns=clock.now_ns(), cue=TrialCue.EXIT_GATE_OPENED, source="screen"))
+    clock.set_ns(clock.now_ns() + 50_000_000)
+    bus.publish(Tick(ts_ns=clock.now_ns()))
+    assert loc._exit_open
+    assert bus.error_count == 0
+
+
+def test_a_counter_zero_contradicted_later_is_taken_back_offline():
+    """Review 11: the count never goes up - a 0 followed by a reading > 0 was a misread, not power."""
+    assert exit_tail.counter_readings([(40.0, 0), (41.0, 4), (90.0, 0)]) == [(40.0, 4), (41.0, 4), (90.0, 0)]
+    assert exit_open_t([], [(40.0, 0), (41.0, 4)]) is None
+    assert exit_open_t([], [(40.0, 0), (41.0, 4), (300.0, 0)]) == 300.0
+    # something else showed power: the misread 0 does not take that back
+    assert exit_open_t([(200.0, "gates_powered")], [(40.0, 0), (41.0, 4)]) == 200.0
+    # a misread 0 before an F10 is no longer "the counter last read 0": the F10 waits like any other
+    assert exit_open_t([(60.0, "mark_exit_gate")], [(40.0, 0), (41.0, 4)], complete=False) is None
+    assert exit_from_ticks([], [], [(40.0, 0), (41.0, 4)]) is None
+
+
+def test_exit_watch_takes_a_misread_zero_back_live():
+    w = ExitWatch()
+    w.note_counter(40.0, 0)
+    assert w.allowed(40.5)
+    w.note_counter(41.0, 4)
+    assert not w.allowed(100.0)  # the 0 at 40 s was a misread
+    w.note_counter(300.0, 0)
+    assert w.allowed(300.0) and not w.allowed(299.0)
+
+
+def test_live_tail_closes_again_when_the_counter_contradicts_its_zero():
+    from deadbymapper.core.events import GenCounterObserved
+
+    m = strip_landmarks(azarov_like())
+    clock, bus, loc = _localizer(m)
+    _start(m, clock, bus, loc)
+    bus.publish(GenCounterObserved(ts_ns=clock.now_ns(), remaining=0))
+    clock.set_ns(clock.now_ns() + 50_000_000)
+    bus.publish(Tick(ts_ns=clock.now_ns()))
+    assert loc._exit_open
+    bus.publish(GenCounterObserved(ts_ns=clock.now_ns(), remaining=4))
+    clock.set_ns(clock.now_ns() + 50_000_000)
+    bus.publish(Tick(ts_ns=clock.now_ns()))
+    assert not loc._exit_open and loc.feed is not None and not loc.feed.exit_is_open
+    assert loc._exit_spot(48.0, -10.0) is None
+    assert bus.error_count == 0

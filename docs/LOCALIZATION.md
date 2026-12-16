@@ -937,6 +937,146 @@ and is not comparable with earlier rounds; the veto adds one `estimate()` per fi
 | `bench_localization --realism` | 10/22/46/66 %, median 1.70 m, p90 58.35 m, 12/50 locked at 45 s, **FALSE-LOCKED 1.02 %**, 2.72 ms/tick | identical accuracy, 11/50 locked at 50 s, **FALSE-LOCKED 0.00 %** on the tuning seeds, 2.74 ms/tick; fresh seeds 5000-5099: 4.07 % (1 wrong run of 26 locked) |
 | bench_global square arena, false F10 | 1/20 LOCKED, 100 % false (84 samples) | 0/20 LOCKED |
 
+## Round 7 (2026-12-15, lane `m12/motion`): the exit tail, whose camera it is, the wrong dot
+
+### The exit tail (`localization/exit_tail.py`)
+The owner: an escape walks THROUGH the outer wall, so the end of an escaping route lies off the map. Before,
+`_keep_on_map` dropped such a pose (OFFMAP_SNAP_M) and the outline term treated the outer wall as hard for the
+whole route - at the end the TRUE placement paid for the escape. Rules (the same as `ui/playback.py`
+`exit_from` / `placement_check`; the pure functions `exit_from_ticks`, `trailing_exit`, `EXIT_TAIL_M` are there
+for the UI to share):
+- leaving is allowed only from the first exit moment - the gates had power (`TrialCueObserved
+  EXIT_GATES_POWERED`, the HUD counter at 0), a gate was opened, the player was at a gate (an exit-gate
+  interaction, F10) - and never in a trial the player died in;
+- only past the OUTER wall (`exterior_mask`: blocked cells connected to the grid's border; buildings are not
+  exterior), at most `EXIT_TAIL_M` = **25 m - an ASSUMPTION** (not measured; = `playback.EXIT_TAIL_M`);
+- offline (`batch_align ... exit_t=`, `TrialData.exit_t`): the outline term of route points after the moment AND
+  within the last 25 m of route length (`exit_index`) uses `exit_outside_field` - the first 25 m past the outer
+  wall are free, nothing changes inside buildings. `trial_tracks` v5 stores each trial's exit moments ("cues");
+- live: once allowed (`ExitWatch`), the grid feed marks new outline points `exit_ok` (kept across rebuilds and
+  bank refits), the filter's motion uses `ExitOccupancy` (walkable + 25 m past the outer wall), and a pose past
+  the outer wall is HELD AT THE WALL where it left (`_exit_spot`: the nearest walkable cell) - never dropped,
+  never a dot drawn somewhere else inside. A death closes it again. Switch: `exit_tail.EXIT_TAIL_ON` (on).
+Live, the end of the route is not known yet, so after the moment every point may leave - the FALSE case of the
+bench (power at 60 s, no escape) measures what that costs.
+
+Review fix (`102be4e`): an F10 / a perceived gate is NOT power - the owner presses F10 at every switch, minutes
+before the gates have power. `exit_open_t(moments, counter, *, died, complete)` is THE rule (localizer, batch
+alignment, Routes page via `exit_from_ticks(ticks, statuses, counter)`): gates powered (a cue or the HUD counter
+at 0) or a gate opened opens the wall at that time; an at-gate moment only when the counter was never read
+before it or last read 0; offline (whole trial known) a mark counts only in a trial with no power at all. A DEAD
+reading closes the tail everywhere (the feed's exit spans and the filter's occupancy); a living own status after
+it (a misread DEAD) reopens it as a new span.
+Review 11: sound never opens the wall (`Localizer._on_cue` ignores `source == "audio"`; MatchModel also prefers
+the HUD), and a counter 0 that a LATER reading > 0 contradicts is taken back (`exit_tail.counter_readings`: the
+count never goes up, so that 0 stands for the later value) - live (`ExitWatch` re-decides on every reading and the
+tail closes again) and offline alike, unless something else showed power.
+
+`tools/bench_exit.py`, seeds 7000-7019, all realism switches, marks, carry at 160 s, escape 15 m. Cells: samples
+(runs). Cases: **escape** (power, out through a gate); **false** (power at 60 s, no escape - the cost of
+opening the wall live); **back** (out 15 m, then back in); **f10** (F10 at a switch at 60 s with the counter
+above 0, never powered: must equal OFF).
+
+| map | case | tail | false LOCKED | dot > 20 m wrong / dot | truth past the wall: published / dropped | offline top true / confident & FALSE |
+|---|---|---|---|---|---|---|
+| square arena (outline) | escape | on / off | 0 / 0 | 0 / 0 | 2121 / **0** vs 1155 / **966 (18 runs)** | - |
+| square arena | false | on / off | 0 / 0 | 0 / 0 both | identical (0 / 0) | - |
+| square arena | back | on / off | 0 / 0 | **97 / 97 (2 of 2 runs)** vs 61 / 61 (1 of 1) | 5949 / 0 vs 4386 / 1563 (18) | - |
+| Azarov-like | escape | on / off | 0 / 0 | 0 / 0 both | 2047 / 0 vs 1542 / 505 (11) | 0/20, 0 both |
+| Azarov-like | false | on / off | 0 / 0 | 0 / 0 both | identical | 0/20, 0 both |
+| Azarov-like | back | on / off | 0 / 0 | 0 / 0 vs 11 / 25 (1 of 2) | 5914 / 0 vs 4832 / 1082 (11) | 0/20 vs 1/20, 0 both |
+| Azarov-like | f10 | on / off | 0 / 0 | identical (0 / 0) | identical | identical (1/20, 0) |
+| Azarov + structures | escape | on / off | 0 / 0 | 48 / 48 (1 of 1) vs 38 / 38 (1 of 1) | 1903 / 103 (1) vs 1520 / 486 (14) | 1/20, 0 both |
+| Azarov + structures | false | on / off | 0 / 0 | 0 / 0 both | identical | 0/20, 0 both |
+| Azarov + structures | back | on / off | 0 / 0 | 89 / 89 (2 of 2) vs 69 / 130 (2 of 3) | 5674 / 273 (1) vs 4989 / 958 (14) | 1/20, 0 both |
+| Azarov + structures | f10 | on / off | 0 / 0 | identical | identical | identical (1/20, 0) |
+
+Reading: the tail does what it is for (an escaping pose is held at the wall, not dropped: 0 dropped on two maps
+of three), costs nothing when the player does not leave (false and f10 equal OFF), and never makes a LOCKED. The
+"back" case (out, then back in) is where it is not free: the held-at-the-wall stretch lets a few more wrong dots
+through on the square arena (2 runs against 1) - those are CONVERGING dots, the round 7 wrong-dot mechanism
+below, not a lock. Offline the true placement is top in 1 of 20 either way (Azarov-like back: 1 -> 0, one run).
+ms/tick 0.24-0.42 (with 4 benches in parallel: upper bounds).
+
+### Whose camera is it (`localization/camera_owner.py`; numbers: docs/research/2026-12-15/1_camera_and_falls.md)
+- **Hooked: the camera is clamped** (picture / count ratio 0.10, healthy 0.84; 100-400 deg counted in single
+  hooks). Built: the counts made while hooked are dropped from the heading by ONE rule (`camera_counts` /
+  `CameraCounts`; a test pins that the incremental and the vectorised forms agree), with two switches, both
+  **OFF**: `DROP_CLAMPED_LIVE` (`Localizer._snap`, every read of the yaw goes through it) and
+  `DROP_CLAMPED_OFFLINE` (`track.integrate`: route_m, the batch alignment, the Routes page). They are separate
+  because the risks differ: live a turned heading can earn a wrong dot; offline it only turns the rest of the
+  route. Why OFF: bench and real-trial check below. This corrects the heading audit's "hooked ratio 0.94".
+- **Carry radius** = carried speed x max(0, seconds - `CARRY_LIFT_S` - `HOOK_CUT_S`): the killer stands still
+  ~2 s after the carried reading (`CARRY_LIFT_S` = 2.0, **an ASSUMPTION**: 4-5 pickups) and the hook animation
+  starts 1.34 s before the hooked reading (`HOOK_CUT_S`, 14 held-out hooks, 1.0-1.7 s); a carry that does not
+  end on a hook subtracts only the lift. For the median 9.1 s carry: 21 m instead of 33 m.
+- **Heading at a carry's end: keep 0** (`CARRY_PSI_KEEP` 0.3 -> 0.0: unknown, uniform; nothing supported 0.3 /
+  30 deg). `CARRY_LOSES_HEADING` stays **OFF** - bench below (no evidence either way).
+- Downed: the player's camera, counts kept. A picture cut in the player's own state is NOT a heading reset
+  (the cut detector stays unwired). Falls: nothing verified - no stagger model and no speed hook (it would be
+  dead code).
+- Hook for later: `Localizer.disturb(psi_keep, psi_sigma_deg, radius_m)` - the breadcrumb frame broke NOW (the
+  carry's end calls it; a measured camera cut or fall would).
+- Simulator: realism switch `measured-camera` (opt-in, NOT part of "all switches", so the realism rows stay
+  comparable): the carried camera turns with the killer, the hooked camera ignores the look-around counts, the
+  heading after the unhook is uniform.
+
+Bench (`tools/bench_global.py --scenario trial --carry-at 120 --duration 240 --marks --gate`, outline maps, the
+measured-camera world = all realism switches + `measured-camera`; "B" = `DROP_CLAMPED_LIVE` +
+`MEASURED_CARRY_RADIUS`). Cells: runs with a dot > 20 m wrong / runs with a dot (samples). 0 LOCKED anywhere.
+
+| world, seeds | B off | B on | B on + carry loses heading (keep 0) |
+|---|---|---|---|
+| measured, square arena, 7000-7019 | 1/3 (325/470) | 3/4 (1239/1269) | 1/1 |
+| measured, Azarov + structures, 7000-7019 | 1/1 (155) | 0/0 | 1/1 |
+| default world, square arena, 7000-7019 | 1/1 | 0/0 | - |
+| default world, Azarov + structures, 7000-7019 | 1/2 | 1/2 | - |
+| measured, square arena, 7000-7099 | 3/5 (423/568); 5/100 within 5 m at the end | 6/8 (1359/1434); 8/100 within 5 m at the end | - |
+
+Decision: **B stays OFF live** for now. These are a handful of runs: they say nothing about the counts (which ARE
+wrong on a hook, measured on video); what fails is the dot rule - B lets the filter converge more often, and
+under the old rule every convergence was a dot. With `DOT_NEEDS_CONFIRMED` (below) B is to be judged again in the
+measured world. Offline (`DROP_CLAMPED_OFFLINE`) is OFF until a real-trial check decides it: heading closures
+across a hook need a place seen both before the carry and after the unhook, and a first read-only pass
+(scratch `hook_closure.py`, no path prior, symmetric cluster bar) found NO such view pair in the first four hooks
+(Azarov, Freddy) - the carry before every hook also turns the camera by an unknown amount (A1), so a closure
+across a hook mixes the carry's turn, the hook's counts and the unhook snap. Not decided; left OFF.
+
+### The wrong dot and the wrong LOCKED
+
+Choosing seeds 7000-7199 (authored arena, `--realism`, 200 runs; `bench_localization` + a per-sample diagnosis):
+180 of 200 runs showed a dot, **67 of 180 a dot > 20 m wrong** (37 %, 95 % 30-45 %; 24 % of dot samples). By
+status: CONVERGING 4207 wrong samples (66 runs), SEARCHING 718 (28), LOCKED 110 (2). CONVERGING (mass >= 0.4,
+sigma <= 6 m) was drawn as a dot WITHOUT the governor. Wrong and right CONVERGING dots differ in heading error
+(median 99 vs 4 deg) - rotated twins that become unrivalled after the true hypothesis died (heading jumps, count
+bursts, obstacles, speed bursts) - and not in mass (median 0.46 vs 0.54), fix count or time since a fix. Nothing
+the filter sees separates them except surviving an independent test - which is what the LOCKED veto's `_hold`
+asks (held LOCK_TENURE_M, survived new evidence, or a prediction a fix tested). All 65 locked runs were first
+locked by "tested"; evidence / metres never produced a LOCK in this bench, so "tested" is the route that
+matters and it stays.
+
+**`DOT_NEEDS_CONFIRMED` = True** (`Localizer._govern`): a dot only for the placement `_hold` confirmed
+(`_confirmed_xy`, within LOCK_TENURE_SAME_M); any other dot is drawn as an AREA (reason "not sure", the
+governor's regions) - and an area pins nothing to the map (`match_model.pose_pin_quality` 0). On outline-only maps
+before the grid is confirmed there is no `_hold`, so no dot there (real trials earn none today anyway).
+
+| seeds (200 runs each) | rule | runs with a dot | dot > 20 m wrong: RUNS (95 %) | samples | LOCKED runs | LOCKED > 5 m wrong: RUNS (95 %) |
+|---|---|---|---|---|---|---|
+| 7000-7199 (choosing) | old (OFF) | 180 | 67 / 180 = 37 % (30-45 %) | 24.0 % | 65 | 2 / 65 > 20 m (diagnosis) |
+| 7000-7199 (choosing) | DOT_NEEDS_CONFIRMED | 69 | 3 / 69 = 4.3 % (0.9-12.2 %) | 3.1 % | 65 | 3 / 65 (1.0-12.9 %) |
+| **8000-8199 (scored once)** | old (OFF) | 173 | 71 / 173 = 41 % (33.6-48.8 %) | 32.8 % | 51 | 3 / 51 (1.2-16.2 %) |
+| **8000-8199 (scored once)** | DOT_NEEDS_CONFIRMED | 54 | **4 / 54 = 7.4 % (2.1-17.9 %)** | 6.5 % | 51 | **3 / 51 (1.2-16.2 %)** |
+
+8000-8199 with the switch: within 3 m after fix 1/2/3/4 4.0 / 16.5 / 40.5 / 58.5 %, final median 1.63 m, p90 57 m,
+first dot median 47 s (OFF: 42 s) - fixes, errors and LOCKED identical to OFF (the switch only decides what is
+drawn); 2.20 ms/tick (OFF 2.23) (5 processes in parallel: an upper bound).
+
+**The switch does NOT improve LOCKED**: it only decides what is drawn. LOCKED is still wrong in about 3 of 50
+locked runs on fresh seeds (round 6's veto; the round-6 "0.00 %" was on 50-100 seeds). No rule tried separates
+the wrong locks: trade curve on 7000-7199 (post-hoc, choosing seeds) - confirmed placement 65 locked / 2 wrong;
+held >= 20 m 64 / 10; mass >= 0.75 65 / 2; **mass >= 0.9: 28 locked / 0 wrong** (seen afterwards on the
+choosing seeds - a CANDIDATE for the next round, to be chosen and scored on fresh seeds; 8000-8199 are spent).
+
 ## Simulator benchmarks (2026-11-10, round 2; before = round-1 code 4f5c871 with the same simulator and bench)
 Outline columns: runs (of 20) whose dot was ever within 5 m of the truth, median [p25-p75] time when
 it first was; "settled" = from then on >= 80 % of samples within 5 m; FALSE-LOCKED = LOCKED samples

@@ -20,7 +20,11 @@ from numpy.typing import NDArray
 from ..core.events import PlayerStatus
 
 CLAMPED_STATUSES = frozenset({PlayerStatus.HOOKED})  # counts made in these are not a heading
-DROP_CLAMPED_COUNTS = False  # the switch (bench rows: docs/LOCALIZATION.md "Round 7")
+# The switches (docs/LOCALIZATION.md "Round 7"): live (Localizer._snap) and offline (track.integrate: route_m, the
+# batch alignment, the Routes page) are decided separately - live a wrong count can earn a wrong dot, offline it
+# only turns the rest of the route.
+DROP_CLAMPED_LIVE = False
+DROP_CLAMPED_OFFLINE = False
 MEASURED_CARRY_RADIUS = False  # carry radius without the lift / hook animation (``carry_radius``)
 CARRY_LIFT_S = 2.0  # ASSUMPTION (n = 4-5 pickups): the killer stands still this long after the carried reading
 HOOK_CUT_S = 1.34  # measured (14 held-out hooks, 1.0-1.7 s): the hook animation starts this long before the reading
@@ -33,13 +37,14 @@ def drop_clamped(prev_raw: int, raw: int, prev_eff: int, clamped: bool) -> int:
 
 
 def camera_counts(raw: NDArray[np.integer] | NDArray[np.floating], clamped: NDArray[np.bool_]) -> NDArray[np.float64]:
-    """Vectorised ``drop_clamped``: cumulative heading counts from cumulative raw counts; ``clamped[i]`` says
-    the step from sample i to i+1 was clamped (the status AT sample i, as ``track.integrate`` holds it)."""
+    """Vectorised ``drop_clamped``: cumulative heading counts from cumulative raw counts. The step from sample
+    i-1 to i is charged to the status AT ITS END, ``clamped[i]`` - as the live form must (``Localizer._snap``
+    knows only the status of the moment it reads the counts); review 11 found the two one step apart."""
     raw = np.asarray(raw, dtype=np.float64)
     if raw.size < 2:
         return raw.copy()
     inc = np.diff(raw)
-    inc = np.where(np.asarray(clamped, dtype=bool)[: inc.size], 0.0, inc)
+    inc = np.where(np.asarray(clamped, dtype=bool)[1 : inc.size + 1], 0.0, inc)
     return np.concatenate([[raw[0]], raw[0] + np.cumsum(inc)])
 
 
@@ -63,7 +68,9 @@ class CameraCounts:
 
 
 def is_clamped(status: PlayerStatus | str | None) -> bool:
-    if status is None or not DROP_CLAMPED_COUNTS:
+    """Is the camera clamped in this status (the counts made in it are no heading)? Pure: the callers check the
+    switch of their side (``DROP_CLAMPED_LIVE`` / ``DROP_CLAMPED_OFFLINE``)."""
+    if status is None:
         return False
     try:
         return PlayerStatus(status) in CLAMPED_STATUSES
