@@ -59,6 +59,9 @@ class RouteInput:
     length: F64  # (N,) metres walked so far
     gaps: tuple[Gap, ...] = ()
     stops: tuple[tuple[float, float, str], ...] = ()  # (t0, t1, "generator" | "exit_gate" | ...)
+    # (N,) SIGNED cumulative counted camera heading (deg, route frame; counts made while hooked dropped). A wrong turn
+    # rate is an error of k x this; None = not known (a solver then bends by distance).
+    yaw: F64 | None = None
 
     @property
     def pieces(self) -> list[tuple[int, int]]:
@@ -218,6 +221,8 @@ class Solved:
     objects: tuple[ObjectGroup, ...] = ()
     issues: tuple[Issue, ...] = ()
     residual_m: dict[float, float] = field(default_factory=dict)  # anchor time -> how far the route misses it
+    # what this trial's turn rate and length had to be corrected by: "turn", "turn_sigma", "length", "length_sigma"
+    scales: dict[str, float] = field(default_factory=dict)
 
     def at(self, t: float, times: F64) -> tuple[float, float]:
         return float(np.interp(t, times, self.x)), float(np.interp(t, times, self.y))
