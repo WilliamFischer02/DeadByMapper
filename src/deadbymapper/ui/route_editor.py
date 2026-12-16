@@ -30,8 +30,8 @@ import numpy as np
 
 from ..localization import route_edit as re_
 from ..localization import route_objects as ro
-from ..localization.route_objects import APPLY_SURE
 from ..localization.route_edit import Anchor, ObjectGroup, Proposal, Question, RouteEdit, RouteInput, Solved
+from ..localization.route_objects import APPLY_SURE
 
 log = logging.getLogger(__name__)
 
