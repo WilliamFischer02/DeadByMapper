@@ -79,8 +79,14 @@ def test_no_anchors_is_the_rigid_placement(seed):
 def test_true_anchors_reproduce_a_rigidly_misplaced_truth(seed):
     """No dead-reckoning error, only lost headings and a wrong placement: two true anchors per piece give the truth."""
     tx, ty, inp, _g = make_trial(seed, carries=1, drift=False)
-    rng = np.random.default_rng(seed + 100)
-    edit = RouteEdit(10.0, -5.0, 40.0, 1.0, anchors_at(inp, tx, ty, picks(rng, inp, 2), sigma=1.0))
+    idx = []
+    for i0, i1 in inp.pieces:  # two moments per piece, 15 m apart or more (keyframes the player can tell apart)
+        far = [
+            (i, j) for i in range(i0, i1, 7) for j in range(i, i1, 7) if math.hypot(tx[i] - tx[j], ty[i] - ty[j]) > 15
+        ]
+        i, j = far[np.random.default_rng(seed + 100).integers(len(far))]
+        idx += [i, j]
+    edit = RouteEdit(10.0, -5.0, 40.0, 1.0, anchors_at(inp, tx, ty, idx, sigma=1.0))
     s = re_.solve(inp, edit)
     for i0, i1 in inp.pieces:
         err = np.hypot(s.x[i0:i1] - tx[i0:i1], s.y[i0:i1] - ty[i0:i1])
@@ -109,7 +115,9 @@ def test_an_anchor_on_the_line_changes_nothing(seed):
         i = inp.pieces[0][0] + 5
     on = Anchor(float(inp.t[i]), "point", float(s1.x[i]), float(s1.y[i]))
     s2 = re_.solve(inp, RouteEdit(anchors=(*a, on)))
-    assert np.hypot(s2.x - s1.x, s2.y - s1.y).max() < 0.5, seed
+    # not exactly nothing: the rigid fit of the piece is re-made with the new anchor (an empirical prior), and the
+    # piece's size it measures is passed on to the pieces after it; under half an anchor's sigma
+    assert np.hypot(s2.x - s1.x, s2.y - s1.y).max() < 1.0, seed
 
 
 @pytest.mark.parametrize("seed", SEEDS)
@@ -211,8 +219,9 @@ def test_one_anchor_moves_the_piece_and_keeps_its_turn():
 def test_one_anchor_after_a_carry_turns_its_piece_to_the_link():
     """The piece after a carry has one anchor; laid with the placement's turn its start would be 60 m away from where
     the carry began: it turns about the anchor until the link is within the limit."""
-    t, x, y, ln = (np.arange(400) / 10.0, np.r_[np.linspace(0, 60, 200), np.full(40, 60.0), 60 + np.linspace(0, 40, 160)],
-                   np.zeros(400), np.zeros(400))  # fmt: skip
+    t = np.arange(400) / 10.0
+    x = np.r_[np.linspace(0, 60, 200), np.full(40, 60.0), 60 + np.linspace(0, 40, 160)]
+    y = np.zeros(400)
     ln = np.cumsum(np.hypot(np.diff(x, prepend=0), 0))
     inp = RouteInput(t, x, y, ln, (Gap(20.0, 24.0, "carry", 15.0),))
     an = Anchor(float(t[399]), "point", 60.0, -40.0)  # the record ends at (100, 0); really it was 40 m north
@@ -241,13 +250,13 @@ def test_revisits_of_one_generator_are_tethered_across_a_carry():
 
 def test_one_wrong_anchor_among_true_ones_is_reported_and_bends_little():
     tx, ty, inp, _g = make_trial(5, carries=0, dur=300.0)
-    idx = [300, 900, 1500, 2100, 2700]
+    idx = list(range(300, 2800, 150))  # a keyframe every 15 s
     a = list(anchors_at(inp, tx, ty, idx))
     good = re_.solve(inp, RouteEdit(anchors=tuple(a)))
-    a[2] = Anchor(a[2].t, "point", a[2].x + 30.0, a[2].y)
+    a[8] = Anchor(a[8].t, "point", a[8].x + 30.0, a[8].y)
     bad = re_.solve(inp, RouteEdit(anchors=tuple(a)))
-    assert any(i.kind == "anchor_conflict" and i.t == a[2].t for i in bad.issues)
-    assert np.median(np.hypot(bad.x - good.x, bad.y - good.y)) < 6.0
+    assert any(i.kind == "anchor_conflict" and i.t == a[8].t for i in bad.issues)
+    assert np.median(np.hypot(bad.x - good.x, bad.y - good.y)) < 2.0
 
 
 def test_strain_is_low_for_true_anchors_and_high_for_impossible_ones():
@@ -256,7 +265,7 @@ def test_strain_is_low_for_true_anchors_and_high_for_impossible_ones():
     s = re_.solve(inp, RouteEdit(anchors=anchors_at(inp, tx, ty, picks(rng, inp, 4))))
     assert np.percentile(s.strain, 90) < 1.0
     i, j = 600, 900
-    far = (Anchor(float(inp.t[i]), "point", float(tx[i]), float(ty[i])),
-           Anchor(float(inp.t[j]), "point", float(tx[j]) + 60.0, float(ty[j]) + 60.0))  # fmt: skip
+    fx, fy = tx[i] + 1.8 * (tx[j] - tx[i]), ty[i] + 1.8 * (ty[j] - ty[i])  # 1.8 x as far apart as walked
+    far = (Anchor(float(inp.t[i]), "point", float(tx[i]), float(ty[i])), Anchor(float(inp.t[j]), "point", fx, fy))
     s2 = re_.solve(inp, RouteEdit(anchors=far))
     assert s2.strain.max() > 1.0

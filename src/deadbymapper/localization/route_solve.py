@@ -3,25 +3,28 @@
 A route is a list of PIECES that part at carries and hooks (``RouteInput.pieces``). Each piece is placed in two steps:
 
 1. **Rigid**: a weighted Procrustes fit of the piece onto its anchors (turn, size, place). One anchor only moves the
-   piece; two fix its turn and size; a weak pull toward the player's whole-route placement (``RIGID_PRIOR_M``) keeps
-   anchors that lie almost on one spot from spinning it. A piece without anchors keeps the placement's turn and starts
-   where the piece before it ended (a gap moves the player, it says nothing about the turn: the heading is lost).
-2. **Elastic**: the piece then gives way the way dead reckoning really errs - the heading as a random walk in time
-   (``HEADING_WALK_DEG2_PER_S``) and the length as a random walk along the path (``LENGTH_WALK_PER_M``) - so that it
+   piece; two fix its turn and size. Priors keep it honest: the player's whole-route turn counts like anchors spread
+   over ``RIGID_PRIOR_SIGMAS`` of their own sigma (anchors that lie almost on one spot cannot spin the piece), and the
+   size has the trial's length scale as its prior (``LENGTH_SCALE_SIGMA``: a free size would swallow a wrong anchor).
+   A piece without anchors keeps the placement's turn and starts where the piece before it ended (a gap moves the
+   player, it says nothing about the turn: the heading is lost).
+2. **Elastic**: the piece then gives way the way dead reckoning really errs - the heading as a random walk (by
+   counted turn, time or distance: ``HEADING_LAW``), the length as a random walk along the path, and, when the counted
+   heading is known (``RouteInput.yaw``), a per-trial TURN SCALE k (heading error = k x counted turn) - so that it
    follows the anchors, the tethers of revisited objects and the link to the piece before it. Least squares with the
-   random walks as the prior, solved in its DUAL form: every heading / length increment of the route is an unknown,
-   yet the system to solve is only as large as the number of measurements (2 per anchor), because the increments
-   that explain a set of point measurements are a closed form of them (prefix sums along the path). Gauss-Newton on
-   the exact (rotating) model, a few iterations; anchors are robust (Huber) so one wrong anchor bends the route a
-   bounded amount and stays visible as a miss.
+   random walks as the prior, solved in its DUAL form: every heading / length increment is an unknown, yet the system
+   to solve is only as large as the measurements (2 per anchor), because the increments that explain a set of point
+   measurements are a closed form of them (prefix sums along the path). Gauss-Newton on the exact (rotating) model;
+   anchors are robust (Huber): one wrong anchor bends the route a bounded amount and stays visible as a miss.
 
-The heading and the length are integrated, never set point by point: a placed route cannot tear, kink or mirror
-(the length factor is an exponential), and a fold would need the heading to turn by 180 deg within a few metres,
-which the random walk prices out. Pieces are solved in TIME ORDER and an earlier piece never sees a later one:
-nothing before a gap turns or moves because of something after it (a gap passes only the position of the next link).
+The heading and the length are integrated, never set point by point: a placed route cannot tear, kink or mirror (the
+length factor is an exponential), and a fold would need the heading to turn by 180 deg within a few metres, which the
+random walk prices out. Pieces are solved in TIME ORDER and an earlier piece never sees a later one: nothing before a
+gap turns or moves because of something after it. A gap passes on the position of the next link and the trial's
+scales (turn, length) as priors - never a turn.
 
-``strain`` per sample: how far the route had to give, in units of what dead reckoning plausibly errs (1 = the
-limit, ``STRAIN_Z`` sigmas). Inside a gap: the link's length over what the killer can have walked.
+``strain`` per sample: how far the route had to give, in units of what dead reckoning plausibly errs (1 = the limit,
+``STRAIN_Z`` sigmas). Inside a gap: the link's length over what the killer can have walked.
 
 Pure numpy, no I/O. Costs: ``tools/bench_route_solve.py``; constants and why: docs/LOCALIZATION.md "Route solver".
 """
@@ -30,34 +33,51 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from itertools import pairwise
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 from numpy.typing import NDArray
 
-from .route_edit import Anchor, Gap, Issue, Link, ObjectGroup, RouteEdit, RouteInput, Solved
+from .route_edit import Anchor, Gap, Issue, Link, ObjectGroup, RouteEdit, RouteInput, Solved, gaps_from
+
+if TYPE_CHECKING:
+    from .layout_learning import TrialData
+    from .track import Route
 
 F64 = NDArray[np.float64]
 I64 = NDArray[np.int64]
 
-# ---- the error model of dead reckoning (docs/LOCALIZATION.md "Heading audit", "Round 8")
-# Heading: causeless wander like a random walk, (15 deg)^2 per minute - the heading audit measured 10-25 deg lost within
-# a minute between visits of one place (carry-free); leg_review.HEADING_WALK_DEG2_PER_S is the same number.
+# ---- the error model of dead reckoning (docs/LOCALIZATION.md "Heading audit", "Round 8", "Route solver")
+# Heading: causeless wander like a random walk. The heading audit measured 10-25 deg lost within a minute between visits
+# of one place (carry-free): (15 deg)^2 per minute = 4 deg^2/s (leg_review.HEADING_WALK_DEG2_PER_S, same number). The
+# same budget per metre (1.5 m/s on average, docs "Heading audit": 1.4-1.6 m/s) and per counted degree (about 2 200 deg
+# counted per minute: leg_review evidence of 2026-12-15_221311, 3 400-5 450 deg per 1-2 min stretch): the other laws.
 HEADING_WALK_DEG2_PER_S = 4.0
+HEADING_WALK_DEG2_PER_M = 2.7
+HEADING_WALK_DEG2_PER_DEG = 0.1
+HEADING_LAWS = ("turn", "time", "distance")
+HEADING_LAW = "time"  # with the counted heading known; without it: "distance" (the lead's rule). Bench decides.
+# A per-trial turn-rate error: the learned rate is good to ~7.4 % (CLAUDE.md, mouse_yaw v5 on the recorded trials).
+TURN_SCALE_SIGMA = 0.074
 # Length: speed is known per gait, but haste / hindered, obstacles the keys push against and vault lunges are not
 # (Realism speed bursts 1.5x for 3 s, obstacles 0.6-1.5 s): ASSUMPTION about 10 % over 50 m, (0.1)^2 / 50 m.
 LENGTH_WALK_PER_M = 2.0e-4
-# The trial's walking-speed scale is right within ~5 % (leg_review bench: median sigma 0.046 log); STRAIN_Z of it
-# is the most dead reckoning can be off in size.
+# The trial's walking-speed scale: right within ~5 % on the simulator (leg_review bench, median sigma 0.046 log), but
+# real routes were 16-24 % long (outlook.md 4.3, Toba 25 %): the prior of a piece's size is wider than the strain
+# limit, so two anchors can fix the size, while one wrong anchor among them still cannot double it.
 SPEED_SCALE_SIGMA = 0.05
+LENGTH_SCALE_SIGMA = 0.15
+PIECE_SCALE_SPREAD = 0.10  # ASSUMPTION: the size of two pieces of one trial differs this much (haste after an unhook)
 # Room for small turns / size changes of a whole piece beyond its rigid fit (the fit already holds the large ones).
 FIRST_TURN_SIGMA_DEG = 3.0
 LOST_TURN_SIGMA_DEG = 90.0  # a piece after a gap: its heading is unknown (heading audit: carries turn the camera)
 PIECE_SCALE_SIGMA = 0.03
 TRANSLATE_SIGMA_M = 1000.0  # a piece's place is free: anchors and links decide it
 # ---- rigid fit
-RIGID_PRIOR_M = 1.0  # the placement's own turn / size count like anchors spread over this many metres
-RIGID_SCALE = (0.6, 1.6)  # what a rigid fit may make of a piece's size (relative to the placement's)
+RIGID_PRIOR_SIGMAS = 0.5  # the placement's own turn counts like anchors spread over this many of their sigmas
+RIGID_SCALE = (0.6, 1.6)  # what a rigid fit may make of a piece's size (relative to the trial's length scale)
 RIGID_HUBER_M = 5.0  # anchors further than this from the rigid fit count less in it (drift is for the elastic step)
 # ---- measurements
 ANCHOR_HUBER = 3.0  # an anchor missed by more than this many sigmas pulls no harder (one wrong anchor: bounded bend)
@@ -74,26 +94,19 @@ GN_ITERS = 8
 GN_TOL_M = 0.01  # Gauss-Newton stops when no measured point moved more than this (3 iterations on the bench)
 # ---- reports
 STRAIN_Z = 3.0  # strain 1 = this many sigmas of the error model
-STRAIN_WINDOW_S = 20.0  # heading strain: the bend within this window against the random walk over it
+STRAIN_WINDOW_S = 20.0  # heading strain: the bend within this window against the heading walk over it
+STRAIN_FLOOR_DEG = 5.0  # ... plus this in quadrature (a window with no counted turn still turns a little)
 CONFLICT_Z = 3.0  # an anchor missed by more than this many sigmas (and CONFLICT_MIN_M) is reported
 CONFLICT_MIN_M = 1.5
 
 _DEG = math.pi / 180.0
-_J = np.array([[0.0, -1.0], [1.0, 0.0]])  # +90 deg in the map frame (+y down: clockwise on screen)
+_BIG = 1e12
 
 
 # ================================================================================================= small helpers
-def _rot(a: F64 | float) -> tuple[F64, F64]:
-    return np.cos(a), np.sin(a)
-
-
 def _perp(v: F64) -> F64:
-    """J v for (..., 2) vectors."""
+    """J v (+90 deg in the map frame, clockwise on screen) for (..., 2) vectors."""
     return np.stack([-v[..., 1], v[..., 0]], axis=-1)
-
-
-def _huber_w(z: float, k: float) -> float:
-    return 1.0 if z <= k else k / z
 
 
 @dataclass
@@ -105,7 +118,6 @@ class _Meas:
     sigma: float
     huber: float  # in sigmas; 0 = none
     hinge: float = 0.0  # > 0: one-sided - only the part of the vector beyond this length counts
-    tag: float = -1.0  # anchor time (for residuals) or -1
 
 
 @dataclass
@@ -116,20 +128,44 @@ class _Piece:
     base: F64  # (G, 2) base map positions at the nodes
     dt: F64  # (G - 1,) seconds per step
     ds: F64  # (G - 1,) base metres per step
+    yaw: F64 | None  # (G,) counted heading at the nodes, radians from the piece start (None: unknown)
+    turned: F64 | None  # (G - 1,) counted degrees turned within each step (absolute)
+
+
+@dataclass
+class _Trial:
+    """What the pieces so far say about the trial (passed forward, never back): log length scale and turn scale."""
+
+    log_s: float = 0.0
+    var_s: float = LENGTH_SCALE_SIGMA**2
+    k: float = 0.0
+    var_k: float = TURN_SCALE_SIGMA**2
+    k_seen: bool = False
+    s_seen: bool = False
+
+
+@dataclass
+class _Sol:
+    theta0: float
+    s0: float
+    dd: F64  # (G - 1,) heading increments (rad), applied from step k on
+    dl: F64  # (G - 1,) log-length increments
+    c: F64  # (2,) start position
+    k: float = 0.0  # turn scale
+    k_var: float = field(default=TURN_SCALE_SIGMA**2)
 
 
 class _Prefix:
-    """Prefix sums of w_k, w_k m_k, w_k m_k m_k^T over nodes k <= n, for the few n that are asked (``at``) only: one
-    pass over the route (``reduceat`` between the asked nodes), for two weightings at once."""
+    """Prefix sums of w_k, w_k m_k, w_k m_k m_k^T over nodes k <= n, for the few n that are asked (``at``): one pass
+    over the route (``reduceat`` between the asked nodes), for two weightings at once."""
 
     def __init__(self, w: F64, v: F64, m: F64, at: I64) -> None:
         cols = np.stack([np.ones(len(m)), m[:, 0], m[:, 1], m[:, 0] ** 2, m[:, 0] * m[:, 1], m[:, 1] ** 2], axis=1)
-        both = np.concatenate([w[:, None] * cols, v[:, None] * cols], axis=1)
+        both = np.concatenate([w[:, None] * cols, v[:, None] * cols, np.zeros((len(m), 0))], axis=1)
+        both = np.vstack([both, np.zeros((1, 12))])  # reduceat may not index past the end
         self.at = np.unique(at)
-        ends = self.at + 1
-        starts = np.concatenate([[0], ends[:-1]])
-        seg = np.add.reduceat(both, starts, axis=0) if len(starts) else np.zeros((0, 12))
-        seg[starts >= ends] = 0.0
+        starts = np.concatenate([[0], self.at + 1])  # segment i = (at[i-1], at[i]]; the last one (beyond) is dropped
+        seg = np.add.reduceat(both, starts, axis=0)[: len(self.at)]
         self.cum = np.cumsum(seg, axis=0)
 
     def pair(self, n: I64, mp: F64, mq: F64, which: int) -> F64:
@@ -145,18 +181,56 @@ class _Prefix:
         )
 
 
+# ================================================================================================= building the input
+def route_input_from(td: TrialData, dpc: float | None = None, route: Route | None = None) -> RouteInput:
+    """THE one place that makes a ``RouteInput`` from a stored trial (``layout_learning.TrialData``): the route at
+    ``dpc`` (default: the turn rate its alignment used), the gaps from the own statuses, the generator / gate stops,
+    and the signed counted heading with the counts made while hooked dropped (``camera_owner.camera_counts``).
+
+    The x / y come from ``track.integrate``, which drops the hooked counts only when
+    ``camera_owner.DROP_CLAMPED_OFFLINE`` is on (off today): the two can differ only inside a hook, and a hook is always
+    inside a gap, where the solver draws the link and never reads the heading (tests/test_route_solve.py pins that
+    yaw and x / y agree on every walked sample)."""
+    from .camera_owner import camera_counts
+    from .track import hooked_series
+
+    d = float(td.aligned_dpc if dpc is None else dpc)
+    r = route if route is not None else td.route(d)
+    t = np.asarray(r.t_s, np.float64)
+    end = float(t[-1]) if len(t) else 0.0
+    gaps = tuple(gaps_from(td.statuses, end))
+    stops = tuple(
+        (float(s.get("t0_s", 0.0)), float(s.get("t1_s", s.get("t0_s", 0.0))), str(s.get("what", "")))
+        for s in td.stops
+        if str(s.get("what", "")) in ("generator", "exit_gate")
+    )
+    yaw = None
+    raw = np.asarray(td.samples.yaw, np.float64)
+    if len(raw) == len(t):
+        yaw = camera_counts(raw, hooked_series(t, td.statuses)) * d
+    return RouteInput(t, np.asarray(r.x, np.float64), np.asarray(r.y, np.float64), np.asarray(r.length, np.float64),
+                      gaps, stops, yaw)  # fmt: skip
+
+
 # ================================================================================================= the solver
-def solve_route(inp: RouteInput, edit: RouteEdit, outline: F64 | None = None) -> Solved:
-    """The whole route on the map: ``route_edit.solve`` with the full model (module docstring)."""
+def solve_route(inp: RouteInput, edit: RouteEdit, outline: F64 | None = None, *, law: str | None = None) -> Solved:
+    """The whole route on the map: ``route_edit.solve`` with the full model (module docstring). ``law``: how the heading
+    may wander (``HEADING_LAWS``); default ``HEADING_LAW`` when ``inp.yaw`` is known, else "distance"."""
     n = len(inp.t)
     t = np.asarray(inp.t, np.float64)
     rx, ry = np.asarray(inp.x, np.float64), np.asarray(inp.y, np.float64)
+    yaw = None if inp.yaw is None or len(inp.yaw) != n else np.radians(np.asarray(inp.yaw, np.float64))
+    if yaw is not None and not np.isfinite(yaw).all():
+        yaw = None
+    law = law or (HEADING_LAW if yaw is not None else "distance")
+    if law not in HEADING_LAWS or (law == "turn" and yaw is None):
+        law = "distance"
     from . import route_edit as _re  # the tether lane replaces group_objects there
 
     objects = _re.group_objects(inp, edit) if n else ()
     if n == 0:
         z = np.zeros(0)
-        return Solved(z, z.copy(), z.copy(), z.copy(), (), objects, (), {})
+        return Solved(z, z.copy(), z.copy(), z.copy(), (), objects, (), {}, {})
     r = math.radians(edit.psi)
     a, b = edit.scale * math.cos(r), edit.scale * math.sin(r)
     bx, by = a * rx - b * ry + edit.x0, b * rx + a * ry + edit.y0  # the rigid placement (the base)
@@ -167,39 +241,36 @@ def solve_route(inp: RouteInput, edit: RouteEdit, outline: F64 | None = None) ->
     issues: list[Issue] = []
     miss: dict[float, float] = {}
     pieces = inp.pieces
-    anchors = sorted((a_ for a_ in edit.anchors if math.isfinite(a_.t)), key=lambda v: v.t)
+    anchors = sorted((a_ for a_ in edit.anchors if math.isfinite(a_.t)), key=lambda v: (v.t, v.x, v.y))
     solved_pos: dict[float, tuple[float, float]] = {}  # visit time -> solved map position (earlier pieces)
-    visits = {v: g for g in objects for v in g.visits} if objects else {}
-    scale_log, scale_w = 0.0, 0.0  # the trial's size from anchored pieces so far (passed forward, never back)
+    trial = _Trial()
     prev_end: tuple[float, float] | None = None
     prev_turn = edit.psi % 360.0
     for k, (i0, i1) in enumerate(pieces):
         t_lo, t_hi = float(t[i0]), float(t[i1 - 1])
         mine = [a_ for a_ in anchors if t_lo <= a_.t <= t_hi]
         gap = _gap_before(inp.gaps, t, pieces, k)
-        pc = _make_piece(t, bx, by, inp.length, edit.scale, i0, i1, [a_.t for a_ in mine], inp.stops)
-        prior_scale = math.exp(scale_log / scale_w) if scale_w > 0 else 1.0
+        pc = _make_piece(t, bx, by, inp.length, edit.scale, i0, i1, [a_.t for a_ in mine], inp.stops, yaw)
         follow = None  # no anchors: start where the piece before ended, as far from it as the recorded route says
         if prev_end is not None:
             j_end = pieces[k - 1][1] - 1
             follow = np.array(prev_end) + (pc.base[0] - (bx[j_end], by[j_end]))
-        theta0, s0, c0 = _rigid_init(pc, t, mine, prior_scale, prev_end if k > 0 else None, gap, follow)
-        if mine:
-            spread = _spread(pc, t, mine)
-            if spread > 0.0:
-                wgt = spread**2 / (spread**2 + RIGID_PRIOR_M**2)
-                scale_log, scale_w = scale_log + wgt * math.log(s0), scale_w + wgt
-        tethers = _tethers(objects, visits, solved_pos, t_lo, t_hi)
-        sol = _elastic(pc, t, theta0, s0, c0, mine, tethers, prev_end if k > 0 else None, gap, k > 0)
-        x[i0:i1], y[i0:i1], dlt, ell = _render(pc, t, rx, ry, a, b, sol)
+        theta0, s0, c0, info_s = _rigid_init(pc, t, mine, trial, prev_end, gap, follow)
+        if info_s > 0.0:  # the size this piece measured: the trial's length scale for the pieces after it
+            var = 1.0 / (1.0 / trial.var_s + info_s)
+            trial.log_s = var * (trial.log_s / trial.var_s + info_s * math.log(s0))
+            trial.var_s, trial.s_seen = var, True
+        tethers = _tethers(objects, solved_pos, t_lo, t_hi)
+        sol = _elastic(pc, t, theta0, s0, c0, mine, tethers, prev_end, gap, k > 0, law, trial)
+        if pc.yaw is not None and sol.k_var < trial.var_k * 0.999:
+            trial.k, trial.var_k, trial.k_seen = sol.k, sol.k_var, True
+        x[i0:i1], y[i0:i1], dlt, ell = _render(pc, rx, ry, a, b, sol)
         turn[i0:i1] = (edit.psi + np.degrees(dlt)) % 360.0
-        strain[i0:i1] = _strain(pc, t[i0:i1], dlt, ell, edit.scale)
-        # residuals and conflicts
+        strain[i0:i1] = _strain(pc, t[i0:i1], dlt, ell, edit.scale, sol, law)
         worst: tuple[float, Anchor, float] | None = None
         for an in mine:
-            mx = float(np.interp(an.t, t[i0:i1], x[i0:i1]))
-            my = float(np.interp(an.t, t[i0:i1], y[i0:i1]))
-            d = math.hypot(mx - an.x, my - an.y)
+            d = math.hypot(float(np.interp(an.t, t[i0:i1], x[i0:i1])) - an.x,
+                           float(np.interp(an.t, t[i0:i1], y[i0:i1])) - an.y)  # fmt: skip
             miss[an.t] = d
             zz = d / max(an.sigma_m, 1e-6)
             if zz > CONFLICT_Z and d > CONFLICT_MIN_M and (worst is None or zz > worst[0]):
@@ -210,7 +281,6 @@ def solve_route(inp: RouteInput, edit: RouteEdit, outline: F64 | None = None) ->
             for v in g.visits:
                 if t_lo <= v <= t_hi:
                     solved_pos[v] = (float(np.interp(v, t[i0:i1], x[i0:i1])), float(np.interp(v, t[i0:i1], y[i0:i1])))
-        # the link from the piece before
         if prev_end is not None and gap is not None:
             ax_, ay_ = prev_end
             bx_, by_ = float(x[i0]), float(y[i0])
@@ -219,33 +289,33 @@ def solve_route(inp: RouteInput, edit: RouteEdit, outline: F64 | None = None) ->
             links.append(Link(gap.t0, gap.t1, ax_, ay_, bx_, by_, gap.why, gap.limit_m, ok))
             j0 = pieces[k - 1][1]
             if i0 > j0:
-                u = (np.arange(1, i0 - j0 + 1) / (i0 - j0 + 1))
+                u = np.arange(1, i0 - j0 + 1) / (i0 - j0 + 1)
                 x[j0:i0], y[j0:i0] = ax_ + u * (bx_ - ax_), ay_ + u * (by_ - ay_)
                 turn[j0:i0] = prev_turn
                 strain[j0:i0] = d / max(gap.limit_m + LINK_TOL_M, 1e-6)
             if not ok:
-                issues.append(
-                    Issue(
-                        gap.t1, "gap_too_long",
-                        f"The killer cannot have carried you this far: {d:.0f} m, at most {gap.limit_m:.0f} m.",
-                    )
-                )  # fmt: skip
+                text = f"The killer cannot have carried you this far: {d:.0f} m, at most {gap.limit_m:.0f} m."
+                issues.append(Issue(gap.t1, "gap_too_long", text))
         prev_end = (float(x[i1 - 1]), float(y[i1 - 1]))
         prev_turn = float(turn[i1 - 1])
-    # anchors inside a gap: measured against the drawn link
-    for an in anchors:
+    for an in anchors:  # anchors inside a gap: measured against the drawn link
         if an.t not in miss and t[0] <= an.t <= t[-1]:
             miss[an.t] = math.hypot(float(np.interp(an.t, t, x)) - an.x, float(np.interp(an.t, t, y)) - an.y)
-    x, y = np.nan_to_num(x), np.nan_to_num(y)
-    return Solved(x, y, turn, np.nan_to_num(strain), tuple(links), objects, tuple(issues), miss)
+    scales: dict[str, float] = {}
+    if trial.k_seen:
+        scales.update(turn=round(trial.k, 4), turn_sigma=round(math.sqrt(trial.var_k), 4))
+    if trial.s_seen:
+        scales.update(
+            length=round(edit.scale * math.exp(trial.log_s), 4), length_sigma=round(math.sqrt(trial.var_s), 4)
+        )
+    return Solved(np.nan_to_num(x), np.nan_to_num(y), turn, np.nan_to_num(strain), tuple(links), objects, tuple(issues),
+                  miss, scales)  # fmt: skip
 
 
 def _conflict_issue(an: Anchor, d: float, count: int) -> Issue:
     if count <= 1:
-        text = f"The route cannot reach this point: it misses it by {d:.0f} m."
-    else:
-        text = f"This point does not fit the others: the route misses it by {d:.0f} m."
-    return Issue(an.t, "anchor_conflict", text)
+        return Issue(an.t, "anchor_conflict", f"The route cannot reach this point: it misses it by {d:.0f} m.")
+    return Issue(an.t, "anchor_conflict", f"This point does not fit the others: the route misses it by {d:.0f} m.")
 
 
 def _gap_before(gaps: Sequence[Gap], t: F64, pieces: list[tuple[int, int]], k: int) -> Gap | None:
@@ -262,18 +332,24 @@ def _gap_before(gaps: Sequence[Gap], t: F64, pieces: list[tuple[int, int]], k: i
 
 def _make_piece(
     t: F64, bx: F64, by: F64, length: F64, scale: float, i0: int, i1: int, keep_t: list[float],
-    stops: Sequence[tuple],
-) -> _Piece:
+    stops: Sequence[tuple[Any, ...]], yaw: F64 | None,
+) -> _Piece:  # fmt: skip
     span = float(t[i1 - 1] - t[i0])
     stride = max(int(round((i1 - i0 - 1) / max(span * SOLVE_HZ, 1.0))), 1) if i1 - i0 > 1 else 1
     extra = np.array(keep_t + [float(s[0]) for s in stops if t[i0] <= float(s[0]) <= t[i1 - 1]], np.float64)
     j = np.clip(np.searchsorted(t, extra, side="right") - 1, i0, i1 - 1)
-    nodes = np.unique(np.concatenate([np.arange(i0, i1, stride), j, np.minimum(j + 1, i1 - 1), [i1 - 1]]).astype(np.int64))
+    nodes = np.unique(np.concatenate([np.arange(i0, i1, stride), j, np.minimum(j + 1, i1 - 1), [i1 - 1]]))
+    nodes = nodes.astype(np.int64)
     base = np.stack([bx[nodes], by[nodes]], axis=1)
-    dt = np.diff(t[nodes]) if len(nodes) > 1 else np.zeros(0)
+    dt = np.maximum(np.diff(t[nodes]), 0.0)
     ln = np.asarray(length, np.float64)[nodes] * scale
     ds = np.maximum(np.diff(ln), np.hypot(*np.diff(base, axis=0).T)) if len(nodes) > 1 else np.zeros(0)
-    return _Piece(i0, i1, nodes, base, np.maximum(dt, 0.0), ds)
+    yn = tr = None
+    if yaw is not None:
+        yn = yaw[nodes] - yaw[i0]
+        cum = np.concatenate([[0.0], np.cumsum(np.abs(np.diff(yaw[i0:i1])))])
+        tr = np.degrees(np.diff(cum[nodes - i0]))
+    return _Piece(i0, i1, nodes, base, dt, ds, yn, tr)
 
 
 def _points(pc: _Piece, t: F64, tv: Sequence[float] | F64) -> tuple[I64, F64]:
@@ -296,56 +372,54 @@ def _base_at(pc: _Piece, t: F64, tv: Sequence[float]) -> F64:
     return pc.base[j] + f[:, None] * (pc.base[j + 1] - pc.base[j])
 
 
-def _spread(pc: _Piece, t: F64, mine: list[Anchor]) -> float:
-    if len(mine) < 2:
-        return 0.0
-    p = _base_at(pc, t, [a_.t for a_ in mine])
-    return float(np.sqrt(((p - p.mean(0)) ** 2).sum(1).mean()))
-
-
 def _rigid_init(
     pc: _Piece,
     t: F64,
     mine: list[Anchor],
-    prior_scale: float,
+    trial: _Trial,
     prev_end: tuple[float, float] | None,
     gap: Gap | None,
-    follow: F64 | None = None,
-) -> tuple[float, float, F64]:
-    """(turn rad, size, start position) of the piece relative to the base: the module docstring's step 1."""
+    follow: F64 | None,
+) -> tuple[float, float, F64, float]:
+    """(turn rad, size, start position, information on the log size) of the piece relative to the base (step 1)."""
     start = pc.base[0]
+    s_prior = math.exp(trial.log_s)
     if not mine:
-        return 0.0, prior_scale, (np.asarray(follow, np.float64) if follow is not None else start.copy())
+        return 0.0, s_prior, (np.asarray(follow, np.float64) if follow is not None else start.copy()), 0.0
     p = _base_at(pc, t, [a_.t for a_ in mine]) - start  # route (base) offsets from the piece start
     q = np.array([(a_.x, a_.y) for a_ in mine])
-    w0 = np.array([1.0 / max(a_.sigma_m, 0.25) ** 2 for a_ in mine])
+    sig = np.array([max(a_.sigma_m, 0.25) for a_ in mine])
+    w0 = 1.0 / sig**2
     w = w0.copy()
-    theta, s = 0.0, prior_scale
+    theta, s, a2 = 0.0, s_prior, 0.0
+    c0 = q.mean(0)
     for _ in range(4):  # a little IRLS: anchors far off the rigid fit count less (Huber at RIGID_HUBER_M)
         mp, mq = (w[:, None] * p).sum(0) / w.sum(), (w[:, None] * q).sum(0) / w.sum()
         pa, qb = p - mp, q - mq
         c = float((w * (pa * qb).sum(1)).sum())
         sn = float((w * (pa[:, 0] * qb[:, 1] - pa[:, 1] * qb[:, 0])).sum())
         a2 = float((w * (pa * pa).sum(1)).sum())
-        prior = w.sum() * RIGID_PRIOR_M**2
-        theta = math.atan2(sn, c + prior * prior_scale)
-        s_data = (c * math.cos(theta) + sn * math.sin(theta)) / a2 if a2 > 1e-9 else prior_scale
-        s = (a2 * s_data + prior * prior_scale) / (a2 + prior)
-        s = float(np.clip(s, RIGID_SCALE[0] * prior_scale, RIGID_SCALE[1] * prior_scale))
+        p_rot = float((w * (RIGID_PRIOR_SIGMAS * sig) ** 2).sum()) * s_prior  # the placement's turn, as anchors
+        theta = math.atan2(sn, c + p_rot)
+        s_data = (c * math.cos(theta) + sn * math.sin(theta)) / a2 if a2 > 1e-9 else s_prior
+        # the trial's size so far as the prior - widened by how much pieces of one trial differ (haste, hindered):
+        # a piece's own anchors decide its size, the earlier pieces only where it has too few
+        p_s = 1.0 / (s_prior**2 * (PIECE_SCALE_SPREAD**2 + min(trial.var_s, LENGTH_SCALE_SIGMA**2)))
+        s = (a2 * s_data + p_s * s_prior) / (a2 + p_s)
+        s = float(np.clip(s, RIGID_SCALE[0] * s_prior, RIGID_SCALE[1] * s_prior))
         co, si = s * math.cos(theta), s * math.sin(theta)
-        fit = np.stack([co * p[:, 0] - si * p[:, 1], si * p[:, 0] + co * p[:, 1]], axis=1)
         c0 = mq - (co * mp[0] - si * mp[1], si * mp[0] + co * mp[1])
-        res = np.hypot(*(fit + c0 - q).T)
+        fit = np.stack([co * p[:, 0] - si * p[:, 1], si * p[:, 0] + co * p[:, 1]], axis=1) + c0
+        res = np.hypot(*(fit - q).T)
         w = w0 * np.where(res > RIGID_HUBER_M, RIGID_HUBER_M / np.maximum(res, 1e-9), 1.0)
-    c0 = start + c0 - start  # the start position maps to c0 (p was relative to the start)
     if len(mine) == 1 and prev_end is not None and gap is not None:
-        theta = _turn_to_link(pc, p[0], q[0], s, np.array(prev_end), gap.limit_m)
+        theta = _turn_to_link(p[0], q[0], s, np.array(prev_end), gap.limit_m)
         co, si = s * math.cos(theta), s * math.sin(theta)
         c0 = q[0] - np.array([co * p[0, 0] - si * p[0, 1], si * p[0, 0] + co * p[0, 1]])
-    return theta, s, np.asarray(c0, np.float64)
+    return theta, s, np.asarray(c0, np.float64), a2 * s * s
 
 
-def _turn_to_link(pc: _Piece, p: F64, q: F64, s: float, e: F64, limit: float) -> float:
+def _turn_to_link(p: F64, q: F64, s: float, e: F64, limit: float) -> float:
     """One anchor after a gap: the smallest turn about the anchor that brings the piece's start within ``limit`` of
     where the piece before ended (none if it already is; as close as possible if it cannot be)."""
     rr = s * float(np.hypot(*p))  # start <-> anchor
@@ -354,10 +428,10 @@ def _turn_to_link(pc: _Piece, p: F64, q: F64, s: float, e: F64, limit: float) ->
         return 0.0
     start_dir = math.atan2(-p[1], -p[0])  # anchor -> start, before turning
     want = math.atan2(e[1] - q[1], e[0] - q[0])  # anchor -> previous end
-    phi = math.remainder(start_dir - want, 2 * math.pi)  # current angle between them
+    phi = math.remainder(start_dir - want, 2 * math.pi)
     cos_max = (rr * rr + dd * dd - limit * limit) / (2 * rr * dd)
     if cos_max <= -1.0:
-        return 0.0  # any turn is within the limit
+        return 0.0
     phi_max = math.acos(min(cos_max, 1.0))
     if abs(phi) <= phi_max:
         return 0.0
@@ -365,8 +439,7 @@ def _turn_to_link(pc: _Piece, p: F64, q: F64, s: float, e: F64, limit: float) ->
 
 
 def _tethers(
-    objects: Sequence[ObjectGroup], visits: dict[float, ObjectGroup], solved: dict[float, tuple[float, float]],
-    t_lo: float, t_hi: float,
+    objects: Sequence[ObjectGroup], solved: dict[float, tuple[float, float]], t_lo: float, t_hi: float
 ) -> list[tuple[float, float | None, tuple[float, float] | None]]:
     """(visit time here, earlier visit time in this piece or None, fixed position of a visit in an earlier piece)."""
     out: list[tuple[float, float | None, tuple[float, float] | None]] = []
@@ -377,29 +450,35 @@ def _tethers(
         before = [solved[v] for v in g.visits if v < t_lo and v in solved]
         if before:
             out.append((here[0], None, before[-1]))
-        out += [(b_, a_, None) for a_, b_ in zip(here, here[1:], strict=False)]
+        out += [(b_, a_, None) for a_, b_ in pairwise(here)]
     return out
 
 
-@dataclass
-class _Sol:
-    theta0: float
-    s0: float
-    dd: F64  # (G - 1,) heading increments (rad), applied from step k on
-    dl: F64  # (G - 1,) log-length increments
-    c: F64  # (2,) start position
-
-
-def _shape(pc: _Piece, sol: _Sol) -> tuple[F64, F64, F64]:
-    """Node positions (G, 2), heading (G - 1,) and log length (G - 1,) per step under ``sol``."""
+def _heading(pc: _Piece, sol: _Sol) -> F64:
+    """Heading correction per step (rad): the rigid turn, the walk, and the turn scale times the counted turn."""
     dlt = sol.theta0 + np.cumsum(sol.dd)
+    if pc.yaw is not None and sol.k != 0.0:
+        dlt = dlt + sol.k * pc.yaw[:-1]
+    return dlt
+
+
+def _shape(pc: _Piece, sol: _Sol) -> F64:
+    """Node positions (G, 2) under ``sol``."""
+    dlt = _heading(pc, sol)
     ell = math.log(sol.s0) + np.cumsum(sol.dl)
     st = np.diff(pc.base, axis=0)
-    co, si = np.cos(dlt), np.sin(dlt)
-    e = np.exp(ell)
+    co, si, e = np.cos(dlt), np.sin(dlt), np.exp(ell)
     steps = np.stack([e * (co * st[:, 0] - si * st[:, 1]), e * (si * st[:, 0] + co * st[:, 1])], axis=1)
-    m = np.vstack([sol.c[None, :], sol.c[None, :] + np.cumsum(steps, axis=0)])
-    return m, dlt, ell
+    return np.vstack([sol.c[None, :], sol.c[None, :] + np.cumsum(steps, axis=0)])
+
+
+def _walk_var(pc: _Piece, law: str) -> F64:
+    """Prior variance (rad^2) of the heading walk per step under ``law``."""
+    if law == "turn" and pc.turned is not None:
+        return HEADING_WALK_DEG2_PER_DEG * _DEG**2 * pc.turned
+    if law == "time":
+        return HEADING_WALK_DEG2_PER_S * _DEG**2 * pc.dt
+    return HEADING_WALK_DEG2_PER_M * _DEG**2 * pc.ds
 
 
 def _elastic(
@@ -413,15 +492,17 @@ def _elastic(
     prev_end: tuple[float, float] | None,
     gap: Gap | None,
     lost: bool,
+    law: str,
+    trial: _Trial,
 ) -> _Sol:
     g_n = len(pc.base)
-    sol = _Sol(theta0, s0, np.zeros(max(g_n - 1, 0)), np.zeros(max(g_n - 1, 0)), c0.copy())
+    kbar, kvar = (trial.k, trial.var_k) if pc.yaw is not None else (0.0, 0.0)
+    sol = _Sol(theta0, s0, np.zeros(max(g_n - 1, 0)), np.zeros(max(g_n - 1, 0)), c0.copy(), kbar, kvar)
     if g_n < 2:
         if mine:  # one sample: it simply goes where its anchors say
             w = np.array([1.0 / a_.sigma_m**2 for a_ in mine])
             sol.c = (w[:, None] * np.array([(a_.x, a_.y) for a_ in mine])).sum(0) / w.sum()
         return sol
-    # point functionals and measurements
     pts: list[float] = []  # point functionals: trial seconds
     meas: list[_Meas] = []
 
@@ -430,26 +511,29 @@ def _elastic(
         return len(pts) - 1
 
     for an in mine:
-        meas.append(_Meas([(pt(an.t), 1.0)], np.array([an.x, an.y]), max(an.sigma_m, 0.25), ANCHOR_HUBER, tag=an.t))
+        meas.append(_Meas([(pt(an.t), 1.0)], np.array([an.x, an.y]), max(an.sigma_m, 0.25), ANCHOR_HUBER))
     for tb, ta, fixed in tethers:
         if fixed is not None:
-            meas.append(_Meas([(pt(tb), 1.0)], np.array(fixed, np.float64), TETHER_SIGMA_M, TETHER_HUBER, TETHER_FREE_M))
+            meas.append(
+                _Meas([(pt(tb), 1.0)], np.array(fixed, np.float64), TETHER_SIGMA_M, TETHER_HUBER, TETHER_FREE_M)
+            )
         elif ta is not None:
-            meas.append(_Meas([(pt(tb), 1.0), (pt(ta), -1.0)], np.zeros(2), TETHER_SIGMA_M, TETHER_HUBER, TETHER_FREE_M))
+            meas.append(
+                _Meas([(pt(tb), 1.0), (pt(ta), -1.0)], np.zeros(2), TETHER_SIGMA_M, TETHER_HUBER, TETHER_FREE_M)
+            )
     if prev_end is not None and gap is not None:
         meas.append(_Meas([(pt(float(t[pc.nodes[0]])), 1.0)], np.array(prev_end, np.float64), LINK_SIGMA_M, 0.0,
                           max(gap.limit_m, 0.0)))  # fmt: skip
     if not meas:
         return sol
     jp, fp = _points(pc, t, pts)
-    # prior variances per step
-    q = HEADING_WALK_DEG2_PER_S * _DEG**2 * pc.dt
+    n_p, n_m = len(pts), len(meas)
+    q = _walk_var(pc, law)
     q[0] += (LOST_TURN_SIGMA_DEG if lost else FIRST_TURN_SIGMA_DEG) ** 2 * _DEG**2
     rr = LENGTH_WALK_PER_M * pc.ds
     rr[0] += PIECE_SCALE_SIGMA**2
     sc2 = TRANSLATE_SIGMA_M**2
-    n_m = len(meas)
-    lmat = np.zeros((2 * n_m, 2 * len(pts)))  # measurement rows <- point columns (2 x 2 identity blocks)
+    lmat = np.zeros((2 * n_m, 2 * n_p))  # measurement rows <- point columns (2 x 2 identity blocks)
     for i, ms in enumerate(meas):
         for pi, cf in ms.pts:
             lmat[2 * i, 2 * pi] += cf
@@ -458,30 +542,37 @@ def _elastic(
     sig = np.array([ms.sigma for ms in meas])
     huber = np.array([ms.huber for ms in meas])
     hinge = np.array([ms.hinge for ms in meas])
-    ii, jj = (v.ravel() for v in np.meshgrid(np.arange(len(pts)), np.arange(len(pts)), indexing="ij"))
+    ii, jj = (v.ravel() for v in np.meshgrid(np.arange(n_p), np.arange(n_p), indexing="ij"))
+    use_k = pc.yaw is not None and kvar > 0.0
     last: F64 | None = None
     for _ in range(GN_ITERS):
-        m, _dlt, _ell = _shape(pc, sol)
+        m = _shape(pc, sol)
         st = np.diff(m, axis=0)
         mp = m[jp] + fp[:, None] * st[jp]  # current point positions
         if last is not None and float(np.abs(mp - last).max()) < GN_TOL_M:
             break
         last = mp
-        # the linear prediction at the prior mean: h(x) + G (xbar - x), per point
-        d0, d1 = np.cumsum(sol.dd), np.cumsum(sol.dd[:, None] * m[:-1], axis=0)
-        l0, l1 = np.cumsum(sol.dl), np.cumsum(sol.dl[:, None] * m[:-1], axis=0)
-        g_dd = _perp(mp * d0[jp][:, None] - d1[jp])  # G_delta x_cur
-        g_dl = mp * l0[jp][:, None] - l1[jp]  # G_ell x_cur
-        pred = mp - g_dd - g_dl + (c0 - sol.c)[None, :]
-        # kernel between points: J Mq J^T + Mr + sc2 I
-        pre = _Prefix(q, rr, m[:-1], jp)
+        mk = m[:-1]
+        # the linear prediction at the prior mean, h(x) + G (xbar - x), per point
+        d0, d1 = np.cumsum(sol.dd), np.cumsum(sol.dd[:, None] * mk, axis=0)
+        l0, l1 = np.cumsum(sol.dl), np.cumsum(sol.dl[:, None] * mk, axis=0)
+        pred = mp - _perp(mp * d0[jp][:, None] - d1[jp]) - (mp * l0[jp][:, None] - l1[jp]) + (c0 - sol.c)[None, :]
+        gk = np.zeros((n_p, 2))
+        if use_k:  # d pos / d k: each step turned by k x its counted heading
+            assert pc.yaw is not None
+            ck = np.vstack([np.zeros((1, 2)), np.cumsum(_perp(st) * pc.yaw[:-1, None], axis=0)])
+            gk = ck[jp] + fp[:, None] * _perp(st[jp]) * pc.yaw[jp][:, None]
+            pred = pred + gk * (kbar - sol.k)
+        # kernel between points: J Mq J^T + Mr + sc2 I (+ the turn scale)
+        pre = _Prefix(q, rr, mk, jp)
         nn = np.minimum(jp[ii], jp[jj])
         mq_ = pre.pair(nn, mp[ii], mp[jj], 0)
         mr_ = pre.pair(nn, mp[ii], mp[jj], 1)
         kq = np.stack([np.stack([mq_[:, 1, 1], -mq_[:, 1, 0]], -1), np.stack([-mq_[:, 0, 1], mq_[:, 0, 0]], -1)], -2)
-        kk = (kq + mr_ + sc2 * np.eye(2)[None]).reshape(len(pts), len(pts), 2, 2)
-        kpts = kk.transpose(0, 2, 1, 3).reshape(2 * len(pts), 2 * len(pts))
-        kmat = lmat @ kpts @ lmat.T
+        kk = (kq + mr_ + sc2 * np.eye(2)[None]).reshape(n_p, n_p, 2, 2).transpose(0, 2, 1, 3).reshape(2 * n_p, 2 * n_p)
+        if use_k:
+            kk = kk + kvar * np.outer(gk.ravel(), gk.ravel())
+        kmat = lmat @ kk @ lmat.T
         h_cur = (lmat @ mp.reshape(-1)).reshape(n_m, 2)
         zhat = lmat @ pred.reshape(-1)
         # targets and weights (Huber, hinges) from the current residuals
@@ -492,35 +583,40 @@ def _elastic(
         z = (z2 + np.where((hinged & active)[:, None], r_vec * (hinge / np.maximum(d, 1e-9))[:, None], 0.0)).ravel()
         excess = np.where(hinged, d - hinge, d) / sig
         w = np.where((huber > 0) & (excess > huber), huber / np.maximum(excess, 1e-9), 1.0)
-        winv = np.repeat(np.where(active, sig**2 / np.maximum(w, 1e-9), 1e12), 2)
+        winv = np.repeat(np.where(active, sig**2 / np.maximum(w, 1e-9), _BIG), 2)
         try:
-            mu = np.linalg.solve(kmat + np.diag(winv), z - zhat)
+            a_mat = kmat + np.diag(winv)
+            mu = np.linalg.solve(a_mat, z - zhat)
         except np.linalg.LinAlgError:
             break
-        nu = (lmat.T @ mu).reshape(len(pts), 2)  # dual per point
+        nu = (lmat.T @ mu).reshape(n_p, 2)  # dual per point
         # back to increments: dd_k = q_k sum_{p: j_p >= k} nu_p^T J (m_p - m_k); dl_k = r_k sum nu_p^T (m_p - m_k)
-        g_n1 = g_n - 1
-        a_s = np.bincount(jp, (nu * _perp(mp)).sum(1), g_n1)  # nu^T J m_p
-        b_s = np.stack([np.bincount(jp, nu[:, 0], g_n1), np.bincount(jp, nu[:, 1], g_n1)], axis=1)
-        c_s = np.bincount(jp, (nu * mp).sum(1), g_n1)
-        a_s, c_s = np.cumsum(a_s[::-1])[::-1], np.cumsum(c_s[::-1])[::-1]
+        g1 = g_n - 1
+        a_s = np.cumsum(np.bincount(jp, (nu * _perp(mp)).sum(1), g1)[::-1])[::-1]
+        b_s = np.stack([np.bincount(jp, nu[:, 0], g1), np.bincount(jp, nu[:, 1], g1)], axis=1)
         b_s = np.cumsum(b_s[::-1], axis=0)[::-1]
-        mk = m[:-1]
-        new_dd = q * (a_s - (b_s * _perp(mk)).sum(1))
-        new_dl = rr * (c_s - (b_s * mk).sum(1))
-        new_c = c0 + sc2 * nu.sum(0)
-        sol = _Sol(theta0, s0, new_dd, new_dl, new_c)
+        c_s = np.cumsum(np.bincount(jp, (nu * mp).sum(1), g1)[::-1])[::-1]
+        new = _Sol(theta0, s0, q * (a_s - (b_s * _perp(mk)).sum(1)), rr * (c_s - (b_s * mk).sum(1)),
+                   c0 + sc2 * nu.sum(0), kbar, kvar)  # fmt: skip
+        if use_k:
+            new.k = kbar + kvar * float((nu * gk).sum())
+            gm = lmat @ gk.ravel()  # posterior variance of k: prior - prior^2 g^T A^-1 g
+            try:
+                new.k_var = max(kvar - kvar**2 * float(gm @ np.linalg.solve(a_mat, gm)), 1e-8)
+            except np.linalg.LinAlgError:
+                new.k_var = kvar
+        sol = new
     return sol
 
 
-def _render(pc: _Piece, t: F64, rx: F64, ry: F64, a: float, b: float, sol: _Sol) -> tuple[F64, F64, F64, F64]:
-    """Every sample of the piece under ``sol`` (heading / length constant along each thinned step: exact at nodes).
-    Also the heading correction and log length per sample (of the step that starts there)."""
+def _render(pc: _Piece, rx: F64, ry: F64, a: float, b: float, sol: _Sol) -> tuple[F64, F64, F64, F64]:
+    """Every sample of the piece under ``sol`` (heading / length constant along each thinned step: exact at nodes),
+    and the heading correction and log length per sample (of the step that starts there)."""
     i0, i1 = pc.i0, pc.i1
     nn = i1 - i0
     if len(pc.nodes) < 2:
         return np.full(nn, sol.c[0]), np.full(nn, sol.c[1]), np.full(nn, sol.theta0), np.full(nn, math.log(sol.s0))
-    dlt = sol.theta0 + np.cumsum(sol.dd)
+    dlt = _heading(pc, sol)
     ell = math.log(sol.s0) + np.cumsum(sol.dl)
     co, si, e = np.cos(dlt), np.sin(dlt), np.exp(ell)
     k = np.repeat(np.arange(len(dlt)), np.diff(pc.nodes))  # sample step i -> i+1 lies in node step k
@@ -537,19 +633,29 @@ def _render(pc: _Piece, t: F64, rx: F64, ry: F64, a: float, b: float, sol: _Sol)
     return x, y, dlt[kk], ell[kk]
 
 
-def _strain(pc: _Piece, t: F64, dlt: F64, ell: F64, edit_scale: float) -> F64:
-    """Per sample: the heading bend within ``STRAIN_WINDOW_S`` against the heading walk over it, and the size against
-    the trial's speed scale (both in STRAIN_Z sigmas); the larger counts. Measured at the thinned nodes."""
+def _strain(pc: _Piece, t: F64, dlt: F64, ell: F64, edit_scale: float, sol: _Sol, law: str) -> F64:
+    """Per sample, the largest of: the heading bend within ``STRAIN_WINDOW_S`` against the walk the law allows over it
+    (plus ``STRAIN_FLOOR_DEG``), the size against the trial's speed scale, the turn scale against its prior - each in
+    STRAIN_Z sigmas. Measured at the thinned nodes."""
     if len(t) == 0:
         return np.zeros(0)
-    tn = t[pc.nodes - pc.i0]
-    dn = dlt[pc.nodes - pc.i0]
-    half = 0.5 * STRAIN_WINDOW_S
-    lo = np.searchsorted(tn, tn - half, side="left")
-    hi = np.clip(np.searchsorted(tn, tn + half, side="right") - 1, 0, len(tn) - 1)
-    span = np.maximum(tn[hi] - tn[lo], STRAIN_WINDOW_S)
-    s_head = np.abs(dn[hi] - dn[lo]) / (STRAIN_Z * np.sqrt(HEADING_WALK_DEG2_PER_S * _DEG**2 * span))
-    step = np.repeat(np.arange(len(tn) - 1), np.diff(pc.nodes)) if len(tn) > 1 else np.zeros(0, np.int64)
-    s_h = s_head[np.append(step, len(tn) - 1)]
+    ix = pc.nodes - pc.i0
+    tn = t[ix]
+    walk = np.cumsum(sol.dd) if len(sol.dd) else np.zeros(0)
+    if len(tn) < 2:
+        s_h = np.zeros(len(t))
+    else:
+        dn = np.append(walk, walk[-1])  # the walk at the nodes (without the rigid turn and the turn scale)
+        qc = np.concatenate([[0.0], np.cumsum(_walk_var(pc, law))])
+        half = 0.5 * STRAIN_WINDOW_S
+        lo = np.searchsorted(tn, tn - half, side="left")
+        hi = np.clip(np.searchsorted(tn, tn + half, side="right") - 1, 0, len(tn) - 1)
+        var = qc[hi] - qc[lo] + (STRAIN_FLOOR_DEG * _DEG) ** 2
+        s_node = np.abs(dn[hi] - dn[lo]) / (STRAIN_Z * np.sqrt(var))
+        step = np.repeat(np.arange(len(tn) - 1), np.diff(pc.nodes))
+        s_h = s_node[np.append(step, len(tn) - 1)]
     total = ell + math.log(max(edit_scale, 1e-6))
-    return np.maximum(s_h, np.abs(total) / (STRAIN_Z * SPEED_SCALE_SIGMA))
+    out = np.maximum(s_h, np.abs(total) / (STRAIN_Z * SPEED_SCALE_SIGMA))
+    if pc.yaw is not None and sol.k != 0.0:
+        out = np.maximum(out, abs(sol.k) / (STRAIN_Z * TURN_SCALE_SIGMA))
+    return out
