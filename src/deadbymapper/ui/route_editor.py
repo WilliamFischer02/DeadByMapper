@@ -1767,7 +1767,7 @@ class EditSession:
     def save_args(self) -> dict[str, Any]:
         """What ``place_trial`` gets: the placement, generators / gates the player put (``pins``, every build reads
         them), every keyframe, the joins and the splits."""
-        from ..localization.route_bend import Pin
+        from ..localization.old_labels import Pin
 
         e = self.edit
         stops = {round(t0, 2): w for t0, _t1, w in self.inp.stops}
@@ -2040,7 +2040,7 @@ def draft_of(sess: EditSession) -> dict[str, Any]:
 
 def save_args_of_draft(draft: dict[str, Any]) -> dict[str, Any]:
     """What ``place_trial`` gets for a draft whose session was never opened in this run (``EditSession.save_args``)."""
-    from ..localization.route_bend import Pin
+    from ..localization.old_labels import Pin
 
     e = edit_from_start(draft)
     return {

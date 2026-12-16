@@ -29,7 +29,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from ..localization.route_bend import Pin
+from ..localization.old_labels import Pin
 from ..localization.route_edit import Anchor
 from ..world.map_registry import MapRegistry
 from .store import KnowledgeStore

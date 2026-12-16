@@ -31,6 +31,9 @@ from numpy.typing import NDArray
 F64 = NDArray[np.float64]
 
 ANCHOR_KINDS = ("generator", "exit_gate", "corner", "point")  # "corner": stood in a corner; "point": any moment
+# Who says so: "player" (moved, locked or confirmed by them), "hold" (the page keeps the route where it is drawn),
+# "draft" (a new keyframe nobody has moved or confirmed: it lies where the PROGRAM drew the route), "auto" (a guess).
+ANCHOR_SOURCES = ("player", "hold", "draft", "auto")
 BREAK_STATUSES = ("carried", "hooked")  # the feet are not the player's: the PLACE is lost across them
 # The heading is mostly kept: the game's camera follows ALL mouse counts, also those made while hooked (19 cases with
 # >= 20 deg counted on the hook: 11 right within 10 deg with all counts, 0 without them;
@@ -126,7 +129,7 @@ class Anchor:
     y: float
     sigma_m: float = 2.0  # how exactly it is meant; the page offers "exact" / "about here"
     heading: float | None = None  # camera heading on the map at that moment, if the player gave one
-    source: str = "player"  # "player" | "auto" (a proposal nobody confirmed: never learned from)
+    source: str = "player"  # one of ANCHOR_SOURCES; only "player" is ever learned from
     locked: bool = False  # the page does not move it by accident; the solver treats it like any other
     wall: str = (
         ""  # the PLAYER's word only: "outer" (the map's outer wall) | "inner" (inside the level) | "" (not said)
@@ -169,7 +172,7 @@ def anchors_from(items: Any) -> tuple[Anchor, ...]:
                 float(it["y"]),
                 min(max(float(it.get("sigma_m", 2.0)), 0.25), 25.0),
                 None if h is None else float(h),
-                str(it.get("source", "player")),
+                src if (src := str(it.get("source", "player"))) in ANCHOR_SOURCES else "auto",
                 it.get("locked") is True,
                 it["wall"] if it.get("wall") in ("outer", "inner") else "",
                 it.get("snapped") is True,
@@ -244,6 +247,8 @@ class Solved:
     residual_m: dict[float, float] = field(default_factory=dict)  # anchor time -> how far the route misses it
     # what this trial's turn rate and length had to be corrected by: "turn", "turn_sigma", "length", "length_sigma"
     scales: dict[str, float] = field(default_factory=dict)
+    # the solver's own state, for ``solve_route(..., warm=)`` (a drag starts from the last solution); opaque
+    warm: dict[str, Any] | None = field(default=None, repr=False, compare=False)
 
     def at(self, t: float, times: F64) -> tuple[float, float]:
         return float(np.interp(t, times, self.x)), float(np.interp(t, times, self.y))
@@ -289,12 +294,14 @@ def _rigid(p: F64, q: F64, w: F64, psi: float, scale: float) -> tuple[float, flo
     return psi, float(mq[0] - (co * mp[0] - si * mp[1])), float(mq[1] - (si * mp[0] + co * mp[1]))
 
 
-def solve(inp: RouteInput, edit: RouteEdit, outline: F64 | None = None) -> Solved:
+def solve(inp: RouteInput, edit: RouteEdit, outline: F64 | None = None, warm: Solved | None = None) -> Solved:
     """The route on the map under the player's edit: rigid fit per piece, then the elastic step that gives way the way
-    dead reckoning errs (``localization/route_solve.py``; docs/LOCALIZATION.md "Route solver")."""
+    dead reckoning errs (``localization/route_solve.py``; docs/LOCALIZATION.md "Route solver"). ``warm``: the last
+    result (during a drag, pass the previous ``Solved``): what did not change is reused, the result is bit-identical
+    to a cold solve - latency only, never a different answer."""
     from .route_solve import solve_route
 
-    return solve_route(inp, edit, outline)
+    return solve_route(inp, edit, outline, warm=warm)
 
 
 def solve_rigid(inp: RouteInput, edit: RouteEdit, outline: F64 | None = None) -> Solved:

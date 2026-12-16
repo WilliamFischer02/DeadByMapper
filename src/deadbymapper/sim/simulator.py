@@ -39,6 +39,9 @@ from ..core.events import (
 )
 from ..core.geometry import angle_diff_deg, heading_of, wrap_deg
 from ..input.keymap import VK
+from ..localization.carry_motion import HOOK_CUT_S as _HOOK_CUT_S
+from ..localization.carry_motion import LIFT_S as _LIFT_S
+from ..localization.carry_motion import PATH_SHARE as _PATH_SHARE
 from ..localization.occupancy import Occupancy
 from ..world.map_model import MapData
 
@@ -644,6 +647,10 @@ class TrialPlan:
     flee_s: tuple[float, float] = (12.0, 30.0)
     carry_at_s: float | None = None  # downed + carried + hooked at this time (None: never)
     carry_s: tuple[float, float] = (6.0, 14.0)
+    # "": the killer walks straight at 3.68 m/s the whole carry (old benches). "measured": as measured on the owner's
+    # recordings (docs/research/2026-12-16/carry.md): still in the lift (carry_motion.LIFT_S) and the hook animation
+    # (HOOK_CUT_S), walking in PATH_SHARE of the rest, turning +-75 deg every 1.5 s (straight / path ~0.6).
+    carry_model: str = ""
     hooked_s: float = 15.0
     end_at_gate: bool = False  # finish by opening an exit gate (gate sightings while approaching)
     sight_range_m: float = 24.0
@@ -810,6 +817,7 @@ def run_trial_scenario(
         n = int(secs * cfg.tick_hz)
         rz, rzr = sim.rz, sim._rz_rng
         t0, cam0 = sim.t, st.cam_heading
+        crng = np.random.default_rng([seed, 4711])  # its own stream: the measured carry leaves the others' draws alone
         turn_left = 0.0  # realism carry_turn: camera turn still to apply (follows the killer's path)
         for i in range(n):  # the killer walks; the player wiggles A/D (route frame must NOT follow)
             sim._set_keys({VK["A"]} if (i // 18) % 2 == 0 else {VK["D"]})
@@ -817,8 +825,17 @@ def run_trial_scenario(
                 d = float(rzr.uniform(-60.0, 60.0))  # the killer changes direction, the camera follows
                 ang += math.radians(d)
                 turn_left += d
-            dx, dy = math.sin(ang) * 3.68 / cfg.tick_hz, -math.cos(ang) * 3.68 / cfg.tick_hz
-            if sim.occ.is_walkable_pt(st.x + dx, st.y + dy):
+            v = 3.68
+            if plan.carry_model == "measured":
+                tc = i / cfg.tick_hz
+                if tc < _LIFT_S or tc > secs - _HOOK_CUT_S or crng.random() > _PATH_SHARE:
+                    v = 0.0
+                elif i % int(1.5 * cfg.tick_hz) == 0:
+                    ang += math.radians(float(crng.uniform(-75.0, 75.0)))
+            dx, dy = math.sin(ang) * v / cfg.tick_hz, -math.cos(ang) * v / cfg.tick_hz
+            if v == 0.0:
+                pass
+            elif sim.occ.is_walkable_pt(st.x + dx, st.y + dy):
                 st.x, st.y = st.x + dx, st.y + dy
             else:
                 d = float(rng.uniform(60, 180))
