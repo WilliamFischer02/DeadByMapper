@@ -557,37 +557,60 @@ The dashboard may be denser, but still uses the same tokens and type ramp:
   - F6 = I'm changing floor here (stairs / a drop; "Floor change noted", a step glyph; never a find).
 - No key toggles the pane yet: any new observed key needs the player's explicit OK (FAIR_PLAY).
 
-## 3-D map (`ui.map_view` "2d" | "3d"; VIEW on the Minimap card, 2D | 3D on the Maps page)
-One setting, both places. The renderer is the scaffold's (docs/research/2026-12-15/3_map3d.md, option B: our own
-low-poly models, oblique projection, painter's order, Qt Quick Shapes - no new dependency, renders offscreen).
+## 3-D map (`ui.map_view` "3d" | "2d", default "3d"; VIEW on the Minimap card, 2D | 3D on the Maps page)
+One setting, both places; 2D stays one click away (a file that says "2d" keeps it). The renderer is our own
+(docs/research/2026-12-15/3_map3d.md, option B: low-poly models, parallel projection, painter's order, Qt Quick
+Shapes - no new dependency, renders offscreen).
 
-**One ground plane.** The oblique projection keeps the floor plan exactly the 2-D plan, so the 3-D layers are drawn
-INSIDE `MapCanvas` with its own ground affine (`px = ox + x s`): `ui/map3d/live.py` returns faces in plan metres
-(`x + AX z`, `y - AY z`; height goes up and a little right), `Faces3D.qml` maps them. Everything that depends on
-where the player is - the dot, the trail, the soft regions, the terror ring, the 2-D badges of generators / gates /
-finds, the edge tab - is still drawn by the 2-D layers on the ground, under the same governor gates. That is how
-"nothing appears in 3-D that 2-D would refuse" holds by construction, not by a second copy of the rules.
+**The projection: from the south, tilted, yaw 0 on the pane.**
+
+    px = ox + x * s
+    py = oy + (y * sin(t) - z * Z_EXAG * cos(t)) * s        t = 45 deg, Z_EXAG = 1.8
+
+Ground y is squashed by sin t, height goes straight up. `Z_EXAG` is a DRAWING STYLE (walls and symbols read at a
+glance; nothing is measured from it), as are the 3.5 m outer wall, the 1 m floor plates and a two-floor map's floors
+drawn 7 m apart. px(x) and py(y) stay SEPARABLE: on the ground (z = 0) it is the 2-D mapping with a smaller y scale
+`sy = s * sin t`. `MapCanvas` has `s` and `sy`, and every 2-D layer uses `sy` for y: ground circles become ellipses
+(soft regions, terror ring, the halo), the heading cone and the trail are squashed with the ground, icons and labels
+stay upright and unsquashed, and the hit test (`tapMap`), the lock zoom (dead zone, clamp) and the edge tab use the
+same mapping - zoom on lock works in 3-D too. `ui/map3d/live.py` returns faces in ground metres
+`(u, v) = (x, y - z * ZK)`, `ZK = Z_EXAG cos t / sin t`; `Faces3D.qml` maps them with the canvas's `ox + u s`,
+`oy + v sy`, so a ground point lands exactly where the 2-D layers draw it (tested: the dot, a generator and the main
+building's corner undo to the same metres in 2-D and 3-D; a region covers the same metres).
+
+Everything that depends on where the player is - the dot, the trail, the soft regions, the terror ring, the badges
+of generators / gates / finds, the edge tab - is still drawn by the 2-D layers on the ground, under the same governor
+gates: "nothing appears in 3-D that 2-D would refuse" holds by construction, not by a second copy of the rules.
 
 | Layer (`bridge.map3d`) | What | Look |
 |---|---|---|
-| `base` | ground slab, the outer wall extruded 1.2 m from the outline (the map's own data: solid), structures; on a two-floor map the scaffold's floor rule | reference buildings / shack / tiles (`fixed: false`) are GHOSTS: `m3dRefFill` (20 %) + dashed `refStroke` edge - on the pane only under TILES, as in 2-D |
-| `objects` | learned generator / gate spots (`learned_*`, confidence from their spread: 1 at <= 2 m, 0.5 at 4 m), perceived ones (worked on / found), the finds of this trial WITH a pin (dropped pallet, vault window, gate, basement, generator) | solid models in the 2-D colours (gen / genDone / genRegress, gate, pallet); a learned spot's alpha = 0.3 + 0.7 x confidence; an `approx` pin is dashed and translucent; an authored candidate gets no model (the 2-D hollow diamond already says "possible") |
-| `walls` / `inset` | walls the depth lane observed (`live.ObservedMap`, ROUTE frame) | the player's hue (`m3dSeen`), alpha by confidence (dashed below 0.5): they fade in as they are confirmed. On the map only with a LOCKED dot (through the pose's route -> map transform); otherwise in the "around you" inset (bottom left, 24 m across, centred on the player, route-frame orientation, the cone shows the view) |
+| ground (2-D) | the canvas's own outline fill and 8 m grid, squashed | drawn first; what stands on the ground covers the grid |
+| `base` | the outer wall in 6 m pieces (`OUTER_WALL_H` 3.5 m; a piece facing the viewer 0.5 m, so it never hides the floor) with a light top edge (`m3dWallTop`); buildings; a short ground shadow (`m3dShadow`, down-right); two-floor maps as plates | three tones per solid from `m3dStruct`: roof / top 1.0 (a north roof slope 0.86), south wall 0.74, sides and inside 0.52; dark 1 px edges (`m3dEdge`). Reference buildings / shack (`fixed: false`) are translucent volumes (`m3dRefFill`, 45 %) with a dashed `refStroke` edge and a half shadow - on the pane only under TILES, as in 2-D. Faces edge-on to the view (east / west walls at yaw 0) have no area and are not drawn |
+| `objects` | learned generator / gate spots (`learned_*`, confidence from their spread: 1 at <= 2 m, 0.5 at 4 m), perceived ones (worked on / found), the finds of this trial WITH a pin (dropped pallet, vault window, gate, basement, generator) | models standing on the ground in the 2-D colours; a generator has a flat diamond base mark at its true spot and its 2-D badge stands on the model's top (`genTop`); a learned spot's alpha = 0.3 + 0.7 x confidence; an `approx` pin is dashed and translucent; an authored candidate gets no model. Under ~10 px per model (`symbolM * s < 10`) there are no models, only the flat glyphs: nothing piles up at 270 px |
+| `walls` / `inset` | walls the depth lane observed (`live.ObservedMap`, ROUTE frame) | the player's hue (`m3dSeen`), alpha by confidence (dashed below 0.5). On the map only with a LOCKED dot (through the pose's route -> map transform); otherwise in the "around you" inset (bottom left, 24 m across, centred on the player, route-frame orientation, tilted like the map) |
 
-- The building the LOCKED dot is in loses its roof (the scaffold's cut-away). No dot (area, estimate, nothing):
-  no building is "yours". Two-floor maps on the pane: the floor is not known (no floor state yet), so every floor
-  is a ghost; the Maps page has a floor switch (Ground | Upper).
-- Symbols, not to scale: generator x2.5, pallet x2, window x1.6, gate x1. The fit keeps `ui.map3d.live.z_reserve(map)`
-  metres of height above the map (one number per map: nothing that appears later moves the map). No zoom in 3-D.
+- Two floors: the upper floor is a plate floating above the ground floor (dashed plumb lines at its corners show
+  the gap). Pane: the floor is not known (no floor state yet) - every plate a ghost, nothing preferred. Maps page:
+  a floor switch (Ground | Upper); the floor not shown is drawn at 25 %.
+- The building the LOCKED dot is in loses its roof (cut-away). No dot (area, estimate, nothing): no building is
+  "yours".
+- The fit keeps `live.z_reserve(map)` metres of height above the map (one number per map: nothing that appears
+  later moves the map). A square map in a square pane is wider than tall once tilted: the map fills the width and
+  leaves a band above and below (the map is never cropped east / west - gates and generators sit at its edges).
+- Maps page only (no live layers there): drag left / right turns the model about the map's middle (`live.Turn`);
+  it opens a third of a turn round (30 deg, a three-quarter view in which every wall shows), a double-click goes
+  back there, dragged to 0 it is the pane's view. Turned, the model draws its own ground and grid and the 2-D labels
+  give way (they are not turned).
 - Cost: rebuilt on CHANGE only (map / tiles / the dot's building; spots and pinned finds; observed walls' `seq` or
-  the route -> map transform), measured offscreen on the Test Arena: 3.2 ms Python + 13 ms QML for the switch
-  (56 faces), 5-15 ms + 7-14 ms per object change, 0 rebuilds over 60 poses of walking; idle CPU equal to 2-D
-  within noise (software renderer; the GPU path not measured here).
+  the route -> map transform; the Maps page's turn, at most every 30 ms while dragging), never per frame.
 - The depth lane's contract: `ObservedMap(seq, walls=(ObservedWall(pts, confidence, height_m),...), cells=((x, y,
   confidence),...), cell_m)`, ROUTE frame metres; `cells_from_grid` turns a log-odds grid into merged cells (at most
   600 drawn). `bridge.set_observed(obs)` takes it on the Qt thread (the app side is the lead's to wire).
-- QA: scenes `places_3d`, `walls_3d`, `places_3d_estimate`, `area_3d`, `walls_inset`, `maps_3d`, `maps_3d_arena`,
-  `maps_3d_midwich` (`qa_scenes`). The prototype view `Map3DView.qml` and `map3d.proto` stay a prototype.
+- QA: `cmp_*` scenes render the same moment in 2-D and 3-D (Test Arena locked with lock zoom off / on, Thompson
+  House and Midwich under an area, the Maps page on the three maps, the arena dragged to north-up); `--fast` runs
+  only the scenes asked for, `--dash-size WxH` sizes the dashboard. Older scenes: `places_3d`, `walls_3d`,
+  `places_3d_estimate`, `area_3d`, `walls_inset`, `maps_3d*`. The prototype view `Map3DView.qml` and `map3d.proto`
+  stay a prototype.
 
 ## Visual QA workflow for agents
 ```

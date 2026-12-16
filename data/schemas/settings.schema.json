@@ -307,7 +307,7 @@
           "type": "boolean"
         },
         "map_view": {
-          "default": "2d",
+          "default": "3d",
           "title": "Map View",
           "type": "string"
         },

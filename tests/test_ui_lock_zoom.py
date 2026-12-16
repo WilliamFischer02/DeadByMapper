@@ -44,6 +44,7 @@ def rig(qt, monkeypatch, tmp_path):
     settings = Settings()
     settings.learn.auto_digest = False
     settings.ui.pane_mode = "on"
+    settings.ui.map_view = "2d"  # the 2-D geometry (3-D: tests/test_ui_map3d.py)
     app = app_mod.App("live", settings)
     app.start()
     bridge = AppBridge(app)
@@ -247,4 +248,37 @@ def test_zoomed_the_next_generator_outside_the_view_gets_an_edge_hint_and_the_ca
     # walking up to it: in view, no hint
     _pose(app, "LOCKED", "dot", x=float(nxt["x"]), y=float(nxt["y"]))
     assert _wait(qapp, bridge, lambda: not hint.isVisible(), 3.0)
+    assert warnings == []
+
+
+def test_in_3d_the_lock_zoom_and_the_edge_hint_use_the_tilted_ground(rig):
+    """docs/UI_DESIGN.md "3-D map": zoom on lock works in 3-D with the same mapping (y through sy); the dot stays in
+    the zoomed view, and the edge hint shows exactly when the next generator's ground point is out of the view
+    (the tilted ground shows more of the map, so on the arena it often stays in view) - on its side when it shows."""
+    from PySide6.QtQuick import QQuickItem
+
+    qapp, app, bridge, canvas, warnings = rig
+    bridge.setMapView("3d")
+    hint = canvas.findChild(QQuickItem, "nextGenHint")
+    assert _wait(qapp, bridge, lambda: any(g.get("rank") == 1 for g in bridge.gens), 5.0)
+    nxt = next(g for g in bridge.gens if g.get("rank") == 1)
+    _pose(app, "LOCKED", "dot", x=8.0, y=8.0)
+    assert _wait(qapp, bridge, lambda: bool(canvas.property("view3d")), 5.0)
+    assert float(canvas.property("sy")) < float(canvas.property("s"))
+    assert _wait(qapp, bridge, lambda: _zoom(canvas) >= float(canvas.property("zoomK")) - 1e-3, 6.0)
+    for fx, fy in ((8.0, 8.0), (88.0, 8.0), (88.0, 88.0), (8.0, 88.0)):
+        _pose(app, "LOCKED", "dot", x=fx, y=fy)
+        _pump(qapp, bridge, 1.0)  # the dead-zone camera re-aims (350 ms)
+        ox, oy = float(canvas.property("ox")), float(canvas.property("oy"))
+        s, sy = float(canvas.property("s")), float(canvas.property("sy"))
+        px, py = float(canvas.property("ppx")), float(canvas.property("ppy"))
+        assert (px, py) == pytest.approx((ox + fx * s, oy + fy * sy), abs=0.6)
+        assert 0 <= px <= canvas.width() and 0 <= py <= canvas.height()  # the dot stays in the zoomed view
+        gx, gy = ox + nxt["x"] * s, oy + nxt["y"] * sy
+        m = 12 + 4  # GenMarker size + margin at k = 1 (MapCanvas inView)
+        outside = not (gx - m >= 0 and gy - m >= 0 and gx + m <= canvas.width() and gy + m <= canvas.height())
+        assert hint.isVisible() == outside, (fx, fy, gx, gy)
+        if outside:
+            hx, hy = hint.x() + hint.width() / 2, hint.y() + hint.height() / 2
+            assert (hx - px) * (gx - px) >= 0 and (hy - py) * (gy - py) >= 0
     assert warnings == []

@@ -23,27 +23,29 @@ def test_an_old_settings_file_loads_unchanged_with_the_new_defaults(tmp_path):
     s = load_settings(p)
     assert not (tmp_path / "settings.bad.json").exists()
     assert (s.ui.pane_x, s.ui.pane_y, s.ui.pane_mode, s.ui.window_w) == (100, 40, "on", 700)
-    assert s.ui.lock_zoom is True and s.ui.map_view == "2d"
+    assert s.ui.lock_zoom is True and s.ui.map_view == "3d"  # 3-D is the default since it reads as 3-D
     assert (s.ui.dashboard_x, s.ui.dashboard_y, s.ui.dashboard_w, s.ui.dashboard_h) == (None,) * 4
 
 
-def test_an_unknown_map_view_is_2d_and_never_invalidates_the_file(tmp_path):
+def test_an_unknown_map_view_is_the_default_and_never_invalidates_the_file(tmp_path):
     p = tmp_path / "settings.json"
     p.write_text(json.dumps({"ui": {"map_view": "4d", "pane_size": 300}}), encoding="utf-8")
     s = load_settings(p)
     assert s.ui.pane_size == 300  # the file was read, not replaced by defaults
-    assert norm_map_view(s.ui.map_view) == "2d"
-    assert norm_map_view("3d") == "3d"
+    assert norm_map_view(s.ui.map_view) == "3d"
+    assert norm_map_view("2d") == "2d" and norm_map_view("3d") == "3d"
+    p.write_text(json.dumps({"ui": {"map_view": "2d"}}), encoding="utf-8")
+    assert load_settings(p).ui.map_view == "2d"  # a player who chose 2-D keeps it
 
 
 def test_the_new_fields_round_trip(tmp_path):
     s = Settings()
-    s.ui.lock_zoom, s.ui.map_view = False, "3d"
+    s.ui.lock_zoom, s.ui.map_view = False, "2d"
     s.ui.dashboard_x, s.ui.dashboard_y, s.ui.dashboard_w, s.ui.dashboard_h = 2600, 20, 900, 700
     p = tmp_path / "settings.json"
     save_settings(s, p)
     back = load_settings(p).ui
-    assert (back.lock_zoom, back.map_view) == (False, "3d")
+    assert (back.lock_zoom, back.map_view) == (False, "2d")
     assert (back.dashboard_x, back.dashboard_y, back.dashboard_w, back.dashboard_h) == (2600, 20, 900, 700)
 
 

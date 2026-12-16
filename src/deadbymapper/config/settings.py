@@ -92,10 +92,10 @@ class UiSettings(_Base):
     map_tiles: bool = True
     # The pane zooms in (1.6x, centred on the dot) while a LOCKED dot is shown (docs/UI_DESIGN.md "Zoom on lock").
     lock_zoom: bool = True
-    # How the map is drawn on the Maps page and the pane: "2d" (top-down) or "3d" (oblique, our own meshes,
-    # docs/UI_DESIGN.md "3-D map"). A plain string like pane_mode: an unknown value is "2d" in the UI and
-    # never invalidates the settings file.
-    map_view: str = "2d"
+    # How the map is drawn on the Maps page and the pane: "3d" (seen from the south, tilted; our own meshes,
+    # docs/UI_DESIGN.md "3-D map") or "2d" (top-down). A plain string like pane_mode: an unknown value is "3d"
+    # in the UI and never invalidates the settings file; a file that says "2d" keeps it.
+    map_view: str = "3d"
     # The dashboard window's own geometry (logical px; None = not placed yet: Qt's default size, centred).
     # Fitted to the screens on restore (ui/dashboard_window.py). Not the pane's window_x/y/w/h above.
     dashboard_x: int | None = None

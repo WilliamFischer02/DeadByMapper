@@ -183,7 +183,7 @@ MAP_VIEWS = ("2d", "3d")
 
 
 def norm_map_view(v: Any) -> str:
-    return v if v in MAP_VIEWS else "2d"
+    return v if v in MAP_VIEWS else "3d"
 
 
 def pane_visible(pane_mode: str, mode: str, *, dismissed: bool = False) -> bool:
@@ -1169,7 +1169,7 @@ class AppBridge(QObject):
         self._map_tiles = bool(ui.map_tiles)
         # Zoom on lock (docs/UI_DESIGN.md "Zoom on lock"): on by default, saved in `ui.lock_zoom`.
         self._lock_zoom = bool(ui.lock_zoom)
-        # 2-D or 3-D map (docs/UI_DESIGN.md "3-D map"), saved in `ui.map_view`; anything else is 2-D.
+        # 2-D or 3-D map (docs/UI_DESIGN.md "3-D map"), saved in `ui.map_view`; anything else is 3-D (the default).
         self._map_view = norm_map_view(ui.map_view)
         self._map3d_keys: dict[str, Any] = {}
         self._observed: Any = None
