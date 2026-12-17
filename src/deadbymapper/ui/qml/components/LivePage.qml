@@ -64,7 +64,12 @@ Item {
     }
 
     // ---- where each card goes (pure numbers: the cards bind to these)
-    readonly property real rowY: hero.height + gap
+    // the live scan sits right under the hero (compact outside a trial); everything else moves down with it
+    readonly property real rowY: scanCard.y + scanCard.height + gap
+    // In a trial with the scan on, the scan IS the page: the game link shrinks to its title line (problem chips still
+    // show) and the scan takes the rest of the visible height (docs/UI_DESIGN.md "Live scan").
+    readonly property bool scanBig: bridge.scanSwitch === "on" && live.inTrial
+    readonly property var problemChips: (bridge.chips || []).filter(function (c) { return c.status === "degraded" || c.status === "down" })
     readonly property real fill3: Math.max(ps.height - rowY, plan.naturalHeight, paneCard.minHeight, 300)
     readonly property real rowA: Math.max(plan.naturalHeight, paneCard.minHeight)
     readonly property real learnH2: Math.max(ps.height - (rowY + rowA + gap), 320)
@@ -97,7 +102,8 @@ Item {
             Text {
                 id: heroLine
                 width: parent.width - (hero.actionsReach > 0 ? hero.actionsWidth : 0)
-                height: Math.max(18, Math.min(36, contentHeight))
+                visible: !live.scanBig
+                height: live.scanBig ? 0 : Math.max(18, Math.min(36, contentHeight))
                 verticalAlignment: Text.AlignVCenter
                 wrapMode: Text.WordWrap
                 maximumLineCount: 2
@@ -110,14 +116,15 @@ Item {
             // Sensors: dot + name + the reason, so a failure is readable without hovering.
             Grid {
                 id: sensors
-                y: Math.max(heroLine.height + 18, hero.actionsReach + 12)
+                y: live.scanBig ? Math.max(0, hero.actionsReach + (live.problemChips.length ? 12 : 0))
+                                : Math.max(heroLine.height + 18, hero.actionsReach + 12)
                 width: parent.width
                 columns: width >= 760 ? 4 : width >= 520 ? 3 : width >= 300 ? 2 : 1
                 rowSpacing: 8
                 columnSpacing: 8
                 readonly property int cellW: Math.floor((width - (columns - 1) * columnSpacing) / columns)
                 Repeater {
-                    model: bridge.chips
+                    model: live.scanBig ? live.problemChips : bridge.chips
                     StatusChip {
                         width: sensors.cellW
                         label: modelData.label
@@ -126,6 +133,20 @@ Item {
                     }
                 }
             }
+        }
+
+        ScanCard {
+            id: scanCard
+            visible: !live.scanBig
+            y: hero.height + live.gap
+            width: live.boxW
+            height: live.scanBig ? Math.max(200, ps.height - y) : naturalHeight
+        }
+        ScanView {
+            visible: live.scanBig
+            x: 0; y: scanCard.y
+            width: live.boxW
+            height: live.scanBig ? scanCard.height : 0
         }
 
         LearnCard {

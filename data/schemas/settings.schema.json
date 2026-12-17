@@ -264,6 +264,16 @@
           "title": "Pane Center",
           "type": "string"
         },
+        "scan_view": {
+          "default": "on",
+          "title": "Scan View",
+          "type": "string"
+        },
+        "scan_depth": {
+          "default": "ground",
+          "title": "Scan Depth",
+          "type": "string"
+        },
         "dashboard_x": {
           "anyOf": [
             {

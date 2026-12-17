@@ -92,6 +92,12 @@ class UiSettings(_Base):
     # own trail and finds in the route frame, the published map as a small inset; docs/UI_DESIGN.md) or "map"
     # (the map as before, its soft area). LOCKED always shows the map. A plain string: anything else is "you".
     pane_center: str = "you"
+    # The live "scan" on the Live page: the own picture laid onto the ground around the player (perception/view_scan.py,
+    # memory only). "on" | "off"; a plain string: anything else is "off".
+    scan_view: str = "on"
+    # Where its depth comes from: "ground" (flat floor, no model) or "model" (needs the depth model file; falls back
+    # to "ground" without it). A plain string: anything else is "ground".
+    scan_depth: str = "ground"
     # The dashboard window's own geometry (logical px; None = not placed yet: Qt's default size, centred).
     # Fitted to the screens on restore (ui/dashboard_window.py). Not the pane's window_x/y/w/h above.
     dashboard_x: int | None = None

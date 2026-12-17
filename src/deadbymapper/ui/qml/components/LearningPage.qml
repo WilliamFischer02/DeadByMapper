@@ -11,7 +11,8 @@ Item {
     readonly property real boxW: ps.box.width
     readonly property bool two: boxW >= theme.bpTwoCol
     readonly property int learnMin: 420
-    readonly property real rightNeed: how.naturalHeight + gap + training.naturalHeight
+    readonly property real rightNeed: fcast.naturalHeight + gap + how.naturalHeight + gap + training.naturalHeight
+    signal openRoute(string key)  // the forecast's action: the dashboard opens Routes on that trial
     readonly property real sideH: Math.max(ps.height, rightNeed, learnMin)
 
     PageScroll {
@@ -94,10 +95,21 @@ Item {
     }
 
     // how well each played map is trained (learning/readiness.py), best first
+    // how close the player is to a match on a map the app can follow (learning/forecast.py)
+    ForecastCard {
+        id: fcast
+        objectName: "forecastCard"
+        x: how.x
+        y: page.two ? 0 : card.height + page.gap
+        width: how.width
+        height: naturalHeight
+        onOpenRoute: (key) => page.openRoute(key)
+    }
+
     MapTrainingCard {
         id: training
         x: how.x
-        y: page.two ? 0 : card.height + page.gap
+        y: fcast.y + fcast.height + page.gap
         width: how.width
         height: naturalHeight
     }

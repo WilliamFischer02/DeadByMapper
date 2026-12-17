@@ -263,6 +263,12 @@
     "access": "Public",
     "kind": "Signal",
     "returns": "void",
+    "sig": "scanViewChanged()"
+   },
+   {
+    "access": "Public",
+    "kind": "Signal",
+    "returns": "void",
     "sig": "aroundOnChanged()"
    },
    {
@@ -426,6 +432,18 @@
     "kind": "Slot",
     "returns": "void",
     "sig": "setPaneCenter(QString)"
+   },
+   {
+    "access": "Public",
+    "kind": "Slot",
+    "returns": "void",
+    "sig": "setScanView(QString)"
+   },
+   {
+    "access": "Public",
+    "kind": "Slot",
+    "returns": "void",
+    "sig": "setScanShown(bool,int,int)"
    },
    {
     "access": "Public",
@@ -1041,6 +1059,18 @@
     "type": "bool",
     "writable": false
    },
+   "scanSwitch": {
+    "constant": false,
+    "notify": "scanViewChanged()",
+    "type": "QString",
+    "writable": false
+   },
+   "scanView": {
+    "constant": false,
+    "notify": "scanViewChanged()",
+    "type": "QVariantMap",
+    "writable": false
+   },
    "showDashboardInMatch": {
     "constant": false,
     "notify": "hudChanged()",
@@ -1101,7 +1131,7 @@
    "isDemo": "fcbcf165908dd18a",
    "keepMediaGb": "f1e42019aecc858f",
    "learn": "0ed46b317cb74388",
-   "library": "7fb5f069b0351f9f",
+   "library": "8e0846ad7e1e5ebd",
    "link": "bc480ad3b50cd1e6",
    "lockZoom": "b5bea41b6c623f7c",
    "map": "88f27e2b8fd82279",
@@ -1140,6 +1170,8 @@
    "regions": "99aebaa803851c14",
    "routes": "a07373d5692a9864",
    "routesHintDone": "fcbcf165908dd18a",
+   "scanSwitch": "990c23868b965814",
+   "scanView": "7b2b5c2fbe7cb165",
    "showDashboardInMatch": "b5bea41b6c623f7c",
    "terror": "7410be1a1dec3ea0",
    "trail": "4f53cda18c2baa0c",
@@ -1178,7 +1210,7 @@
    "isDemo": "fcbcf165908dd18a",
    "keepMediaGb": "f1e42019aecc858f",
    "learn": "0ed46b317cb74388",
-   "library": "7fb5f069b0351f9f",
+   "library": "8e0846ad7e1e5ebd",
    "link": "bc480ad3b50cd1e6",
    "lockZoom": "b5bea41b6c623f7c",
    "map": "88f27e2b8fd82279",
@@ -1217,6 +1249,8 @@
    "regions": "4f53cda18c2baa0c",
    "routes": "a07373d5692a9864",
    "routesHintDone": "fcbcf165908dd18a",
+   "scanSwitch": "990c23868b965814",
+   "scanView": "7b2b5c2fbe7cb165",
    "showDashboardInMatch": "b5bea41b6c623f7c",
    "terror": "7410be1a1dec3ea0",
    "trail": "4f53cda18c2baa0c",
@@ -1255,7 +1289,7 @@
    "isDemo": "fcbcf165908dd18a",
    "keepMediaGb": "f1e42019aecc858f",
    "learn": "0ed46b317cb74388",
-   "library": "7fb5f069b0351f9f",
+   "library": "8e0846ad7e1e5ebd",
    "link": "bc480ad3b50cd1e6",
    "lockZoom": "b5bea41b6c623f7c",
    "map": "812aff5dd9706d46",
@@ -1294,6 +1328,8 @@
    "regions": "4f53cda18c2baa0c",
    "routes": "a07373d5692a9864",
    "routesHintDone": "fcbcf165908dd18a",
+   "scanSwitch": "990c23868b965814",
+   "scanView": "7b2b5c2fbe7cb165",
    "showDashboardInMatch": "b5bea41b6c623f7c",
    "terror": "2512cd5577c10e74",
    "trail": "e1a49f8bf7e02b35",
@@ -1332,7 +1368,7 @@
    "isDemo": "fcbcf165908dd18a",
    "keepMediaGb": "f1e42019aecc858f",
    "learn": "0ed46b317cb74388",
-   "library": "7fb5f069b0351f9f",
+   "library": "8e0846ad7e1e5ebd",
    "link": "bc480ad3b50cd1e6",
    "lockZoom": "b5bea41b6c623f7c",
    "map": "88f27e2b8fd82279",
@@ -1371,6 +1407,8 @@
    "regions": "4f53cda18c2baa0c",
    "routes": "a07373d5692a9864",
    "routesHintDone": "fcbcf165908dd18a",
+   "scanSwitch": "990c23868b965814",
+   "scanView": "7b2b5c2fbe7cb165",
    "showDashboardInMatch": "b5bea41b6c623f7c",
    "terror": "510a2cddf95bed2f",
    "trail": "3faa8b732eeda962",
@@ -1409,7 +1447,7 @@
    "isDemo": "fcbcf165908dd18a",
    "keepMediaGb": "f1e42019aecc858f",
    "learn": "0ed46b317cb74388",
-   "library": "7fb5f069b0351f9f",
+   "library": "8e0846ad7e1e5ebd",
    "link": "bc480ad3b50cd1e6",
    "lockZoom": "b5bea41b6c623f7c",
    "map": "0b1ba1578bf087de",
@@ -1448,6 +1486,8 @@
    "regions": "4f53cda18c2baa0c",
    "routes": "a07373d5692a9864",
    "routesHintDone": "fcbcf165908dd18a",
+   "scanSwitch": "990c23868b965814",
+   "scanView": "7b2b5c2fbe7cb165",
    "showDashboardInMatch": "b5bea41b6c623f7c",
    "terror": "7410be1a1dec3ea0",
    "trail": "4f53cda18c2baa0c",
@@ -1486,7 +1526,7 @@
    "isDemo": "fcbcf165908dd18a",
    "keepMediaGb": "f1e42019aecc858f",
    "learn": "0ed46b317cb74388",
-   "library": "7fb5f069b0351f9f",
+   "library": "8e0846ad7e1e5ebd",
    "link": "bc480ad3b50cd1e6",
    "lockZoom": "b5bea41b6c623f7c",
    "map": "88f27e2b8fd82279",
@@ -1525,6 +1565,8 @@
    "regions": "4f53cda18c2baa0c",
    "routes": "a07373d5692a9864",
    "routesHintDone": "fcbcf165908dd18a",
+   "scanSwitch": "990c23868b965814",
+   "scanView": "7b2b5c2fbe7cb165",
    "showDashboardInMatch": "b5bea41b6c623f7c",
    "terror": "7410be1a1dec3ea0",
    "trail": "9a74fe3b8a62dfe0",

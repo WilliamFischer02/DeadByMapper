@@ -61,6 +61,7 @@ from .route_editor import (
     showable_from,
     write_drafts,
 )
+from .scan.control import ScanControl, norm_scan
 from .views.around_you import EMPTY_AROUND, around_at, around_content, review_for_view
 from .views.calibration import DPC_MAX, DPC_MIN, calibration_view_dict, parse_turn_rate
 from .views.common import _f, _i, _plain
@@ -75,7 +76,15 @@ from .views.finds import (
     route_to_map,
 )
 from .views.health import chips_view, link_view
-from .views.learning import FOOTAGE_GB, activity_view, learn_view_dict, map_training
+from .views.learning import (
+    FOOTAGE_GB,
+    activity_view,
+    forecast_stamp,
+    learn_view_dict,
+    map_forecast,
+    map_training,
+    route_sources,
+)
 from .views.library import TEST_GROUP, library_view, pickable_maps
 from .views.live import (
     beat_at,
@@ -159,6 +168,8 @@ __all__ = [
 ]
 
 log = logging.getLogger(__name__)
+# the forecast card re-checks its label files and kept videos (stats only) at most this often
+FORECAST_STAMP_S = 5.0
 
 
 SETTINGS_SAVE_DELAY_MS = 600  # slider drags write settings.json once, after the hand stops
@@ -218,6 +229,7 @@ class AppBridge(QObject):
     qualityChanged = Signal()
     aroundChanged = Signal()
     aroundAtChanged = Signal()
+    scanViewChanged = Signal()  # the Live page's scan (ui/scan/)
     aroundOnChanged = Signal()
     aroundLinkedChanged = Signal()
     heartBeatChanged = Signal()
@@ -300,6 +312,7 @@ class AppBridge(QObject):
         self._frame_provider = False
         self._check_geo: dict[str, Any] = {}
         self._keep_media = _f(app.settings.learn.keep_media_gb, 10.0)
+        self._scan = ScanControl(app)  # live scan: gating + its worker (plain objects)
         self._s: dict[str, Any] = {
             "mode": "idle",
             "link": {},
@@ -316,6 +329,7 @@ class AppBridge(QObject):
             "map3dAt": {},
             "around": dict(EMPTY_AROUND),
             "aroundAt": {},
+            "scanView": {"state": "off", "seq": 0, "source": "ground"},
             "aroundOn": False,
             "aroundLinked": [],
             "heartBeat": 1.0,
@@ -401,6 +415,7 @@ class AppBridge(QObject):
             self.refreshRoutes()  # back in the menus: the trial just played may be placeable now
         self._set("mode", mode, self.modeChanged)
         self._update_pane_visible()
+        self._set("scanView", self._scan.tick(m, mode)[0], self.scanViewChanged)
         presses = snap.pane_toggles - self._pane_toggles_seen
         if presses:  # the in-game minimap key, counted on the bus thread, applied here on the Qt thread
             self._pane_toggles_seen = snap.pane_toggles
@@ -792,11 +807,31 @@ class AppBridge(QObject):
         reg = self._app.registry
         maps = sorted(reg.available(), key=lambda m: (m.realm, m.name))
         rough = bool(calibration_view_dict(snap.calibration).get("rough", True))
-        key = (tuple((p, p.basis) for p in snap.learn.maps), rough, len(maps))
+        now = time.monotonic()
+        if now - getattr(self, "_forecast_stamp_t", -1e9) >= FORECAST_STAMP_S:  # a stat round every few seconds
+            self._forecast_stamp_t = now
+            try:
+                from ..config.paths import knowledge_dir, recordings_dir
+
+                self._forecast_stamp = forecast_stamp(snap.learn.maps, knowledge_dir() / "labels", recordings_dir())
+            except Exception:
+                self._forecast_stamp = ()
+        stamp = getattr(self, "_forecast_stamp", ())
+        key = (tuple((p, p.basis) for p in snap.learn.maps), rough, len(maps), stamp)
         if getattr(self, "_training_key", None) != key:  # only when what it is built from changed
             self._training_key = key
             self._training = map_training(maps, snap.learn.maps, rough)
-        return library_view(snap, maps, self._training)
+            try:  # the "How close are you?" card (learning/forecast.py): never costs the page its library
+                from ..config.paths import knowledge_dir, recordings_dir
+
+                pts, wait = route_sources(snap.learn.maps, knowledge_dir() / "labels", recordings_dir())
+                self._forecast = map_forecast(maps, snap.learn.maps, rough, points=pts, waiting=wait)
+            except Exception:
+                log.exception("forecast failed")
+                self._forecast = {}
+        lib = library_view(snap, maps, self._training)
+        lib["forecast"] = getattr(self, "_forecast", {})
+        return lib
 
     # ------------------------------------------------------------------ properties
     mode = Property(str, lambda self: self._s["mode"], notify=modeChanged)
@@ -836,6 +871,8 @@ class AppBridge(QObject):
     paneCenter = Property(str, lambda self: self._pane_center, notify=mapDetailChanged)  # you | map
     around = Property("QVariantMap", lambda self: self._s["around"], notify=aroundChanged)
     aroundAt = Property("QVariantMap", lambda self: self._s["aroundAt"], notify=aroundAtChanged)
+    scanView = Property("QVariantMap", lambda self: self._s["scanView"], notify=scanViewChanged)
+    scanSwitch = Property(str, lambda self: norm_scan(self._app.settings.ui.scan_view), notify=scanViewChanged)
     aroundOn = Property(bool, lambda self: self._s["aroundOn"], notify=aroundOnChanged)
     # earlier segments' trails a relink brought back (route frame of the current segment), and the whole trial's own
     # route after it ended (ui/around.py linked_view / review_view)
@@ -1073,6 +1110,22 @@ class AppBridge(QObject):
         self._app.settings.ui.pane_center = v
         self.request_save()
         self.mapDetailChanged.emit()
+
+    @Slot(str)
+    def setScanView(self, v: str) -> None:
+        """The Live page's scan on / off (``ui.scan_view``); off drops its memory at the next tick."""
+        v = norm_scan(v)
+        if v == norm_scan(self._app.settings.ui.scan_view):
+            return
+        self._app.settings.ui.scan_view = v
+        self.request_save()
+        self.scanViewChanged.emit()
+
+    @Slot(bool, int, int)
+    def setScanShown(self, shown: bool, w: int, h: int) -> None:
+        """From the Live page: the scan is on screen (page visible, window not minimised) at w x h device px."""
+        self._scan.shown = bool(shown)
+        self._scan.size = (max(1, int(w)), max(1, int(h)))
 
     @Slot(bool)
     def setDashboardInTrial(self, on: bool) -> None:
@@ -1475,6 +1528,12 @@ class AppBridge(QObject):
     def install_frame_provider(self, engine: Any) -> None:
         """Serve playback frames to QML as ``image://routeframe/<n>`` (call once, before Main.qml loads)."""
         engine.addImageProvider("routeframe", make_frame_provider(self.frame_store))
+        from .scan import make_scan_provider
+
+        # the plain ScanControl, never a closure over the bridge; kept here too, so Python never collects the
+        # provider while the QML engine (torn down before the bridge) still uses it
+        self._scan_provider = make_scan_provider(self._scan)
+        engine.addImageProvider("scan", self._scan_provider)  # image://scan/<seq>
         self._frame_provider = True
         self.playFrameChanged.emit()
 
@@ -1705,6 +1764,7 @@ class AppBridge(QObject):
         and open video file)."""
         self._pb_active = False
         self._trial_player.close()
+        self._scan.stop()  # the scan's worker and its memory
         if self._save_timer.isActive():
             self._save_timer.stop()
             self._save_settings()
