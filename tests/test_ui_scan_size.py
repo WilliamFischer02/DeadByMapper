@@ -57,6 +57,5 @@ def test_the_scan_is_the_page_in_a_trial_down_to_the_owners_side_screen(qt):  # 
         assert isinstance(frame, QObject)
         assert warnings == []
         del engine
-        del bridge
     finally:
         app.stop()

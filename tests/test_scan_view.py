@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import time
 
 import numpy as np
 import pytest
@@ -360,3 +361,111 @@ def test_a_cell_not_seen_again_fades_out():
     assert mem.cells > 20
     mem._rebuild(LOOK_WALK[-1][0] + sg.FADE_S + 1.0)
     assert mem.cells == 0
+
+
+# ---- F1 / F2: whose trial, whose camera, which screen
+def _mm():
+    from deadbymapper.core.bus import EventBus
+    from deadbymapper.core.clock import ManualClock
+    from deadbymapper.world.map_registry import MapRegistry
+    from deadbymapper.world.match_model import MatchModel
+
+    bus = EventBus(synchronous=True)
+    model = MatchModel(MapRegistry.load(), ManualClock())
+    model.attach(bus)
+    return model, bus
+
+
+def test_only_a_trial_that_began_on_screen_counts():
+    from deadbymapper.core.events import MatchState, MatchStateChanged, Role, ScreenObserved
+
+    model, bus = _mm()
+    bus.publish(MatchStateChanged(ts_ns=0, state=MatchState.IN_MATCH, role=Role.SURVIVOR))  # found running
+    assert model.snapshot().began_on_screen is False
+    bus.publish(MatchStateChanged(ts_ns=1, state=MatchState.LOADING))
+    assert model.snapshot().began_on_screen is False
+    bus.publish(MatchStateChanged(ts_ns=2, state=MatchState.IN_MATCH, role=Role.SURVIVOR))
+    assert model.snapshot().began_on_screen is True
+    bus.publish(ScreenObserved(ts_ns=3, screen="in_match_survivor", menu_overlay=True))
+    assert model.snapshot().screen == "menu"
+    bus.publish(MatchStateChanged(ts_ns=4, state=MatchState.POST_MATCH))
+    assert model.snapshot().began_on_screen is False
+    bus.publish(MatchStateChanged(ts_ns=5, state=MatchState.LOADING))
+    bus.publish(MatchStateChanged(ts_ns=6, state=MatchState.IN_MATCH, role=Role.SURVIVOR, manual=True))
+    assert model.snapshot().began_on_screen is False  # started by hand: not proven
+
+
+def test_control_draws_only_the_own_survivor_trial_on_its_own_screen():
+    from types import SimpleNamespace
+
+    from deadbymapper.core.events import PlayerStatus, Role
+    from deadbymapper.ui.scan.control import ScanControl
+
+    app = SimpleNamespace(settings=SimpleNamespace(ui=SimpleNamespace(scan_view="on", palette="okabe_ito")))
+    ctl = ScanControl(app)
+    ctl.shown = True
+    ok = dict(
+        own_trial=True,
+        began_on_screen=True,
+        role=Role.SURVIVOR,
+        screen="in_match_survivor",
+        player_status=PlayerStatus.HEALTHY,
+        pose=None,
+        map=None,
+        segment=0,
+        active_interaction=None,
+    )
+    for bad in (
+        dict(began_on_screen=False),
+        dict(role=Role.KILLER),
+        dict(screen="menu"),
+        dict(screen="tally"),
+        dict(own_trial=False),
+        dict(player_status=PlayerStatus.DOWNED),
+    ):
+        view, _ = ctl.tick(SimpleNamespace(**{**ok, **bad}), "match")
+        assert ctl.engine is None and view["seq"] == 0, bad  # nothing started, nothing drawn
+
+
+def test_the_qt_thread_never_waits_for_a_render_and_a_drop_still_wins():
+    eng, clk, _ = make_engine()
+    eng._thread = object()
+    for k in range(8):
+        eng.set_inputs(ScanInputs(active=True, keep=True, context=1, pose=(0, 0, (0.0, 35.0, -35.0)[k % 3])))
+        clk.t += 600_000_000
+        eng.step()
+    eng._rlock.acquire()  # the worker is in the middle of a render
+    try:
+        t0 = time.perf_counter()
+        eng.set_inputs(ScanInputs(active=False, keep=False))
+        assert time.perf_counter() - t0 < 0.05 and eng.remembered_cells == 0 and eng.latest()[1] is None
+    finally:
+        eng._rlock.release()
+    eng.set_inputs(ScanInputs(active=True, keep=True, context=2, pose=(0, 0, 0)))
+    eng.step()  # the worker pays the owed clear before anything else
+    assert eng._renderer.memory.cells == 0
+    eng._thread = None
+
+
+def test_a_failure_is_latched_for_its_context():
+    eng, clk, _ = make_engine()
+    eng._thread = object()
+    eng.set_inputs(ScanInputs(active=True, keep=True, context=1, pose=(0, 0, 0)))
+    eng._failed = 1
+    assert not eng.step()
+    eng.set_inputs(ScanInputs(active=True, keep=True, context=2, pose=(0, 0, 0)))
+    assert eng.step()  # a new trial / map tries again
+    eng._thread = None
+
+
+def test_names_are_masked_for_every_hud_scale_while_it_is_assumed():
+    from types import SimpleNamespace
+
+    from deadbymapper.ui.scan.control import ScanControl
+
+    app = SimpleNamespace(
+        perception=SimpleNamespace(hud_scale=1.0, settings_note="HUD scale not in the game's settings")
+    )
+    assert ScanControl(app)._hud_scales() == ()
+    app.perception.settings_note = ""
+    assert ScanControl(app)._hud_scales() == (1.0,)

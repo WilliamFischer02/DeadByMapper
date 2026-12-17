@@ -11,8 +11,8 @@ picture -> ground mapping is a FIXED remap per camera, so a view costs a few sma
 2. ``GroundProjector.patch``: picture rows below the floor limit -> a heading-aligned ground patch around the player
    (``CELL_M`` cells; the own character, HUD and name column masked out - never drawn, never remembered).
 3. ``FloorMemory``: coarse floor TONE in the ROUTE frame (the "Around you" frame), 0.5 m cells: desaturated, the median
-   of >= 3 views over >= 3 s with two camera positions >= 1 m and >= 12 deg apart as seen from the cell, pulled to within
-   a few levels of its 4.5 m neighbourhood, dropped when unseen for 45 s (contract rule 3, fair-play review B1). Nothing a
+   of >= 3 views over >= 3 s with two camera positions >= 1 m and >= 12 deg apart as seen from the cell, pulled to
+   within a few levels of its 4.5 m neighbourhood, dropped when unseen for 45 s (contract rule 3, review B1). Nothing a
    person, a stain or an aura looks like survives it; sharp detail and upright picture come from the current frame only.
 4. ``ScanRenderer.render``: floor (memory under the current frame) by one perspective warp, then what stands above
    the floor limit on an upright screen at ``FLOOR_MAX_M`` (the bowl), from the current frame only.
@@ -36,7 +36,7 @@ CELL_M = 0.08  # ground patch cell
 PATCH_R_M = 12.0  # patch half-width (left / right of the player)
 PATCH_F_M = (-6.0, 16.0)  # patch extent behind .. ahead of the player
 FLOOR_MIN_M, FLOOR_MAX_M = 0.6, 9.0  # floor taken from the picture between these forward distances FROM THE CAMERA
-# Floor TONE memory (contract rule 3, fair-play review B1): coarse cells, colour desaturated, the median of several views
+# Floor TONE memory (contract rule 3, fair-play review B1): coarse cells, colour desaturated, the median of views
 # from different places across the line of sight, pulled towards the surrounding ground, fading when not seen again.
 # Nothing a person, a stain or an aura looks like can survive that; sharp detail comes from the current frame only.
 MEM_CELL_M = 0.5
@@ -310,8 +310,8 @@ class FloorMemory:
             warnings.simplefilter("ignore", RuntimeWarning)  # all-NaN cells are not `good`
             med = np.nanmedian(np.where(live[..., None], self.samp, np.nan), axis=2)
         med = np.nan_to_num(med).astype(np.float32)
-        # the MEAN tone of the 4.5 m neighbourhood: a thing of a few cells moves it little, and a cell may differ from it
-        # by at most TONE_DEV_MAX - what is remembered is the lie of the ground, not anything lying on it
+        # the MEAN tone of the 4.5 m neighbourhood: a thing of a few cells moves it little, and a cell may differ
+        # from it by at most TONE_DEV_MAX - what is remembered is the lie of the ground, not anything lying on it
         gf = good.astype(np.float32)
         num = cv2.boxFilter(med * gf[..., None], -1, (NB_CELLS, NB_CELLS), normalize=False)
         den = cv2.boxFilter(gf, -1, (NB_CELLS, NB_CELLS), normalize=False)
