@@ -282,8 +282,8 @@ def _sim_reach(
         if not np.isfinite(np.median(t)) or np.median(t) > HORIZON:
             out.append(None)
             continue
-        lo, hi = np.percentile(t, [10, 90])
-        out.append((int(lo), int(hi) if np.isfinite(hi) else HORIZON))
+        lo, hi = np.percentile(t, [10, 90], method="higher")  # a rank of the runs, never between two
+        out.append((math.ceil(lo), math.ceil(hi) if np.isfinite(hi) else HORIZON))
     return out
 
 
@@ -292,8 +292,9 @@ def _reach_areas(states: Sequence[MapState], p: Mapping[str, float]) -> list[Rea
     probs = np.array([p.get(i, 0.0) for i in ids], dtype=float)
     now = sum(float(p.get(s.map_id, 0.0)) for s in states if s.stage in ("Finds areas", "Locks on"))
     out = []
-    fast = np.array([-1 if s.need_lo is None else s.need_lo for s in states])
-    slow = np.array([-1 if s.need_hi is None else s.need_hi for s in states])
+    # the matches already recorded and placeable count as a head start (the player places them as well)
+    fast = np.array([-1 if s.need_lo is None else max(0, s.need_lo - len(s.unplaced)) for s in states])
+    slow = np.array([-1 if s.need_hi is None else max(0, s.need_hi - len(s.unplaced)) for s in states])
     r_fast = _sim_reach(probs, fast, TARGETS)
     r_slow = _sim_reach(probs, slow, TARGETS)
     for tgt, a, b in zip(TARGETS, r_fast, r_slow, strict=True):
@@ -452,12 +453,14 @@ def forecast(
         headline = "Nothing learned yet: play a few matches in learn mode, then place their routes."
         detail = locks_txt
     elif areas.places_every == (0, 0):
-        headline = "1 in 4 of your matches already lands on a map where the app finds your area."
+        headline = "1 in 4 of your matches already lands on a map where the app should show your area."
         detail = locks_txt
     elif areas.places_every is not None:
-        headline = f"{_range_words(areas.places_every).capitalize()} more matches, if you place each route."
+        head = f"{_range_words(areas.places_every).capitalize()} more matches, if you place each route"
+        headline = head + (f" and the {n_wait} you already have." if n_wait else ".")
         detail = (
-            "Until 1 in 4 of your matches lands on a map where the app finds your area (a rough region); never if "
+            "Until 1 in 4 of your matches lands on a map where the app should be able to show your area (not yet "
+            "checked on a real match); never if "
             "no route is placed. " + locks_txt
         )
     else:

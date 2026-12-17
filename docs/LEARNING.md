@@ -230,7 +230,7 @@ The Learning page's first card on the right, "How close are you?". Pure function
   range is p10 at the fast pace to p90 at the slow pace. "Places none" is never (automatic placement is off).
 - **Place first**: the map with an unplaced trial whose remaining need / p_m is smallest (two-floor maps never);
   the button opens that trial on Routes.
-- Owner, 2026-12-16 23:38 (with-points pace, simulated): 0 % today; 1 in 4 on Finds areas after about 250-600 more
+- Owner, 2026-12-16 23:38 (with-points pace, simulated): 0 % today; 1 in 4 on Finds areas after about 190-550 more (the 32 waiting placed first, as a head start; 250-600 without them)
   matches placing each route, never without; 32 recorded matches can be placed now (all with video) and placing them
   brings no map there yet (Disturbed Ward needs 6-11 more placed routes, it has 2 waiting). Locks on: not reachable.
 - Before the split (old pace 0.12), 0 % of matches on a Finds-areas or Locks-on map; 72 % Learning, 13 %

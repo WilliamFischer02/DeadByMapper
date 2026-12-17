@@ -158,7 +158,7 @@ Card {
             width: parent.width
             visible: text !== ""
             wrapMode: Text.WordWrap
-            text: fc.f.waiting ? fc.f.waiting + (fc.act.key ? " on the Routes page - this one helps most." : " on the Routes page.") : ""
+            text: fc.f.waiting ? fc.f.waiting + (fc.act.key ? " on the Routes page. This one brings a map closest (estimate)." : " on the Routes page.") : ""
             color: theme.textDim
             font.family: theme.font
             font.pixelSize: 12
