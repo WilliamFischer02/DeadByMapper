@@ -29,8 +29,11 @@ knowledge/ledger.json, metrics.json                                 provenance +
   (default 10 GB, about 20 trials at ~0.5 GB each). Events and evidence stay.
 - **Rejecting a recording** (Routes page, `learning/rejected.py`, `knowledge/rejected.json`): `store.evidence` leaves the trial
   out of everything learned; its map is re-learned at once, the other sections in the background (`rejected.owed`; the one
-  that takes minutes, the sound cues, with the next match). Nothing is deleted, "Use again" takes it back. Items about a
-  whole session (turn rate, heartbeat) go only when all its trials are rejected.
+  that takes minutes, the sound cues, with the next match). Nothing is deleted, "Use again" takes it back -
+  but its video and pictures are the first to go when space runs out (the video never before the media learners have seen it).
+  Where it stops: items about a whole session (turn rate, heartbeat) go only when all its trials are rejected; what OTHER
+  sessions were extracted with (learned spots, the turn rate of the day) is not extracted anew; a section whose rebuild fails
+  waits for the next match.
 - **Which video goes first** (`digest.prune_order`): rejected sessions, then sessions with nothing left for the player to do (route placed, or no
   trial), then the ones still waiting to be placed, the 10 newest last; oldest first within each. That
   budget is for video and sound ALONE (the owner, 2026-12-17: 50 GB of video, 15 GB of extracted data, 5 GB for training).

@@ -1238,7 +1238,7 @@ def kept_entry(store: KnowledgeStore, before: dict[str, Any]) -> dict[str, Any]:
     they rejected."""
     from ..learning.rejected import keys
 
-    gone = set(keys(store)) & set(before.get("alignments") or {})
+    gone = set(keys(store))
     for key, a in (before.get("alignments") or {}).items():
         sess, _, trial = str(key).rpartition("#")
         if a.get("source") == "manual" and int(trial or 0) not in alignment_labels(store, sess):

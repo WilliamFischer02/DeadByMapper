@@ -22,6 +22,9 @@ frame standing where `safe_video_windows` hides the picture: after an Esc menu (
 the player was healthy then. 2026-12-17_115841 lost 823 of 902 s, 2026-12-16_124845 373 of 577 s.
 **Built:** `learning/rejected.py` + Reject / Use again on the Routes page; `playback.hidden_spans` (the page says why there is no picture);
 `playback.escaped_later`: after a menu the picture also comes back when the trial ended with the player's own ESCAPED and they walked on.
+**Review:** one BLOCK (own escape, its closing scene misread as a menu, then SPECTATE: another player's camera shown and its pictures kept; never seen in a
+recording), fixed: generators must have been left when the menu came. Also fixed: a locked file no longer costs the other rejections, one reading
+decides a section and its note, a rejected video is not deleted before the media learners saw it. The review was not repeated after the fixes.
 **Measured:** both trials now show all but the menus (79-85, 96-103, 667-672 s / 205-213 s); 69 other trials unchanged. Searched for the menu's "BACK [ESC]"
 (real menus 0.97-1.00): 17 559 showable frames of the two trials and all 22 325 kept small pictures, highest 0.60 = no menu in either.
 **Open:** the two trials keep the pictures of their first minutes only (old evidence is not made again for it). Died after a menu while hurt: hidden to the end,

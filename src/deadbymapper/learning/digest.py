@@ -171,9 +171,12 @@ def needs_digest(session_dir: Path, store: KnowledgeStore, learners: list[Learne
     media = _has_media(session_dir)
     if "audio_game_only" not in entry and any(getattr(ln, "game_audio_only", False) for ln in learners):
         return True  # digested before sound was vetted: one more (cheap) pass purges what must go
-    if rejected.whole(store, session_dir.name):
-        return False  # the player rejected it: no more work on it, and its video may go
+    # The player rejected it: nothing new is learned from it - but what can only be taken from the video is still taken
+    # before that goes (it goes first), or "use again" would come back without it.
+    unwanted = rejected.whole(store, session_dir.name)
     for ln in learners:
+        if unwanted and not ln.needs_media:
+            continue
         stamp = input_stamp(ln, store, session_dir.name)
         if stamp is not None and (not stamps or _nothing_to_do(ln, stamp, done.get(ln.name), store, session_dir.name)):
             continue
@@ -417,7 +420,7 @@ def _aggregate(
             return gains, metrics, [x.name for x in learners[i:]]
         ctx = LearnerContext(store)
         gone = rejected.keys(store)  # before the evidence: one rejected meanwhile leaves the section owed
-        evidence = store.evidence(ln.name)
+        evidence = store.evidence(ln.name, gone=gone)
         before = ln.describe(store.section(ln.name))
         try:
             held[0] = 0.0

@@ -194,7 +194,7 @@ Item {
         if (!sel) return ""
         if (busy) return "Saving and re-learning the map\u2026"
         if (rejected) return (rs.detail || "") !== "" ? rs.detail
-            : "Rejected: nothing is learned from this recording. Its video is the first to go when the space is needed; \u201cUse again\u201d takes this back."
+            : "Rejected: the app no longer learns from it. \u201cUse again\u201d takes this back, but its video and pictures are the first to be deleted when space runs out."
         if (ev.ok === false && (ev.reason || "") !== "") return ev.reason
         if ((ev.message || "") !== "") return ev.message
         if ((rs.detail || "") !== "") return rs.detail

@@ -206,16 +206,29 @@ def cannot_have_ended(items: list[dict[str, Any]], start_ns: int, t_ns: int) -> 
     return well and all(int(i.get("remaining", 0) or 0) > 0 for i in counter) and not powered
 
 
-def escaped_later(items: list[dict[str, Any]], t_ns: int, end_ns: int) -> bool:
-    """The player's own trial was still running at ``t_ns``: the last own status of the span, read from the result
-    screen at its end, is "escaped" and no "dead" comes before it. A scoreboard misread as the menu at ``t_ns`` would
-    have been the one of their own death - and then the result at the end says so."""
+def escaped_later(items: list[dict[str, Any]], start_ns: int, t_closed: int, t_back: int, end_ns: int) -> bool:
+    """The player's own trial still ran when the menu came (``t_closed``) and the picture came back (``t_back``).
+    Two ways it could have been over, and what rules each out:
+
+    * they had DIED (a scoreboard misread as the menu, then SPECTATE): then the result at the end of the span is not
+      "escaped". It must be the last own status, with no "dead" after the menu;
+    * they had ESCAPED (the closing scene misread as the menu, then SPECTATE; review of M19, the BLOCK): nobody leaves
+      before the gates have power, so generators must have been left when the menu came - read, not assumed. (The hatch
+      lets someone out earlier, but only the last survivor: nobody is left to spectate. Not seen in a recording yet.)"""
     own = sorted(
         (int(i.get("t_ns", -1) or -1), str(i.get("status", "")))
         for i in items
-        if i.get("kind") == "status" and t_ns <= int(i.get("t_ns", -1) or -1) <= end_ns + int(END_SLACK_S * 1e9)
+        if i.get("kind") == "status" and t_back <= int(i.get("t_ns", -1) or -1) <= end_ns + int(END_SLACK_S * 1e9)
     )
-    return bool(own) and own[-1][1] == "escaped" and all(st != "dead" for _t, st in own)
+    if not own or own[-1][1] != "escaped" or any(st == "dead" for _t, st in own):
+        return False
+    before = [i for i in items if start_ns <= int(i.get("t_ns", -1) or -1) <= t_closed]
+    if any(i.get("kind") == "cue" and str(i.get("cue")) in GATE_CUES for i in before):
+        return False
+    counter = sorted(
+        (int(i["t_ns"]), int(i.get("remaining", 0) or 0)) for i in before if i.get("kind") == "gen_counter"
+    )
+    return bool(counter) and min(n for t, n in counter if t == counter[-1][0]) > 0
 
 
 def safe_video_windows(
@@ -237,8 +250,8 @@ def safe_video_windows(
       misread as the menu and then SPECTATE reads exactly the same (review 10c): it opens again only with
       proof that the player WALKED ON (``walked_on``: their own forward key, which spectating does not
       need) AND that their trial could not have been over when the menu came (``cannot_have_ended``, or
-      they escaped at its end, ``escaped_later``; a key can be held while spectating too, review 11).
-      Without stored input, or with a controller, it stays closed;
+      generators were left and they escaped at its end, ``escaped_later``; a key can be held while
+      spectating too, review 11). Without stored input, or with a controller, it stays closed;
     * a window that is still open when the span ends has NO evidence of where the trial picture stopped
       (no screen text was read: OCR missing, the app closed mid-trial): it is not shown. The same goes
       for a timeline made without OCR (its ``stats`` item says so) and for no timeline at all;
@@ -287,7 +300,9 @@ def safe_video_windows(
             if (
                 not is_open
                 and samples is not None
-                and (cannot_have_ended(items, start_ns, t_closed) or escaped_later(items, ts, end_ns))
+                and (
+                    cannot_have_ended(items, start_ns, t_closed) or escaped_later(items, start_ns, t_closed, ts, end_ns)
+                )
                 and walked_on(samples, (ts - start_ns) / 1e9)
             ):
                 is_open, t_open = True, ts + int(EDGE_AFTER_S * 1e9)

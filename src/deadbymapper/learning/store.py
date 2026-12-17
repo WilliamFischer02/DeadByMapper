@@ -137,17 +137,20 @@ class KnowledgeStore:
         doc = _read_json(self._evidence_root(learner) / f"{session_id}.json", None)
         return doc if isinstance(doc, dict) else None
 
-    def evidence(self, learner: str, *, rejected: bool = False) -> list[dict[str, Any]]:
+    def evidence(
+        self, learner: str, *, rejected: bool = False, gone: frozenset[str] | None = None
+    ) -> list[dict[str, Any]]:
         """Every evidence item of a learner across all sessions, oldest session first. Each item gets
         ``_session`` (its session id) so aggregation can weigh or hold out whole sessions. Trials the player
-        rejected are left out unless ``rejected`` (the list of routes shows them, learning never sees them)."""
+        rejected are left out unless ``rejected`` (the list of routes shows them, learning never sees them).
+        ``gone``: the rejected trials as already read, so that a note about them and this agree."""
         from .rejected import Sieve
 
         root = self._evidence_root(learner)
         out: list[dict[str, Any]] = []
         if not root.exists():
             return out
-        sieve = None if rejected else Sieve(self)
+        sieve = None if rejected else Sieve(self, gone)
         with self._lock:
             for path in sorted(root.glob("*.json")):
                 doc = _read_json(path, None)

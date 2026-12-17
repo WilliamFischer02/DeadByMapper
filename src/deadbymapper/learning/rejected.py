@@ -3,7 +3,9 @@
 ``knowledge/rejected.json`` is the player's word, written by the app only: ``{"trials": {"<session>#<trial>":
 {"rejected_unix": t}}}``. Nothing is deleted by rejecting: ``KnowledgeStore.evidence`` leaves the trial out of
 everything that is learned, its video is the first to go when the footage budget is full (``digest.prune_order``), and
-taking the rejection back brings it all in again.
+taking the rejection back brings in again whatever is still there. Where it stops: what
+OTHER sessions were extracted with (learned spots and the turn rate of the day) is not extracted anew, and items about a
+whole session stay while one of its trials counts.
 
 The app never writes the digest's ledger for this (the worker process may hold it open): which sections still contain a
 rejected trial follows from a note the aggregates leave (``rejected_applied.json``: section -> the rejections it was
@@ -12,13 +14,16 @@ built with). A section built with other rejections than today's is owed a rebuil
 
 from __future__ import annotations
 
+import logging
 import time
 from typing import TYPE_CHECKING, Any
 
-from .store import read_json, write_json
+from .store import _read_json, read_json, write_json
 
 if TYPE_CHECKING:
     from .store import KnowledgeStore
+
+log = logging.getLogger(__name__)
 
 FILE = "rejected.json"
 APPLIED = "rejected_applied.json"
@@ -37,7 +42,9 @@ def keys(store: KnowledgeStore) -> frozenset[str]:
 
 
 def set_rejected(store: KnowledgeStore, session: str, trial: int, on: bool) -> None:
-    doc = read_json(store.root / FILE, {})
+    # strict, like the ledger: a file that stays locked raises - read as "nothing" it would be written back as that, and
+    # every other rejection would be gone
+    doc = _read_json(store.root / FILE, {}, strict=True)
     trials = dict(doc.get("trials") or {}) if isinstance(doc, dict) else {}
     key = trial_key(session, trial)
     if on:
@@ -77,9 +84,9 @@ class Sieve:
     """Which evidence items belong to a rejected trial. An item names its trial, or a time inside one; an item about
     the whole session (the turn rate, the heartbeat windows) goes only when all its trials are rejected."""
 
-    def __init__(self, store: KnowledgeStore) -> None:
+    def __init__(self, store: KnowledgeStore, gone: frozenset[str] | None = None) -> None:
         self.store = store
-        self.gone = keys(store)
+        self.gone = keys(store) if gone is None else gone
         self._by_session: dict[str, tuple[set[int], bool, dict[int, tuple[int, int]]]] = {}
 
     def drops(self, session: str, item: dict[str, Any]) -> bool:
@@ -104,12 +111,15 @@ class Sieve:
 
 
 def note_applied(store: KnowledgeStore, section: str, gone: frozenset[str]) -> None:
-    """``section`` was just built without the trials ``gone`` (read BEFORE its evidence was)."""
-    doc = read_json(store.root / APPLIED, {})
-    doc = doc if isinstance(doc, dict) else {}
-    if sorted(gone) == list(doc.get(section) or []):
-        return
-    write_json(store.root / APPLIED, {**doc, section: sorted(gone)})
+    """``section`` was just built without the trials ``gone`` (the same reading its evidence was sieved with). A note
+    that cannot be written leaves the section owed: it is built once more, never wrong."""
+    try:
+        doc = _read_json(store.root / APPLIED, {}, strict=True)
+        doc = doc if isinstance(doc, dict) else {}
+        if sorted(gone) != list(doc.get(section) or []):
+            write_json(store.root / APPLIED, {**doc, section: sorted(gone)})
+    except OSError:
+        log.warning("could not note what %s was built without", section, exc_info=True)
 
 
 def owed(store: KnowledgeStore) -> list[str]:

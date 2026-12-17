@@ -324,9 +324,16 @@ def test_spectating_an_esc_menu_and_a_missing_timeline_are_never_shown():
         assert safe_video_windows([*hooked, told], START_NS, END_NS, on) == both[:1], end_word
     died = {"kind": "status", "t_ns": START_NS + 30 * s, "status": "dead"}
     assert safe_video_windows([*hooked, died, esc], START_NS, END_NS, on) == both[:1]
-    # an "escaped" from before the menu says nothing about what came after it
-    early = {**esc, "t_ns": START_NS + 18 * s}
-    assert safe_video_windows([*hooked, early], START_NS, END_NS, on)[1:] == []
+    # they may have ESCAPED before the "menu" (the closing scene misread), then spectated with W held: the result at the
+    # end says ESCAPED too. Gates powered, no generator left or no counter read = stays closed (review of M19)
+    powered = {"kind": "cue", "t_ns": at, "cue": "exit_gates_powered"}
+    none_left = {"kind": "gen_counter", "t_ns": at, "remaining": 0}
+    for extra in (powered, none_left):
+        assert safe_video_windows([*hooked, esc, extra], START_NS, END_NS, on) == both[:1], extra
+        after = {**extra, "t_ns": START_NS + 40 * s}  # powered only after the menu: they were still in the trial
+        assert safe_video_windows([*hooked, esc, after], START_NS, END_NS, on) == both, after
+    unread = [i for i in hooked if i["kind"] != "gen_counter"]
+    assert safe_video_windows([*unread, esc], START_NS, END_NS, on) == both[:1]
     never_back = [*begin, {"kind": "state", "t_ns": START_NS + 20 * s, "state": "menu"}]
     assert safe_video_windows(never_back, START_NS, END_NS) == [(START_NS, START_NS + 17 * s)]
     # a scoreboard, then "in_match" again inside ONE span (a label drawn across both): SPECTATING - the

@@ -102,8 +102,8 @@ Item {
                     : !tp.ready ? "Pick a trial to watch it back"
                     : tp.pb.hasVideo !== true ? (tp.pb.videoNote || "No video was kept for this trial")
                     : tp.gap !== null ? (tp.gap.why === "private"
-                        ? "Picture hidden until " + tp.fmt(tp.gap.t1) + ": a menu was on screen, and other players' names could be too"
-                        : "No picture was recorded until " + tp.fmt(tp.gap.t1))
+                        ? "Picture hidden until " + tp.fmt(tp.gap.t1) + ": a menu or results screen, which can show other players' names"
+                        : "No picture is stored until " + tp.fmt(tp.gap.t1))
                     : "Opening the recording…"
                 color: theme.text
                 font.family: theme.font
