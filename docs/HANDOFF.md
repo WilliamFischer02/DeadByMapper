@@ -18,7 +18,8 @@ what's next, what we need from the user. Details go in DECISIONS.md, ROADMAP.md 
 ## 2026-12-16 (evening) - M16 - the route editor: keyframes bend a route, one generator per generator, the best guess first
 **Asked:** finer, independent controls ("mesh warp"), keyframes, no artifacted routes, the distance of a carry, automatic placement from the
 generators, gates on walls and at most two, one generator whichever side it is worked on, live and after. Plus research on what comes next.
-**State:** merged on `m16/integration`; test count, build and install in the top line of CLAUDE.md's packaging row once done.
+**State:** `7f25cc2`, merged to local `main` (not pushed): 1898 passed / 2 skipped, ruff clean, built and installed on the laptop 2026-12-16 18:53 (app
+and background recorder, exe sha256 1bef8f25...). The page is laid out for the owner's 1024 x 697 side screen (map 488 px, was 136).
 **Changed:**
 - Contract: `localization/route_edit.py` (Anchor with `source`, Gap, Question, Solved, Issue). Solver: `route_solve.py`. A route is in pieces that
   part at every carry / hook; two exact keyframes decide a piece.
