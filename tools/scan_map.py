@@ -483,11 +483,80 @@ def draw(P: dict, g: sm.ScanGrid, mp, path: Path, gr: sm.ScanGrid | None = None)
     cv2.imwrite(str(path), np.concatenate(imgs, 1) if len(imgs) > 1 else imgs[0])
 
 
+def teacher_frames(session: str, root: Path, height_ref: float = 1.70) -> dict:
+    """Lane depth's teacher depth (MapAnything, scratch/m17/depth/teacher/<session>): windows not rejected, every
+    frame, rescaled to metres by the window's floor height (x 1.70 / height_m; the teacher is not metric)."""
+    rows = json.loads((root / session / "checks.json").read_text(encoding="utf-8"))
+    out: dict = {"t": [], "z": [], "valid": []}
+    for r in rows:
+        if r.get("rejected", True) or not r.get("height_m"):
+            continue
+        d = np.load(root / session / f"{r['win']}.npz")
+        k = height_ref / float(r["height_m"])
+        for i in range(len(d["t_s"])):
+            out["t"].append(float(d["t_s"][i]))
+            out["z"].append(d["depth_m"][i].astype(np.float32) * k)
+            out["valid"].append(d["rgb"][i].max(-1) > 12)
+    return {k: np.asarray(v) for k, v in out.items()}
+
+
+def build_teacher(P: dict, T: dict, cam: sm.Camera, *, head_noise: np.ndarray | None = None,
+                  keep_t=None, t_range: tuple[float, float] | None = None) -> sm.ScanGrid:  # fmt: skip
+    g = sm.ScanGrid.around(P["x"], P["y"], pad_m=15.0)
+    hh, ww = T["z"].shape[1:]
+    mask = valid_mask(hh, ww)
+    vs, us = np.mgrid[0:hh:2, 0:ww:2]
+    for k in range(len(T["t"])):
+        tk = float(T["t"][k])
+        if (keep_t is not None and not keep_t(tk)) or (t_range and not (t_range[0] <= tk < t_range[1])):
+            continue
+        if not own_camera(P["statuses"], tk):
+            continue
+        sel = (mask & T["valid"][k])[vs, us]
+        u, v = us[sel].astype(np.float64) + 0.5, vs[sel].astype(np.float64) + 0.5
+        z = T["z"][k][vs[sel], us[sel]].astype(np.float64)
+        x, y, h = pose_at(P, tk)
+        if head_noise is not None:
+            h += float(head_noise[k])
+        cxy = sm.camera_xy(x, y, h, cam)
+        g.add_frame(sm.camera_to_map(sm.backproject(z, u, v, ww, hh, cam), cxy, h, cam), cxy, tk)
+    return g
+
+
+def stage_teacher(session: str, out: Path, root: Path, seed: int = 7) -> dict:
+    """The same scores and controls with the teacher depth instead of Depth Anything (one comparison row)."""
+    from deadbymapper.world.map_registry import MapRegistry
+
+    P = solved_poses(session, 0)
+    T = teacher_frames(session, root)
+    cam = sm.Camera()
+    mp = MapRegistry.load().get(P["map_id"])
+    rng = np.random.default_rng(seed)
+    g = build_teacher(P, T, cam)
+    res: dict = {"session": session, "source": "teacher", "frames": len(T["t"]), "grid": g.summary()}
+    res["score"] = score(P, g, mp, cam)
+    res["control_random_bearing"] = score(
+        P, build_teacher(P, T, cam, head_noise=rng.uniform(0, 360, len(T["t"]))), mp, cam
+    )
+    tm = float(np.median(T["t"]))
+    ga, gb = build_teacher(P, T, cam, t_range=(-1, tm)), build_teacher(P, T, cam, t_range=(tm + 30, 1e9))
+    rb = build_teacher(P, T, cam, t_range=(tm + 30, 1e9), head_noise=rng.uniform(0, 360, len(T["t"])))
+    for k in (1, 2, 4):
+        res[f"passes_{k}"] = sm.pass_agreement(sm.coarse(ga, k).state(), sm.coarse(gb, k).state())
+        res[f"passes_{k}_control_random_bearing"] = sm.pass_agreement(
+            sm.coarse(ga, k).state(), sm.coarse(rb, k).state()
+        )
+    (out / f"scan_{session}_teacher.json").write_text(json.dumps(res, indent=1, default=float), encoding="utf-8")
+    draw(P, g, mp, out / f"scan_{session}_teacher.png")
+    return res
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("session")
     ap.add_argument("--out", type=Path, required=True)
-    ap.add_argument("--stage", choices=("depth", "scan"), default="scan")
+    ap.add_argument("--stage", choices=("depth", "scan", "teacher"), default="scan")
+    ap.add_argument("--teacher", type=Path, help="lane depth's teacher folder (stage teacher)")
     ap.add_argument("--model", type=Path)
     ap.add_argument("--every", type=float, default=1.0)
     ap.add_argument("--trial", type=int, default=0)
@@ -500,6 +569,8 @@ def main() -> None:
         if a.model is None:
             raise SystemExit("--model is needed for the depth stage")
         stage_depth(a.session, a.out, a.model, a.every, a.trial)
+    elif a.stage == "teacher":
+        print(json.dumps(stage_teacher(a.session, a.out, a.teacher), indent=1, default=float))
     else:
         res = stage_scan(a.session, a.out, a.scale, a.trial, not a.no_preview)
         print(json.dumps(res, indent=1, default=float))
