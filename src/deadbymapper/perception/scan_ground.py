@@ -30,20 +30,20 @@ import numpy as np
 from .view_scan import ViewCamera, ViewDepth
 
 WORK_W = 640  # the 16:9 picture is scaled to this width first (360 rows)
-CELL_M = 0.15  # ground patch cell
+CELL_M = 0.08  # ground patch cell
 PATCH_R_M = 12.0  # patch half-width (left / right of the player)
 PATCH_F_M = (-6.0, 16.0)  # patch extent behind .. ahead of the player
-FLOOR_MIN_M, FLOOR_MAX_M = 0.6, 12.0  # floor taken from the picture between these forward distances FROM THE CAMERA
-MEM_CELL_M = 0.2
-MEM_N = 160  # 32 m square memory
+FLOOR_MIN_M, FLOOR_MAX_M = 0.6, 9.0  # floor taken from the picture between these forward distances FROM THE CAMERA
+MEM_CELL_M = 0.15
+MEM_N = 214  # 32 m square memory
 MEM_RECENTRE_M = 6.0
 CONFIRM_S = 1.0  # rule 3: two views at least this far apart
-AGREE_TOL = 24.0  # mean |dBGR| below which two views agree on a cell's colour
+AGREE_TOL = 30.0  # mean |dBGR| below which two views agree on a cell's colour
 # 16:9 picture fractions (x0, y0, x1, y1) that never show the world: the own character with the progress label and
 # skill check under / over it, portraits and name column, perks, the top bar, the right-hand column. Wider than the
 # character itself on purpose: rule 4 masks the own character "before anything else".
 HIDDEN_BOXES: tuple[tuple[float, float, float, float], ...] = (
-    (0.37, 0.33, 0.63, 1.00),
+    (0.41, 0.38, 0.59, 1.00),
     (0.00, 0.30, 0.13, 1.00),
     (0.00, 0.30, 0.26, 0.72),
     (0.80, 0.62, 1.00, 1.00),
@@ -59,21 +59,21 @@ U8 = np.ndarray
 def trial_picture(bgr: U8, name_rects: tuple[tuple[float, float, float, float], ...] = ()) -> U8:
     """The 16:9 trial picture of a client frame: names blacked out (client fractions, x, y, w, h), then the game's
     own letterbox removed (taller than 16:9: centred rows; wider: centred columns), scaled to ``WORK_W``."""
-    img = bgr.copy() if name_rects else bgr
-    h, w = img.shape[:2]
-    for x, y, rw, rh in name_rects:
-        img[int(y * h) : int(math.ceil((y + rh) * h)), int(x * w) : int(math.ceil((x + rw) * w))] = 0
+    h, w = bgr.shape[:2]
+    x0, y0, cw, ch = 0, 0, w, h
     th = int(round(w * 9 / 16))
     if th < h - 1:
-        y0 = (h - th) // 2
-        img = img[y0 : y0 + th]
+        y0, ch = (h - th) // 2, th
     elif th > h + 1:
-        tw = int(round(h * 16 / 9))
-        x0 = (w - tw) // 2
-        img = img[:, x0 : x0 + tw]
+        cw = int(round(h * 16 / 9))
+        x0 = (w - cw) // 2
     wh = int(round(WORK_W * 9 / 16))
-    if img.shape[1] != WORK_W:
-        img = cv2.resize(img, (WORK_W, wh), interpolation=cv2.INTER_AREA)
+    img = cv2.resize(bgr[y0 : y0 + ch, x0 : x0 + cw], (WORK_W, wh), interpolation=cv2.INTER_AREA)
+    sx, sy = WORK_W / cw, wh / ch
+    for x, y, rw, rh in name_rects:  # client fractions -> picture pixels, rounded OUTWARDS
+        c0, c1 = math.floor((x * w - x0) * sx), math.ceil(((x + rw) * w - x0) * sx)
+        r0, r1 = math.floor((y * h - y0) * sy), math.ceil(((y + rh) * h - y0) * sy)
+        img[max(0, r0) : max(0, r1), max(0, c0) : max(0, c1)] = 0
     return img
 
 
@@ -151,9 +151,13 @@ class GroundProjector:
         )
         self.usable = um
 
-    def patch(self, pic: U8) -> tuple[U8, np.ndarray]:
+    def patch(self, pic: U8, seen: np.ndarray | None = None) -> tuple[U8, np.ndarray]:
+        """``seen``: uint8 picture mask (0 = blacked out, e.g. names) on top of the fixed one."""
         col = cv2.remap(pic, self.map_x, self.map_y, cv2.INTER_LINEAR, borderValue=0)
-        return col, self.valid
+        if seen is None:
+            return col, self.valid
+        ok = cv2.remap(seen, self.map_x, self.map_y, cv2.INTER_NEAREST, borderValue=0) > 0
+        return col, self.valid & ok
 
 
 def _world_to_patch(px: float, py: float, heading_deg: float, ox: float, oy: float) -> np.ndarray:
@@ -186,6 +190,7 @@ class FloorMemory:
         self.pend_t = np.full((n, n), -1e9, np.float64)
         self.pend_ok = np.zeros((n, n), bool)
         self.started = False
+        self._shown: tuple[U8, np.ndarray] | None = None  # display copy (holes filled), rebuilt after a change
 
     def _shift(self, di: int, dj: int) -> None:
         def roll(a: np.ndarray, fill: object) -> np.ndarray:
@@ -201,6 +206,7 @@ class FloorMemory:
         self.pend, self.pend_ok, self.pend_t = roll(self.pend, 0), roll(self.pend_ok, False), roll(self.pend_t, -1e9)
         self.ox += dj * MEM_CELL_M
         self.oy += di * MEM_CELL_M
+        self._shown = None
 
     def follow(self, px: float, py: float) -> None:
         half = MEM_N * MEM_CELL_M / 2.0
@@ -223,9 +229,9 @@ class FloorMemory:
         """One view's floor patch (heading-aligned, player-centred) into the memory."""
         self.follow(px, py)
         m = _world_to_patch(px, py, heading_deg, self.ox, self.oy)
-        flags = cv2.INTER_NEAREST | cv2.WARP_INVERSE_MAP
-        obs = cv2.warpAffine(col, m, (MEM_N, MEM_N), flags=flags, borderValue=0)
-        ok = cv2.warpAffine(valid.astype(np.uint8), m, (MEM_N, MEM_N), flags=flags, borderValue=0) > 0
+        obs = cv2.warpAffine(col, m, (MEM_N, MEM_N), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP, borderValue=0)
+        okf = cv2.warpAffine(valid.astype(np.float32), m, (MEM_N, MEM_N), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP)
+        ok = okf > 0.99  # the whole cell was seen (no masked pixel mixed in)
         if not ok.any():
             return
         diff = np.abs(obs.astype(np.int16) - self.pend.astype(np.int16)).mean(axis=2)
@@ -240,14 +246,26 @@ class FloorMemory:
         self.pend[fresh] = obs[fresh]
         self.pend_t[fresh] = t_s
         self.pend_ok[fresh] = True
+        if mature.any():
+            self._shown = None
 
     def patch(self, px: float, py: float, heading_deg: float) -> tuple[U8, np.ndarray]:
         """The confirmed floor as a heading-aligned patch around the player (same frame as the projector's)."""
         ph, pw = _patch_shape()
         m = cv2.invertAffineTransform(_world_to_patch(px, py, heading_deg, self.ox, self.oy))
-        flags = cv2.INTER_NEAREST | cv2.WARP_INVERSE_MAP
-        col = cv2.warpAffine(self.conf, m, (pw, ph), flags=flags, borderValue=0)
-        ok = cv2.warpAffine(self.conf_ok.astype(np.uint8), m, (pw, ph), flags=flags, borderValue=0) > 0
+        if self._shown is None:
+            okf = self.conf_ok.astype(np.float32)
+            num = cv2.boxFilter(self.conf.astype(np.float32) * okf[..., None], -1, (3, 3), normalize=False)
+            den = cv2.boxFilter(okf, -1, (3, 3), normalize=False)
+            fill = (den >= 3.0) & ~self.conf_ok  # a hole with at least three confirmed neighbours
+            shown = self.conf.copy()
+            if fill.any():
+                shown[fill] = (num[fill] / den[fill, None]).astype(np.uint8)
+            self._shown = (shown, (self.conf_ok | fill).astype(np.float32))
+        shown, show_ok = self._shown
+        flags = cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP
+        col = cv2.warpAffine(shown, m, (pw, ph), flags=flags, borderValue=0)
+        ok = cv2.warpAffine(show_ok, m, (pw, ph), flags=flags, borderValue=0) > 0.5
         return col, ok
 
     @property
@@ -339,28 +357,35 @@ class ScanRenderer:
         w, h = size
         patch_col, patch_ok = self.memory.patch(px, py, heading_deg)
         if pic is not None:
-            cur, ok = self.proj.patch(pic)
+            # pixels blacked out before us (names; the stored video's own mask) are unknown, never "black floor"
+            gray = cv2.cvtColor(pic, cv2.COLOR_BGR2GRAY)
+            seen = cv2.erode(cv2.threshold(gray, 3, 255, cv2.THRESH_BINARY)[1], np.ones((5, 5), np.uint8))
+            cur, ok = self.proj.patch(pic, seen)
             if remember:
                 self.memory.update(cur, ok, px, py, heading_deg, t_s)
             patch_col = patch_col.copy()
             patch_col[ok] = cur[ok]
             patch_ok = patch_ok | ok
-        out = np.empty((h, w, 3), np.uint8)
-        out[:] = self.bg
         hf = self._floor_homography(w, h)
         flags = cv2.INTER_LINEAR
-        fcol = cv2.warpPerspective(patch_col, hf, (w, h), flags=flags, borderValue=0)
-        fok = cv2.warpPerspective(patch_ok.astype(np.uint8) * 255, hf, (w, h), flags=cv2.INTER_NEAREST, borderValue=0)
-        sel = fok > 127
-        out[sel] = fcol[sel]
+        # unknown floor carries the background colour, so ONE warp draws the floor and its empty parts
+        patch_col = patch_col if patch_col.flags.writeable and pic is not None else patch_col.copy()
+        patch_col[~patch_ok] = self.bg
+        out = cv2.warpPerspective(
+            patch_col, hf, (w, h), flags=flags, borderMode=cv2.BORDER_CONSTANT, borderValue=self.bg
+        )
         if pic is not None:
             hu, v_bot = self._upright_homography(w, h)
-            up = pic.copy()
-            um = self.proj.usable.copy()
+            um = (self.proj.usable & (seen > 0)).astype(np.uint8) * 255
             um[v_bot:] = 0
-            ucol = cv2.warpPerspective(up, hu, (w, h), flags=flags, borderValue=0)
-            uok = cv2.warpPerspective(um * 255, hu, (w, h), flags=cv2.INTER_NEAREST, borderValue=0) > 127
-            out[uok] = ucol[uok]
+            # only the rows the upright screen can reach (it stands above the floor limit)
+            corners = cv2.perspectiveTransform(
+                np.array([[[0, 0], [pic.shape[1], 0], [0, v_bot], [pic.shape[1], v_bot]]], np.float32), hu
+            )[0]
+            y1 = int(min(h, max(1, math.ceil(corners[:, 1].max()) + 1)))
+            ucol = cv2.warpPerspective(pic, hu, (w, y1), flags=flags)
+            uok = cv2.warpPerspective(um, hu, (w, y1), flags=cv2.INTER_NEAREST)
+            cv2.copyTo(ucol, uok, out[:y1])
         u, v = self.player_px(w, h)
         rgb = cv2.cvtColor(out, cv2.COLOR_BGR2RGB)
         return ScanFrame(rgb, u / w, v / h, self.memory.cells, pic is not None)

@@ -61,6 +61,7 @@ from .route_editor import (
     showable_from,
     write_drafts,
 )
+from .scan.control import ScanControl, norm_scan
 from .views.around_you import EMPTY_AROUND, around_at, around_content, review_for_view
 from .views.calibration import DPC_MAX, DPC_MIN, calibration_view_dict, parse_turn_rate
 from .views.common import _f, _i, _plain
@@ -118,7 +119,6 @@ from .views.pane import (
     pane_keys,
     pane_visible,
 )
-from .scan.control import ScanControl, norm_scan
 from .views.routes import RoutesJob, route_view, when_label
 
 # What other modules and the tests import from here. The view builders live in ui/views/ (one module per topic);

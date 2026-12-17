@@ -77,7 +77,7 @@ Card {
             visible: sc.drawn
             cache: false
             asynchronous: false
-            smooth: false            // drawn at the item's own device size: no scaling
+            smooth: true             // drawn at the device size up to 640 x 400 (CPU budget), scaled by Qt above that
             fillMode: Image.Stretch
             source: sc.drawn ? "image://scan/" + sc.sv.seq : ""
         }

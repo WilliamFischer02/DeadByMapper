@@ -71,7 +71,8 @@ class ScanControl:
             pose = (rp[0], rp[1], rp[2])
         mp = getattr(m, "map", None)
         ctx = (getattr(mp, "id", None), int(getattr(m, "segment", 0) or 0))
-        eng.set_inputs(ScanInputs(active=active, keep=keep, context=ctx, pose=pose, size=self.size))
+        remember = getattr(m, "active_interaction", None) is None
+        eng.set_inputs(ScanInputs(active=active, keep=keep, context=ctx, pose=pose, size=self.size, remember=remember))
         seq, frame = eng.latest()
         state = "off" if not on else "idle" if not in_trial else "live" if frame is not None else "paused"
         return scan_view_dict(state, frame, seq), seq

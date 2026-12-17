@@ -27,8 +27,8 @@ from ...perception.view_scan import MAX_AGE_S, ViewCamera
 
 log = logging.getLogger(__name__)
 
-RATE_HZ = 12.0
-SIZE_MIN, SIZE_MAX = (160, 100), (960, 600)
+RATE_HZ = 8.0  # MEASURED cost: see the report; 8 views/s keeps it near 10 % of one core
+SIZE_MIN, SIZE_MAX = (160, 100), (640, 400)  # larger is scaled by Qt: the budget wins over device pixels
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,6 +37,7 @@ class ScanInputs:
     keep: bool = False  # the trial context is valid (otherwise: drop everything)
     context: Hashable = None  # trial / map / segment: a change drops the memory
     pose: tuple[float, float, float] | None = None  # route frame x, y (m), heading (deg)
+    remember: bool = True  # False while interacting: the own character stands still in view, not floor
     size: tuple[int, int] = (512, 320)
 
 
@@ -173,7 +174,9 @@ class ScanEngine:
         with self._lock:
             if inp is not self._inputs and not (self._inputs.active and self._inputs.keep):
                 return False  # switched off while we were reading
-            frame = self._renderer.render(pic, x, y, hd, self._now_ns() / 1e9, (w, h), remember=inp.pose is not None)
+            frame = self._renderer.render(
+                pic, x, y, hd, self._now_ns() / 1e9, (w, h), remember=inp.pose is not None and inp.remember
+            )
             self._out = frame
             self.seq += 1
             self.views += 1

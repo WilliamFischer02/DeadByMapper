@@ -247,7 +247,7 @@ def test_nothing_written_or_published(tmp_path, monkeypatch):
     eng._thread = None
 
 
-@pytest.mark.parametrize("size", [(400, 250), (960, 600)])
+@pytest.mark.parametrize("size", [(400, 250), (640, 400)])
 def test_view_cost_is_small(size):
     import time
 
