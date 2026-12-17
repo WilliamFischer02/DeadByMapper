@@ -28,7 +28,7 @@ class ScanControl:
 
     def _frames(self) -> tuple[int, Any] | None:
         mb = getattr(getattr(self._app, "capture", None), "mailbox", None)
-        f = getattr(mb, "_frame", None)  # a peek: the perception workers' read counters stay theirs
+        f = mb.peek() if mb is not None else None  # the perception workers' read counters stay theirs
         return None if f is None else (int(f.ts_ns), f.image)
 
     def _name_rects(self, w: int, h: int) -> tuple[tuple[float, float, float, float], ...]:

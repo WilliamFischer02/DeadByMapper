@@ -27,7 +27,7 @@ from ...perception.view_scan import MAX_AGE_S, ViewCamera
 
 log = logging.getLogger(__name__)
 
-RATE_HZ = 8.0  # MEASURED cost: see the report; 8 views/s keeps it near 10 % of one core
+RATE_HZ = 12.0  # MEASURED 6 ms per view: about 7 % of one core
 SIZE_MIN, SIZE_MAX = (160, 100), (640, 400)  # larger is scaled by Qt: the budget wins over device pixels
 
 

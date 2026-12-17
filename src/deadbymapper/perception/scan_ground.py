@@ -59,7 +59,7 @@ HIDDEN_BOXES: tuple[tuple[float, float, float, float], ...] = (
 )
 # the virtual camera of the drawing (character-centred, heading up)
 # the VERTICAL angle is fixed: a wide, short card shows more to the sides, not less of the upright screen
-VIEW_BACK_M, VIEW_UP_M, VIEW_PITCH_DEG, VIEW_VFOV_DEG = 7.0, 5.5, 34.0, 50.0
+VIEW_BACK_M, VIEW_UP_M, VIEW_PITCH_DEG, VIEW_VFOV_DEG = 5.0, 4.6, 40.0, 58.0
 
 U8 = np.ndarray
 

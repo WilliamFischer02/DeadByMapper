@@ -12,8 +12,10 @@ Card {
     readonly property bool inTrial: bridge.mode === "match"
     readonly property bool big: on && inTrial
     readonly property bool drawn: sv.state === "live" && (sv.seq || 0) > 0
+    // everything of the card that is not the view (LivePage gives the view the rest of the height)
+    readonly property real chrome: bodyTop + frame.y + 20
     eyebrow: "Live scan"
-    title: !on ? "Switched off" : !inTrial ? "Shows in a trial" : drawn ? "Your view on the ground" : "Waiting for your camera"
+    title: !on ? "Switched off" : !inTrial ? "Shows in a trial" : drawn ? "Your camera on a flat floor: a picture, not a measured map" : "Waiting for your camera"
     pipColor: drawn ? theme.ok : "transparent"
     minTitleW: 170
     height: naturalHeight
@@ -31,6 +33,8 @@ Card {
     Text {
         id: line
         width: parent.width - (sc.actionsReach > 0 ? sc.actionsWidth : 0)
+        visible: !sc.big
+        height: sc.big ? 0 : implicitHeight
         wrapMode: Text.WordWrap
         maximumLineCount: 2
         elide: Text.ElideRight
@@ -47,7 +51,7 @@ Card {
         id: frame
         objectName: "scanFrame"
         visible: sc.big
-        y: Math.max(line.height + 10, sc.actionsReach + 8)
+        y: sc.big ? Math.max(0, sc.actionsReach + 6) : Math.max(line.height + 10, sc.actionsReach + 8)
         width: parent.width
         height: sc.big ? sc.viewH : 0
         color: theme.bg

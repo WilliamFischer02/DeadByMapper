@@ -363,3 +363,15 @@ def test_a_confirmed_cell_is_replaced_by_newer_qualifying_views():
         mem.update(col, ok, 0.0, 0.0, 35.0 * (k % 2), 1.5 * k, CAM.arm_m)
     sel = mem.conf_ok
     assert sel.sum() > 30 and np.median(mem.conf[sel][:, 0]) > 150
+
+
+def test_mailbox_peek_does_not_count_as_a_read():
+    from deadbymapper.capture.base import FrameMailbox
+    from deadbymapper.capture.frame import Frame
+
+    mb = FrameMailbox()
+    assert mb.peek() is None
+    mb.put(Frame(5, np.zeros((2, 2, 3), np.uint8)))
+    assert mb.peek() is not None and mb.peek().ts_ns == 5
+    assert mb.reads == 0
+    assert mb.latest() is not None and mb.reads == 1

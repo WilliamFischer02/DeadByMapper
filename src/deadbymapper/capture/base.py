@@ -60,6 +60,11 @@ class FrameMailbox:
         with self._cond:
             return self._mark_read(self._frame)
 
+    def peek(self) -> Frame | None:
+        """The current frame WITHOUT counting it as read (a viewer that must not change the consumers' counters)."""
+        with self._cond:
+            return self._frame
+
     def wait_newer(self, seq: int, timeout: float = 0.5) -> Frame | None:
         with self._cond:
             if self._frame is not None and self._frame.seq > seq:
