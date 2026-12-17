@@ -77,8 +77,14 @@ def route_sources(
                 for e in entries if isinstance(entries, list) else []:
                     if not isinstance(e, dict) or e.get("kind") != "alignment":
                         continue
-                    n = sum(1 for a in e.get("anchors") or [] if isinstance(a, dict) and a.get("source") == "player")
-                    anchors[f"{session}#{int(e.get('trial') or 0)}"] = n
+                    try:  # an odd entry is skipped, never the card
+                        trial = int(e.get("trial") or 0)
+                        n = sum(
+                            1 for a in e.get("anchors") or [] if isinstance(a, dict) and a.get("source") == "player"
+                        )
+                    except (TypeError, ValueError):
+                        continue
+                    anchors[f"{session}#{trial}"] = n
         except OSError:
             pass
     media: dict[str, bool] = {}
@@ -103,6 +109,29 @@ def route_sources(
         if w:
             waiting[p.map_id] = w
     return points, waiting
+
+
+def forecast_stamp(
+    progress: tuple[MapProgress, ...], labels_dir: Path | None, recordings_dir: Path | None
+) -> tuple[Any, ...]:
+    """What ``route_sources`` read, cheaply (stats only): the label files' names and times, and which unplaced
+    trials still have their first video segment. The bridge adds it to its cache key, at most every few seconds."""
+    labels: tuple[tuple[str, int], ...] = ()
+    try:
+        if labels_dir is not None and labels_dir.is_dir():
+            labels = tuple(sorted((f.name, f.stat().st_mtime_ns) for f in labels_dir.glob("*.review.json")))
+    except OSError:
+        pass
+    videos = []
+    for p in progress:
+        for k in p.unplaced:
+            s = k.split("#", 1)[0]
+            try:
+                videos.append((s, recordings_dir is not None and (recordings_dir / s / "frames_000.mp4").exists()))
+            except OSError:
+                videos.append((s, False))
+    keys = tuple((p.map_id, p.unplaced, p.placed_keys) for p in progress)
+    return keys, labels, tuple(videos)
 
 
 def map_forecast(

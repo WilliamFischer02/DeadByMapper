@@ -76,7 +76,15 @@ from .views.finds import (
     route_to_map,
 )
 from .views.health import chips_view, link_view
-from .views.learning import FOOTAGE_GB, activity_view, learn_view_dict, map_forecast, map_training, route_sources
+from .views.learning import (
+    FOOTAGE_GB,
+    activity_view,
+    forecast_stamp,
+    learn_view_dict,
+    map_forecast,
+    map_training,
+    route_sources,
+)
 from .views.library import TEST_GROUP, library_view, pickable_maps
 from .views.live import (
     beat_at,
@@ -160,6 +168,8 @@ __all__ = [
 ]
 
 log = logging.getLogger(__name__)
+# the forecast card re-checks its label files and kept videos (stats only) at most this often
+FORECAST_STAMP_S = 5.0
 
 
 SETTINGS_SAVE_DELAY_MS = 600  # slider drags write settings.json once, after the hand stops
@@ -797,7 +807,17 @@ class AppBridge(QObject):
         reg = self._app.registry
         maps = sorted(reg.available(), key=lambda m: (m.realm, m.name))
         rough = bool(calibration_view_dict(snap.calibration).get("rough", True))
-        key = (tuple((p, p.basis) for p in snap.learn.maps), rough, len(maps))
+        now = time.monotonic()
+        if now - getattr(self, "_forecast_stamp_t", -1e9) >= FORECAST_STAMP_S:  # a stat round every few seconds
+            self._forecast_stamp_t = now
+            try:
+                from ..config.paths import knowledge_dir, recordings_dir
+
+                self._forecast_stamp = forecast_stamp(snap.learn.maps, knowledge_dir() / "labels", recordings_dir())
+            except Exception:
+                self._forecast_stamp = ()
+        stamp = getattr(self, "_forecast_stamp", ())
+        key = (tuple((p, p.basis) for p in snap.learn.maps), rough, len(maps), stamp)
         if getattr(self, "_training_key", None) != key:  # only when what it is built from changed
             self._training_key = key
             self._training = map_training(maps, snap.learn.maps, rough)

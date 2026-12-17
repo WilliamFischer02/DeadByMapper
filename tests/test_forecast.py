@@ -218,3 +218,67 @@ def test_the_headline_counts_matches_and_keeps_the_two_truths():
     f = forecast(_owner_like(), Pace(), MAPS)
     assert "if you place each route" in f.headline
     assert "never if no route is placed" in f.detail and "not reachable with today's method" in f.detail
+
+
+def _prog(map_id: str, unplaced=(), placed=()):
+    from deadbymapper.learning.view import MapProgress
+
+    return MapProgress(
+        map_id=map_id, trials=len(unplaced) + len(placed), unplaced=tuple(unplaced), placed_keys=tuple(placed)
+    )
+
+
+def test_an_odd_label_entry_is_skipped_not_the_card(tmp_path):
+    import json
+
+    from deadbymapper.ui.views.learning import route_sources
+
+    labels = tmp_path / "labels"
+    labels.mkdir()
+    pl = [{"source": "player"}] * 3
+    (labels / "2026-12-16_130138.review.json").write_text(
+        json.dumps(
+            [{"kind": "alignment", "trial": "x", "anchors": pl}, {"kind": "alignment", "trial": 0, "anchors": pl}]
+        ),
+        encoding="utf-8",
+    )
+    pts, _ = route_sources((_prog(MAPS[0], placed=("2026-12-16_130138#0",)),), labels, tmp_path / "rec")
+    assert pts == {MAPS[0]: 1}
+
+
+def test_the_stamp_changes_when_a_video_goes_or_a_label_is_written(tmp_path):
+    from deadbymapper.ui.views.learning import forecast_stamp
+
+    rec, labels = tmp_path / "rec", tmp_path / "labels"
+    (rec / "2026-12-16_204650").mkdir(parents=True)
+    labels.mkdir()
+    video = rec / "2026-12-16_204650" / "frames_000.mp4"
+    video.write_bytes(b"0")
+    prog = (_prog(MAPS[0], unplaced=("2026-12-16_204650#0",)),)
+    a = forecast_stamp(prog, labels, rec)
+    video.unlink()
+    b = forecast_stamp(prog, labels, rec)
+    assert a != b
+    (labels / "2026-12-16_204650.review.json").write_text("[]", encoding="utf-8")
+    assert forecast_stamp(prog, labels, rec) != b
+
+
+def test_percentiles_round_up_not_down():
+    import numpy as np
+
+    from deadbymapper.learning.forecast import _sim_reach
+
+    r = _sim_reach(np.array([1.0]), np.array([1]), [0.5], runs=2000)[0]
+    assert r is not None and r[0] >= 1  # a match is at least one match
+
+
+def test_matches_already_recorded_are_a_head_start():
+    near = _inp(MAPS[0], trials=6, placed=2, spots=(2, 2, 1))
+    others = [_inp(m, trials=2, placed=1, spots=(1, 1)) for m in MAPS[1:4]]
+    keys = tuple(f"2026-12-16_1{i:05d}#0" for i in range(5))
+    a = forecast([near, *others], Pace(), MAPS[:4], waiting={})
+    b = forecast([near, *others], Pace(), MAPS[:4], waiting={MAPS[0]: keys})
+    ra = next(r for r in a.reach if r.stage == "Finds areas").places_every
+    rb = next(r for r in b.reach if r.stage == "Finds areas").places_every
+    assert ra is not None and rb is not None and rb[0] <= ra[0]
+    assert "you already have" in b.headline
