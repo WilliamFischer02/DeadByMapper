@@ -301,3 +301,80 @@ def test_a_majority_of_weak_keyframes_never_hides_two_exact_ones(seed):
     bad = [a for a in two + weak if s.residual_m[a.t] > max(3.0 * a.sigma_m, rs.CONFLICT_MIN_M)]
     assert bad  # they cannot all fit: 150 m apart
     assert any(i.kind == "anchor_conflict" for i in s.issues)
+
+
+def _exact_pieces(seed: int, keys: int = 2):
+    """A recorded route whose SHAPE is exact: the truth is each piece of the record turned by up to 180 deg and moved
+    (size right). ``keys`` exact keyframes per piece, at least 8 m apart (they tell the turn). The lead's check of
+    round 2 (turns at random, two keyframes per piece: p90 17 m where the rigid answer is exact)."""
+    g = np.random.default_rng(4100 + seed)
+    n, dt = 1500, 0.4
+    t = np.arange(n) * dt
+    h = np.cumsum(g.normal(0.0, 4.0, n))
+    v = g.uniform(0.5, 1.2)
+    x = np.cumsum(v * np.sin(np.radians(h)))
+    y = np.cumsum(-v * np.cos(np.radians(h)))
+    cuts = (500, 1000)
+    gaps = tuple(Gap(float(t[c]), float(t[c + 30]), "carry", 40.0, 25.0, 14.0) for c in cuts)
+    inp = RouteInput(t, x, y, np.arange(n) * v, gaps)
+    tx, ty = np.full(n, np.nan), np.full(n, np.nan)
+    anchors = []
+    for a, b in inp.pieces:
+        psi = math.radians(g.uniform(-180.0, 180.0))
+        c, s = math.cos(psi), math.sin(psi)
+        ox, oy = g.uniform(0.0, 80.0, 2)
+        dx, dy = x[a:b] - x[a], y[a:b] - y[a]
+        tx[a:b], ty[a:b] = c * dx - s * dy + ox, s * dx + c * dy + oy
+        while True:
+            idx = np.sort(g.choice(np.arange(a + 5, b - 5), keys, replace=False))
+            if min(math.hypot(tx[i] - tx[j], ty[i] - ty[j]) for i in idx for j in idx if i < j) >= 8.0:
+                break
+        anchors += [Anchor(round(float(t[i]), 2), "point", float(tx[i]), float(ty[i]), 1.0) for i in idx]
+    return inp, tx, ty, RouteEdit(50.0, 50.0, 0.0, 1.0, tuple(anchors))
+
+
+@pytest.mark.parametrize("seed", SEEDS)
+def test_exact_keyframes_give_the_rigid_answer_whatever_the_turn(seed):
+    """Fault A (lead's check of round 2): with the size right and two exact keyframes per piece that tell its turn,
+    the placement's own turn (psi 0 here, the pieces turned by up to +-180 deg) has no vote - the result is the rigid
+    answer, under 0.3 m everywhere it was walked, and the solver says nothing is wrong."""
+    inp, tx, ty, edit = _exact_pieces(seed)
+    s = re_.solve(inp, edit)
+    walked = ~np.isnan(tx)
+    err = np.hypot(s.x - tx, s.y - ty)[walked]
+    assert float(err.max()) < 0.3, (seed, float(err.max()))
+    assert not any(i.kind in ("anchor_conflict", "rigid_fallback") for i in s.issues)
+
+
+@pytest.mark.parametrize("seed", SEEDS[:5])
+def test_holds_and_drafts_give_way_to_the_players_keyframes(seed):
+    """Contract (M16): "hold" / "draft" keep the drawn place like a firm point but never outvote "player". Placed 12 m
+    off the truth against two exact keyframes of the player per piece, they give way: the player's keyframes are met,
+    no anchor_conflict is raised for them. Laid on the drawn route instead, they move nothing; and they count for the
+    turn like the player's (rule A: one player's keyframe + a hold 8 m+ away = the rigid answer)."""
+    inp, tx, ty, edit = _exact_pieces(seed)
+    s0 = re_.solve(inp, edit)
+    rng = np.random.default_rng(seed + 33)
+    mine = {a.t for a in edit.anchors}  # (Solved.residual_m is keyed by time: never two keyframes at one moment)
+    walked = [i for i in range(len(inp.t)) if not np.isnan(tx[i]) and round(float(inp.t[i]), 2) not in mine]
+    off = []
+    for k, i in enumerate(rng.choice(walked, 6, replace=False)):
+        ang = rng.uniform(0.0, 2.0 * math.pi)
+        src = "hold" if k % 2 else "draft"
+        x_, y_ = tx[i] + 12.0 * math.cos(ang), ty[i] + 12.0 * math.sin(ang)
+        off.append(Anchor(round(float(inp.t[i]), 2), "point", float(x_), float(y_), 1.0, source=src))
+    s1 = re_.solve(inp, replace(edit, anchors=tuple(sorted(edit.anchors + tuple(off), key=lambda q: q.t))))
+    assert max(s1.residual_m[a.t] for a in edit.anchors) < 3.0 * 1.0
+    assert not any(i.kind == "anchor_conflict" for i in s1.issues)
+    on = []
+    for k, i in enumerate(rng.choice(walked, 5, replace=False)):
+        on.append(Anchor(round(float(inp.t[i]), 2), "point", float(s0.x[i]), float(s0.y[i]), 1.0,
+                         source="hold" if k % 2 else "draft"))  # fmt: skip
+    s2 = re_.solve(inp, replace(edit, anchors=tuple(sorted(edit.anchors + tuple(on), key=lambda q: q.t))))
+    assert _moved(s0, s2) <= IDEMPOTENT_M
+    first = [a for a in edit.anchors if a.t < inp.t[inp.pieces[0][1] - 1]]
+    j = int(np.searchsorted(inp.t, first[1].t))
+    hold = replace(first[1], source="hold")
+    s3 = re_.solve(inp, replace(edit, anchors=(first[0], hold, *edit.anchors[2:])))
+    a, b = inp.pieces[0]
+    assert float(np.hypot(s3.x - tx, s3.y - ty)[a:b].max()) < 0.3, j

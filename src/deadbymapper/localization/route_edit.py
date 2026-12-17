@@ -231,7 +231,9 @@ class Issue:
     """Something that cannot be right, for the page to say and to point at. The route is NOT folded to hide it."""
 
     t: float
-    kind: str  # "anchor_conflict" | "gap_too_long" | "gate_off_wall" | "third_gate" | "outside" | "too_many_gens"
+    # "anchor_conflict" | "gap_too_long" | "gate_off_wall" | "third_gate" | "outside" | "too_many_gens" |
+    # "rigid_fallback" (route_solve: the piece could not bend to its keyframes and is shown placed as a whole)
+    kind: str
     text: str  # one plain sentence
 
 
