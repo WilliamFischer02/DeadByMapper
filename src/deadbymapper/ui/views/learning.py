@@ -6,6 +6,7 @@ from __future__ import annotations
 import dataclasses
 from typing import Any
 
+from ...learning.forecast import forecast, forecast_dict
 from ...learning.readiness import Readiness, ReadinessInput, readiness
 from ...learning.view import LearnView, MapProgress, training_pace
 from ...world.map_model import MapData
@@ -26,26 +27,45 @@ def readiness_dict(r: Readiness) -> dict[str, Any]:
     }
 
 
-def map_training(maps: list[MapData], progress: tuple[MapProgress, ...], turn_rough: bool) -> dict[str, Any]:
-    """Per map id, how well trained it is (learning/readiness.py): from what the knowledge base holds about
-    it, its map data (outline, floors, checked in game) and how settled the turn rate is."""
+def training_inputs(maps: list[MapData], progress: tuple[MapProgress, ...], turn_rough: bool) -> list[ReadinessInput]:
+    """Per map, the readiness input: what the knowledge base holds about it plus its map data (outline, floors,
+    checked in game) and how settled the turn rate is."""
     by_id = {p.map_id: p for p in progress}
-    pace = training_pace(progress)
-    out: dict[str, Any] = {}
+    out = []
     for m in maps:
         has_outline = m.status != "stub"
         verified = m.status == "verified" or (bool(m.floors) and all(f.verified for f in m.floors))
         p = by_id.get(m.id)
         base = p.basis if p is not None and p.basis is not None else ReadinessInput(map_id=m.id)
-        inp = dataclasses.replace(
-            base,
-            has_outline=has_outline and (base.has_outline or p is None),
-            multi_floor=m.is_multi_floor or base.multi_floor,
-            verified=verified,
-            turn_rough=turn_rough,
+        out.append(
+            dataclasses.replace(
+                base,
+                has_outline=has_outline and (base.has_outline or p is None),
+                multi_floor=m.is_multi_floor or base.multi_floor,
+                verified=verified,
+                turn_rough=turn_rough,
+            )
         )
-        out[m.id] = readiness_dict(readiness(inp, pace))
     return out
+
+
+def map_training(maps: list[MapData], progress: tuple[MapProgress, ...], turn_rough: bool) -> dict[str, Any]:
+    """Per map id, how well trained it is (learning/readiness.py)."""
+    pace = training_pace(progress)
+    return {inp.map_id: readiness_dict(readiness(inp, pace)) for inp in training_inputs(maps, progress, turn_rough)}
+
+
+def map_forecast(maps: list[MapData], progress: tuple[MapProgress, ...], turn_rough: bool) -> dict[str, Any]:
+    """The "How close are you?" card (learning/forecast.py): the maps in play are the live maps without test arenas."""
+    live = [m for m in maps if m.status != "synthetic"]
+    f = forecast(
+        training_inputs(live, progress, turn_rough),
+        training_pace(progress),
+        [m.id for m in live],
+        names={m.id: m.name for m in live},
+        unplaced={p.map_id: p.unplaced for p in progress},
+    )
+    return forecast_dict(f)
 
 
 def learn_view_dict(lv: LearnView) -> dict[str, Any]:

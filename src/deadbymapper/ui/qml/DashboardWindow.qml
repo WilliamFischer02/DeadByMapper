@@ -255,6 +255,7 @@ Window {
                 objectName: "learningPage"
                 visible: dash.page === "learning"
                 anchors.fill: parent
+                onOpenRoute: (key) => { routesPage.selKey = key; dash.page = "routes" }
                 gap: dash.gap
             }
             CalibratePage {

@@ -75,7 +75,7 @@ from .views.finds import (
     route_to_map,
 )
 from .views.health import chips_view, link_view
-from .views.learning import FOOTAGE_GB, activity_view, learn_view_dict, map_training
+from .views.learning import FOOTAGE_GB, activity_view, learn_view_dict, map_forecast, map_training
 from .views.library import TEST_GROUP, library_view, pickable_maps
 from .views.live import (
     beat_at,
@@ -796,7 +796,14 @@ class AppBridge(QObject):
         if getattr(self, "_training_key", None) != key:  # only when what it is built from changed
             self._training_key = key
             self._training = map_training(maps, snap.learn.maps, rough)
-        return library_view(snap, maps, self._training)
+            try:  # the "How close are you?" card (learning/forecast.py): never costs the page its library
+                self._forecast = map_forecast(maps, snap.learn.maps, rough)
+            except Exception:
+                log.exception("forecast failed")
+                self._forecast = {}
+        lib = library_view(snap, maps, self._training)
+        lib["forecast"] = getattr(self, "_forecast", {})
+        return lib
 
     # ------------------------------------------------------------------ properties
     mode = Property(str, lambda self: self._s["mode"], notify=modeChanged)
