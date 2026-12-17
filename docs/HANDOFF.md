@@ -22,6 +22,7 @@ on modern matching / positioning tools; a flow chart of the workflows (made, a p
 placed, unplaced, 10 newest last; sessions nobody digested yet come before old ones a new learner wants again. Plan of tools: `docs/research/2026-12-17/stack.md`.
 **Review:** one BLOCK (a sacrifice misread as "injured" reopened the pictures), fixed in `lasting_windows`; checked on 72 recorded trials: 83 % of the playable
 minutes are kept, the first / last pictures of 70 trials looked at, no result screen, menu or name in them.
+**Installed:** `11f7c8d` on the laptop, app and recorder, 13:35; full run 1997 passed / 2 skipped. The review was not repeated after its fixes.
 **After the update:** every old session with video is digested again by the two new learners (about 45-65 sessions, 0.5-1.5 min each, about an hour between trials). Until a
 session is through, its video is not deleted.
 **Next:** (1) the LoMa / MegaLoc bench (branch `m18/matchers`); (2) compress `events.jsonl` once the video is gone (14 -> about 1.2 MB a match; readers: replayer,
