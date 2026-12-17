@@ -671,3 +671,66 @@ def test_an_asker_that_fails_says_so_on_the_page(page, monkeypatch):
     assert page.wait(lambda: page.ev()["message"].startswith("Help could not choose"), 10.0)
     assert page.ev()["guide"]["t"] >= 0  # and it still asks, in the page's own order
     assert page.warnings == []
+
+
+def _short_side(item) -> float:
+    return min(float(item.property("width")), float(item.property("height")))
+
+
+def _overflow(page, root_name: str) -> list[str]:
+    """Visible items under `root_name` that reach past its right edge (a chip cut off at the column's border)."""
+    from PySide6.QtCore import QPointF
+
+    page.dash.grabWindow()  # a Flow lays out in the polish before a frame: draw one
+    root = page.find(root_name)
+    rw = float(root.property("width"))
+    out, todo = [], list(root.childItems())
+    while todo:
+        it = todo.pop()
+        if not it.isVisible() or it.width() <= 0:
+            continue
+        right = it.mapToItem(root, QPointF(it.width(), 0)).x()
+        if right > rw + 0.5 and it.metaObject().className().split("_")[0] not in ("Repeater", "Flickable"):
+            out.append(f"{it.metaObject().className()} {it.objectName()!r} right {right:.0f} > {rw:.0f}")
+        todo.extend(it.childItems())
+    return out
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize("page", [{"video": True}], indirect=True)
+def test_the_map_is_the_big_thing_while_a_route_is_edited_down_to_the_owners_side_screen(page):
+    """The owner's dashboard sits on a 1024 x 768 side screen at 1024 x 697 (lead, 2026-12-16): there the map draws at
+    least 440 px on its shorter side while a route is edited, at 1080 x 720 too, 600 at 1400 x 900. The picture is one
+    click from large, the guided mode gives both alike, and nothing the selection offers runs out of its column."""
+    page.bridge.seekPlayback(20.0)
+    page.bridge.routeEdit(KEY, "add_key", {"t": 20.0})
+    page.pump(4)
+    page.placer.setProperty("sel", "anchor:20.0")
+    routes = page.find("routesPage")
+    video = page.find("trialPlayback")
+    for (w, h), least in (((1024, 697), 440), ((1080, 720), 440), ((1400, 900), 600), ((2560, 1600), 600)):
+        page.dash.resize(w, h)
+        assert page.wait(lambda w=w, h=h: page.dash.width() == w and page.dash.height() == h)
+        page.pump(6)
+        assert page.placer.property("selAnchor") is not None
+        assert _short_side(page.canvas) >= least, (w, h, page.canvas.width(), page.canvas.height())
+        assert _overflow(page, "routeInspector") == [], (w, h, _overflow(page, "routeInspector"))
+        assert _overflow(page, "proposals") == [], (w, h)
+        # one click: the picture takes the wide column, the map the narrow one; again: back
+        map_big, pic_small = _short_side(page.canvas), float(video.property("width"))
+        page.click("swapPicture")
+        page.pump(4)
+        assert float(video.property("width")) > pic_small and _short_side(page.canvas) < map_big, (w, h)
+        page.click("swapPicture")
+        page.pump(4)
+        assert _short_side(page.canvas) == map_big
+    assert routes.property("bigPicture") is False
+    # the guided mode: the picture to recognise and the map to click, side by side alike
+    page.dash.resize(1024, 697)
+    page.pump(4)
+    page.bridge.routeEdit(KEY, "guide_start", {})
+    assert page.wait(lambda: page.find("routeGuide").property("visible"), 8.0)
+    page.pump(6)
+    vw, mw = float(video.property("width")), float(page.placer.property("width"))
+    assert abs(vw - mw) <= 2 and _short_side(page.canvas) >= 400, (vw, mw, page.canvas.height())
+    assert page.warnings == []

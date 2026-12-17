@@ -134,6 +134,8 @@ OKABE_ITO = {
     "bpTwoCol": 680,  # page at least this wide: two columns
     "bpThreeCol": 820,  # page at least this wide: three columns (Live; the 960 px window still has three)
     "bpWideRoutes": 760,  # Routes page at least this wide: the list beside the work card
+    "bpRoutesList": 1300,  # Routes page at least this wide: the trial list stays docked (else one button away)
+    "bpRoutesRoomy": 1000,  # window at least this high: the Routes editor keeps the dashboard's subtitle and footer
     "railW": 80,
     "railWCompact": 56,
     "gutter": 28,  # page margin, roomy window

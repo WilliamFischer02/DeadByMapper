@@ -22,7 +22,9 @@ Item {
     property real pickedKey: -1
     readonly property bool windowed: winFrom >= 0 && winTo > winFrom
     property int tab: 0              // 0 moments, 1 keyframes
+    property int minVideo: 100       // the list of moments shows only while the picture keeps at least this height
     signal keyframeRequested()
+    signal pictureTapped()           // a click on the picture (the Routes page swaps picture and map)
     signal keyPicked(real t)
     readonly property bool ready: pb.state === "ready"
     readonly property real duration: ready ? Number(pb.duration || 0) : 0
@@ -30,7 +32,8 @@ Item {
     readonly property bool canPlay: ready && bridge.playAllowed && duration > 0
     readonly property real aspect: ready && pb.aspect > 0 ? pb.aspect : 0.625
     readonly property var ticks: ready ? (pb.ticks || []) : []
-    readonly property int videoH: Math.max(90, Math.min(Math.round(width * aspect), height - 32 - 8 - 44 - 10 - (showList ? 102 : 0)))
+    readonly property bool listOn: showList && !windowed && height - 32 - 8 - 44 - 10 - 102 >= minVideo
+    readonly property int videoH: Math.max(90, Math.min(Math.round(width * aspect), height - 32 - 8 - 44 - 10 - (listOn ? 102 : 0)))
     function fmt(t) { var s = Math.max(0, Math.floor(t)); return Math.floor(s / 60) + ":" + (s % 60 < 10 ? "0" : "") + (s % 60) }
     // the last moment at or before the playhead (highlighted in the list)
     readonly property int currentTick: {
@@ -53,6 +56,7 @@ Item {
         border.color: theme.hairline
         border.width: 1
         clip: true
+        TapHandler { onTapped: tp.pictureTapped() }
 
         Image {
             id: frame
@@ -231,7 +235,7 @@ Item {
     }
     Item {
         id: listBox
-        visible: tp.showList && !tp.windowed && height >= 48
+        visible: tp.listOn && height >= 48
         y: scrub.y + scrub.height + 8 + 32 + 6
         width: tp.width
         height: tp.height - y

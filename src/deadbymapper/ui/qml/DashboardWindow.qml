@@ -19,6 +19,10 @@ Window {
     minimumWidth: theme.dashMinW
     minimumHeight: theme.dashMinH
     readonly property bool isShort: height < theme.bpShort
+    // the Routes editor on a window under bpRoutesRoomy: the map is the work, so the head drops its subtitle and the
+    // footer line goes (the rail keeps its captions: that is width, which this does not need)
+    readonly property bool routesFocus: page === "routes" && routesPage.wantsRoom
+    readonly property bool slimFrame: isShort || routesFocus
     readonly property bool railCompact: width < theme.bpRailCompact || isShort
     readonly property int gutter: railCompact ? theme.gutterCompact : theme.gutter
     readonly property int gap: railCompact ? theme.gapCompact : theme.gap
@@ -165,7 +169,7 @@ Window {
         id: content
         anchors { left: rail.right; right: parent.right; top: parent.top; bottom: parent.bottom
                   leftMargin: dash.gutter; rightMargin: dash.gutter - dash.sbGutter
-                  topMargin: dash.railCompact ? 12 : 24; bottomMargin: dash.railCompact ? 12 : 20 }
+                  topMargin: dash.railCompact || dash.slimFrame ? 12 : 24; bottomMargin: dash.railCompact || dash.slimFrame ? 12 : 20 }
         readonly property real inner: width - dash.sbGutter  // what the head and the footer line up with
         readonly property bool narrowHead: inner < 640
 
@@ -188,7 +192,7 @@ Window {
                     font.weight: Font.DemiBold
                 }
                 Text {
-                    visible: !dash.isShort
+                    visible: !dash.slimFrame
                     width: parent.width
                     elide: Text.ElideRight
                     text: dash.page === "maps" ? "Every map in the live pool and how well DeadByMapper knows it"
@@ -204,7 +208,7 @@ Window {
             ActivityPill {
                 id: activity
                 anchors { right: parent.right; top: parent.top }
-                compact: dash.isShort || content.narrowHead
+                compact: dash.slimFrame || content.narrowHead
                 maxWidth: Math.floor(headBox.width * 0.5)
             }
             Rectangle {
@@ -222,7 +226,7 @@ Window {
         Item {
             id: pageArea
             anchors { left: parent.left; right: parent.right; top: headBox.bottom; bottom: foot.visible ? foot.top : parent.bottom
-                      topMargin: dash.isShort ? 12 : 20; bottomMargin: foot.visible ? 16 : 0 }
+                      topMargin: dash.slimFrame ? 12 : 20; bottomMargin: foot.visible ? 16 : 0 }
 
             LivePage {
                 objectName: "livePage"
@@ -263,7 +267,7 @@ Window {
 
         Text {
             id: foot
-            visible: !dash.isShort
+            visible: !dash.slimFrame
             anchors { left: parent.left; bottom: parent.bottom }
             width: content.inner
             height: 16

@@ -360,11 +360,31 @@ button captioned FALLBACK (primary only in the demo, where it is the restart), t
 The owner's words: "watch back the trial so I can confirm the placement" and "see the minimap with
 an indicator of the player's position along the route based on the timecode of the video".
 
-- **Left**: recent trials from `learning.placement.trial_routes` (map, when, duration, a state tag in
+- **Layout: the map is the work** (designed first for the owner's side screen, a 1024 x 697 dashboard on a
+  1024 x 768 monitor; lead, 2026-12-16). While a route is edited the MAP takes the wide column, square, the whole
+  height of the work card; the left column holds, top to bottom: the guesses and the page's own actions (Help me
+  place it, ?, "Large picture"; a Flow, wraps), a small PICTURE with its transport and timeline (a small picture is
+  enough to recognise a place), the moments / keyframes list while nothing is selected and there is room, the
+  selection's controls (`RouteInspector`) or the question (`RouteGuide`), one line of words, then Undo / Redo /
+  Reset / Save (a right-to-left Flow: Save keeps the corner). Nothing covers the map.
+  - Measured map drawing area (shorter side, keyframe selected): 1024 x 697: 488 (before: 136); 1080 x 720: 544
+    (170); 1400 x 900: 738 (388); 2560 x 1600: 1346 (1122). Pinned by
+    `test_the_map_is_the_big_thing_while_a_route_is_edited_down_to_the_owners_side_screen` (>= 440 / 440 / 600).
+  - **Large picture**: a click on the picture or the button swaps the columns (picture ~60 %, map ~40 %), "Large
+    map" swaps back; remembered while the app runs (`RoutesPage.bigPicture`). **Guided mode** (Help me place it):
+    both halves alike, the picture to recognise and the map to click, the question right under the picture.
+  - The trial list is docked beside the work only on a page >= `bpRoutesList` (1300) wide; narrower, it is one
+    click away ("All trials (n)" in the work card's header opens it over the work; a pick or "Close the list"
+    closes it). Under 1000 px of window height (`bpRoutesRoomy`) the dashboard drops its subtitle and footer and the
+    work card its eyebrow while a route is open (`DashboardWindow.routesFocus`): the height goes to the map.
+  - Side by side while the map keeps 360 px beside a 340 px left column; narrower (800 x 600 and less), stacked:
+    picture, map (square, full width), controls, the page scrolls.
+  - The map column's size depends only on the card's width, its held height and the mode: whatever wraps or
+    appears in the left column during a press (a guess card, "Changed") never moves the map.
+- **The list** (`learning.placement.trial_routes`): map, when, duration, a state tag in
   words + shape: Yours = filled dot, Auto = ring, Waiting = hollow ring, Not saved = filled square),
   the one line of why at the bottom.
-- **Centre, side by side** (stacked under 600 px of card width): the trial's VIDEO and its MAP, one
-  clock for both. The trial time ("1:40 / 13:15") sits on the video and under the map.
+- **The picture and the map** share one clock. The trial time ("1:40 / 13:15") sits on the video and under the map.
   - Video (`TrialPlayback`): the stored learn video, TRIAL SPAN ONLY - the bridge never decodes a
     frame from the lobby or the scoreboard (other players' names are unmasked there). Shown at most
     at its own pixel size, never upscaled. Play / pause, previous / next event, 1x 2x 4x 8x, a
@@ -474,9 +494,10 @@ an indicator of the player's position along the route based on the timecode of t
     still asks for that piece in its own order: agreeing guesses are not a placed route.
   - **First use**: a 3-step hint over the map until "Got it" (`ui.routes_hint_done`), again from "?". It and the calm
     line ask for two or three keyframes on each piece (three: median 4.4 m off, two: 7.1 m - placer bench).
-  - **Small windows**: video and map stay side by side down to a 900x600 window (one guess card there, the page
-    scrolls for the buttons); the loupe magnifies under the pointer while dragging a keyframe. A map too narrow for
-    the legend beside the scale bar leaves the legend out (never over the route).
+  - **Small windows**: see "Layout" above; the loupe magnifies under the pointer while dragging a keyframe. Where the
+    legend does not fit beside the scale bar in one line, its two parts stack (places above "reference, may
+    differ"); a map too narrow for either part leaves the legend out (never over the route). The keyframe's kind
+    switch shrinks its segments to its column (`SegmentedSwitch.fit`), never past the edge.
 - **Why it was off**: with two or more moved generators saved, the digest worker compares the stretches between them with the
   recording (`learning/learners/leg_review.py`) and then with its footage (`leg_footage.py`). The summary line (three lines high then) first says that it is looking, then how
   many stretches were right / explained / unclear; a selected generator shows its stretch's own sentence.
@@ -550,7 +571,9 @@ come from breakpoints in `ui/theme.py`, read by every page:
 | `bpShort` | window < 560 high | no subtitle, no footer line, the activity pill shrinks to its glyph and word |
 | `bpThreeCol` | page >= 820 wide | Live: three cards in a row (the 960 x 680 dashboard keeps three) |
 | `bpTwoCol` | page >= 680 wide | Live: plan + pane card side by side, Learning beside; Learning / Calibrate: two columns |
-| `bpWideRoutes` | page >= 760 wide | Routes: the trial list beside the work card; narrower, the list (232 px) sits above it |
+| `bpWideRoutes` | page >= 760 wide | Routes: the work card full width with the list one click away; narrower, the list (232 px) sits above it |
+| `bpRoutesList` | page >= 1300 wide | Routes: the trial list docked beside the work card |
+| `bpRoutesRoomy` | window >= 1000 high | Routes: below it, while a route is open, no subtitle, no footer, no eyebrow (the map gets the height) |
 
 - **Every page scrolls** (`PageScroll`): when the window is shorter than the page needs, the page
   scrolls vertically (wheel, drag, the slim bar). Never sideways, never a card cut off. The gutter for

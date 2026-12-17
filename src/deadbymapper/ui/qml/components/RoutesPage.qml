@@ -20,8 +20,18 @@ Item {
     readonly property real boxW: ps.box.width
     readonly property bool wide: boxW >= theme.bpWideRoutes
     readonly property int listH: 232
+    // the trial list beside the work only on a wide window; below that it is one button away ("All trials"), so the
+    // map gets the width (the owner's side screen: 1024 x 697)
+    readonly property bool listDocked: wide && boxW >= theme.bpRoutesList
+    property bool listOpen: false
+    // "Large picture": the picture takes the wide column, the map the narrow one - remembered while the app runs
+    property bool bigPicture: false
+    // a window under 1000 px high gives the editor the whole height: no eyebrow here, and the dashboard drops its
+    // subtitle and footer line while a route is open (DashboardWindow: routesFocus)
+    readonly property bool roomy: Window.height <= 0 || Window.height >= theme.bpRoutesRoomy
+    readonly property bool wantsRoom: sel !== null && !roomy
     // the work card needs this much to show video, map and both button rows (more when they wrap)
-    readonly property int workMin: wide ? 560 : 900
+    readonly property int workMin: !body.wide ? body.stackNeed + 90 : wide ? 560 : 900
     readonly property real workH: wide ? Math.max(ps.height, workMin) : Math.max(ps.height - listH - gap, workMin)
     readonly property var rs: bridge.routes || ({})
     readonly property var items: rs.items || []
@@ -210,7 +220,10 @@ Item {
     Card {
         id: listCard
         // even: crisp at 150 %
-        width: page.wide ? Math.max(200, Math.min(260, 2 * Math.floor(page.boxW * 0.12))) : page.boxW
+        // docked: a column beside the work; else, on a wide page, opened over it by "All trials" (closed by a pick)
+        visible: !page.wide || page.listDocked || page.listOpen
+        z: page.listDocked ? 0 : 2
+        width: page.wide ? (page.listDocked ? Math.max(200, Math.min(260, 2 * Math.floor(page.boxW * 0.12))) : 300) : page.boxW
         height: page.wide ? page.workH : page.listH
         bodyNatural: 0
         eyebrow: "Recent trials"
@@ -282,7 +295,7 @@ Item {
                         tagState: page.dirtyKeys.indexOf(modelData.key) >= 0 ? "changed" : modelData.state
                     }
                     HoverHandler { id: rowHover; cursorShape: Qt.PointingHandCursor }
-                    TapHandler { onTapped: { page.selKey = modelData.key; list.forceActiveFocus() } }
+                    TapHandler { onTapped: { page.selKey = modelData.key; page.listOpen = false; list.forceActiveFocus() } }
                 }
             }
             ListFade { list: list; visible: list.visible && !list.atYEnd; width: list.width; y: list.height - height }
@@ -339,17 +352,30 @@ Item {
     Card {
         id: workCard
         objectName: "workCard"
-        x: page.wide ? listCard.width + page.gap : 0
+        x: page.wide && page.listDocked ? listCard.width + page.gap : 0
         y: page.wide ? 0 : listCard.height + page.gap
         width: 2 * Math.floor((page.boxW - x) / 2); height: page.workH
         bodyNatural: 0
-        eyebrow: page.blind ? "Where were you here?" : "Watch back and place"
+        eyebrow: !page.roomy ? "" : page.blind ? "Where were you here?" : "Watch back and place"
         title: page.sel ? page.sel.mapName + " · " + page.sel.when : "Optional"
         actions: [
-            PlacementTag {
-                visible: page.sel !== null
-                tagState: page.placeState
-                long: true
+            Row {
+                spacing: 8
+                PlacementTag {
+                    visible: page.sel !== null
+                    tagState: page.placeState
+                    long: true
+                }
+                ActionButton {
+                    objectName: "allTrials"
+                    visible: page.wide && !page.listDocked
+                    height: 28
+                    pad: 12
+                    checked: page.listOpen
+                    text: page.listOpen ? "Close the list" : "All trials (" + page.items.length + ")"
+                    Accessible.name: "Show the list of recorded trials"
+                    onClicked: page.listOpen = !page.listOpen
+                }
             }
         ]
 
@@ -357,39 +383,152 @@ Item {
             id: body
             anchors.fill: parent
             readonly property int gap: 16
-            readonly property int summaryH: 34
-            readonly property int bottomH: summaryH + 8 + actionsRow.height
-            // the work area keeps its size while a press on the map lasts (the button row below may wrap when the
-            // route becomes "changed" mid-drag: the map would move under the mouse)
-            readonly property int freeMainH: height - bottomH - 12
+            // the work area keeps its size while a press on the map lasts (a row that wraps when the route becomes
+            // "changed" mid-drag would move the map under the mouse)
+            readonly property int freeMainH: height
             property int heldMainH: 0
             onFreeMainHChanged: if (!placer.gestureOn) heldMainH = freeMainH
             Component.onCompleted: heldMainH = freeMainH
             readonly property int mainH: placer.gestureOn ? heldMainH : freeMainH
-            // side by side down to the smallest window: stacked, the map would be a strip
-            readonly property bool wide: width >= 460  // 900x600 window: ~500 px here, map and video both above the fold
-            readonly property int extrasH: stripH + 8 + 16 + 8 + under.height + 8
-            readonly property int stripH: proposalStrip.visible ? 32 : 0
-            // the map is the work: a little more than half, about square
-            readonly property int mapW: wide ? Math.max(240, Math.min(Math.floor((width - gap) * 0.56), mainH - extrasH + 40)) : width
+            // side by side while the map keeps 360 px beside the left column; narrower, stacked (the page scrolls):
+            // side by side there, the map would be a strip
+            readonly property bool wide: width >= leftMin + gap + 360
+            // what the wide column holds (docs/UI_DESIGN.md "Routes"): the MAP while a route is edited (it is the work;
+            // a small picture is enough to recognise a place), the picture when asked ("Large picture", a click on
+            // it), both alike while a question is open (the picture to recognise, the map to click)
+            readonly property string mode: page.blind || page.gd.on === true ? "guide" : page.bigPicture ? "picture" : "map"
+            readonly property int captionH: 16 + 6
+            readonly property int leftMin: 340
+            readonly property int mapW: !wide ? width
+                : mode === "guide" ? Math.floor((width - gap) / 2)
+                : mode === "picture" ? Math.max(260, Math.floor((width - gap) * 0.4))
+                : Math.max(260, Math.min(width - gap - leftMin, mainH - captionH))
             readonly property int leftW: wide ? width - gap - mapW : width
-            readonly property int videoBlockH: wide ? mainH
-                : Math.min(Math.round(width * 0.625), Math.round(mainH * 0.36)) + 32 + 8 + 44 + 10
+            // the left column, top to bottom: guesses and page actions, the picture with its timeline (and the
+            // moments while there is room), the selection's controls or the question, one line of words, save
+            readonly property int topH: topRow.visible ? topRow.height + 8 : 0
+            readonly property int panelH: panel.height > 0 ? panel.height + 8 : 0
+            readonly property int bottomH: summary.height + 8 + actionsRow.height
+            // stacked (a narrow window, the page scrolls): picture, map, controls - every height from the width
+            readonly property int stackVideoH: Math.round(width * playback.aspect) + 32 + 8 + 44 + 10
+            // from the width only (the card's height follows from it; the rows' own heights would make a loop): the
+            // guesses (two lines), the picture, the map, room for the controls, the words and Save
+            readonly property int stackNeed: 72 + stackVideoH + 12 + width + captionH + 8 + 230
+
+            // ---------------------------------------------------------- guesses and the page's own actions
+            Flow {
+                id: topRow
+                objectName: "proposals"
+                visible: page.sel !== null && !page.blind && page.ev.ok === true && page.ev.timed === true
+                width: body.leftW
+                spacing: 4
+                // on a trial nobody placed, the main way in: two good points per piece bring a guess from ~40 m
+                // to a few metres (measured, M16 outlook)
+                ActionButton {
+                    objectName: "helpMePlaceTop"
+                    visible: page.helpFirst
+                    height: 28
+                    pad: 12
+                    primary: true
+                    text: "Help me place it"
+                    enabledLook: page.editable && page.gd.canStart === true
+                    Accessible.name: "Help me place it: the app shows a moment and asks where you were"
+                    onClicked: page.edit("guide_start")
+                }
+                Text {
+                    objectName: "lookingForPlacement"
+                    height: 28
+                    verticalAlignment: Text.AlignVCenter
+                    visible: page.ev.looking === true && (page.ev.proposals || []).length === 0
+                    text: "Looking for the best placement\u2026"
+                    color: theme.textDim
+                    font.family: theme.font
+                    font.pixelSize: 12
+                }
+                Repeater {
+                    model: (page.ev.proposals || []).slice(0, body.leftW >= 420 ? 3 : 2)
+                    ActionButton {
+                        objectName: "proposal" + index
+                        height: 28
+                        pad: 10
+                        checked: modelData.active
+                        text: (index + 1) + " · " + modelData.word
+                        enabledLook: page.editable
+                        Accessible.name: "Guess " + (index + 1) + ", " + modelData.word + ". " + (modelData.reasons || []).join(" ")
+                        onClicked: page.edit("proposal", { i: modelData.i })
+                    }
+                }
+                ActionButton {
+                    // our own guess is never saved with one click: the player vouches for it first
+                    objectName: "acceptGuess"
+                    visible: page.ev.canAccept === true
+                    height: 28
+                    pad: 10
+                    text: "This is right"
+                    enabledLook: page.editable
+                    Accessible.name: "This guess is right: allow saving it, which teaches the map"
+                    onClicked: page.edit("accept")
+                }
+                ActionButton {
+                    objectName: "bestFit"
+                    visible: !page.helpFirst || page.ev.playerKeys >= 2
+                    height: 28
+                    pad: 10
+                    text: "Fit to my keyframes"
+                    enabledLook: page.editable && page.ev.playerKeys >= 2
+                    Accessible.name: "Keep my keyframes and find the placement that fits them best"
+                    onClicked: page.edit("best_fit")
+                }
+                ActionButton {
+                    objectName: "helpMePlace"
+                    visible: page.gd.on !== true && !page.helpFirst
+                    height: 28
+                    pad: 10
+                    text: "Help me place it"
+                    enabledLook: page.editable && page.gd.canStart === true
+                    Accessible.name: "Help me place it: the app shows a moment and asks where you were"
+                    onClicked: page.edit("guide_start")
+                }
+                IconButton {
+                    objectName: "routesHelp"
+                    width: 28; height: 28
+                    glyph: "help"  // no vector glyph: the "?" below
+                    label: "Show the three steps again"
+                    enabledLook: page.sel !== null
+                    onClicked: page.hintOpen = !page.hintOpen
+                    Text { anchors.centerIn: parent; text: "?"; color: theme.text; font.family: theme.font; font.pixelSize: 14; font.weight: Font.DemiBold }
+                }
+                ActionButton {
+                    objectName: "swapPicture"
+                    visible: body.wide
+                    height: 28
+                    pad: 10
+                    text: page.bigPicture ? "Large map" : "Large picture"
+                    Accessible.name: page.bigPicture ? "Make the map large again" : "Make the picture large (the map gets small)"
+                    onClicked: page.bigPicture = !page.bigPicture
+                }
+            }
 
             TrialPlayback {
                 id: playback
                 objectName: "trialPlayback"
                 visible: page.sel !== null
+                y: body.topH
                 width: body.leftW
-                height: body.videoBlockH
+                // with the moments: all the height there is; without: the picture and its timeline, the question
+                // right under it (the guided mode), Save in the corner
+                readonly property int natural: Math.round(width * playback.aspect) + 32 + 8 + 44 + 10
+                readonly property int room: Math.max(184, body.mainH - body.topH - body.panelH - body.bottomH)
+                height: !body.wide ? body.stackVideoH : showList ? room : Math.min(room, natural)
                 pb: page.pbSel
-                showList: body.wide
+                showList: body.wide && body.mode === "map" && inspector.what === ""
                 keys: (page.ev.anchors || []).filter(a => !a.object && !a.handle && a.source !== "auto")
                 canKey: page.editable && page.ev.timed === true && !page.blind
                 winFrom: page.blind && page.gd.from >= 0 ? page.gd.from : -1
                 winTo: page.blind && page.gd.to >= 0 ? page.gd.to : -1
                 pickedKey: placer.selAnchor !== null ? placer.selAnchor.t : -1
                 onKeyframeRequested: page.keyframeHere()
+                onPictureTapped: if (body.wide && body.mode !== "guide") page.bigPicture = !page.bigPicture
                 onKeyPicked: (t) => {
                     placer.sel = "anchor:" + t
                     bridge.seekPlayback(t)
@@ -401,95 +540,15 @@ Item {
                 id: mapCol
                 visible: page.sel !== null
                 x: body.wide ? body.leftW + body.gap : 0
-                y: body.wide ? 0 : body.videoBlockH + 12
+                y: body.wide ? 0 : playback.y + playback.height + 12
                 width: body.mapW
-                height: body.wide ? body.mainH : body.mainH - y
-
-                // the automatic guesses: small cards to pick from, and "fit to my keyframes"
-                Row {
-                    id: proposalStrip
-                    objectName: "proposals"
-                    // always there on a timed route: a row that appears when the guesses land would move the map
-                    // under a press (the late-proposal race, 2026-12-16)
-                    visible: !page.blind && page.ev.ok === true && page.ev.timed === true
-                    width: parent.width
-                    height: 28
-                    spacing: 4
-                    clip: true
-                    // on a trial nobody placed, the main way in: two good points per piece bring a guess from ~40 m
-                    // to a few metres (measured, M16 outlook)
-                    ActionButton {
-                        objectName: "helpMePlaceTop"
-                        visible: page.helpFirst
-                        height: 28
-                        pad: 12
-                        primary: true
-                        text: "Help me place it"
-                        enabledLook: page.editable && page.gd.canStart === true
-                        Accessible.name: "Help me place it: the app shows a moment and asks where you were"
-                        onClicked: page.edit("guide_start")
-                    }
-                    Text {
-                        height: 28
-                        verticalAlignment: Text.AlignVCenter
-                        visible: mapCol.width >= (page.helpFirst ? 560 : 420)
-                        text: "Guesses"
-                        color: theme.textDim
-                        font.family: theme.font
-                        font.pixelSize: 12
-                    }
-                    Text {
-                        objectName: "lookingForPlacement"
-                        height: 28
-                        verticalAlignment: Text.AlignVCenter
-                        visible: page.ev.looking === true && (page.ev.proposals || []).length === 0
-                        text: "Looking for the best placement\u2026"
-                        color: theme.textDim
-                        font.family: theme.font
-                        font.pixelSize: 12
-                    }
-                    Repeater {
-                        model: (page.ev.proposals || []).slice(0, mapCol.width >= 420 ? (page.helpFirst ? 3 : 4) : (page.helpFirst ? 0 : 1))
-                        ActionButton {
-                            objectName: "proposal" + index
-                            height: 28
-                            pad: 10
-                            checked: modelData.active
-                            text: (index + 1) + " · " + modelData.word
-                            enabledLook: page.editable
-                            Accessible.name: "Guess " + (index + 1) + ", " + modelData.word + ". " + (modelData.reasons || []).join(" ")
-                            onClicked: page.edit("proposal", { i: modelData.i })
-                        }
-                    }
-                    ActionButton {
-                        // our own guess is never saved with one click: the player vouches for it first
-                        objectName: "acceptGuess"
-                        visible: page.ev.canAccept === true
-                        height: 28
-                        pad: 10
-                        text: "This is right"
-                        enabledLook: page.editable
-                        Accessible.name: "This guess is right: allow saving it, which teaches the map"
-                        onClicked: page.edit("accept")
-                    }
-                    ActionButton {
-                        objectName: "bestFit"
-                        visible: !page.helpFirst || page.ev.playerKeys >= 2
-                        height: 28
-                        pad: 10
-                        text: "Fit to my keyframes"
-                        enabledLook: page.editable && page.ev.playerKeys >= 2
-                        Accessible.name: "Keep my keyframes and find the placement that fits them best"
-                        onClicked: page.edit("best_fit")
-                    }
-                }
+                height: body.wide ? body.mainH : body.width + body.captionH
 
                 RoutePlacer {
                     id: placer
                     objectName: "routePlacer"
-                    y: body.stripH > 0 ? body.stripH + 8 : 0
                     readonly property real freeW: parent.width
-                    readonly property real freeH: Math.max(120, parent.height - y - 8 - caption.height - 8 - under.height)
+                    readonly property real freeH: Math.max(120, parent.height - body.captionH)
                     onFreeWChanged: if (!gestureOn) heldW = freeW
                     onFreeHChanged: if (!gestureOn) heldH = freeH
                     onGestureOnChanged: if (!gestureOn) { heldW = freeW; heldH = freeH; body.heldMainH = body.freeMainH }
@@ -567,7 +626,7 @@ Item {
                 Text {
                     id: caption
                     objectName: "mapCaption"
-                    y: placer.y + placer.height + 8
+                    y: placer.y + placer.height + 6
                     width: parent.width
                     height: 16
                     verticalAlignment: Text.AlignVCenter
@@ -586,32 +645,35 @@ Item {
                     font.pixelSize: 11
                 }
 
-                // under the map: the selection's controls, or the question
-                Item {
-                    id: under
-                    y: caption.y + caption.height + 8
+            }
+
+            // ---------------------------------------------------------- the selection's controls, or the question
+            Item {
+                id: panel
+                visible: page.sel !== null
+                x: 0
+                y: body.wide ? playback.y + playback.height + 8 : mapCol.y + mapCol.height + 8
+                width: body.leftW
+                height: page.sel === null ? 0 : page.gd.on === true ? guide.implicitHeight : inspector.implicitHeight
+                RouteInspector {
+                    id: inspector
+                    objectName: "routeInspector"
+                    visible: page.gd.on !== true
                     width: parent.width
-                    height: page.gd.on === true ? guide.implicitHeight : inspector.implicitHeight
-                    RouteInspector {
-                        id: inspector
-                        objectName: "routeInspector"
-                        visible: page.gd.on !== true
-                        width: parent.width
-                        placer: placer
-                        ev: page.ev
-                        enabledLook: page.editable
-                        onEdit: (op, args) => page.edit(op, args)
-                    }
-                    RouteGuide {
-                        id: guide
-                        objectName: "routeGuide"
-                        visible: page.gd.on === true
-                        width: parent.width
-                        gd: page.gd
-                        pick: placer.guidePick
-                        enabledLook: !page.busy
-                        onEdit: (op, args) => page.edit(op, args)
-                    }
+                    placer: placer
+                    ev: page.ev
+                    enabledLook: page.editable
+                    onEdit: (op, args) => page.edit(op, args)
+                }
+                RouteGuide {
+                    id: guide
+                    objectName: "routeGuide"
+                    visible: page.gd.on === true
+                    width: parent.width
+                    gd: page.gd
+                    pick: placer.guidePick
+                    enabledLook: !page.busy
+                    onEdit: (op, args) => page.edit(op, args)
                 }
             }
 
@@ -633,12 +695,12 @@ Item {
                 id: summary
                 objectName: "placementSummary"
                 visible: page.sel !== null
-                y: body.mainH + 12
-                width: parent.width
-                height: body.summaryH
+                y: panel.y + body.panelH
+                width: body.leftW
+                height: Math.max(17, Math.min(implicitHeight, 52))
                 verticalAlignment: Text.AlignVCenter
                 wrapMode: Text.WordWrap
-                maximumLineCount: 2
+                maximumLineCount: 3
                 elide: Text.ElideRight
                 text: page.summaryLine
                 color: page.summaryWarn ? theme.warn : theme.textDim
@@ -647,108 +709,69 @@ Item {
             }
 
             // ---------------------------------------------------------- actions
-            Item {
+            Flow {
                 id: actionsRow
                 visible: page.sel !== null
-                y: summary.y + summary.height + 8
-                width: parent.width
-                readonly property bool twoLines: leftActs.width + 24 + rightActs.width > width
-                height: twoLines ? 72 : 32
-                Row {
-                    id: leftActs
-                    spacing: 6
-                    ActionButton {
-                        objectName: "removeRoute"
-                        visible: page.sel !== null && page.sel.state === "placed" && !page.blind
-                        text: "Remove placement"
-                        pad: 16
-                        enabledLook: page.sel !== null && !page.busy
-                        onClicked: bridge.unplaceRoute(page.sel.session, page.sel.trial)
-                    }
-                    ActionButton {
-                        objectName: "resetPlacement"
-                        visible: !page.blind
-                        text: placer.target === "" || placer.target === "route" ? "Reset" : "Reset this"
-                        pad: 16
-                        enabledLook: page.editable && page.dirty
-                        Accessible.name: placer.target === "" ? "Back to the saved placement" : "Put the selection back as it was saved"
-                        onClicked: page.edit("reset", { target: placer.target || "route" })
-                    }
-                    ActionButton {
-                        objectName: "helpMePlace"
-                        visible: page.gd.on !== true && !page.helpFirst
-                        text: "Help me place it"
-                        pad: 16
-                        enabledLook: page.editable && page.gd.canStart === true
-                        Accessible.name: "Help me place it: the app shows a moment and asks where you were"
-                        onClicked: page.edit("guide_start")
-                    }
-                    IconButton {
-                        objectName: "routesHelp"
-                        visible: page.gd.on !== true
-                        glyph: "help"  // no vector glyph: the "?" below
-                        label: "Show the three steps again"
-                        enabledLook: page.sel !== null
-                        onClicked: page.hintOpen = !page.hintOpen
-                        Text { anchors.centerIn: parent; text: "?"; visible: true; color: theme.text; font.family: theme.font; font.pixelSize: 14; font.weight: Font.DemiBold }
+                y: body.wide ? Math.max(summary.y + summary.height + 8, body.mainH - height) : summary.y + summary.height + 8
+                width: body.leftW
+                spacing: 6
+                layoutDirection: Qt.RightToLeft  // Save stays in the corner; the rest wraps to its left
+                ActionButton {
+                    id: saveBtn
+                    objectName: "placeRoute"
+                    text: page.sel !== null && page.sel.state === "placed" ? "Save placement" : "Save — teaches the map"
+                    primary: page.ev.canSave === true || page.lost > 0  // bright once there is something to save
+                    minWidth: 140
+                    // an untouched guess is never saved with one click (it would teach the map our own guess)
+                    enabledLook: page.editable && !page.blind && (page.ev.canSave === true || page.lost > 0)
+                    Accessible.name: "Save. Saving is the only thing that teaches the map."
+                    onClicked: bridge.saveRoute(page.sel.key)
+                }
+                // hold to see the saved route (the C key on the map does the same)
+                ActionButton {
+                    id: cmpBtn
+                    objectName: "compareSaved"
+                    visible: page.sel !== null && page.sel.state === "placed" && page.dirty && !page.blind
+                    text: "Hold: saved"
+                    pad: 12
+                    Accessible.name: "Hold to see the saved route"
+                    MouseArea {
+                        anchors.fill: parent
+                        onPressed: page.edit("compare", { on: true })
+                        onReleased: page.edit("compare", { on: false })
+                        onCanceled: page.edit("compare", { on: false })
                     }
                 }
-                Row {
-                    id: rightActs
-                    x: actionsRow.width - width
-                    y: actionsRow.twoLines ? 40 : 0
-                    spacing: 6
-                    Text {
-                        visible: !page.blind && (page.ev.undoWords || "") !== "" && actionsRow.width >= 720
-                        width: Math.min(implicitWidth, 220)
-                        height: 32
-                        verticalAlignment: Text.AlignVCenter
-                        elide: Text.ElideRight
-                        text: page.ev.undoWords || ""
-                        color: theme.textMute
-                        font.family: theme.font
-                        font.pixelSize: 11
-                    }
-                    IconButton {
-                        objectName: "undoPlacement"
-                        glyph: "undo"
-                        label: (page.ev.undoWords || "Undo") + " (Ctrl+Z)"
-                        enabledLook: page.editable && page.ev.canUndo === true
-                        onClicked: page.edit("undo")
-                    }
-                    IconButton {
-                        objectName: "redoPlacement"
-                        glyph: "redo"
-                        label: (page.ev.redoWords || "Redo") + " (Ctrl+Y)"
-                        enabledLook: page.editable && page.ev.canRedo === true
-                        onClicked: page.edit("redo")
-                    }
-                    // hold to see the saved route (the C key on the map does the same)
-                    ActionButton {
-                        id: cmpBtn
-                        objectName: "compareSaved"
-                        visible: page.sel !== null && page.sel.state === "placed" && page.dirty && !page.blind
-                        text: "Hold: saved"
-                        pad: 12
-                        Accessible.name: "Hold to see the saved route"
-                        MouseArea {
-                            anchors.fill: parent
-                            onPressed: page.edit("compare", { on: true })
-                            onReleased: page.edit("compare", { on: false })
-                            onCanceled: page.edit("compare", { on: false })
-                        }
-                    }
-                    ActionButton {
-                        id: saveBtn
-                        objectName: "placeRoute"
-                        text: page.sel !== null && page.sel.state === "placed" ? "Save placement" : "Save — teaches the map"
-                        primary: page.ev.canSave === true || page.lost > 0  // bright once there is something to save
-                        minWidth: 140
-                        // an untouched guess is never saved with one click (it would teach the map our own guess)
-                        enabledLook: page.editable && !page.blind && (page.ev.canSave === true || page.lost > 0)
-                        Accessible.name: "Save. Saving is the only thing that teaches the map."
-                        onClicked: bridge.saveRoute(page.sel.key)
-                    }
+                IconButton {
+                    objectName: "redoPlacement"
+                    glyph: "redo"
+                    label: (page.ev.redoWords || "Redo") + " (Ctrl+Y)"
+                    enabledLook: page.editable && page.ev.canRedo === true
+                    onClicked: page.edit("redo")
+                }
+                IconButton {
+                    objectName: "undoPlacement"
+                    glyph: "undo"
+                    label: (page.ev.undoWords || "Undo") + " (Ctrl+Z)"
+                    enabledLook: page.editable && page.ev.canUndo === true
+                    onClicked: page.edit("undo")
+                }
+                ActionButton {
+                    objectName: "resetPlacement"
+                    visible: !page.blind
+                    text: placer.target === "" || placer.target === "route" ? "Reset" : "Reset this"
+                    pad: 14
+                    enabledLook: page.editable && page.dirty
+                    Accessible.name: placer.target === "" ? "Back to the saved placement" : "Put the selection back as it was saved"
+                    onClicked: page.edit("reset", { target: placer.target || "route" })
+                }
+                ActionButton {
+                    objectName: "removeRoute"
+                    visible: page.sel !== null && page.sel.state === "placed" && !page.blind
+                    text: "Remove placement"
+                    pad: 14
+                    enabledLook: page.sel !== null && !page.busy
+                    onClicked: bridge.unplaceRoute(page.sel.session, page.sel.trial)
                 }
             }
         }

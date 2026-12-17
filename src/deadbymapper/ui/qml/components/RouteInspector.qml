@@ -167,6 +167,7 @@ Item {
             visible: ins.what === "anchor"
             options: ["Corner", "Point", "Generator", "Gate"]
             segW: 64
+            fit: body.width  // never past the column's edge (a word that does not fit elides)
             accessibleName: "What this keyframe is"
             current: ins.what === "anchor" ? Math.max(0, ins.kindIndex(ins.p.selAnchor.kind)) : 0
             onPicked: (i) => ins.edit("set_anchor", { t: ins.p.selAnchor.t, kind: ["corner", "point", "generator", "exit_gate"][i] })
@@ -175,6 +176,7 @@ Item {
             visible: ins.what === "anchor"
             options: ["Exact", "About here"]
             segW: 70
+            fit: body.width
             accessibleName: "How sure you are of this place"
             current: ins.what === "anchor" && !ins.p.selAnchor.exact ? 1 : 0
             onPicked: (i) => ins.edit("set_anchor", { t: ins.p.selAnchor.t, exact: i === 0 })
