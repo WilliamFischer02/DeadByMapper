@@ -1325,6 +1325,24 @@ class AppBridge(QObject):
 
         self._routes_job(unplace)
 
+    @Slot(str, int, bool)
+    def rejectRoute(self, session: str, trial: int, on: bool) -> None:
+        """The recording is no good: nothing is learned from it any more (``on=False``: use it again). Nothing is
+        deleted, and unsaved edits stay with it."""
+        if not session:
+            return
+        knowledge = self._app.knowledge
+        digest = getattr(self._app, "digest", None)
+
+        def reject() -> None:
+            from ..learning import placement
+
+            placement.reject_trial(knowledge, session, int(trial), bool(on))
+            if digest is not None:
+                digest.request()  # the sections it was in are rebuilt in the background
+
+        self._routes_job(reject, failed="Could not save that. Try again.")
+
     # ---- the route editor (Routes page): one slot takes the edit, returns what to draw (docs/UI_DESIGN.md "Routes")
     @Slot(str, str, "QVariantMap", result="QVariantMap")
     def routeEdit(self, key: str, op: str, args: Any = None) -> dict[str, Any]:
@@ -1736,7 +1754,7 @@ class AppBridge(QObject):
         self.request_save()  # written from the app's settings in memory, never by editing the file
         self.keepMediaChanged.emit()
 
-    def _routes_job(self, action: Any, key: str = "") -> None:
+    def _routes_job(self, action: Any, key: str = "", failed: str = "") -> None:
         if not self._routes.begin(is_action=action is not None):
             return  # a refresh is already on its way
         if action is not None:
@@ -1744,7 +1762,8 @@ class AppBridge(QObject):
             cur["busy"] = True
             self._set("routes", cur, self.routesChanged)
         seq = self._routes.next_seq() if action is not None else 0
-        self._run(self._routes.run, action, key, seq, name="ui.routes")  # the job object, not a bound bridge method
+        # the job object, not a bound bridge method
+        self._run(self._routes.run, action, key, seq, failed, name="ui.routes")
 
     @staticmethod
     def _run(fn: Any, *args: Any, name: str) -> None:

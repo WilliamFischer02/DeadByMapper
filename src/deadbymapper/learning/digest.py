@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from ..config.paths import recordings_dir
+from . import rejected
 from .labels import manual_labels
 from .learner import DigestInterrupted, Learner, LearnerContext, ordered, pausing
 from .session import SessionData
@@ -170,6 +171,8 @@ def needs_digest(session_dir: Path, store: KnowledgeStore, learners: list[Learne
     media = _has_media(session_dir)
     if "audio_game_only" not in entry and any(getattr(ln, "game_audio_only", False) for ln in learners):
         return True  # digested before sound was vetted: one more (cheap) pass purges what must go
+    if rejected.whole(store, session_dir.name):
+        return False  # the player rejected it: no more work on it, and its video may go
     for ln in learners:
         stamp = input_stamp(ln, store, session_dir.name)
         if stamp is not None and (not stamps or _nothing_to_do(ln, stamp, done.get(ln.name), store, session_dir.name)):
@@ -413,6 +416,7 @@ def _aggregate(
         if should_stop is not None and should_stop():
             return gains, metrics, [x.name for x in learners[i:]]
         ctx = LearnerContext(store)
+        gone = rejected.keys(store)  # before the evidence: one rejected meanwhile leaves the section owed
         evidence = store.evidence(ln.name)
         before = ln.describe(store.section(ln.name))
         try:
@@ -433,7 +437,9 @@ def _aggregate(
                 metrics[ln.name] = ln.evaluate(evidence, knowledge)
         except Exception:
             log.exception("learner %s failed to aggregate", ln.name)
+            rejected.note_applied(store, ln.name, gone)  # (not tried again every few seconds: the next digest does)
             continue
+        rejected.note_applied(store, ln.name, gone)
         after = ln.describe(knowledge)
         gains.extend(line for line in after if line not in before)
     return gains, metrics, []
@@ -494,9 +500,11 @@ def _owe(ledger: dict[str, Any], learners: list[Learner], touched: list[Learner]
 
 
 def aggregates_owed(store: KnowledgeStore) -> list[str]:
-    """Sections whose evidence changed in a digest that was stopped before it could rebuild them."""
+    """Sections whose evidence changed in a digest that was stopped before it could rebuild them, and those that
+    still hold a trial the player rejected (or miss one they took back)."""
     owed = store.ledger().get("aggregate_pending", [])
-    return [str(n) for n in owed] if isinstance(owed, list) else []
+    names = [str(n) for n in owed] if isinstance(owed, list) else []
+    return names + [n for n in rejected.owed(store) if n not in names]
 
 
 def _note_aggregates(store: KnowledgeStore, names: list[str]) -> None:
@@ -597,13 +605,18 @@ def _waits_for_the_player(session: str, store: KnowledgeStore) -> bool:
 
 
 def prune_order(sessions: list[Path], store: KnowledgeStore) -> list[Path]:
-    """Whose video goes first: sessions with nothing left for the player to do (placed, or no trial in them), then the
-    ones still waiting to be placed, the ``NEWEST_KEPT`` newest last; the oldest first within each."""
+    """Whose video goes first: the ones the player rejected, then sessions with nothing left for the
+    player to do (placed, or no trial in them), then the ones still waiting to be placed, the ``NEWEST_KEPT`` newest
+    last; the oldest first within each."""
     newest = {d.name for d in sessions[-NEWEST_KEPT:]}
-    return sorted(
-        sessions,
-        key=lambda d: (2 if d.name in newest else 1 if _waits_for_the_player(d.name, store) else 0, d.name),
-    )
+    gone = rejected.keys(store)
+
+    def rank(name: str) -> int:
+        if rejected.whole(store, name, gone):
+            return 0
+        return 3 if name in newest else 2 if _waits_for_the_player(name, store) else 1
+
+    return sorted(sessions, key=lambda d: (rank(d.name), d.name))
 
 
 def _sweep_thinned(store: KnowledgeStore, learner: str) -> None:
@@ -621,8 +634,9 @@ def _sweep_thinned(store: KnowledgeStore, learner: str) -> None:
 
 def thin_pictures(store: KnowledgeStore, keep_gb: float, root: Path | None = None) -> list[str]:
     """Bring the extracted data under ``keep_gb`` by dropping picture sets - the only large part that repeats itself:
-    always the oldest set of the map that has most of them, never below ``MIN_PICTURE_SETS`` per map. Numbers, routes,
-    labels and knowledge are never touched, so with few trials per map the total may stay above the limit (logged).
+    those of rejected trials first, then always the oldest set of the map that has most of them, never below
+    ``MIN_PICTURE_SETS`` per map. Numbers, routes, labels and knowledge are never touched, so with few trials per map
+    the total may stay above the limit (logged).
     Returns the files dropped (``<session>/<file>``)."""
     from .learners.trial_pictures import NAME
 
@@ -631,19 +645,27 @@ def thin_pictures(store: KnowledgeStore, keep_gb: float, root: Path | None = Non
     if over <= 0:
         return []
     sets: dict[str, list[tuple[str, str, int]]] = {}
-    for e in store.evidence(NAME):
+    unwanted: list[tuple[str, str, int]] = []
+    sieve = rejected.Sieve(store)
+    for e in store.evidence(NAME, rejected=True):
         if e.get("file"):
             entry = (str(e["_session"]), str(e["file"]), int(e.get("bytes", 0)))
+            if sieve.drops(entry[0], e):
+                unwanted.append(entry)
+                continue
             sets.setdefault(str(e.get("map_id") or ""), []).append(entry)
     for s in sets.values():
         s.sort()
     dropped: list[str] = []
-    while over > 0 and sets:
-        most = max(sets, key=lambda m: (len(sets[m]), m))
-        if len(sets[most]) <= MIN_PICTURE_SETS:
-            log.warning("extracted data is %.1f GB over its limit: nothing left that may be thinned", over / 1e9)
-            break
-        session, name, size = sets[most].pop(0)
+    while over > 0 and (unwanted or sets):
+        if unwanted:
+            session, name, size = unwanted.pop(0)
+        else:
+            most = max(sets, key=lambda m: (len(sets[m]), m))
+            if len(sets[most]) <= MIN_PICTURE_SETS:
+                log.warning("extracted data is %.1f GB over its limit: nothing left that may be thinned", over / 1e9)
+                break
+            session, name, size = sets[most].pop(0)
         doc = store.evidence_doc(NAME, session)
         if doc is None:
             continue

@@ -343,6 +343,12 @@ def install_fake_placement(routes: list[Any]) -> list[tuple[str, int, Any]]:
             if (r.session, r.trial) == (session, trial):
                 routes[i] = dataclasses.replace(r, placed=None)
 
+    def reject_trial(_store: Any, session: str, trial: int, on: bool = True) -> None:
+        for i, r in enumerate(routes):
+            if (r.session, r.trial) == (session, trial):
+                routes[i] = dataclasses.replace(r, rejected=on)
+
+    placement.reject_trial = reject_trial  # type: ignore[assignment]
     placement.trial_routes = trial_routes  # type: ignore[assignment]
     placement.place_trial = place_trial  # type: ignore[assignment]
     placement.unplace_trial = unplace_trial  # type: ignore[assignment]

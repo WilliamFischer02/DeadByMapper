@@ -65,6 +65,8 @@ EDGE_AFTER_S = 1.0  # opens this long after the trial picture is back from the E
 WALK_WITHIN_S = 60.0  # ... if, this soon after it, the player's forward key was held for at least
 WALK_WINDOW_S = 10.0  # WALK_SHARE of WALK_WINDOW_S: their own trial goes on (walked_on)
 WALK_SHARE = 0.7
+HIDDEN_MIN_S = 2.0  # a stretch without picture longer than this is said in words, never bridged with the last frame
+HIDDEN_TAIL_MIN_S = 5.0  # ... at the end of the trial: the last EDGE_BEFORE_S are always cut, nobody misses those
 END_SLACK_S = 15.0  # the end screen's first reading may come this long after the span's end (a trial ended
 #                     by the Esc-menu rule or a dark fade): still the evidence that the picture stopped
 TOO_LARGE = 1.05  # a route longer than the map's longest diagonal by this much cannot lie inside it
@@ -133,6 +135,7 @@ class PlaybackData:
     name_mask: tuple[tuple[float, float, float, float], ...] = ()  # blacked out on every frame shown
     dpc: float = 0.0  # the turn rate the drawn route has (saved with a placement made on it)
     video_note: str = ""  # why there is no (or not all) video, in words; "" = all there
+    hidden: list[dict[str, Any]] = field(default_factory=list)  # stretches without picture (hidden_spans)
     frame_w: int = 0
     frame_h: int = 0
     length: np.ndarray = field(default_factory=lambda: np.zeros(0))  # (N,) path length walked (m)
@@ -549,6 +552,29 @@ def places_from_acts(
     return places, ticks
 
 
+def hidden_spans(
+    frames: list[tuple[int, int, int]], windows: list[tuple[int, int]], start_ns: int, end_ns: int
+) -> list[dict[str, Any]]:
+    """Stretches of the trial (seconds) with no picture to show. ``why``: "private" = the safe windows are closed there
+    (a menu or a results screen was read, and those can show names), "missing" = nothing is stored. Until M19 the
+    player just left the last frame standing: 823 s of one trial looked like a recording that had frozen."""
+    if not frames:
+        return []
+    ts = [start_ns, *(f[2] for f in frames), end_ns]
+    out = []
+    for k in range(len(ts) - 1):
+        a, b = ts[k], ts[k + 1]
+        least = HIDDEN_TAIL_MIN_S if k == len(ts) - 2 else HIDDEN_MIN_S
+        if b - a <= least * 1e9:
+            continue
+        mid = (a + b) // 2
+        shown = any(w0 <= mid <= w1 for w0, w1 in windows)
+        t0, t1 = (a - start_ns) / 1e9, (b - start_ns) / 1e9
+        # (the frame at its start is shown for a moment, like any other)
+        out.append({"t0": round(t0 + 0.2, 2), "t1": round(t1, 2), "why": "missing" if shown else "private"})
+    return out
+
+
 def _video(
     session_dir: Path | None, start_ns: int, end_ns: int, windows: list[tuple[int, int]]
 ) -> tuple[list[tuple[int, int, int]], str, int, int]:
@@ -609,7 +635,7 @@ def load_playback(store: Any, recordings_root: Path, session: str, trial: int) -
     map_id = str(track.get("map_id") or "")
     td = None
     if map_id:
-        td = next((x for x in map_trials(store, map_id) if x.key == key), None)
+        td = next((x for x in map_trials(store, map_id, rejected=True) if x.key == key), None)
     if td is None:
         td = trial_data_from_track({**track, "_session": session}, store.section("mouse_yaw"), session=session)
     if td is None:
@@ -753,6 +779,7 @@ def load_playback(store: Any, recordings_root: Path, session: str, trial: int) -
         name_mask=mask,
         dpc=dpc,
         video_note=note,
+        hidden=hidden_spans(frames, windows, start_ns, end_ns),
         frame_w=fw,
         frame_h=fh,
         length=np.asarray(r.length, dtype=np.float64),
@@ -771,6 +798,7 @@ def playback_view(data: PlaybackData) -> dict[str, Any]:
         "duration": round(data.duration, 2),
         "hasVideo": bool(data.frames),
         "videoNote": data.video_note,
+        "hidden": data.hidden,
         "aspect": round(data.frame_h / data.frame_w, 4) if data.frame_w > 0 and data.frame_h > 0 else 0.625,
         "frameW": int(data.frame_w),  # the stored frame's own pixel width: the page never shows it larger
         # l = path length walked along the route

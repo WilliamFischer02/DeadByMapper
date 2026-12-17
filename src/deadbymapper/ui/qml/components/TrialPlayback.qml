@@ -31,6 +31,12 @@ Item {
     readonly property real pos: bridge.playPos
     readonly property bool canPlay: ready && bridge.playAllowed && duration > 0
     readonly property real aspect: ready && pb.aspect > 0 ? pb.aspect : 0.625
+    // no picture at this moment (pb.hidden): said in words - the last frame left standing looks like a frozen recording
+    readonly property var gap: {
+        var h = ready ? (pb.hidden || []) : []
+        for (var i = 0; i < h.length; ++i) if (pos >= h[i].t0 && pos < h[i].t1) return h[i]
+        return null
+    }
     readonly property var ticks: ready ? (pb.ticks || []) : []
     readonly property bool listOn: showList && !windowed && height - 32 - 8 - 44 - 10 - 102 >= minVideo
     readonly property int videoH: Math.max(90, Math.min(Math.round(width * aspect), height - 32 - 8 - 44 - 10 - (listOn ? 102 : 0)))
@@ -71,7 +77,7 @@ Item {
             height: Math.floor(fitW * tp.aspect)
             x: Math.round((box.width - width) / 2)
             y: Math.round((box.height - height) / 2)
-            visible: source !== "" && tp.ready && tp.pb.hasVideo === true
+            visible: source !== "" && tp.ready && tp.pb.hasVideo === true && tp.gap === null
             source: bridge.frameProvider && bridge.playFrame > 0 ? "image://routeframe/" + bridge.playFrame : ""
             cache: false
             asynchronous: false
@@ -86,6 +92,7 @@ Item {
             width: parent.width - 32
             spacing: 6
             Text {
+                objectName: "playbackNoPicture"
                 width: parent.width
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.WordWrap
@@ -94,6 +101,9 @@ Item {
                     : tp.pb.state === "unavailable" ? (tp.pb.detail || "This trial cannot be watched back")
                     : !tp.ready ? "Pick a trial to watch it back"
                     : tp.pb.hasVideo !== true ? (tp.pb.videoNote || "No video was kept for this trial")
+                    : tp.gap !== null ? (tp.gap.why === "private"
+                        ? "Picture hidden until " + tp.fmt(tp.gap.t1) + ": a menu was on screen, and other players' names could be too"
+                        : "No picture was recorded until " + tp.fmt(tp.gap.t1))
                     : "Opening the recording…"
                 color: theme.text
                 font.family: theme.font
@@ -101,11 +111,12 @@ Item {
                 font.weight: Font.DemiBold
             }
             Text {
-                visible: tp.ready && tp.pb.hasVideo !== true
+                visible: tp.ready && (tp.pb.hasVideo !== true || tp.gap !== null)
                 width: parent.width
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.WordWrap
-                text: "The timeline still moves the marker along the route, so you can place it from its events."
+                text: tp.gap !== null ? "The recording goes on: the marker keeps moving on the map."
+                    : "The timeline still moves the marker along the route, so you can place it from its events."
                 color: theme.textDim
                 font.family: theme.font
                 font.pixelSize: 12

@@ -9,6 +9,7 @@ Every placed route turns its stops into landmark observations in map coordinates
     trial_routes(store, registry)   routes that can be shown / placed (newest first)
     place_trial(store, ...)         the player's placement -> an ``alignment`` manual label + re-learn
     unplace_trial(store, ...)       undo it
+    reject_trial(store, ...)        the recording is no good: nothing is learned from it (``on=False``: use it again)
 
 The label is ``{"kind": "alignment", "trial": i, "x0": m, "y0": m, "psi_deg": deg}`` in
 ``knowledge/labels/<session>.review.json`` (owner "review"; schema in ``learning/labels.py``):
@@ -26,6 +27,7 @@ UI rules: placing happens OUTSIDE a trial (dashboard), never in the pane, and is
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -35,6 +37,7 @@ from ..world.map_registry import MapRegistry
 from .store import KnowledgeStore
 
 REVIEW_OWNER = "review"
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,6 +72,7 @@ class TrialRoute:
     anchors: tuple[Anchor, ...] = ()  # the player's keyframes (old pins arrive here too) - route_edit.RouteEdit
     joins: tuple[tuple[float, ...], ...] = ()  # stop times the player said are one object
     splits: tuple[float, ...] = ()  # ... and the ones they said are not
+    rejected: bool = False  # the player rejected this recording: shown, never learned from (learning/rejected.py)
     guess: bool = False  # ``placed`` is the program's own guess, accepted without moving anything
 
 
@@ -109,3 +113,25 @@ def unplace_trial(store: KnowledgeStore, session: str, trial: int) -> None:
     from ..localization.layout_learning import apply_placement
 
     apply_placement(store, session, trial, None)
+
+
+def reject_trial(store: KnowledgeStore, session: str, trial: int, on: bool = True) -> None:
+    """Leave a trial out of everything that is learned, or take that back. Its map is re-learned now; the other sections
+    follow in the background (``rejected.owed``). Its recording and the player's placement stay where they are."""
+    from ..localization.layout_learning import relearn_map
+    from . import rejected
+
+    rejected.set_rejected(store, session, trial, on)
+    map_id = next(
+        (
+            str(t.get("map_id") or "")
+            for t in (store.evidence_doc("trial_tracks", session) or {}).get("items", [])
+            if t.get("kind") == "track" and int(t.get("trial", -1)) == int(trial)
+        ),
+        "",
+    )
+    if map_id:
+        try:
+            relearn_map(store, map_id)
+        except Exception:  # the rejection stands; the digest rebuilds the section
+            log.exception("could not re-learn %s after a rejection", map_id)
