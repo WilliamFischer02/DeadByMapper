@@ -185,6 +185,31 @@ their spread), the map data (outline, floors, checked in game) and the turn rate
 - All targets (7 confirmed spots, R / 3, trials / 6, the 0.35 / 0.70 stage lines) are GUESSES, named
   constants in `readiness.py`, to be replaced by what the autofit lane measures.
 
+## Forecast (learning/forecast.py): "how many matches until a map the app can follow?"
+The Learning page's first card on the right, "How close are you?". Pure functions over the same readiness inputs as
+"Map training" (knowledge read-only) and the registry's live maps (test arenas out).
+
+- **Capable** = the stage **Locks on** (measured correct locks on real trials, one floor). With today's method no number
+  of trials gets a map there: generator spots learned from play are slot level (~5 m: tiles are random per trial) and
+  give no unique pose in 90 s even to an ideal observer (docs/research/2026-12-16/observability.md 0.1-0.3, 0.7; the
+  learned-list study 2.6: half the perfect score after ~10 placed trials at N 14, ~20 at N 24, and placements that are
+  wrong the mirror way never converge). So the card says "not reachable" for Locks on, never a count. What is missing:
+  recognising the fixed main building / shack (observability point 4) and a checked lock on real footage (truth lane).
+- **Next map** p_m = (n_m + a/M) / (N + a): the player's own trial counts shrunk to uniform; `a` = the
+  Dirichlet-multinomial maximum-likelihood strength on `ALPHA_GRID`, capped at `ALPHA_MAX` 500. The owner's 66
+  trials on 37 of 46 maps (2026-12-16) repeat 44 times where an even draw gives 47 (z -0.4): uniform fits, `a` = 500.
+- **Per map**: placed routes still needed for Finds areas, by the readiness simulation (extended to `NEED_CAP` 80) at
+  the pace range: measured pace x / `PACE_SPREAD` 2 (x / 1.3 once 10 or more routes are behind it) - a GUESS for
+  "a pace from five routes is uncertain by about a factor of two".
+- **Matches until** 1 in 4 / 1 in 2 of matches land on a Finds-areas map: each map's time is a negative binomial
+  (its need, at its p_m per match; maps treated as independent = Poissonised draw), `RUNS` 200, seed fixed; the
+  range is p10 at the fast pace to p90 at the slow pace. "Places none" is never (automatic placement is off).
+- **Place first**: the map with an unplaced trial whose remaining need / p_m is smallest (two-floor maps never);
+  the button opens that trial on Routes.
+- Owner, 2026-12-16 (copy of the knowledge): 0 % of matches on a Finds-areas or Locks-on map; 72 % Learning, 13 %
+  outline only, 15 % no map data; 1 in 4 on Finds areas after about 450-2200 matches placing every route (1 in 2:
+  about 600-2500), never without; Locks on not reachable. Cost 33-46 ms.
+
 ## Timeline items (shared vocabulary between learners)
 `trial_timeline` turns a recorded trial into items other learners consume
 (`learning/labels.py` is authoritative): `state`, `trial`, `gen_counter`, `interaction`, `status`,

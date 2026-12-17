@@ -82,7 +82,7 @@ Card {
                         id: track
                         x: lab.width + 8
                         y: 5
-                        width: Math.max(40, parent.width - x - 52)
+                        width: Math.max(40, Math.min(360, parent.width - x - 52))
                         height: 6
                         radius: 3
                         color: theme.surface2
@@ -97,7 +97,7 @@ Card {
                         }
                     }
                     Text {
-                        x: parent.width - width
+                        x: track.x + track.width + 8  // beside its bar: a wide card does not part a number from it
                         width: 44
                         height: 16
                         horizontalAlignment: Text.AlignRight
@@ -149,8 +149,8 @@ Card {
         ActionButton {
             objectName: "forecastAction"
             visible: !!fc.act.key
+            primary: true
             text: fc.act.text || ""
-            width: Math.min(implicitWidth, parent.width)
             onClicked: fc.openRoute(fc.act.key)
         }
 

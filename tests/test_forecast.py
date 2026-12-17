@@ -157,3 +157,33 @@ def test_it_is_fast():
     t0 = time.perf_counter()
     forecast(inputs, Pace(), MAPS)
     assert time.perf_counter() - t0 < 0.25  # budget 50 ms; generous for a loaded test machine
+
+
+def test_the_card_data_from_a_map_layout_section_names_an_unplaced_route():
+    from deadbymapper.learning.forecast import forecast_dict, trial_words
+    from deadbymapper.learning.view import map_progress, training_pace
+
+    section = {
+        "by_map": {
+            MAPS[0]: {
+                "trials": 3,
+                "aligned": 2,
+                "alignments": {
+                    "2026-12-14_100000#0": {"source": "manual", "conf": 1.0},
+                    "2026-12-15_100000#0": {"source": "manual", "conf": 1.0},
+                    "2026-12-16_204650#0": {"source": "outline", "conf": 0.04},
+                },
+                "generators": [{"trials": 2, "sigma": 3.0}, {"trials": 1, "sigma": 3.0}],
+            }
+        }
+    }
+    prog = map_progress(section)
+    assert prog[0].unplaced == ("2026-12-16_204650#0",)
+    inputs = [p.basis for p in prog if p.basis is not None]
+    d = forecast_dict(
+        forecast(inputs, training_pace(prog), MAPS[:5], unplaced={p.map_id: p.unplaced for p in prog})
+    )
+    assert d["action"]["key"] == "2026-12-16_204650#0"
+    assert "16 Dec, 20:46" in d["action"]["text"] == f"Place the route of {MAPS[0]}, 16 Dec, 20:46"
+    assert sum(b["chance"] for b in d["bars"]) == pytest.approx(1.0, abs=1e-3)
+    assert trial_words("odd") == "odd"
