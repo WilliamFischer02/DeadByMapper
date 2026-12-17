@@ -43,7 +43,7 @@ AGREE_TOL = 30.0  # mean |dBGR| below which two views agree on a cell's colour
 # skill check under / over it, portraits and name column, perks, the top bar, the right-hand column. Wider than the
 # character itself on purpose: rule 4 masks the own character "before anything else".
 HIDDEN_BOXES: tuple[tuple[float, float, float, float], ...] = (
-    (0.41, 0.38, 0.59, 1.00),
+    (0.36, 0.36, 0.66, 1.00),  # wide: the character leans and steps aside when vaulting, healing, crouching
     (0.00, 0.30, 0.13, 1.00),
     (0.00, 0.30, 0.26, 0.72),
     (0.80, 0.62, 1.00, 1.00),

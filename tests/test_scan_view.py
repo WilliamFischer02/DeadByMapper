@@ -148,7 +148,7 @@ def test_memory_follows_the_route_frame():
     # 1 m behind the player (out of the camera's floor) is filled from memory
     r_behind = int(round((sg.PATCH_F_M[1] + 1.0) / sg.CELL_M))
     c_mid = int(round(sg.PATCH_R_M / sg.CELL_M))
-    assert pok[r_behind, c_mid - 20 : c_mid + 20].mean() > 0.5
+    assert pok[r_behind, c_mid - 40 : c_mid + 40].mean() > 0.5  # (straight ahead stays hidden behind the character)
 
 
 def test_ground_depth_contract():
