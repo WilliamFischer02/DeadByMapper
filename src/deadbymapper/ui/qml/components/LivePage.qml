@@ -70,7 +70,6 @@ Item {
     // show) and the scan takes the rest of the visible height (docs/UI_DESIGN.md "Live scan").
     readonly property bool scanBig: bridge.scanSwitch === "on" && live.inTrial
     readonly property var problemChips: (bridge.chips || []).filter(function (c) { return c.status === "degraded" || c.status === "down" })
-    readonly property real scanViewH: Math.round(Math.max(200, ps.height - hero.height - gap - scanCard.chrome))
     readonly property real fill3: Math.max(ps.height - rowY, plan.naturalHeight, paneCard.minHeight, 300)
     readonly property real rowA: Math.max(plan.naturalHeight, paneCard.minHeight)
     readonly property real learnH2: Math.max(ps.height - (rowY + rowA + gap), 320)
@@ -138,9 +137,16 @@ Item {
 
         ScanCard {
             id: scanCard
+            visible: !live.scanBig
             y: hero.height + live.gap
             width: live.boxW
-            viewH: live.scanViewH
+            height: live.scanBig ? Math.max(200, ps.height - y) : naturalHeight
+        }
+        ScanView {
+            visible: live.scanBig
+            x: 0; y: scanCard.y
+            width: live.boxW
+            height: live.scanBig ? scanCard.height : 0
         }
 
         LearnCard {
