@@ -459,3 +459,5 @@ quit, tell me the folder name." Recordings land in `%LOCALAPPDATA%\DeadByMapper\
 - A fallback hides a broken call: "Help me place it" never asked one question in the real app, because the real function got a tuple for a callable, the
   exception was swallowed and the page said "good". Test through the real function, and let it fail loudly.
 - Saving in two steps (draft, then label): the draft goes only after the label is written; closing during a trial must not lose it.
+- Whose word a placement is must follow from the RESULT (the drawn line), not from a flag that each button sets: three reviews found four click paths that
+  saved the program's own guess as the player's (`EditSession.is_guess`).
