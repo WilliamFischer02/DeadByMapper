@@ -93,7 +93,10 @@ class CameraMotionLearner:
             if rows:
                 table = np.asarray(rows, np.float64)
                 path = out_dir / f"trial_{item['trial']:02d}.npz"
-                cols = {k: table[:, i].astype(np.float32 if k == "t_ms" else np.float16) for i, k in enumerate(COLUMNS)}
+                cols = {
+                    k: table[:, i].astype(np.float32 if k in ("t_ms", "yaw_deg") else np.float16)
+                    for i, k in enumerate(COLUMNS)
+                }
                 np.savez_compressed(path, **cols)
                 clear = np.isfinite(table[:, COLUMNS.index("yaw_deg")])
                 item.update(

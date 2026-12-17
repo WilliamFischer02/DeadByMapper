@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import shutil
 import sys
 import time
@@ -186,7 +187,8 @@ def needs_digest(session_dir: Path, store: KnowledgeStore, learners: list[Learne
 def pending_sessions(
     store: KnowledgeStore, learners: list[Learner] | None = None, root: Path | None = None
 ) -> list[Path]:
-    """Recorded sessions (oldest first) that still have something to teach the current learners."""
+    """Recorded sessions that still have something to teach the current learners: the ones no digest has finished yet
+    first (the trials just played), then the ones a new or changed learner wants to see again; oldest first within."""
     learners = learners if learners is not None else default_learners()
     root = root or recordings_dir()
     out = []
@@ -195,7 +197,8 @@ def pending_sessions(
             continue
         if needs_digest(d, store, learners) and not being_written(d):
             out.append(d)
-    return out
+    known = store.ledger()["sessions"] if out else {}
+    return sorted(out, key=lambda d: (d.name in known, d.name))
 
 
 def digest_session(
@@ -564,15 +567,24 @@ def kept_bytes(store: KnowledgeStore, root: Path | None = None) -> int:
     """The EXTRACTED data: what stays when a video goes - the evidence (small pictures and sound snippets included) and
     the sessions' events and indexes. It has its own limit (``learn.keep_extracted_gb``), beside the video's."""
     root = root or recordings_dir()
-    total = 0
-    for base, pattern in ((store.root, "**/*"), (root, "*/*")):
-        for p in base.glob(pattern):
-            try:
-                if p.is_file() and not (base == root and p.suffix in MEDIA_SUFFIXES):
-                    total += p.stat().st_size
-            except OSError:  # replaced or tidied away meanwhile
-                continue
-    return total
+
+    def walk(folder: Path, skip: tuple[str, ...]) -> int:  # scandir: the size comes with the listing (Windows)
+        total = 0
+        try:
+            with os.scandir(folder) as entries:
+                for e in entries:
+                    try:
+                        if e.is_dir(follow_symlinks=False):
+                            total += walk(Path(e.path), skip)
+                        elif not e.name.endswith(skip):
+                            total += e.stat(follow_symlinks=False).st_size
+                    except OSError:  # replaced or tidied away meanwhile
+                        continue
+        except OSError:
+            return total
+        return total
+
+    return walk(store.root, ()) + walk(root, (*MEDIA_SUFFIXES, PRUNING_SUFFIX))
 
 
 def _waits_for_the_player(session: str, store: KnowledgeStore) -> bool:
@@ -594,6 +606,19 @@ def prune_order(sessions: list[Path], store: KnowledgeStore) -> list[Path]:
     )
 
 
+def _sweep_thinned(store: KnowledgeStore, learner: str) -> None:
+    """Picture files that were thinned on paper while somebody held them open (or the app ended in between)."""
+    for f in (store.root / "evidence" / learner).glob("*/*.zip"):
+        doc = store.evidence_doc(learner, f.parent.name)
+        items = doc.get("items", []) if doc is not None else []
+        named = any(i.get("file") == f.name for i in items)
+        if not named and any(i.get("why") == "thinned" for i in items):
+            try:
+                f.unlink(missing_ok=True)
+            except OSError:
+                log.info("pictures of %s are still in use", f.parent.name)
+
+
 def thin_pictures(store: KnowledgeStore, keep_gb: float, root: Path | None = None) -> list[str]:
     """Bring the extracted data under ``keep_gb`` by dropping picture sets - the only large part that repeats itself:
     always the oldest set of the map that has most of them, never below ``MIN_PICTURE_SETS`` per map. Numbers, routes,
@@ -601,6 +626,7 @@ def thin_pictures(store: KnowledgeStore, keep_gb: float, root: Path | None = Non
     Returns the files dropped (``<session>/<file>``)."""
     from .learners.trial_pictures import NAME
 
+    _sweep_thinned(store, NAME)
     over = kept_bytes(store, root) - int(keep_gb * 1e9)
     if over <= 0:
         return []
@@ -628,7 +654,8 @@ def thin_pictures(store: KnowledgeStore, keep_gb: float, root: Path | None = Non
         try:
             (store.evidence_dir(NAME, session) / name).unlink(missing_ok=True)
         except OSError:
-            log.info("pictures of %s are in use", session)
+            log.info("pictures of %s are in use: they go next time", session)
+            over -= size  # (as good as gone: another set must not pay for it)
             continue
         over -= size
         dropped.append(f"{session}/{name}")
@@ -718,7 +745,7 @@ def prune_media(
             ledger["sessions"][d.name]["media"] = False  # informational: readers ask the disk (_has_media)
         return freed
 
-    order = prune_order(sessions, store)
+    order = prune_order([d for d in sessions if _has_media(d)], store)
     try:
         for d in order:
             if total <= budget:

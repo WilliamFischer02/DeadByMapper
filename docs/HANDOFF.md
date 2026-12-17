@@ -15,6 +15,19 @@ what's next, what we need from the user. Details go in DECISIONS.md, ROADMAP.md 
 
 ---
 
+## 2026-12-17 (14:00) - M18 - what stays when a video goes: small pictures and camera motion; three storage limits
+**Asked:** 50 GB for video alone, 15 GB for extracted data, 5 GB for models / training; extract everything light that can be extracted; list and start
+on modern matching / positioning tools; a flow chart of the workflows (made, a private page of the owner's).
+**Built:** learners `trial_pictures` (4-12 MB a match) and `camera_motion` (0.1-0.4 MB); `learn.keep_extracted_gb` + `digest.thin_pictures`; video goes in the order
+placed, unplaced, 10 newest last; sessions nobody digested yet come before old ones a new learner wants again. Plan of tools: `docs/research/2026-12-17/stack.md`.
+**Review:** one BLOCK (a sacrifice misread as "injured" reopened the pictures), fixed in `lasting_windows`; checked on 72 recorded trials: 83 % of the playable
+minutes are kept, the first / last pictures of 70 trials looked at, no result screen, menu or name in them.
+**After the update:** every old session with video is digested again by the two new learners (about 45-65 sessions, 0.5-1.5 min each, about an hour between trials). Until a
+session is through, its video is not deleted.
+**Next:** (1) the LoMa / MegaLoc bench (branch `m18/matchers`); (2) compress `events.jsonl` once the video is gone (14 -> about 1.2 MB a match; readers: replayer,
+playback, digest, worker) - from about 480 matches on the pictures would otherwise pay for the events; (3) one sighting of a fixed building -> metres.
+**Open:** nothing uses the 5 GB yet. A trial whose player never walks 7 of 10 s after an unhook keeps no pictures from there on (2026-11-10_224642: 175 of 666 s).
+
 ## 2026-12-17 (00:30) - M17 - live scan, first real errors in metres, "how many matches until ready", fixed buildings come back
 **Asked:** depth and 3-D geometry from the recordings, better map rebuilding, "how many games am I away from an accurate-detection-capable map",
 the live picture projected on the terrain. One hour, owner away.

@@ -469,3 +469,5 @@ quit, tell me the folder name." Recordings land in `%LOCALAPPDATA%\DeadByMapper\
 - A forecast inherits the faults of the data its pace was measured on: the routes of the old rigid tool made it 2-4 times too pessimistic.
 - Whose word a placement is must follow from the RESULT (the drawn line), not from a flag that each button sets: three reviews found four click paths that
   saved the program's own guess as the player's (`EditSession.is_guess`).
+- What is kept for good needs a stricter rule than what is only shown, and it fails closed: the sacrifice is read as "injured", a status that ends a ban must be backed by
+  something only the player can do (walking). Check such a rule on EVERY recording, at the edges of what it keeps (M18, the BLOCK).

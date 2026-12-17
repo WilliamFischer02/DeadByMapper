@@ -59,10 +59,43 @@ def test_a_last_hook_and_the_end_of_the_trial_are_never_kept():
     win = [(0, 100 * S)]
     assert tp.lasting_windows([], [st(5, "hooked")], 0, 103 * S) == []
     assert tp.lasting_windows(win, [], 0, 103 * S) == [(0, 95 * S)]
+    # the margin belongs to every window, not only to the last one (a window the Esc menu closed)
+    assert tp.lasting_windows([(0, 10 * S), (20 * S, 100 * S)], [], 0, 103 * S) == [(0, 5 * S), (20 * S, 95 * S)]
     saved = [st(20, "carried"), st(25, "hooked"), st(40, "injured")]
-    assert tp.lasting_windows(win, saved, 0, 103 * S) == [(0, 25 * S), (40 * S, 95 * S)]
+    got = tp.lasting_windows(win, saved, 0, 103 * S, _walking(103, 40, 60))
+    assert got == [(0, 23 * S), (40 * S, 95 * S)]
     # hooked and never anything else again: the result screen comes unannounced
-    assert tp.lasting_windows(win, [*saved, st(60, "hooked")], 0, 103 * S) == [(0, 25 * S), (40 * S, 60 * S)]
+    got = tp.lasting_windows(win, [*saved, st(60, "hooked")], 0, 103 * S, _walking(103, 40, 60))
+    assert got == [(0, 23 * S), (40 * S, 58 * S)]
+    # a hook read inside the margin does not give the margin back
+    assert tp.lasting_windows(win, [st(98, "hooked"), st(103, "escaped")], 0, 103 * S) == [(0, 95 * S)]
+
+
+def _walking(end_s: int, a: float, b: float) -> TrackSamples:
+    """Forward held from ``a`` to ``b`` seconds, nothing else."""
+    t = np.arange(0, end_s * 1000, 50, dtype=np.int64)
+    return TrackSamples(t, np.zeros_like(t), ((t >= a * 1000) & (t < b * 1000)).astype(t.dtype))
+
+
+def test_a_sacrifice_misread_as_injured_keeps_nothing():
+    """2026-11-10_224642: hooked, then "injured" read during the sacrifice, then the scoreboard."""
+
+    def st(t, s):
+        return {"kind": "status", "t_ns": int(t * S), "status": s}
+
+    tl = [st(580, "carried"), st(585.5, "hooked"), st(653.7, "injured"), st(669.1, "dead")]
+    win, end = [(0, int(666.1 * S))], int(669.1 * S)
+    for samples in (None, _walking(669, 0, 0), _walking(669, 0, 669)):  # even with the key held all the time
+        assert tp.lasting_windows(win, tl, 0, end, samples) == [(0, 578 * S)]
+    # off the hook for real, in a trial the player got out of: the trial goes on
+    tl = [st(580, "carried"), st(585.5, "hooked"), st(600, "injured"), st(669.1, "escaped")]
+    got = tp.lasting_windows(win, tl, 0, end, _walking(669, 600, 640))
+    assert got == [(0, int(583.5 * S)), (600 * S, int(661.1 * S))]
+    # ... and without a step of the player's own it stays closed
+    assert tp.lasting_windows(win, tl, 0, end, _walking(669, 0, 0)) == [(0, int(583.5 * S))]
+    # downed and picked up again, then killed on the ground: nothing after the last fall
+    tl = [st(100, "downed"), st(120, "injured"), st(500, "downed"), st(669.1, "dead")]
+    assert tp.lasting_windows(win, tl, 0, end, _walking(669, 120, 500)) == [(0, 498 * S)]
 
 
 # --------------------------------------------------------------------------- the learner on a drawn video
@@ -200,3 +233,59 @@ def test_extracted_data_over_its_limit_thins_the_best_covered_map_and_nothing_el
     assert gone["n"] == 0 and gone["file"] == "" and gone["why"] == "thinned"
     assert dg.thin_pictures(store, 0.0, root) == []  # two sets a map: as thin as it gets, whatever the limit
     assert (store.evidence_dir("bright", "s1") / "numbers.bin").exists()
+
+
+def test_a_picture_file_in_use_costs_no_other_set_and_goes_next_time(tmp_path, monkeypatch):
+    monkeypatch.setattr(dg, "MIN_PICTURE_SETS", 1)
+    store, root = KnowledgeStore(tmp_path / "know"), tmp_path / "rec"
+    root.mkdir()
+    size = 100_000
+    for sid in ("s1", "s2", "s3"):
+        (store.evidence_dir(tp.NAME, sid) / "trial_00.zip").write_bytes(b"x" * size)
+        item = {"kind": "pictures", "trial": 0, "map_id": "m.a", "n": 9, "bytes": size, "file": "trial_00.zip"}
+        store.write_evidence(tp.NAME, sid, 1, [item])
+    held = store.evidence_dir(tp.NAME, "s1") / "trial_00.zip"
+    unlink = type(held).unlink
+
+    def locked(self, missing_ok=False):
+        if self == held:
+            raise PermissionError("in use")
+        unlink(self, missing_ok=missing_ok)
+
+    limit = (dg.kept_bytes(store, root) - 0.5 * size) / 1e9
+    with monkeypatch.context() as m:
+        m.setattr(type(held), "unlink", locked)
+        assert dg.thin_pictures(store, limit, root) == []
+    assert held.exists() and (store.evidence_dir(tp.NAME, "s2") / "trial_00.zip").exists()
+    assert dg.thin_pictures(store, 1.0, root) == []
+    assert not held.exists()  # nothing names it any more: swept
+    assert (store.evidence_dir(tp.NAME, "s2") / "trial_00.zip").exists()
+
+
+def test_the_service_measures_and_thins_extracted_data_after_a_digest(tmp_path, monkeypatch):
+    from deadbymapper.core.bus import EventBus
+    from deadbymapper.core.clock import ManualClock
+    from deadbymapper.learning.service import LearnService
+
+    store, root = KnowledgeStore(tmp_path / "know"), tmp_path / "rec"
+    make_session(root, "a")
+    asked = []
+    monkeypatch.setattr(dg, "thin_pictures", lambda st, gb, r: asked.append(gb) or [])
+    kw = {"store": store, "learners": [CountingLearner()], "root": root}
+    svc = LearnService(EventBus(synchronous=True), ManualClock(), **kw)
+    assert svc.step() is True and asked == []  # far below 15 GB
+    (store.evidence_dir("bright", "a") / "big.bin").write_bytes(b"x" * 20_000_000)
+    make_session(root, "b")
+    svc.keep_extracted_gb = 0.01
+    assert svc.step() is True and asked == [0.01]
+    assert svc.view().extracted_gb == 0.02
+
+
+def test_trials_just_played_come_before_old_ones_a_new_learner_wants_again(tmp_path):
+    store, root, ln = KnowledgeStore(tmp_path / "know"), tmp_path / "rec", CountingLearner()
+    for n in "ab":
+        dg.digest_session(make_session(root, n), store, [ln])
+    make_session(root, "c")
+    again = CountingLearner()
+    again.version = ln.version + 1
+    assert [d.name for d in dg.pending_sessions(store, [again], root)] == ["c", "a", "b"]

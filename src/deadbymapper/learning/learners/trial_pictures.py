@@ -41,33 +41,62 @@ MOVING_S = 1.0
 STILL_S = 4.0
 TURN_HALF_S = 0.07  # the camera's speed at a frame: mouse counts over +- this
 MOVE_KEYS = 0x0F  # K_FWD | K_BACK | K_LEFT | K_RIGHT (localization/track.py)
-END_MARGIN_S = 5.0  # cut off the end of the trial's last window, beyond playback's own margin
+END_MARGIN_S = 5.0  # cut off the end of EVERY window, beyond playback's own margin
+HOOK_LEAD_S = 2.0  # the game cuts to the hook camera 1.0-1.7 s before the HUD says "hooked"
+SURE_S = 30.0  # "healthy" / "injured" this close before the end of a trial nobody escaped from proves nothing
+HELPLESS = ("downed", "carried", "hooked")
 CHECK_EVERY = 10  # pictures between two checkpoints (a decoded second each)
 
 
 def lasting_windows(
-    windows: Sequence[tuple[int, int]], timeline: Sequence[dict[str, Any]], start_ns: int, end_ns: int
+    windows: Sequence[tuple[int, int]],
+    timeline: Sequence[dict[str, Any]],
+    start_ns: int,
+    end_ns: int,
+    samples: Any = None,
 ) -> list[tuple[int, int]]:
-    """``safe_video_windows`` made stricter for pictures that stay for good: nothing from being hooked until the next
-    own status that is not it, nothing from the last ``END_MARGIN_S``. After a last hook the game cuts to the result
-    screen seconds before anything reads it, and playback's 3 s let one such picture through (2026-12-14_202803)."""
+    """``safe_video_windows`` made stricter for pictures that stay for good. It fails closed:
+
+    * the last ``END_MARGIN_S`` of every window go (one result screen came through playback's 3 s, 2026-12-14_202803);
+    * from ``HOOK_LEAD_S`` before "hooked" nothing, until the HUD says healthy / injured AND the player then walked
+      (``playback.walked_on``). The sacrifice is misread as "injured" (4 of about 55 recorded trials);
+    * a trial that did not end in "escaped" ends where the player last went helpless (downed, carried or hooked)
+      without getting away again: in its last ``SURE_S`` a healthy / injured reading is not believed at all."""
     if not windows:
         return []
+    from ...ui.playback import walked_on
+
     status = sorted(
         (int(i["t_ns"]), str(i.get("status", "")))
         for i in timeline
         if i.get("kind") == "status" and i.get("t_ns") is not None and start_ns <= int(i["t_ns"]) <= end_ns
     )
+    escaped = any(st == "escaped" for _t, st in status)
+    sure_until = max(b for _a, b in windows) - int(SURE_S * 1e9)
+    lead = int(HOOK_LEAD_S * 1e9)
     cuts: list[tuple[int, int]] = []
-    since: int | None = None
+    helpless: int | None = None  # since when; None = on their own feet
+    hooked: int | None = None
     for t, st in status:
-        if st == "hooked":
-            since = t if since is None else since
-        elif since is not None:
-            cuts.append((since, t))
-            since = None
-    cuts.append((since if since is not None else max(b for _a, b in windows) - int(END_MARGIN_S * 1e9), end_ns + 1))
-    out = [(int(a), int(b)) for a, b in windows]
+        if st in HELPLESS:
+            helpless = t if helpless is None else helpless
+            if st == "hooked" and hooked is None:
+                hooked = t
+        elif (
+            st in ("healthy", "injured")
+            and helpless is not None
+            and (escaped or t <= sure_until)
+            and samples is not None
+            and walked_on(samples, (t - start_ns) / 1e9)
+        ):
+            if hooked is not None:
+                cuts.append((hooked - lead, t))
+            helpless = hooked = None
+    last = hooked if escaped else helpless
+    if last is not None:
+        cuts.append((last - lead, end_ns + 1))
+    margin = int(END_MARGIN_S * 1e9)
+    out = [(int(a), int(b) - margin) for a, b in windows if b - margin > a]
     for ca, cb in cuts:
         out = [p for a, b in out for p in ((a, min(b, ca)), (max(a, cb), b)) if p[1] > p[0]]
     return sorted(out)
@@ -211,7 +240,7 @@ class TrialPicturesLearner:
                 "file": "",
             }
             items.append(item)
-            windows = lasting_windows(safe_video_windows(timeline, a, b, samples), timeline, a, b)
+            windows = lasting_windows(safe_video_windows(timeline, a, b, samples), timeline, a, b, samples)
             picked = pick_frames(
                 ts_ns,
                 windows,
