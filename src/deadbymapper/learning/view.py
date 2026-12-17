@@ -32,6 +32,9 @@ class MapProgress:
     stale: bool = False  # the last rebuild failed: this is what was known before
     # what the training bar is computed from (learning/readiness.py): the same entry, in its terms
     basis: ReadinessInput | None = field(default=None, compare=False)
+    # its trials NOT placed by hand ("<session>#<i>", oldest first): what the forecast may suggest placing
+    unplaced: tuple[str, ...] = field(default=(), compare=False)
+    placed_keys: tuple[str, ...] = field(default=(), compare=False)  # its trials placed by hand
 
     def line(self) -> str:
         """One plain sentence for the player."""
@@ -68,6 +71,20 @@ def map_progress(section: dict[str, Any], *, min_trials: int = 2) -> tuple[MapPr
                 waiting_for=str(k.get("waiting_for") or ""),
                 stale=bool(k.get("stale")),
                 basis=input_from_entry(str(map_id), k, has_outline=True),
+                unplaced=tuple(
+                    sorted(
+                        str(key)
+                        for key, a in (k.get("alignments") or {}).items()
+                        if str((a or {}).get("source") or "") != "manual"
+                    )
+                ),
+                placed_keys=tuple(
+                    sorted(
+                        str(key)
+                        for key, a in (k.get("alignments") or {}).items()
+                        if str((a or {}).get("source") or "") == "manual"
+                    )
+                ),
             )
         )
     return tuple(out)
