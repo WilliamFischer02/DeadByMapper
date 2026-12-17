@@ -28,8 +28,12 @@ knowledge/ledger.json, metrics.json                                 provenance +
   raw media is pruned once every learner has seen them and the total exceeds `settings.learn.keep_media_gb`
   (default 10 GB, about 20 trials at ~0.5 GB each). Events and evidence stay.
 - **Which video goes first** (`digest.prune_order`): sessions with nothing left for the player to do (route placed, or no
-  trial), then the ones still waiting to be placed, the 10 newest last; oldest first within each. The budget covers
-  EVERYTHING the app keeps (`digest.kept_bytes`: evidence, small pictures, events), 40 % of it is always left for video.
+  trial), then the ones still waiting to be placed, the 10 newest last; oldest first within each. That
+  budget is for video and sound ALONE (the owner, 2026-12-17: 50 GB of video, 15 GB of extracted data, 5 GB for training).
+- **Extracted data has its own limit** (`learn.keep_extracted_gb`, 15 GB; `digest.kept_bytes`): above it picture sets are
+  thinned, the oldest of the map that has most, never below 6 per map (`digest.thin_pictures`). Numbers are never dropped.
+- **Motion seen by the camera stays too** (`learners/camera_motion.py`): turn, speed signs and picture quality for every
+  stored frame pair, about 15 a second. It needs the full-rate video, so it cannot be made from the small pictures later.
 - **Small pictures of every trial stay for good** (`learners/trial_pictures.py`): about one 640 px WebP a second of the
   player's own trial picture, names blacked out, chosen where the camera is slowest. Before this nothing that showed what
   a map LOOKS like outlived the video, so recognising fixed buildings could only ever use the last ~100 trials.

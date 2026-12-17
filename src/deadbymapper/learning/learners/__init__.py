@@ -11,6 +11,7 @@ Extraction order comes from each learner's ``requires``, not from the order here
 | ``mouse_yaw`` | localization | degrees of camera turn per mouse count |
 | ``trial_tracks`` | localization | the routes walked and where the player stopped to interact |
 | ``trial_pictures`` | lead | small pictures of every trial, kept after the full video is deleted |
+| ``camera_motion`` | lead | the camera's turn and the scenery's movement, per stored frame pair (raw numbers) |
 | ``leg_review`` | localization | why the counted path missed the generators the player moved (Routes page) |
 | ``leg_footage`` | localization | the stored picture of the stretches ``leg_review`` found wrong (evidence) |
 """

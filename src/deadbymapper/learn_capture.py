@@ -434,6 +434,7 @@ class LearnCapture:
             session=app.digest.active_session or "",
             recorded_min=round(stats.frames / max(app.settings.learn.video_fps, 1e-6) / 60.0, 1) if stats else 0.0,
             media_gb=d.media_gb,
+            extracted_gb=d.extracted_gb,
             sessions_digested=d.sessions_digested,
             sessions_pending=d.sessions_pending,
             auto=app.digest.auto,

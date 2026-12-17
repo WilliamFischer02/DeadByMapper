@@ -104,7 +104,8 @@ class LearnView:
     need_gb: float = 0.0  # ... and the floor below which learn mode does not write
     session: str = ""  # current session folder name
     recorded_min: float = 0.0  # minutes of video in the current session
-    media_gb: float = 0.0  # on disk now: raw media (pruned automatically after digestion) + what is kept for good
+    media_gb: float = 0.0  # raw media currently on disk (pruned automatically after digestion)
+    extracted_gb: float = 0.0  # what was extracted from all trials so far and stays (its own limit)
     sessions_digested: int = 0
     sessions_pending: int = 0
     auto: bool = True  # pending sessions are learned by themselves (False: replay, learn.auto_digest off)

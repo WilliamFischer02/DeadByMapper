@@ -172,6 +172,7 @@ def learn_view_dict(lv: LearnView) -> dict[str, Any]:
         "session": lv.session,
         "recordedMin": round(lv.recorded_min, 1),
         "mediaGb": round(lv.media_gb, 2),
+        "extractedGb": round(lv.extracted_gb, 2),
         "digested": lv.sessions_digested,
         "pending": lv.sessions_pending,
         "trials": lv.trials_learned,

@@ -48,6 +48,7 @@ class DigestView:
     sessions_pending: int = 0
     trials_learned: int = 0
     media_gb: float = 0.0
+    extracted_gb: float = 0.0
     state: str = "idle"  # "idle" | "waiting" | "digesting" | "error"
     detail: str = ""
     topics: tuple[LearnTopic, ...] = ()
@@ -91,6 +92,7 @@ class LearnService(Service):
         learners: list[Learner] | None = None,
         root: Path | None = None,
         keep_media_gb: float = 10.0,
+        keep_extracted_gb: float = 15.0,
         auto: bool = True,
         busy: Callable[[], bool] | None = None,
         poll_s: float = 5.0,
@@ -103,6 +105,7 @@ class LearnService(Service):
         self.learners = learners if learners is not None else dg.default_learners()
         self.root = root
         self.keep_media_gb = keep_media_gb
+        self.keep_extracted_gb = keep_extracted_gb
         self._kept_bytes: int | None = None  # what stays beside the raw media (``_measure_kept``)
         self.auto = auto
         self.busy = busy or (lambda: False)
@@ -229,20 +232,14 @@ class LearnService(Service):
         self._last_gain = tuple(report.gains)
         protect = (self.active_session,) if self.active_session else ()
         try:
-            pruned = dg.prune_media(
-                self.store,
-                self.keep_media_gb,
-                self.learners,
-                self.root,
-                protect=protect,
-                also_kept=self._measure_kept(),
-            )
+            pruned = dg.prune_media(self.store, self.keep_media_gb, self.learners, self.root, protect=protect)
         except OSError:  # the ledger is busy this instant: prune after the next digest
             log.warning("could not prune recordings this time", exc_info=True)
             pruned = []
         if pruned:
             log.info("pruned raw media of %d digested session(s)", len(pruned))
         self._discard_empty()
+        self._thin_extracted()
         self._refresh("idle", "")
         done = f"Learned from {name}" if name else "Knowledge rebuilt"
         if report.errors:
@@ -362,9 +359,19 @@ class LearnService(Service):
             log.warning("could not tidy the recordings folder", exc_info=True)
 
     def _measure_kept(self) -> int:
-        """Bytes of what stays for good; measured once per digest (a walk of the evidence folder)."""
+        """Bytes of extracted data; measured once per digest (a walk of the evidence folder)."""
         self._kept_bytes = dg.kept_bytes(self.store, self.root)
         return self._kept_bytes
+
+    def _thin_extracted(self) -> None:
+        try:
+            if self._measure_kept() > self.keep_extracted_gb * 1e9:
+                gone = dg.thin_pictures(self.store, self.keep_extracted_gb, self.root)
+                if gone:
+                    log.info("extracted data over its limit: thinned %d picture set(s)", len(gone))
+                    self._measure_kept()
+        except OSError:
+            log.warning("could not thin the extracted data this time", exc_info=True)
 
     def _refresh(self, state: str, detail: str) -> None:
         with self._lock:
@@ -380,14 +387,15 @@ class LearnService(Service):
         trials = int(self.store.section("sessions").get("trials", 0))
         try:
             kept = self._kept_bytes if self._kept_bytes is not None else self._measure_kept()
-            gb = (dg.media_bytes(self.root) + kept) / 1e9
+            gb = dg.media_bytes(self.root) / 1e9
         except OSError:
-            gb = 0.0
+            gb, kept = 0.0, self._kept_bytes or 0
         view = DigestView(
             sessions_digested=digested,
             sessions_pending=pending,
             trials_learned=trials,
             media_gb=round(gb, 2),
+            extracted_gb=round(kept / 1e9, 2),
             state=state,
             detail=detail,
             topics=topics_of(self.store, self.learners, self._levels),

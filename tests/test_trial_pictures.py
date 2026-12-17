@@ -158,15 +158,31 @@ def test_placed_trials_go_before_waiting_ones_and_the_newest_last(tmp_path, monk
     assert dg.prune_media(store, size * 0.8 / 1e9, [ln], root) == ["c"]
 
 
-def test_what_is_kept_for_good_counts_against_the_budget_but_never_takes_all_of_it(tmp_path):
+def test_the_video_budget_is_for_video_and_extracted_data_is_measured_beside_it(tmp_path):
     store, root, ln = KnowledgeStore(tmp_path / "know"), tmp_path / "rec", CountingLearner()
     for n in "ab":
         dg.digest_session(make_session(root, n), store, [ln])
     size = dg.media_bytes(root)
-    kept = dg.kept_bytes(store, root)
     on_disk = sum(p.stat().st_size for top in (store.root, root) for p in top.rglob("*") if p.is_file())
-    assert kept == on_disk - size
-    budget = size * 1.2 / 1e9
-    assert dg.prune_media(store, budget, [ln], root) == []
-    assert dg.prune_media(store, size * 3 / 1e9, [ln], root, also_kept=10 * size) == []  # 40 % of it is still video's
-    assert dg.prune_media(store, budget, [ln], root, also_kept=int(size * 0.5)) == ["a"]
+    assert dg.kept_bytes(store, root) == on_disk - size
+    (store.evidence_dir("bright", "a") / "big.bin").write_bytes(b"x" * (3 * size))
+    assert dg.prune_media(store, size * 1.2 / 1e9, [ln], root) == []  # extracted data never costs a video
+
+
+def test_extracted_data_over_its_limit_thins_the_best_covered_map_and_nothing_else(tmp_path, monkeypatch):
+    monkeypatch.setattr(dg, "MIN_PICTURE_SETS", 2)
+    store, root = KnowledgeStore(tmp_path / "know"), tmp_path / "rec"
+    root.mkdir()
+    size = 100_000
+    for sid, map_id in (("s1", "m.a"), ("s2", "m.b"), ("s3", "m.a"), ("s4", "m.a"), ("s5", "m.a"), ("s6", "m.b")):
+        (store.evidence_dir(tp.NAME, sid) / "trial_00.zip").write_bytes(b"x" * size)
+        item = {"kind": "pictures", "trial": 0, "map_id": map_id, "n": 9, "bytes": size, "file": "trial_00.zip"}
+        store.write_evidence(tp.NAME, sid, 1, [item])
+    (store.evidence_dir("bright", "s1") / "numbers.bin").write_bytes(b"x" * size)
+    assert dg.thin_pictures(store, 1.0, root) == []
+    limit = (dg.kept_bytes(store, root) - 1.5 * size) / 1e9
+    assert dg.thin_pictures(store, limit, root) == ["s1/trial_00.zip", "s3/trial_00.zip"]
+    gone = store.evidence_doc(tp.NAME, "s1")["items"][0]
+    assert gone["n"] == 0 and gone["file"] == "" and gone["why"] == "thinned"
+    assert dg.thin_pictures(store, 0.0, root) == []  # two sets a map: as thin as it gets, whatever the limit
+    assert (store.evidence_dir("bright", "s1") / "numbers.bin").exists()

@@ -292,6 +292,7 @@ class App:
             self.clock,
             store=self.knowledge,
             keep_media_gb=settings.learn.keep_media_gb,
+            keep_extracted_gb=settings.learn.keep_extracted_gb,
             auto=mode == "live" and settings.learn.auto_digest and not self.recorder_mode,
             busy=self._trial_in_progress,
             on_digested=self._on_knowledge_changed,
