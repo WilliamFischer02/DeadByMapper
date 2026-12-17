@@ -180,9 +180,7 @@ def test_the_card_data_from_a_map_layout_section_names_an_unplaced_route():
     prog = map_progress(section)
     assert prog[0].unplaced == ("2026-12-16_204650#0",)
     inputs = [p.basis for p in prog if p.basis is not None]
-    d = forecast_dict(
-        forecast(inputs, training_pace(prog), MAPS[:5], unplaced={p.map_id: p.unplaced for p in prog})
-    )
+    d = forecast_dict(forecast(inputs, training_pace(prog), MAPS[:5], unplaced={p.map_id: p.unplaced for p in prog}))
     assert d["action"]["key"] == "2026-12-16_204650#0"
     assert "16 Dec, 20:46" in d["action"]["text"] == f"Place the route of {MAPS[0]}, 16 Dec, 20:46"
     assert sum(b["chance"] for b in d["bars"]) == pytest.approx(1.0, abs=1e-3)
