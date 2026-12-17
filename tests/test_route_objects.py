@@ -347,3 +347,31 @@ def test_the_players_marks_are_visits_and_empty_fields_mean_not_known():
     stops = ((0.0, 1.0, "generator"),)
     marked = RouteInput(t, x, y, length, (), stops, counter=((0.0, 5), (tb + 0.5, 4)), marks=((tb, "generator"),))
     assert [g.visits for g in ro.group(marked)] == [(0.0, tb)]
+
+
+def test_going_back_and_forth_between_two_generators_corrects_the_drift_once():
+    """A, B, A again (the route drifted 6 m on the way), B again (no drift since): the first return already moved B and
+    the trail. Correcting B's whole 6 m again drew the trail past B (review of M16, finding 6)."""
+    model, bus = _model()
+    there, back = loop((30.0, 0.0), 120.0, (6.0, 0.0)), loop((6.0, 0.0), 120.0, (36.0, 0.0))
+    t, x, y, _length = route([(0.0, 0.0), (30.0, 0.0), *there, *back, (36.0, 1.0)])
+    b1 = at(t, x, y, 30.0, 0.0)
+    a2 = at(t, x, y, 6.0, 0.0, after=b1 + 5.0)
+    b2 = at(t, x, y, 36.0, 0.0, after=a2 + 5.0)
+    for i, tt in enumerate(t):
+        ns = int(tt * S) + S
+        bus.publish(
+            PoseEstimate(
+                ts_ns=ns, status=PoseStatus.NO_FIX, x=float(x[i]), y=float(y[i]), relative=True, display="none"
+            )
+        )
+        if i == 0 or tt in (b1, a2, b2):
+            bus.publish(InteractionObserved(ts_ns=ns + S // 10, kind=InteractionKind.GENERATOR, active=True))
+            bus.publish(InteractionObserved(ts_ns=ns + S // 2, kind=InteractionKind.GENERATOR, active=False))
+    snap = model.snapshot()
+    a, b = snap.discovered
+    assert (a.visits, b.visits) == (2, 2) and (a.rx, b.rx) == (0.0, 30.0)
+    at_b1 = min(snap.seg_trail, key=lambda p: abs(p[2] - b.first_walked_m))
+    assert b.lx == pytest.approx(36.0, abs=0.1)
+    assert at_b1[0] <= b.lx + 0.1  # 39.7 before: the trail ran 3.7 m past the generator
+    assert at_b1[0] == pytest.approx(b.lx, abs=1.5)
