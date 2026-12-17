@@ -56,7 +56,7 @@ Card {
         }
 
         // ---- the next match: the chance it lands on a map at each stage
-        Text { visible: fc.bars.length > 0; height: 16; verticalAlignment: Text.AlignVCenter; text: "YOUR NEXT MATCH LANDS ON A MAP THAT IS"; color: theme.textMute; font.family: theme.font; font.pixelSize: 11; font.letterSpacing: 1.3; font.weight: Font.DemiBold }
+        Text { visible: fc.bars.length > 0; width: parent.width; height: 16; elide: Text.ElideRight; verticalAlignment: Text.AlignVCenter; text: width < 330 ? "YOUR NEXT MAP IS" : "YOUR NEXT MATCH LANDS ON A MAP THAT IS"; color: theme.textMute; font.family: theme.font; font.pixelSize: 11; font.letterSpacing: 1.3; font.weight: Font.DemiBold }
         Column {
             width: parent.width
             spacing: 4
@@ -82,7 +82,7 @@ Card {
                         id: track
                         x: lab.width + 8
                         y: 5
-                        width: Math.max(40, Math.min(360, parent.width - x - 52))
+                        width: Math.max(40, Math.min(360, parent.width - x - 60))
                         height: 6
                         radius: 3
                         color: theme.surface2
@@ -98,7 +98,7 @@ Card {
                     }
                     Text {
                         x: track.x + track.width + 8  // beside its bar: a wide card does not part a number from it
-                        width: 44
+                        width: 52
                         height: 16
                         horizontalAlignment: Text.AlignRight
                         verticalAlignment: Text.AlignVCenter

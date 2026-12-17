@@ -51,6 +51,7 @@ CONFIRM_ANGLE_DEG = 12.0  # ... and this far apart as seen from the cell (walkin
 FADE_S = 45.0
 CARD = True  # the own-character box as an upright card from the current frame (rule 4 as changed 2026-12-17)
 CARD_FEATHER_PX = 9
+CARD_TOP = 0.25  # the card starts above the character box: it covers the strip the box hides between floor and screen
 REBUILD_S = 1.0  # the tone is rebuilt at most this often (it changes slowly; the rebuild costs ~10 ms)
 SAT_MAX = 8.0  # |channel - grey| kept: no hue survives
 TONE_DEV_MAX = 4.0  # |cell - its neighbourhood| kept: nothing smaller than the neighbourhood stands out
@@ -428,6 +429,7 @@ class ScanRenderer:
         if self._card is None or self._card[0] != (ph, pw):
             x0, y0, x1, _y1 = HIDDEN_BOXES[0]
             m = np.zeros((ph, pw), np.uint8)
+            y0 = min(y0, CARD_TOP)
             m[int(y0 * ph) :, int(x0 * pw) : int(math.ceil(x1 * pw))] = 255
             m[usable_mask(ph, pw, HIDDEN_BOXES[1:]) == 0] = 0
             soft = cv2.blur(cv2.erode(m, np.ones((9, 9), np.uint8)), (CARD_FEATHER_PX, CARD_FEATHER_PX))
