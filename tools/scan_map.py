@@ -174,6 +174,10 @@ def stage_depth(session: str, out: Path, model: Path, every_s: float, trial: int
                     print("the game started: stopping", flush=True)
                     sd.close()
                     return _save_depth(out, session, times, grays, disps)
+                for _ in range(12):  # memory is shared with other jobs: wait a minute for it before giving up
+                    if free_gb() >= 2.5:
+                        break
+                    time.sleep(5)
                 if free_gb() < 2.5:
                     print("memory low: stopping", flush=True)
                     sd.close()
@@ -264,7 +268,7 @@ def ground_scale(zm: np.ndarray, mask: np.ndarray, cam: sm.Camera) -> float | No
 # ------------------------------------------------------------------------------------------------- scan
 def build(P: dict, D: dict, cam: sm.Camera, scale_mode: str, *, head_noise: np.ndarray | None = None,
           t_range: tuple[float, float] | None = None, grid: sm.ScanGrid | None = None, stats: dict | None = None,
-          fixed_scale: float | None = None) -> sm.ScanGrid:  # fmt: skip
+          fixed_scale: float | None = None, keep_t=None) -> sm.ScanGrid:  # fmt: skip
     mask = valid_mask(H, W)
     vs, us = np.mgrid[4:H:6, 4:W:6]
     sel = mask[vs, us]
@@ -274,6 +278,8 @@ def build(P: dict, D: dict, cam: sm.Camera, scale_mode: str, *, head_noise: np.n
     st = stats if stats is not None else {}
     for k in range(len(t)):
         if t_range and not (t_range[0] <= t[k] < t_range[1]):
+            continue
+        if keep_t is not None and not keep_t(float(t[k])):
             continue
         d = disp[k].astype(np.float32)
         zm = 1.0 / np.maximum(d, 1e-3 * float(d.max()))
@@ -312,11 +318,13 @@ def build(P: dict, D: dict, cam: sm.Camera, scale_mode: str, *, head_noise: np.n
     return g
 
 
-def score(P: dict, g: sm.ScanGrid, mp, cam: sm.Camera, st: np.ndarray | None = None) -> dict:
+def score(
+    P: dict, g: sm.ScanGrid, mp, cam: sm.Camera, st: np.ndarray | None = None, walk_keep: np.ndarray | None = None
+) -> dict:
     """Walked cells must not be structure; generators (0.9 m ahead at the repair's start) and the published outer wall
     should be; the main building / shack boxes: structure share inside vs. outside."""
     st = g.state() if st is None else st
-    w = P["walked"]
+    w = P["walked"] if walk_keep is None else P["walked"] & walk_keep
     wx, wy = P["x"][w][::4], P["y"][w][::4]
     ws = sm.lookup(st, g, wx, wy)
     seen = ws > 0
@@ -350,11 +358,9 @@ def score(P: dict, g: sm.ScanGrid, mp, cam: sm.Camera, st: np.ndarray | None = N
         for s in mp.structures:
             if s.type not in ("main_building", "shack"):
                 continue
-            from matplotlib.path import Path as MPath
-
             jj, ii = np.nonzero(st > 0)
             cx, cy = g.x0 + (ii + 0.5) * g.cell_m, g.y0 + (jj + 0.5) * g.cell_m
-            inside = MPath(np.asarray(s.polygon_m)).contains_points(np.stack([cx, cy], 1))
+            inside = sm.inside_polygon(np.asarray(s.polygon_m, float), cx, cy)
             if inside.sum() < 5:
                 continue
             rows.append({"type": str(s.type), "seen_inside": int(inside.sum()),
@@ -398,9 +404,35 @@ def stage_scan(session: str, out: Path, scale_mode: str, trial: int, preview: bo
     tm = float(np.median(D["t"]))
     ga = build(P, D, cam, scale_mode, t_range=(-1, tm))
     gb = build(P, D, cam, scale_mode, t_range=(tm + 30, 1e9))
-    res["passes"] = sm.pass_agreement(ga.state(), gb.state())
     rb = build(P, D, cam, scale_mode, t_range=(tm + 30, 1e9), head_noise=rng.uniform(0, 360, len(D["t"])))
-    res["passes_control_random_bearing"] = sm.pass_agreement(ga.state(), rb.state())
+    for k in (1, 2, 4):  # 0.5 / 1 / 2 m cells: the pose is good to a few metres, not to a cell
+        res[f"passes_{k}"] = sm.pass_agreement(sm.coarse(ga, k).state(), sm.coarse(gb, k).state())
+        res[f"passes_{k}_control_random_bearing"] = sm.pass_agreement(
+            sm.coarse(ga, k).state(), sm.coarse(rb, k).state()
+        )
+    # pose error vs depth error (lane truth: the pose is good only near the player's points): frames and walked
+    # samples < 5 s from a player's point against > 15 s
+    at = np.asarray(sorted(a[0] for a in P["anchors"]))
+
+    def dt_anchor(tv):
+        return (
+            np.min(np.abs(np.asarray(tv, float)[..., None] - at[None, :]), axis=-1)
+            if len(at)
+            else np.full(np.shape(tv), 1e9)
+        )
+
+    dts = dt_anchor(P["t"])
+    for name, lo, hi in (("near_points_5s", -1.0, 5.0), ("far_points_15s", 15.0, 1e9)):
+
+        def keep(tv, lo=lo, hi=hi):
+            return lo <= float(dt_anchor(np.array([tv]))[0]) < hi
+
+        wk = (dts >= lo) & (dts < hi)
+        gn = build(P, D, cam, scale_mode, keep_t=keep)
+        gc = build(P, D, cam, scale_mode, keep_t=keep, head_noise=rng.uniform(0, 360, len(D["t"])))
+        res[name] = {"frames": int(sum(keep(v) for v in D["t"])), "score": score(P, gn, mp, cam, walk_keep=wk),
+                     "control_random_bearing": score(P, gc, mp, cam, walk_keep=wk)}  # fmt: skip
+    res["coverage"] = {"views_hist": np.bincount(np.minimum(g.views[g.state() > 0], 5)).tolist()}
     res["anchor_residual_m"] = {"median": float(np.median(list(P["residual_m"].values()))),
                                 "p90": float(np.percentile(list(P["residual_m"].values()), 90))}  # fmt: skip
     (out / f"scan_{session}_{scale_mode}.json").write_text(json.dumps(res, indent=1, default=float), encoding="utf-8")

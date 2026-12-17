@@ -119,3 +119,13 @@ def test_controls_move_the_structure() -> None:
         assert (moved == 2).sum() == 1 and not np.array_equal(moved, st)
     # the square grid keeps map positions
     assert sm.lookup(st, sq, np.array([2.5]), np.array([1.5]))[0] == 2
+
+
+def test_coarse_sums_the_evidence() -> None:
+    g = sm.ScanGrid(0.0, 0.0, 4, 4, 0.5)
+    g.struct[0, 0] = 2.0
+    g.floor[1, 1] = 1.0
+    g.views[0, 1] = 3
+    c = sm.coarse(g, 2)
+    assert (c.nx, c.ny, c.cell_m) == (2, 2, 1.0)
+    assert c.struct[0, 0] == 2.0 and c.floor[0, 0] == 1.0 and c.views[0, 0] == 3

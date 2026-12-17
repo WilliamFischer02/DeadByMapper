@@ -282,6 +282,21 @@ def near_state(
     return out
 
 
+def inside_polygon(poly: F64, x: F64, y: F64) -> NDArray[np.bool_]:
+    """Even-odd point-in-polygon for many points."""
+    x, y = np.asarray(x, np.float64), np.asarray(y, np.float64)
+    out = np.zeros(x.shape, bool)
+    n = len(poly)
+    for k in range(n):
+        x1, y1 = poly[k]
+        x2, y2 = poly[(k + 1) % n]
+        cross = (y1 > y) != (y2 > y)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            xi = x1 + (y - y1) * (x2 - x1) / (y2 - y1)
+        out ^= cross & (x < xi)
+    return out
+
+
 def transformed(st: NDArray[np.int8], how: str) -> NDArray[np.int8]:
     """A control that knows nothing about where things are: the finished grid mirrored or turned (about its centre;
     the grid must be square for "rot90" - pad it with ``square``)."""
@@ -307,6 +322,22 @@ def square(grid: ScanGrid) -> ScanGrid:
     g.views[oj : oj + grid.ny, oi : oi + grid.nx] = grid.views
     g.x0 = grid.x0 - oi * grid.cell_m
     g.y0 = grid.y0 - oj * grid.cell_m
+    return g
+
+
+def coarse(grid: ScanGrid, k: int) -> ScanGrid:
+    """The same evidence in cells ``k`` times larger (sums; height = max; views = max): for comparisons that the
+    pose error (metres) would otherwise decide cell by cell."""
+    ny, nx = grid.ny // k, grid.nx // k
+    g = ScanGrid(grid.x0, grid.y0, nx, ny, grid.cell_m * k)
+
+    def pool(a: F64, how: str) -> F64:
+        b = a[: ny * k, : nx * k].reshape(ny, k, nx, k)
+        return b.sum(axis=(1, 3)) if how == "sum" else b.max(axis=(1, 3))
+
+    g.floor, g.struct, g.free = pool(grid.floor, "sum"), pool(grid.struct, "sum"), pool(grid.free, "sum")
+    g.hmax = pool(grid.hmax, "max")
+    g.views = pool(grid.views, "max").astype(np.int32)
     return g
 
 
