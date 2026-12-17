@@ -8,12 +8,15 @@ from __future__ import annotations
 
 import math
 import time
+from dataclasses import replace
 from itertools import pairwise
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
+from deadbymapper.localization import route_edit as re_
 from deadbymapper.localization.route_edit import Anchor, Proposal, RouteEdit
 from deadbymapper.ui import route_editor as red
 
@@ -267,7 +270,7 @@ def test_a_route_nobody_placed_opens_on_the_best_guess_and_keeps_the_players_key
     )
     v = s.view()
     assert v["origin"] == "proposal" and v["placement"]["x0"] == 30 and not v["dirty"]
-    assert v["proposals"][0]["word"] == "fairly sure" and v["proposals"][0]["active"]
+    assert v["proposals"][0]["word"] == "a guess" and v["proposals"][0]["active"]  # 0.7: right 40 % (placer bench)
     s.apply("add_key", {"t": 5.0})
     s.apply("proposal", {"i": 1})
     assert s.edit.x0 == 60 and len(s.edit.anchors) == 1 and s.view()["undoWords"] == "Undo: use guess 2"
@@ -430,7 +433,7 @@ def test_a_guess_is_one_calm_line_until_the_player_touches_a_piece_then_only_its
     s = _session(data)  # nobody placed it: it opens where it starts (a guess)
     s.set_opening(RouteEdit(80.0, 70.0, 0.0, 1.0))  # half of it off the map
     v = s.view()
-    assert v["issues"] == [] and v["guessLine"].startswith("A guess. Put two keyframes on each piece")
+    assert v["issues"] == [] and v["guessLine"].startswith("A guess. Put two or three keyframes on each piece")
     assert v["links"][0]["label"] == "Carried 3 s"  # no metres: the pieces lie where they happen to lie
     assert v["links"][0]["ok"] is True and v["links"][0]["known"] is False
     s.apply("add_key", {"t": 20.0})  # a keyframe in piece 2
@@ -582,3 +585,348 @@ def test_a_saved_route_opens_as_saved_even_when_its_keyframes_would_size_it():
     assert not v["dirty"] and v["placement"]["scale"] == 1.0 and v["autoSize"] is False
     s.apply("reset", {"target": "route"})
     assert not s.view()["dirty"]
+
+
+def test_share_words_never_overclaim():
+    """Lane placer round 2, calibrated shares on 600 cases: below 0.2 right 3 %, 0.2-0.5 31 %, 0.5-0.8 75 %, 0.8 and
+    more 51 %: two words, never "likely" or "sure"; "fits your keyframes" only as a measured fact."""
+    assert [red.share_word(x) for x in (0.95, 0.8, 0.5, 0.49, 0.1)] == ["a guess"] * 3 + ["a wild guess"] * 2
+    assert red.share_word(0.1, 1.2) == "fits your keyframes within 2 m" and red.share_word(0.9, 8.0) == "a guess"
+    words = " ".join(red.share_word(x / 20, f) for x in range(21) for f in (None, 0.5, 9.0))
+    assert "sure" not in words and "likely" not in words
+
+
+def test_a_guess_that_passes_through_the_players_keyframes_says_so_as_a_fact():
+    s = _session()
+    key = Anchor(5.0, "point", 40.0, 30.0)
+    s.apply("add_key", {"t": 5.0})
+    far = Proposal(RouteEdit(70.0, 40.0, 90.0, 1.0, (key,)), 0.9)
+    s.set_proposals((far,))
+    fit = s.proposal_fit[0]
+    assert fit is not None
+    word = s.view()["proposals"][0]["word"]
+    assert word == (f"fits your keyframes within {max(1, math.ceil(fit))} m" if fit <= red.FITS_KEYS_M else "a guess")
+
+
+_LATE = (Proposal(RouteEdit(70.0, 40.0, 90.0), 0.85), Proposal(RouteEdit(20.0, 20.0, 0.0), 0.1))
+
+
+def test_a_late_placement_lands_by_itself_only_on_an_untouched_route_with_nothing_to_undo():
+    s = _session()
+    s.looking = True
+    assert s.view()["guessLine"] == red.LOOKING_LINE  # one calm line while it is worked out
+    assert s.set_proposals(_LATE) is True
+    s.looking = False
+    v = s.view()
+    assert v["origin"] == "proposal" and v["placement"]["x0"] == 70.0 and v["fitSeq"] == 1
+    assert s.undo_stack == [] and not v["canUndo"] and not v["dirty"]
+    # ... and our own guess is not saved with one click: the player changes it or vouches for it
+    assert v["canSave"] is False and v["canAccept"] is True
+    s.apply("accept")
+    v = s.view()
+    assert v["canSave"] is True and v["canAccept"] is False and s.undo_stack == []
+
+
+@pytest.mark.parametrize("first", ["touch", "add_key", "guide_start", "transform"])
+def test_a_late_placement_after_any_interaction_only_fills_the_cards(first):
+    s = _session()
+    before = s.edit
+    args = (
+        {"t": 5.0} if first == "add_key" else {"target": "route", "dx": 0.0, "dy": 0.0} if first == "transform" else {}
+    )
+    s.apply(first, args)
+    moved = s.edit
+    assert s.set_proposals(_LATE) is False
+    v = s.view()
+    assert (s.edit.x0, s.edit.y0, s.edit.psi) == (moved.x0, moved.y0, moved.psi) and v["fitSeq"] == 0
+    assert len(v["proposals"]) == 2 and v["origin"] != "proposal"
+    assert (before.x0, before.y0) == (moved.x0, moved.y0) or first == "transform"
+
+
+def test_a_late_placement_in_the_middle_of_a_drag_moves_nothing():
+    s = _session()
+    s.apply("begin", {"words": "move the whole route"})
+    s.apply(
+        "transform",
+        {"target": "route", "rel": "gesture", "dx": 4.0, "dy": 0.0, "dpsi": 0.0, "k": 1.0, "px": 0.0, "py": 0.0},
+    )
+    mid = s.edit
+    assert s.set_proposals(_LATE) is False and s.edit == mid
+    s.apply(
+        "transform",
+        {"target": "route", "rel": "gesture", "dx": 8.0, "dy": 0.0, "dpsi": 0.0, "k": 1.0, "px": 0.0, "py": 0.0},
+    )
+    s.apply("end")
+    assert s.edit.x0 == pytest.approx(mid.x0 + 4.0) and s.view()["undoWords"] == "Undo: move the whole route"
+    assert s.view()["canSave"] is True  # a change of the player's may be saved
+
+
+def test_placements_that_agree_do_not_end_the_questions_while_a_piece_has_no_point_of_the_players():
+    """ask_next says None when the automatic placements agree; that does not make them right (shares under 0.5 on
+    real trials): a piece the player has not placed is still asked, in the page's own order."""
+    s = _session(saved=RouteEdit(10.0, 10.0, 0.0, 1.0), showable=((0.0, 30.0),), external_asker=True)
+    s.apply("guide_start")
+    assert s.set_question(s.guide_seq, None)
+    g = s.view()["guide"]
+    assert g["end"] != "good" and g["t"] >= 0.0 and g["blind"]
+
+
+def test_a_guesss_own_points_are_not_keyframes_and_the_players_word_replaces_one():
+    auto = tuple(Anchor(float(t), "point", 10.0 + t, 20.0, 4.0, None, "auto") for t in (5.0, 12.0, 20.0, 28.0))
+    s = _session()
+    assert s.set_proposals((Proposal(RouteEdit(30.0, 20.0, 0.0, 1.0, anchors=auto), 0.3),))
+    v = s.view()
+    autos = [a for a in v["anchors"] if a["source"] == "auto"]
+    assert autos and all(a["hidden"] for a in autos) and v["playerKeys"] == 0
+    t = autos[0]["t"]
+    s.apply("add_key", {"t": t})  # on the guess's own point: the player's keyframe replaces it
+    assert [a.source for a in s.edit.anchors if abs(a.t - t) < 0.01] == [red.DRAFT]
+
+
+# ---- a guess never argues with the player (lead, 2026-12-16: 30 hidden points held a wrong guess 150 m off two perfect
+# keyframes on a 300 m piece, strain 0.6, no warning)
+def _wander(carry: tuple[float, float] | None = None):
+    rng = np.random.default_rng(3)
+    n = 1200
+    t = np.arange(n) * 0.25
+    h = np.cumsum(rng.normal(0, 4, n))
+    x, y = np.cumsum(np.sin(np.radians(h))), np.cumsum(-np.cos(np.radians(h)))
+    gaps = (re_.Gap(carry[0], carry[1], "carry", 200.0),) if carry else ()  # far from its limit
+    return re_.RouteInput(t, x, y, np.arange(n) * 1.0, gaps)
+
+
+def _turned(inp, psi, x0, y0):
+    c, s = math.cos(math.radians(psi)), math.sin(math.radians(psi))
+    return c * inp.x - s * inp.y + x0, s * inp.x + c * inp.y + y0
+
+
+_BIG = np.array([(-600, -600), (900, -600), (900, 900), (-600, 900)], float)
+
+
+def _wrong_guess(inp):
+    gx, gy = _turned(inp, 25, 80, 20)
+    idx = np.linspace(60, len(inp.t) - 60, 30).astype(int)
+    auto = tuple(Anchor(round(float(inp.t[i]), 2), "point", float(gx[i]), float(gy[i]), 4.0, None, "auto") for i in idx)
+    s = red.EditSession("w#0", inp, True, _BIG, None, origin="centre")
+    assert s.set_proposals((Proposal(RouteEdit(80.0, 20.0, 25.0, 1.0, auto), 0.3),))
+    return s
+
+
+@pytest.mark.parametrize("k", [2, 3])
+def test_two_keyframes_at_the_truth_win_over_a_wrong_guess(k):
+    inp = _wander()
+    s = _wrong_guess(inp)
+    tx, ty = _turned(inp, 0, 50, 50)
+    for i in (100, 600, 1100) if k == 3 else (400, 800):
+        t = round(float(inp.t[i]), 2)
+        s.apply("add_key", {"t": t})
+        s.apply("move_anchor", {"t": t, "x": float(tx[i]), "y": float(ty[i]), "snap": False})
+    sol = s.solved()
+    assert float(np.median(np.hypot(sol.x - tx, sol.y - ty))) < 1.0  # 150 m before
+
+
+def test_keyframes_where_the_route_is_drawn_move_nothing():
+    inp = _wander(carry=(140.0, 150.0))
+    s = _wrong_guess(inp)
+    first = s.solved()
+    for t in (40.0, 100.0, 200.0):  # 1, 2 (piece 1), 3 (one in piece 2)
+        s.apply("add_key", {"t": t})
+        sol = s.solved()
+        assert float(np.max(np.hypot(sol.x - first.x, sol.y - first.y))) <= 0.5, t
+
+
+def test_the_only_keyframe_of_a_piece_dragged_10_m_moves_that_piece_10_m_and_nothing_else():
+    inp = _wander(carry=(140.0, 150.0))
+    s = _wrong_guess(inp)
+    (a0, a1), (b0, b1) = inp.pieces
+    s.apply("add_key", {"t": 200.0})
+    before = s.solved()
+    k = next(a for a in s.edit.anchors if a.source == red.DRAFT)
+    s.apply("move_anchor", {"t": k.t, "x": k.x + 10.0, "y": k.y, "snap": False})
+    sol = s.solved()
+    dx, dy = sol.x[b0:b1] - before.x[b0:b1], sol.y[b0:b1] - before.y[b0:b1]
+    assert np.allclose(dx, 10.0, atol=0.5) and np.allclose(dy, 0.0, atol=0.5)  # translated, its turn unchanged
+    assert float(np.max(np.hypot(sol.x[a0:a1] - before.x[a0:a1], sol.y[a0:a1] - before.y[a0:a1]))) <= 0.5
+
+
+def test_removing_a_keyframe_or_undo_gives_the_state_before():
+    inp = _wander(carry=(140.0, 150.0))
+    s = _wrong_guess(inp)
+    first = s.solved()
+    s.apply("add_key", {"t": 200.0})
+    k = next(a for a in s.edit.anchors if a.source == red.DRAFT)
+    s.apply("move_anchor", {"t": k.t, "x": k.x + 25.0, "y": k.y - 10.0, "snap": False})
+    s.apply("delete_anchor", {"t": k.t})
+    assert np.array_equal(s.solved().x, first.x) and np.array_equal(s.solved().y, first.y)
+    s.apply("undo")
+    s.apply("undo")
+    s.apply("undo")
+    assert np.array_equal(s.solved().x, first.x) and not s.undo_stack
+
+
+def test_holds_never_outvote_two_keyframes_after_many_generator_drags():
+    """The page's holds (generator drags in a touched piece) are dropped in a piece the player has put two keyframes
+    in, and never saved as the player's word (a hold on a stop must never be learned as an exact spot)."""
+    inp = _wander()
+    s = _wrong_guess(inp)
+    tx, ty = _turned(inp, 0, 50, 50)
+    st = s.state
+    holds = tuple(
+        Anchor(
+            round(float(inp.t[i]), 2),
+            "point",
+            float(s.solved().x[i]),
+            float(s.solved().y[i]),
+            red.SIGMA_HOLD,
+            None,
+            red.HOLD,
+        )
+        for i in range(50, 1150, 60)
+    )
+    s.state = replace(st, edit=replace(st.edit, anchors=st.edit.anchors + holds), handles=frozenset(h.t for h in holds))
+    s._cache = None
+    for i in (400, 800):
+        t = round(float(inp.t[i]), 2)
+        s.apply("add_key", {"t": t})
+        s.apply("move_anchor", {"t": t, "x": float(tx[i]), "y": float(ty[i]), "snap": False})
+    sol = s.solved()
+    assert float(np.median(np.hypot(sol.x - tx, sol.y - ty))) < 1.0
+    saved = s.save_args()["anchors"]
+    assert not any(a.get("source") == "player" for a in saved if round(a["t"], 2) in s.state.handles)
+
+
+@pytest.mark.parametrize("per_piece", [2, 3])
+def test_a_guess_of_the_right_shape_at_the_wrong_size_follows_the_keyframes_by_itself(per_piece):
+    """The solver takes the size as given: the page fits it from the player's keyframes (auto size, switched on by the
+    change that first lets two of them tell it). Right shape, 1.3 x too large, three pieces: after the last keyframe the
+    route is where the keyframes say, nothing pressed."""
+    rng = np.random.default_rng(3)
+    n = 1200
+    t = np.arange(n) * 0.25
+    h = np.cumsum(rng.normal(0, 4, n))
+    x, y = np.cumsum(np.sin(np.radians(h))), np.cumsum(-np.cos(np.radians(h)))
+    gaps = (re_.Gap(95.0, 100.0, "carry", 40.0), re_.Gap(195.0, 200.0, "carry", 40.0))
+    inp = re_.RouteInput(t, x, y, np.arange(n) * 1.0, gaps)
+    assert len(inp.pieces) == 3
+    tx, ty = _turned(inp, 10, 300, 300)  # the truth at size 1
+    gx, gy = 1.3 * (tx - 300) + 300, 1.3 * (ty - 300) + 300  # the guess: right shape, 1.3 x
+    idx = np.linspace(20, n - 20, 30).astype(int)
+    auto = tuple(Anchor(round(float(t[i]), 2), "point", float(gx[i]), float(gy[i]), 4.0, None, "auto") for i in idx)
+    s = red.EditSession("z#0", inp, True, _BIG, None, origin="centre")
+    assert s.set_proposals((Proposal(RouteEdit(300.0, 300.0, 10.0, 1.3, auto), 0.3),))
+    for i0, i1 in inp.pieces:
+        for f in np.linspace(0.15, 0.85, per_piece):
+            i = int(i0 + f * (i1 - 1 - i0))
+            k = round(float(t[i]), 2)
+            s.apply("add_key", {"t": k})
+            s.apply("move_anchor", {"t": k, "x": float(tx[i]), "y": float(ty[i]), "snap": False})
+    sol = s.solved()
+    assert s.state.auto_size and abs(s.edit.scale - 1.0) < 0.01
+    assert float(np.median(np.hypot(sol.x - tx, sol.y - ty))) < 1.0
+
+
+# ---- review 13: whose word an anchor is (player / hold / draft / auto)
+def test_a_generator_drag_holds_its_neighbours_as_the_pages_holds_never_as_the_players_word():
+    data = _data(stops=((20.0, 3.0, "generator"), (40.0, 3.0, "generator")))
+    s = _session(data, saved=RouteEdit(10.0, 10.0, 0.0, 1.0))
+    g = s.view()["objects"][0]
+    s.apply("object_move", {"t": g["id"], "x": g["x"] + 6.0, "y": g["y"] + 4.0})
+    holds = [a for a in s.edit.anchors if a.t in s.state.handles]
+    assert holds and all(a.source == red.HOLD for a in holds)
+    saved = s.save_args()
+    by_source = {}
+    for a in saved["anchors"]:
+        by_source.setdefault(a.get("source", "player"), []).append(a["t"])
+    assert len(by_source[red.PLAYER]) == 1 and len(by_source[red.HOLD]) == len(holds)
+    assert [p.t for p in saved["pins"]] == by_source[red.PLAYER]  # older apps: only the player's own exact word
+    back = red._state_of(red.edit_from_start(saved))  # read back: holds again, still nobody's word
+    assert back.handles == s.state.handles and all(
+        a.source == red.HOLD for a in back.edit.anchors if a.t in back.handles
+    )
+
+
+def test_a_pin_for_older_apps_only_for_the_players_exact_word():
+    ok = Anchor(20.0, "generator", 1.0, 2.0, red.SIGMA_OBJECT)
+    assert red._old_pin_ok(ok)
+    assert not red._old_pin_ok(replace(ok, sigma_m=red.SIGMA_ABOUT))
+    assert not red._old_pin_ok(replace(ok, source=red.HOLD)) and not red._old_pin_ok(replace(ok, source=red.DRAFT))
+
+
+def test_i_was_here_is_a_draft_until_moved_locked_or_confirmed():
+    s = _session(saved=RouteEdit(10.0, 10.0, 0.0, 1.0))
+    for t in (5.0, 12.0, 20.0):
+        s.apply("add_key", {"t": t})
+    assert all(a.source == red.DRAFT for a in s.edit.anchors)
+    v = s.view()
+    assert all(a["draft"] for a in v["anchors"]) and v["playerKeys"] == 0
+    a5 = s._anchor(s.state, 5.0)
+    s.apply("move_anchor", {"t": 5.0, "x": a5.x + 3.0, "y": a5.y, "snap": False})
+    s.apply("set_anchor", {"t": 12.0, "locked": True})
+    s.apply("set_anchor", {"t": 20.0, "confirm": True})
+    assert [a.source for a in s.edit.anchors] == [red.PLAYER] * 3
+    assert s.view()["undoWords"] == "Undo: confirm the keyframe at 0:20"
+    s.apply("undo")
+    assert s._anchor(s.state, 20.0).source == red.DRAFT
+
+
+def test_this_is_right_on_an_untouched_guess_saves_whose_guess_it_was():
+    auto = tuple(Anchor(float(t), "point", 10.0 + t, 20.0, 4.0, None, "auto") for t in (5.0, 12.0, 20.0, 28.0))
+    s = _session()
+    assert s.set_proposals((Proposal(RouteEdit(30.0, 20.0, 0.0, 1.0, anchors=auto), 0.3),))
+    assert "origin" not in s.save_args()
+    s.apply("accept", {})
+    assert s.can_save and s.save_args()["origin"] == "proposal"
+
+
+def _ask_case():
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).parent))
+    from test_route_autoplace import GENS, TRUTH, lmap, turned, walk
+
+    t, x, y, length = walk(TRUTH)
+    rx, ry = turned(x - x[0], y - y[0], 130.0)
+    stops = []
+    for gx, gy in GENS:
+        i = int(np.argmin(np.hypot(x - gx, y - gy)))
+        stops.append((float(t[i]), float(t[i]) + 10.0, "generator"))
+    return re_.RouteInput(t, rx, ry, length, (), tuple(stops)), lmap(), ((0.0, float(t[-1])),)
+
+
+def test_help_me_place_it_gets_a_question_from_the_real_asker():
+    """Review 13: the windows went to ask_next as a tuple, it called showable(t), the TypeError was swallowed and
+    the page said "good" without ever asking."""
+    inp, mp, win = _ask_case()
+    q = red.next_question(inp, mp, [], RouteEdit(), (), win, None)
+    assert isinstance(q, red.Question) and red._in_windows(q.t, win)
+
+
+def test_an_asker_that_fails_is_logged_and_the_page_hears_it(monkeypatch, caplog):
+    from deadbymapper.localization import route_autoplace
+
+    def boom(*a, **k):
+        raise RuntimeError("asker broke")
+
+    monkeypatch.setattr(route_autoplace, "ask_next", boom)
+    inp, mp, win = _ask_case()
+    job = red.QuestionJob()
+    with caplog.at_level("ERROR"):
+        job.run("k", 3, inp, mp, [], RouteEdit(), (), win, None)
+    assert job.take() == ("k", 3, None, False)
+    assert "choosing the next question failed" in caplog.text and "asker broke" in caplog.text
+
+
+def test_a_piece_the_solver_could_not_bend_is_said_like_a_keyframe_conflict(monkeypatch):
+    s = _session(saved=RouteEdit(10.0, 10.0, 0.0, 1.0))
+    real = red.re_.solve
+
+    def rigid(inp, edit, outline=None, warm=None):
+        sol = real(inp, edit, outline)
+        text = "This piece could not bend to its keyframes; it is shown placed as a whole."
+        return replace(sol, issues=(*sol.issues, re_.Issue(12.0, "rigid_fallback", text)))
+
+    monkeypatch.setattr(red.re_, "solve", rigid)
+    s._cache = None
+    got = [i for i in s.view()["issues"] if i["kind"] == "rigid_fallback"]
+    assert len(got) == 1 and got[0]["text"].startswith("This piece could not bend")
+    assert got[0]["action"]["label"] == "Look at it" and got[0]["action"]["seek"] == 12.0

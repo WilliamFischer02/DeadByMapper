@@ -136,6 +136,17 @@ FocusScope {
 
     // ---- requests (the page sends them to the bridge; `later` = coalesced to one per frame)
     function send(op, args) { editRequested(op, args || ({}), false) }
+    // any press, key, zoom or pan counts as working on this route: from then on a late automatic placement only
+    // fills the guess cards and never moves the route (sent once per route)
+    function touch() { if (ev && ev.ok && ev.interacted !== true) send("touch") }
+    // while a press lasts the map keeps its size: a selection, a changed button row or a guess landing must not
+    // rescale the map under the mouse (the host binds its width / height to heldW / heldH while this is true)
+    readonly property bool gestureOn: mover.pressed || moverGrip.pressed || turner.pressed
+    property real heldW: 0
+    property real heldH: 0
+    // a placement that landed by itself on an untouched route: the view is fitted once, nothing animates
+    readonly property int fitSeq: ev && ev.fitSeq ? ev.fitSeq : 0
+    onFitSeqChanged: if (fitSeq > 0) fit()
     function sendLater(op, args) { editRequested(op, args || ({}), true) }
     function fmt(t) { var s = Math.max(0, Math.floor(t)); return Math.floor(s / 60) + ":" + (s % 60 < 10 ? "0" : "") + (s % 60) }
     // keys and buttons: one undo step per burst (the editor coalesces equal words)
@@ -157,6 +168,7 @@ FocusScope {
     // ---- zoom and pan (MapCanvas recomputes the view: never a bitmap zoom)
     readonly property real zoomMax: 8
     function zoomAt(f, px, py) {
+        touch()
         var z0 = base.userZoom, z1 = Math.min(Math.max(z0 * f, 1), zoomMax)
         if (z1 === z0) return
         var mx = (px - base.ox) / base.s, my = (py - base.oy) / base.sy
@@ -167,6 +179,7 @@ FocusScope {
     }
     function panBy(dxp, dyp) {
         if (base.userZoom <= 1) return
+        touch()
         base.userCX = Math.min(Math.max(base.userCX - dxp / base.s, 0), base.mapW)
         base.userCY = Math.min(Math.max(base.userCY - dyp / base.sy, 0), base.mapH)
     }
@@ -184,6 +197,7 @@ FocusScope {
     Accessible.role: Accessible.Graphic
     Accessible.name: "Route on the map. Click a keyframe, a generator or a piece number to select it. Arrow keys move the selection, Q and E turn it, plus and minus size the route, K adds a keyframe at the video's moment, Control Z undoes."
     Keys.onPressed: (e) => {
+        touch()
         var fine = (e.modifiers & Qt.ShiftModifier) !== 0
         var ctrl = (e.modifiers & Qt.ControlModifier) !== 0
         var step = fine ? 0.1 : 1
@@ -463,6 +477,7 @@ FocusScope {
             function cancel() { rp.send("cancel"); mode = 0; join = null; ovl.ghost = [] }
             onPressed: (m) => {
                 rp.forceActiveFocus()
+                rp.touch()
                 px0 = lx = m.x; py0 = ly = m.y
                 grab = rp.asking ? { what: "" } : ovl.hit(m.x, m.y)
                 join = null
@@ -961,13 +976,16 @@ FocusScope {
                     border.color: theme.focusRing
                     border.width: 1.5
                 }
-                Rectangle {   // target ring
+                Rectangle {   // target ring; a DRAFT (put where the program draws the route) is hollow, without its dot
                     visible: modelData.kind !== "corner"
                     x: -6; y: -6; width: 12; height: 12; radius: 6
-                    color: theme.onLight
+                    color: modelData.draft === true ? "transparent" : theme.onLight
                     border.color: modelData.handle ? theme.textDim : theme.player
                     border.width: 2
-                    Rectangle { anchors.centerIn: parent; width: 2; height: 2; color: modelData.handle ? theme.textDim : theme.player }
+                    Rectangle {
+                        visible: modelData.draft !== true
+                        anchors.centerIn: parent; width: 2; height: 2; color: modelData.handle ? theme.textDim : theme.player
+                    }
                 }
                 Shape {   // corner bracket: the corner sits at its inside point (0, 0)
                     visible: modelData.kind === "corner"
@@ -1151,6 +1169,7 @@ FocusScope {
                 property real py0: 0
                 onPressed: (m) => {
                     rp.forceActiveFocus()
+                    rp.touch()
                     var p = mapToItem(ovl, m.x, m.y)
                     px0 = p.x; py0 = p.y
                     ovl.ghost = ovl.allPaths
@@ -1199,6 +1218,7 @@ FocusScope {
                 property real pvy: 0
                 onPressed: (m) => {
                     rp.forceActiveFocus()
+                    rp.touch()
                     var p = mapToItem(ovl, m.x, m.y)
                     pvx = ovl.pivX; pvy = ovl.pivY
                     a0 = Math.atan2(p.x - pvx, -(p.y - pvy)) * 180 / Math.PI

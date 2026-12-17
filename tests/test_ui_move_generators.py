@@ -246,3 +246,32 @@ def test_a_digest_that_ends_never_undoes_unsaved_work_nor_reads_during_a_trial(q
     finally:
         bridge.flush()
         del engine
+
+
+@pytest.mark.gui
+def test_one_dragged_generator_teaches_its_own_spot_only_never_the_pages_holds(qt, live):  # noqa: F811
+    """Review 13: the holds that keep the rest of the piece where it is drawn were saved as the player's word and
+    learned as exact spots at stops nobody touched. They are source "hold": only the dragged generator is learned."""
+    from test_ui_route_editor import Page
+
+    page = Page(qt, live, two_gens=True)
+    try:
+
+        def obj(t):
+            return next(o for o in page.ev()["objects"] if t in o["visits"])
+
+        g1, g2 = obj(10.0), obj(34.0)
+        page.drag(page.pixel(g2["x"], g2["y"]), page.pixel(g2["x"] + 9.0, g2["y"] + 12.0))
+        put = (obj(34.0)["x"], obj(34.0)["y"])
+        sess = page.sess()
+        assert sess.state.handles and all(a.source == "hold" for a in sess.edit.anchors if a.t in sess.state.handles)
+        page.click("placeRoute")
+        assert page.wait(lambda: not page.bridge._saving and not page.bridge.routes.get("busy"), 10.0)
+        page.pump(3)
+        spots = live.knowledge.section("map_layout")["by_map"][ARENA]["generators"]
+        firm = [g for g in spots if g["weight"] == 1.0]
+        assert firm and all(math.hypot(g["x"] - put[0], g["y"] - put[1]) < 0.1 for g in firm)
+        assert not any(math.hypot(g["x"] - g1["x"], g["y"] - g1["y"]) < 0.5 for g in firm)  # the neighbour: not taught
+        assert page.warnings == []
+    finally:
+        page.close()

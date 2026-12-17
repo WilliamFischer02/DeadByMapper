@@ -44,6 +44,16 @@ SIGMA_OBJECT = 1.5  # a generator / gate visit: whichever side it was worked on 
 SIGMA_HANDLE = 4.0  # the two points that hold a piece the player moved or turned by hand
 HOLD_NEAR_S = 3.0  # a hold point this close in time to an existing keyframe is not needed
 SIGMA_HOLD = SIGMA_OBJECT  # ... held as firmly as a generator the player put (never firmer than their word)
+# A guess's own points (source "auto"): two per piece, exactly on ONE rigid pose of that piece (the guess's bends are no
+# evidence). They only say where an UNTOUCHED piece lies and never argue with the player (lead, 2026-12-16: 30 of the
+# placer's points held a wrong guess 150 m off two perfect keyframes, with no warning): ``EditSession._effective``.
+SIGMA_GUESS = 1.0
+# Anchor.source (contract, review 13): "player" - they moved it, locked it or said "It is right here" (the only one
+# learned from); "hold" - the page keeps the route where it is drawn; "draft" - a keyframe put where the program draws
+# the route, not yet moved or confirmed; "auto" - a guess. The solver treats all but "auto" as firm.
+PLAYER, HOLD, DRAFT, AUTO = "player", "hold", "draft", "auto"
+KEY_KINDS = ("point", "corner")  # what a keyframe is (a generator / gate the player put is an object)
+GUESS_AT = (0.0, 1.0)  # where along a piece (share of its samples) its two guess points sit
 SAME_KEY_S = 0.5  # "I was here" this close to a keyframe selects it instead of adding one
 COALESCE_S = 0.8  # repeated keys with the same words within this are one undo step
 SIZE_RANGE = (0.4, 2.0)
@@ -74,6 +84,7 @@ ISSUE_ADVICE = {
     "outside": "Move or turn that piece back inside the outline.",
     "too_many_gens": "A trial has seven generators: drag one onto another that is the same.",
     "solve_failed": "The last change could not be drawn; undo it.",
+    "rigid_fallback": "Look at its keyframes against the video: one of them may be in the wrong place.",
 }
 
 
@@ -82,12 +93,14 @@ ISSUE_RANK = {
     "solve_failed": 0,
     "gap_too_long": 1,
     "anchor_conflict": 2,
+    "rigid_fallback": 2,
     "outside": 3,
     "third_gate": 4,
     "too_many_gens": 5,
     "gate_off_wall": 6,
 }
-GUESS_LINE = "A guess. Put two keyframes on each piece, or use Help me place it."
+GUESS_LINE = "A guess. Put two or three keyframes on each piece, or use Help me place it."
+LOOKING_LINE = "Looking for the best placement\u2026"
 
 
 def fmt_t(t: float) -> str:
@@ -174,7 +187,7 @@ def keyframe_scale(inp: RouteInput, anchors: Sequence[Anchor]) -> float | None:
     num = den = 0.0
     for i0, i1 in inp.pieces:
         lo, hi = float(inp.t[i0]), float(inp.t[i1 - 1])
-        mine = [a for a in anchors if a.source == "player" and lo <= a.t <= hi]
+        mine = [a for a in anchors if a.source == "player" and a.kind in ("point", "corner") and lo <= a.t <= hi]
         if len(mine) < 2:
             continue
         p = np.array([_route_at(inp, a.t) for a in mine])
@@ -366,8 +379,13 @@ def next_question(
     TypeError (another signature) is logged as an error of its own."""
     from ..localization import route_autoplace  # type: ignore[attr-defined]
 
+    windows = tuple(showable)
+
+    def may_show(t: float) -> bool:  # ask_next takes a callable (review 13: the windows went over as a tuple)
+        return _in_windows(float(t), windows)
+
     try:
-        got = route_autoplace.ask_next(inp, mp, learned, edit, proposals, showable=showable, exclude=exclude)
+        got = route_autoplace.ask_next(inp, mp, learned, edit, proposals, showable=may_show, exclude=exclude)
     except TypeError:
         log.exception(
             "route_autoplace.ask_next does not take (inp, map, learned, edit, proposals, showable=, exclude=)"
@@ -385,9 +403,14 @@ class ProposalJob:
         self._result: tuple[str, tuple[Proposal, ...]] | None = None
 
     def run(self, key: str, inp: RouteInput, mp: Any, learned: Any, exclude: tuple[str, int] | None = None) -> None:
-        props = placer_proposals(inp, mp, learned, exclude) or ()
-        with self._lock:
-            self._result = (key, tuple(props))
+        props: tuple[Proposal, ...] = ()
+        try:
+            props = tuple(placer_proposals(inp, mp, learned, exclude) or ())
+        except Exception:  # the page must hear that it ended, or it says "Looking for ..." for ever
+            log.exception("route proposals failed")
+        finally:
+            with self._lock:
+                self._result = (key, props)
 
     def take(self) -> tuple[str, tuple[Proposal, ...]] | None:
         with self._lock:
@@ -429,8 +452,18 @@ class QuestionJob:
             return got
 
 
-def share_word(share: float) -> str:
-    return "fairly sure" if share >= 0.6 else "a rough guess" if share >= 0.25 else "a wild guess"
+# What a proposal's (calibrated) share is worth, lane placer round 2 on 600 cases with the player's anchors: below 0.2
+# right 3 %, 0.2-0.5 31 %, 0.5-0.8 75 %, 0.8 and more 51 %. Not monotonic and never sure: two words, no "likely".
+SHARE_GUESS = 0.5
+FITS_KEYS_M = 3.0  # a guess passes this close to every keyframe of the player's: "fits your keyframes" (a fact)
+
+
+def share_word(share: float, fit_m: float | None = None) -> str:
+    """A proposal in words that do not overclaim. ``fit_m``: how far the guess passes from the player's keyframes at
+    worst (None: there were none) - "fits your keyframes" is a statement of that measurement, never a probability."""
+    if fit_m is not None and fit_m <= FITS_KEYS_M:
+        return f"fits your keyframes within {max(1, math.ceil(fit_m))} m"
+    return "a guess" if share >= SHARE_GUESS else "a wild guess"
 
 
 # ================================================================================================= session
@@ -467,6 +500,14 @@ class EditSession:
     select: str = ""
     compare: bool = False
     proposal_idx: int = -1
+    # The best placement lands by itself only on a route the player has not interacted with AT ALL (lead, 2026-12-16:
+    # propose() takes 0.5-3 s and once moved the route from under a generator being pressed). Any op but "view", and
+    # "touch" (a press / zoom / pan / key the page handles itself), ends that for this session.
+    interacted: bool = False
+    looking: bool = False  # the automatic placement is being worked out (the bridge's job)
+    accepted: bool = False  # "This is right" on an untouched guess: only then (or after a change) may it be saved
+    fit_seq: int = 0  # bumped when a placement landed by itself: the page fits the view once
+    proposal_fit: tuple[float | None, ...] = ()  # per proposal: worst distance to the player's keyframes (m)
     wall_dismissed: set[float] = field(default_factory=set)  # keyframes whose wall question was put away
     # "Help me place it" (docs/UI_DESIGN.md "Routes", outlook.md 4.1 / 4.2): one moment at a time, the route HIDDEN
     showable: tuple[tuple[float, float], ...] = ()  # trial-time windows whose picture may be shown
@@ -483,13 +524,14 @@ class EditSession:
     guide_avoid: set[float] = field(default_factory=set)  # moments answered "not sure" / "not a place I know"
     _gesture: tuple[str, State] | None = None
     _last: tuple[str, float] = ("", 0.0)
-    _cache: tuple[RouteEdit, Solved, float] | None = None
+    _cache: tuple[tuple[RouteEdit, frozenset[float]], Solved, float] | None = None
+    _warm: Solved | None = None  # the last solve of this session, handed to the next (``route_edit.solve(warm=)``)
 
     def __post_init__(self) -> None:
         self.outline = np.asarray(self.outline, dtype=np.float64).reshape(-1, 2)
         self.corners = corners_of(self.outline)
         start = self.saved if self.saved is not None else RouteEdit()
-        self.state = self.opened = self._normal(State(start))
+        self.state = self.opened = self._normal(_state_of(start))
 
     # ------------------------------------------------------------------------------------------------ state
     @property
@@ -508,9 +550,11 @@ class EditSession:
         if self.dirty:
             self.saved = saved
             return
+        if saved is None and self.saved is None and self.origin == "proposal":
+            return  # the list says "nobody placed it" - the guess on screen stays the guess it is
         self.saved, self.origin = saved, origin
         if saved is not None:
-            self.state = self.opened = self._normal(State(saved))
+            self.state = self.opened = self._normal(_state_of(saved))
             self.undo_stack.clear()
             self.redo_stack.clear()
 
@@ -519,7 +563,7 @@ class EditSession:
         self.inp, self.timed, self.marks, self.leave_from, self.untimed_stops = inp, True, marks, leave_from, ()
         self._cache = None
         if self.saved is not None and not self.dirty:
-            self.state = self.opened = self._normal(State(self.saved))
+            self.state = self.opened = self._normal(_state_of(self.saved))
 
     def set_opening(self, edit: RouteEdit) -> None:
         """Where a route nobody placed starts (the suggestion, or the middle of the map): no change of the player's."""
@@ -529,7 +573,9 @@ class EditSession:
         """Unsaved work of an earlier run (the app was ended without asking): back as it was, unsaved, one undo step
         from the opening state."""
         before = self.state
-        st = self._normal(replace(self.state, edit=edit))
+        st = self._normal(
+            replace(_state_of(edit), auto_size=self.state.auto_size, size_by_hand=self.state.size_by_hand)
+        )
         if st.edit == before.edit:
             return
         self.undo_stack.append(("bring back the unsaved changes", before))
@@ -538,13 +584,52 @@ class EditSession:
         day = f" ({when[:10]} {when[11:16]})" if len(when) >= 16 else ""
         self.message = f"Your unsaved changes from last time{day} are back. Save them, or Reset."
 
-    def set_proposals(self, proposals: Sequence[Proposal]) -> None:
-        """Automatic placements, best first. A route nobody placed and nobody touched opens on the best one."""
-        self.proposals = tuple(proposals)
-        if self.proposals and self.saved is None and not self.dirty and not self.undo_stack:
-            p = self.proposals[0]
-            self.state = self.opened = self._normal(State(_with_proposal(self.state.edit, p.edit)))
-            self.origin, self.proposal_idx = "proposal", 0
+    def set_proposals(self, proposals: Sequence[Proposal]) -> bool:
+        """Automatic placements, best first. A route nobody placed lands on the best one only while the player has not
+        interacted with it at all; afterwards a late result fills the guess cards and moves nothing. True when the
+        placement changed (the page fits the view once)."""
+        got = [self._rigid_proposal(p) for p in proposals]
+        self.proposals = tuple(p for p, _ in got)
+        self.proposal_fit = tuple(f for _, f in got)
+        untouched = not self.interacted and self._gesture is None and not self.undo_stack and not self.dirty
+        if not (self.proposals and self.saved is None and untouched):
+            return False
+        p = self.proposals[0]
+        self.state = self.opened = self._normal(State(_with_proposal(self.state.edit, p.edit)))
+        self.origin, self.proposal_idx = "proposal", 0
+        self._cache = None
+        self.fit_seq += 1
+        return True
+
+    def _rigid_proposal(self, p: Proposal) -> tuple[Proposal, float | None]:
+        """A guess reduced to ONE rigid pose per piece (a fit of its drawn line at the trial's size) and two points on
+        it; its elastic bends are not evidence worth keeping. With it: how far its line passes from the player's own
+        keyframes at worst (None: none went in)."""
+        if not self.timed or not self.inp.pieces:
+            return p, None
+        try:
+            sol = re_.solve(self.inp, p.edit, None)
+        except Exception:
+            log.exception("a guess could not be solved: kept as it came")
+            return p, None
+        keys = [a for a in p.edit.anchors if a.source == PLAYER]
+        fit = (
+            max(math.dist(sol.at(a.t, self.inp.t), (a.x, a.y)) for a in keys) if keys else None
+        )  # fmt: skip
+        if not any(a.source == "auto" for a in p.edit.anchors):
+            return p, fit
+        mine = tuple(a for a in p.edit.anchors if a.source != "auto")
+        pts: list[Anchor] = []
+        for i0, i1 in self.inp.pieces:
+            if i1 - i0 < 2:
+                continue
+            idx = np.arange(i0, i1)
+            fake = [
+                Anchor(float(self.inp.t[i]), "point", float(sol.x[i]), float(sol.y[i]), SIGMA_GUESS, None, "auto")
+                for i in idx[:: max(1, len(idx) // 40)]
+            ]
+            pts += _rigid_guess(self.inp, fake, p.edit.scale, None, at=(i0, i1))
+        return replace(p, edit=replace(p.edit, anchors=tuple(sorted(mine + tuple(pts), key=lambda a: a.t)))), fit
 
     def mark_saved(self) -> None:
         self.saved = self.state.edit
@@ -560,18 +645,41 @@ class EditSession:
         anchors = tuple(sorted(e.anchors, key=lambda a: a.t))
         times = {a.t for a in anchors}
         auto = st.auto_size
-        ks = keyframe_scale(self.inp, anchors) if self.timed else None
+        ks = self._size_from(anchors, st.handles)
         if (
             ks is not None
             and not auto
             and not st.size_by_hand
             and prev is not None
-            and keyframe_scale(self.inp, prev.edit.anchors) is None
+            and self._size_from(prev.edit.anchors, prev.handles) is None
         ):
             auto = True
         scale = ks if (auto and ks is not None) else e.scale
         e = replace(e, anchors=anchors, scale=float(min(max(scale, SIZE_RANGE[0]), SIZE_RANGE[1])), psi=e.psi % 360.0)
         return replace(st, edit=e, handles=st.handles & times, auto_size=auto)
+
+    def _size_from(self, anchors: Sequence[Anchor], handles: frozenset[float]) -> float | None:
+        """The size the player's points tell: what the solver is given of them (``_effective``: the page's holds count
+        only where the player has not put two keyframes)."""
+        if not self.timed:
+            return None
+        drop = self._outvoted_holds(anchors, handles)
+        return keyframe_scale(self.inp, [a for a in anchors if a.t not in drop])
+
+    def _outvoted_holds(self, anchors: Sequence[Anchor], handles: frozenset[float]) -> set[float]:
+        """The page's holds in pieces with two or more of the player's keyframes: never given to the solver there."""
+        if not handles or not self.inp.pieces:
+            return set()
+        out: set[float] = set()
+        for i0, i1 in self.inp.pieces:
+            t0, t1 = float(self.inp.t[i0]), float(self.inp.t[i1 - 1])
+            keys = [
+                a for a in anchors
+                if t0 <= a.t <= t1 and a.t not in handles and a.source != "auto" and a.kind in KEY_KINDS
+            ]  # fmt: skip
+            if len(keys) >= 2:
+                out |= {a.t for a in anchors if a.t in handles and t0 <= a.t <= t1}
+        return out
 
     def _change(self, words: str, new: State, *, coalesce: bool = False) -> None:
         new = self._normal(new, self.state)
@@ -592,6 +700,10 @@ class EditSession:
     def apply(self, op: str, args: dict[str, Any] | None = None) -> None:
         """One gesture or command from the page. Never raises: a refused change sets ``message``."""
         a = args or {}
+        if op == "touch":  # nothing changes (not even the selection): only the interaction is noted
+            self.interacted = True
+            self.select = ""
+            return
         if op not in ("view", "end", "cancel", "compare"):  # a refusal stays said until the next change is tried
             self.message = ""
         self.select = ""
@@ -599,6 +711,8 @@ class EditSession:
             self.snapped = {}
         if self.compare and op not in ("compare", "view"):
             return self._refuse("Let go of Compare to change the route.")
+        if op != "view":
+            self.interacted = True
         fn = getattr(self, "_op_" + op, None)
         if fn is None:
             return
@@ -610,6 +724,16 @@ class EditSession:
 
     def _op_view(self, a: dict[str, Any]) -> None:
         return
+
+    def _op_accept(self, a: dict[str, Any]) -> None:
+        """ "This is right" on the guess shown: the player vouches for it, so it may be saved (and teach the map)."""
+        if self.saved is None and self.origin == "proposal":
+            self.accepted = True
+
+    @property
+    def can_save(self) -> bool:
+        """Saving teaches the map: never our own untouched guess with one click - a change, or "This is right"."""
+        return self.dirty or (self.saved is None and self.accepted)
 
     def _op_compare(self, a: dict[str, Any]) -> None:
         self.compare = bool(a.get("on")) and self.saved is not None
@@ -662,11 +786,13 @@ class EditSession:
         if not self.timed:
             return self._refuse("Keyframes need the trial's timed route; it appears once the trial is learned.")
         t = min(max(float(a["t"]), float(self.inp.t[0])), float(self.inp.t[-1]))
-        near = [x for x in self.edit.anchors if abs(x.t - t) < SAME_KEY_S]
+        near = [x for x in self.edit.anchors if abs(x.t - t) < SAME_KEY_S and x.source != "auto"]
         if near:
             self.select = f"anchor:{near[0].t}"
             return self._refuse(f"There is a keyframe at {fmt_t(near[0].t)} already.")
-        if len(self.edit.anchors) >= re_.MAX_ANCHORS:
+        # a guess's own point there gives way: the player's word replaces the program's
+        kept = tuple(x for x in self.edit.anchors if not (x.source == "auto" and abs(x.t - t) < SAME_KEY_S))
+        if len(kept) >= re_.MAX_ANCHORS:
             return self._refuse("That is as many keyframes as a route can hold.")
         kind = str(a.get("kind") or "")
         if kind not in re_.ANCHOR_KINDS:
@@ -675,10 +801,12 @@ class EditSession:
                 "point",
             )
         x, y = self.solved().at(t, self.inp.t)
-        new = Anchor(round(t, 2), kind, round(x, 2), round(y, 2), SIGMA_EXACT)
+        # where the PROGRAM draws the route: a draft until the player moves, locks or confirms it (review 13: saved
+        # as it was, "I was here" taught the map our own guess)
+        new = Anchor(round(t, 2), kind, round(x, 2), round(y, 2), SIGMA_EXACT, None, DRAFT)
         self._change(
             f"add a keyframe at {fmt_t(t)}",
-            replace(self.state, edit=replace(self.edit, anchors=(*self.edit.anchors, new))),
+            replace(self.state, edit=replace(self.edit, anchors=(*kept, new))),
         )
         self.select = f"anchor:{new.t}"
 
@@ -733,9 +861,13 @@ class EditSession:
             new, words = replace(new, wall=str(a["wall"])), f"say the keyframe at {fmt_t(t)} is {word}"
         if "locked" in a and bool(a["locked"]) != old.locked:
             new, words = (
-                replace(new, locked=bool(a["locked"])),
+                replace(new, locked=bool(a["locked"]), source=PLAYER if a["locked"] else new.source),
                 f"{'lock' if a['locked'] else 'unlock'} the keyframe at {fmt_t(t)}",
             )
+        if a.get("confirm") and new.source != PLAYER:  # "It is right here"
+            new, words = replace(new, source=PLAYER), f"confirm the keyframe at {fmt_t(t)}"
+        if words and t in st.handles and new.source == PLAYER:  # the player's word now, not the page's hold
+            st = replace(st, handles=st.handles - {t})
         if words:
             self._change(words, replace(st, edit=replace(st.edit, anchors=(*self._without(st, [t]), new))))
 
@@ -780,11 +912,11 @@ class EditSession:
         if mine:  # one keyframe there already: the other end, the farther one from it
             la = float(np.interp(mine[0].t, self.inp.t, self.inp.length))
             times = [max(times, key=lambda tt: abs(float(np.interp(tt, self.inp.t, self.inp.length)) - la))]
-        sol = self._solve(st.edit)[0]
+        sol = self._solve(st.edit, st.handles)[0]
         add = []
         for tt in times:
             x, y = sol.at(tt, self.inp.t)
-            add.append(Anchor(round(tt, 2), "point", round(x, 2), round(y, 2), SIGMA_HANDLE))
+            add.append(Anchor(round(tt, 2), "point", round(x, 2), round(y, 2), SIGMA_HANDLE, None, HOLD))
         return replace(
             st, edit=replace(st.edit, anchors=(*st.edit.anchors, *add)), handles=st.handles | {h.t for h in add}
         )
@@ -795,15 +927,15 @@ class EditSession:
         already holds that stretch. Only in a piece the player has put somewhere (a saved placement, a keyframe, a move
         by hand): on a guess the one point they know carries its piece along, as it should.
 
-        TEMPORARY (M16, lead's call): a stand-in for locality the solver does not guarantee yet (lane solver:
-        idempotence, continuity during a drag, locality between pieces, a stable per-trial scale). Holds only the
-        dragged piece. When route_solve keeps an untouched stretch still by itself, delete this method, its one call in
-        ``_move_object`` and HOLD_NEAR_S / SIGMA_HOLD; the guard stays:
+        Why it stays (lead, M16): a saved placement is evidence - the page's statement that the rest of the piece is
+        where the player left it, not the solver's choice. Holds only the dragged piece, are never learned from (saved
+        as source "auto", read back as holds) and never outvote the player: in a piece with two of the player's
+        keyframes they are not given to the solver (``_effective``). Guard:
         tests/test_ui_route_editor.py::test_a_drop_never_moves_a_piece_that_was_not_touched_and_has_two_keyframes."""
         if not self.timed:
             return st
         touched = self._touched(st)
-        sol = self._solve(st.edit)[0]
+        sol = self._solve(st.edit, st.handles)[0]
         have = [x.t for x in st.edit.anchors]
         mine = {round(v, 2) for v in visits}
         stops = sorted({round(t0, 2) for t0, _t1, w in self.inp.stops if w in ("generator", "exit_gate")} - mine)
@@ -824,7 +956,7 @@ class EditSession:
                 if any(abs(tt - h) < HOLD_NEAR_S for h in [*have, *visits, *(x.t for x in add)]):
                     continue
                 x, y = sol.at(tt, self.inp.t)
-                add.append(Anchor(round(tt, 2), "point", round(x, 2), round(y, 2), SIGMA_HOLD))
+                add.append(Anchor(round(tt, 2), "point", round(x, 2), round(y, 2), SIGMA_HOLD, None, HOLD))
         if add:
             st = replace(
                 st, edit=replace(st.edit, anchors=(*st.edit.anchors, *add)), handles=st.handles | {h.t for h in add}
@@ -942,12 +1074,12 @@ class EditSession:
     def _op_best_fit(self, a: dict[str, Any]) -> None:
         """Keep the player's keyframes and fit the route's placement and size to them (the piece with the widest spread
         of keyframes decides; the solver fits the other pieces to their own)."""
-        mine = [x for x in self.edit.anchors if x.source == "player"]
+        mine = [x for x in self.edit.anchors if x.source in (PLAYER, DRAFT)]  # the keyframes they see and ask to fit
         if not mine:
             return self._refuse("Add a keyframe first: pause where you know the place, press “I was here”.")
         best, spread = None, -1.0
         for k in range(len(self.inp.pieces)):
-            got = [x for x in self._piece_anchors(self.state, k) if x.source == "player"]
+            got = [x for x in self._piece_anchors(self.state, k) if x.source in (PLAYER, DRAFT)]
             if not got:
                 continue
             q = np.array([(x.x, x.y) for x in got])
@@ -997,7 +1129,7 @@ class EditSession:
         got = [x for x in mine if x is not None]
         if got:
             return float(np.mean([x.x for x in got])), float(np.mean([x.y for x in got]))
-        sol = self._solve(st.edit)[0]
+        sol = self._solve(st.edit, st.handles)[0]
         pts = [sol.at(v, self.inp.t) for v in g.visits]
         return float(np.mean([p[0] for p in pts])), float(np.mean([p[1] for p in pts]))
 
@@ -1261,17 +1393,25 @@ class EditSession:
         self.guide_wait = False
         if q is not None and not self._askable(q.t):
             q, asked = None, False  # a moment whose picture may not be shown: the page's own order instead
-        if q is None and asked:
+        if q is None and asked and self._every_piece_answered():
             self.guide_end = (
                 "good"  # the asker has nothing that would help: the placement is as good as questions make it
             )
             return True
+        # None while a piece has no point of the player's: the automatic placements AGREE, which does not make them
+        # right (shares stay under 0.5 on real trials) - the page's own order asks for that piece first
         if q is None:
             q = fallback_question(self.inp, self.edit, self.showable, self._asked_times())
             if q is None:
                 self.guide_end = "asked"  # the fixed order is through
         self.guide_q = q
         return True
+
+    def _every_piece_answered(self) -> bool:
+        player = [v.t for v in self.edit.anchors if v.source == "player" and v.t not in self.state.handles]
+        return all(
+            any(float(self.inp.t[i0]) <= t <= float(self.inp.t[i1 - 1]) for t in player) for i0, i1 in self.inp.pieces
+        )
 
     def _asked_times(self) -> set[float]:
         return {t for t, _ in self.guide_history} | self.guide_avoid
@@ -1304,22 +1444,79 @@ class EditSession:
             enough = True
         return {"pieces": words, "enough": enough and n_long > 0, "left": left, "spread": spread}
 
-    def _solve(self, edit: RouteEdit) -> tuple[Solved, float]:
-        if self._cache is not None and self._cache[0] == edit:
+    def _solve(self, edit: RouteEdit, handles: frozenset[float] | None = None) -> tuple[Solved, float]:
+        if handles is None:
+            handles = self.state.handles if edit == self.state.edit else frozenset()
+        if self._cache is not None and self._cache[0] == (edit, handles):
             return self._cache[1], self._cache[2]
         t0 = time.perf_counter()
         sol = None
         try:
-            sol = re_.solve(self.inp, edit, self.outline if len(self.outline) >= 3 else None)
+            eff = self._effective(edit, handles)
+            # warm: the last result of THIS session (one route input, one outline): the solver reuses what did not
+            # change and checks the input itself - bit-identical to a cold solve, a drag step 5-8 ms instead of 12-16
+            sol = re_.solve(self.inp, eff, self.outline if len(self.outline) >= 3 else None, warm=self._warm)
             n = len(self.inp.t)
             if len(sol.x) != n or len(sol.y) != n or not (np.isfinite(sol.x).all() and np.isfinite(sol.y).all()):
                 raise ValueError("the solver returned a route of another length or non-finite points")
         except Exception:
             log.exception("route solve failed for %s", self.key)
             sol = _rigid_solved(self.inp, edit)
+        self._warm = sol if sol.warm is not None else None
         ms = (time.perf_counter() - t0) * 1000.0
-        self._cache = (edit, sol, ms)
+        self._cache = ((edit, handles), sol, ms)
         return sol, ms
+
+    def _effective(self, edit: RouteEdit, handles: frozenset[float]) -> RouteEdit:
+        """What the solver gets. Per piece, with the player's own points (keyframes, generators / gates they put; not
+        the page's holds): none - the guess's points as they are (re-placed at the route's size); one - the guess's
+        points move so that the piece keeps its own turn and passes through that point; two or more - no guess points
+        and no page-made holds in that piece (the player's word alone). Pure: the stored edit is never changed, so
+        removing a keyframe or undo gives exactly the state before."""
+        autos = [a for a in edit.anchors if a.source == "auto"]
+        if not self.timed or not self.inp.pieces:
+            return edit
+        rest = [a for a in edit.anchors if a.source != "auto"]
+        mine = [a for a in rest if a.t not in handles]
+        drop = self._outvoted_holds(edit.anchors, handles)  # holds never outvote two keyframes of the player's
+        keep: list[Anchor] = []
+        for i0, i1 in self.inp.pieces:
+            t0, t1 = float(self.inp.t[i0]), float(self.inp.t[i1 - 1])
+            pts = [a for a in mine if t0 <= a.t <= t1]
+            au = [a for a in autos if t0 <= a.t <= t1]
+            if not au or len(pts) >= 2:
+                continue
+            keep += _rigid_guess(self.inp, au, edit.scale, pts[0] if pts else None)
+        out = sorted([a for a in rest if a.t not in drop] + keep, key=lambda a: a.t)
+        eff = replace(edit, anchors=tuple(out)) if (autos or drop) else edit
+        return self._base_from_anchors(eff, handles)
+
+    def _base_from_anchors(self, edit: RouteEdit, handles: frozenset[float]) -> RouteEdit:
+        """The placement the solver starts from agrees with what the first piece's points say: the solver takes the
+        placement's turn (and size) as a PRIOR, and a guess's turn left there bent the route between two perfect
+        keyframes (25 deg off: median 6.5 m, 77 m at the piece's end; M16 solver round 2). Turn and place only, from a
+        rigid fit at the route's size of the first piece's keyframes (the player's, or the guess's own) when two of them
+        are far enough apart; a moved generator bends its stretch and the page's holds keep the rest, neither re-turns
+        the route. The size is the page's auto size (``_normal``)."""
+        i0, i1 = self.inp.pieces[0]
+        t0, t1 = float(self.inp.t[i0]), float(self.inp.t[i1 - 1])
+        pts = [a for a in edit.anchors if t0 <= a.t <= t1 and a.kind in KEY_KINDS and a.t not in handles]
+        if len(pts) < 2:
+            return edit
+        q = np.array([complex(a.x, a.y) for a in pts])
+        if float(np.max(np.abs(q - q.mean()))) * 2.0 < KEY_SIZE_SPAN_M:
+            return edit
+        p = np.array([complex(*_route_at(self.inp, a.t)) for a in pts]) * edit.scale
+        w = np.array([1.0 / max(a.sigma_m, 0.1) ** 2 for a in pts])
+        pc, qc = np.sum(w * p) / w.sum(), np.sum(w * q) / w.sum()
+        rot = np.sum(w * (q - qc) * np.conj(p - pc))
+        if abs(rot) < 1e-9:
+            return edit
+        rot /= abs(rot)
+        tr = qc - rot * pc
+        return replace(
+            edit, x0=float(tr.real), y0=float(tr.imag), psi=math.degrees(math.atan2(rot.imag, rot.real)) % 360.0
+        )
 
     def solved(self) -> Solved:
         return self._solve(self.edit)[0]
@@ -1345,7 +1542,7 @@ class EditSession:
         t_start = time.perf_counter()
         st = State(self.saved) if self.compare and self.saved is not None else self.state
         edit = st.edit
-        sol, ms = self._solve(edit)
+        sol, ms = self._solve(edit, st.handles)
         inp = self.inp
         xs, ys = np.round(sol.x, 2), np.round(sol.y, 2)
         pieces = []
@@ -1429,8 +1626,11 @@ class EditSession:
                     "locked": x.t in _locked(st),
                     "handle": x.t in st.handles,
                     # a hold the page put on a generator / gate stop: the object's marker is the thing to click
-                    "hidden": x.t in st.handles and round(x.t, 2) in stop_ts,
+                    # a guess's own points are how the program placed it, not keyframes: never drawn or grabbed
+                    # (34 rings and "Keyframes (34)" on Sanctum after the placer merge)
+                    "hidden": (x.t in st.handles and round(x.t, 2) in stop_ts) or x.source == "auto",
                     "source": x.source,
+                    "draft": x.source == DRAFT,  # where the program drew it: not the player's word until moved
                     "miss": round(miss, 1),
                     "missWord": miss_word(miss),
                     "piece": piece_index(inp, x.t),
@@ -1460,6 +1660,8 @@ class EditSession:
         issues = [i for i in self._issues(st, sol, objects, check) if touched is None or i["piece"] in touched]
         issues.sort(key=lambda i: (ISSUE_RANK.get(i["kind"], 9), i["t"]))
         guess_line = GUESS_LINE if touched is not None and not touched and self.timed else ""
+        if guess_line and self.looking and self.saved is None:
+            guess_line = LOOKING_LINE
         sz = edit.scale
         size_word = (
             "from your keyframes"
@@ -1484,15 +1686,25 @@ class EditSession:
             "stretches": stretches,
             "sizeLine": size_line,
             "placement": {
-                "x0": round(edit.x0, 3),
-                "y0": round(edit.y0, 3),
-                "psi": round(edit.psi % 360.0, 2),
-                "scale": round(edit.scale, 4),
+                "x0": round(float(edit.x0), 3),
+                "y0": round(float(edit.y0), 3),
+                "psi": round(float(edit.psi) % 360.0, 2),
+                "scale": round(float(edit.scale), 4),
             },
             "sizeWord": size_word,
             "autoSize": bool(st.auto_size),
             "canSizeFromKeys": keyframe_scale(inp, edit.anchors) is not None,
             "dirty": self.dirty,
+            "canSave": self.can_save,
+            "accepted": self.accepted,
+            "looking": self.looking,
+            "fitSeq": self.fit_seq,
+            "interacted": self.interacted,
+            "canAccept": self.saved is None
+            and self.origin == "proposal"
+            and not self.dirty
+            and not self.accepted
+            and not self.looking,
             "placed": self.saved is not None,
             "origin": self.origin,
             "canUndo": bool(self.undo_stack) and self._gesture is None,
@@ -1507,15 +1719,17 @@ class EditSession:
             "proposals": [
                 {
                     "i": i,
-                    "share": round(p.share, 3),
-                    "word": share_word(p.share),
-                    "reasons": list(p.reasons),
-                    "why": (p.reasons[0] if p.reasons else ""),
+                    "share": round(float(p.share), 3),
+                    "word": share_word(p.share, self.proposal_fit[i] if i < len(self.proposal_fit) else None),
+                    "reasons": [str(r) for r in p.reasons],
+                    "why": (str(p.reasons[0]) if p.reasons else ""),
                     "active": i == self.proposal_idx,
                 }
                 for i, p in enumerate(self.proposals)
             ],
             "playerKeys": sum(1 for x in edit.anchors if x.source == "player" and x.t not in st.handles),
+            # keyframes put on the page, drafts too (the first-use hint has done its job after two)
+            "keyCount": sum(1 for x in edit.anchors if x.source in (PLAYER, DRAFT) and x.t not in st.handles),
             "ms": round(ms, 2),
         }
         out["scaleWords"] = scale_words(getattr(sol, "scales", {}) or {})
@@ -1698,6 +1912,15 @@ class EditSession:
                             )
                         actions.append({"op": "delete_anchor", "args": {"t": a.t}, "label": "Delete"})
                 action = actions[0] if actions else {}
+            elif i.kind == "rigid_fallback":
+                # the solver could not bend the piece to its keyframes and shows it placed as a whole: look at it
+                k = piece_index(self.inp, i.t)
+                a = self._anchor(st, i.t)
+                action = (
+                    {"select": f"anchor:{a.t}", "seek": a.t, "label": "Look at it"}
+                    if a is not None
+                    else {"select": f"piece:{k}", "seek": i.t, "label": "Look at it"}
+                )
             elif i.kind == "gap_too_long":
                 k = piece_index(self.inp, i.t)
                 action = {"select": f"piece:{k}", "label": f"Select piece {k + 1}"}
@@ -1769,14 +1992,13 @@ class EditSession:
         them), every keyframe, the joins and the splits."""
         from ..localization.old_labels import Pin
 
-        e = self.edit
+        e = self._effective(self.edit, self.state.handles)
         stops = {round(t0, 2): w for t0, _t1, w in self.inp.stops}
-        pins = [
-            Pin(x.t, x.kind, x.x, x.y)
-            for x in e.anchors
-            if x.source == "player" and x.kind in ("generator", "exit_gate") and stops.get(round(x.t, 2)) == x.kind
-        ]
-        return {
+        pins = [Pin(x.t, x.kind, x.x, x.y) for x in e.anchors if _old_pin_ok(x) and stops.get(round(x.t, 2)) == x.kind]
+        out: dict[str, Any] = {}
+        if self.saved is None and self.origin == "proposal" and self.accepted and not self.dirty:
+            out["origin"] = "proposal"  # "This is right" on our guess, nothing changed: the label says whose it is
+        return out | {
             "x0": e.x0,
             "y0": e.y0,
             "psi": e.psi % 360.0,
@@ -1831,7 +2053,7 @@ def fallback_question(
     pieces = [(k, i0, i1) for k, (i0, i1) in enumerate(inp.pieces) if inp.t[i1 - 1] - inp.t[i0] >= GUIDE_PIECE_S]
     if not pieces:
         return None
-    player = [v for v in edit.anchors if v.source == "player"]
+    player = [v for v in edit.anchors if v.source in (PLAYER, DRAFT)]
     near = [v.t for v in player] + sorted(asked)
 
     def ok(t: float) -> bool:
@@ -1991,7 +2213,12 @@ def _with_proposal(edit: RouteEdit, p: RouteEdit) -> RouteEdit:
     """A guess's placement and its own (automatic) points; the player's keyframes, joins and splits stay."""
     mine = tuple(x for x in edit.anchors if x.source != "auto")
     auto = tuple(x for x in p.anchors if all(abs(x.t - m.t) >= 0.005 for m in mine))
-    return replace(edit, x0=p.x0, y0=p.y0, psi=p.psi % 360.0, scale=p.scale, anchors=mine + auto)
+    auto = tuple(
+        replace(x, t=float(x.t), x=float(x.x), y=float(x.y), sigma_m=float(x.sigma_m)) for x in auto
+    )  # plain floats: numpy scalars reach QML as wrapped objects ("Unable to assign ... to double")
+    return replace(
+        edit, x0=float(p.x0), y0=float(p.y0), psi=float(p.psi) % 360.0, scale=float(p.scale), anchors=mine + auto
+    )
 
 
 def _same_placement(a: RouteEdit, b: RouteEdit) -> bool:
@@ -2005,6 +2232,60 @@ def _same_placement(a: RouteEdit, b: RouteEdit) -> bool:
         return False
     mine = {(round(x.t, 1), round(x.x, 1), round(x.y, 1)) for x in b.anchors}
     return all((round(x.t, 1), round(x.x, 1), round(x.y, 1)) in mine for x in a.anchors)
+
+
+def _state_of(edit: RouteEdit) -> State:
+    """A stored edit as a state: the page's own holds (source "hold"; a build of 2026-12-16 wrote them as "auto" with
+    their sigma) are holds again."""
+    old = {a.t for a in edit.anchors if a.source == AUTO and a.sigma_m in (SIGMA_HOLD, SIGMA_HANDLE)}
+    hs = {a.t for a in edit.anchors if a.source == HOLD} | old
+    if not hs:
+        return State(edit)
+    anchors = tuple(replace(a, source=HOLD) if a.t in old else a for a in edit.anchors)
+    return State(replace(edit, anchors=anchors), handles=frozenset(hs))
+
+
+def _old_pin_ok(x: Anchor) -> bool:
+    """A ``pins`` entry for an older app (which ignores sigma and source): only the player's own exact word."""
+    return x.source == PLAYER and x.kind in ("generator", "exit_gate") and x.sigma_m <= SIGMA_EXACT
+
+
+def _rigid_guess(
+    inp: RouteInput,
+    au: Sequence[Anchor],
+    scale: float,
+    through: Anchor | None,
+    at: tuple[int, int] | None = None,
+) -> list[Anchor]:
+    """A guess's points on one piece as ONE rigid pose at the route's size: fitted to ``au`` (turn and place; the size
+    is the route's), moved so that it passes through ``through`` when given. ``at``: return two new points at GUESS_AT
+    of that piece instead of ``au`` re-placed. With fewer than two points the turn is unknown: one point moves along
+    with ``through`` (or stays), never turns."""
+    p = np.array([complex(*_route_at(inp, a.t)) for a in au]) * scale
+    q = np.array([complex(a.x, a.y) for a in au])
+    if len(au) >= 2 and float(np.max(np.abs(p - p.mean()))) > 1e-6:
+        pc, qc = p.mean(), q.mean()
+        rot = np.sum((q - qc) * np.conj(p - pc))
+        rot = rot / abs(rot) if abs(rot) > 1e-12 else 1.0 + 0j
+        tr = qc - rot * pc
+    else:
+        rot, tr = 1.0 + 0j, (q[0] - p[0]) if len(au) else 0j
+    d = 0j
+    if through is not None:
+        d = complex(through.x, through.y) - (rot * complex(*_route_at(inp, through.t)) * scale + tr)
+    if at is not None:
+        i0, i1 = at
+        ts = [float(inp.t[i0 + int(round(f * (i1 - 1 - i0)))]) for f in GUESS_AT]
+        times = sorted(set(round(t, 2) for t in ts))
+        return [
+            Anchor(t, "point", *_cxy(rot * complex(*_route_at(inp, t)) * scale + tr + d), SIGMA_GUESS, None, "auto")
+            for t in times
+        ]
+    return [replace(a, x=_cxy(rot * pi + tr + d)[0], y=_cxy(rot * pi + tr + d)[1]) for a, pi in zip(au, p, strict=True)]
+
+
+def _cxy(z: complex) -> tuple[float, float]:
+    return round(float(z.real), 3), round(float(z.imag), 3)
 
 
 def _rigid_solved(inp: RouteInput, edit: RouteEdit) -> Solved:
@@ -2048,11 +2329,7 @@ def save_args_of_draft(draft: dict[str, Any]) -> dict[str, Any]:
         "y0": e.y0,
         "psi": e.psi % 360.0,
         "scale": e.scale,
-        "pins": [
-            Pin(x.t, x.kind, x.x, x.y)
-            for x in e.anchors
-            if x.source == "player" and x.kind in ("generator", "exit_gate")
-        ],
+        "pins": [Pin(x.t, x.kind, x.x, x.y) for x in e.anchors if _old_pin_ok(x)],
         "anchors": [x.to_json() for x in e.anchors],
         "joins": [list(j) for j in e.joins],
         "splits": list(e.splits),

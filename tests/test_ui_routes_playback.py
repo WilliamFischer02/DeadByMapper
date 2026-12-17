@@ -588,6 +588,10 @@ def test_watching_back_moves_you_along_the_route_with_the_video(qt, live, monkey
         dash.setProperty("page", "routes")
         assert _wait(qt, bridge, lambda: bridge.playback.get("state") == "ready")
         assert _wait(qt, bridge, lambda: bridge.playFrame > 0)  # the first frame is on screen
+        # the automatic placement (0.5-3 s) may turn this unplaced route when it lands: wait for it, never race it
+        key = bridge.playback["key"]
+        assert _wait(qt, bridge, lambda: key in bridge._editors and not bridge._editors[key].looking, 15.0)
+        psi = bridge.routeEdit(key, "view", {})["placement"]["psi"]
         pb = bridge.playback
         path_t = [p["t"] for p in pb["path"]]
 
@@ -604,7 +608,9 @@ def test_watching_back_moves_you_along_the_route_with_the_video(qt, live, monkey
         frame = dash.findChild(QObject, "playbackFrame")
         assert frame.property("source").toString().startswith("image://routeframe/")
         you = dash.findChild(QObject, "playbackYou")
-        assert you.property("visible") is True and you.property("heading") == 90.0  # route at psi 0
+        assert you.property("visible") is True and you.property("heading") == pytest.approx(
+            (90.0 + psi) % 360.0, abs=2.0
+        )  # the solved route bends a little
         bridge.setPlaySpeed(4.0)
         bridge.setPlaying(True)
         t0, p0 = time.monotonic(), bridge.playPos
