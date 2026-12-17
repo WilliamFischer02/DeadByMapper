@@ -206,6 +206,18 @@ def cannot_have_ended(items: list[dict[str, Any]], start_ns: int, t_ns: int) -> 
     return well and all(int(i.get("remaining", 0) or 0) > 0 for i in counter) and not powered
 
 
+def escaped_later(items: list[dict[str, Any]], t_ns: int, end_ns: int) -> bool:
+    """The player's own trial was still running at ``t_ns``: the last own status of the span, read from the result
+    screen at its end, is "escaped" and no "dead" comes before it. A scoreboard misread as the menu at ``t_ns`` would
+    have been the one of their own death - and then the result at the end says so."""
+    own = sorted(
+        (int(i.get("t_ns", -1) or -1), str(i.get("status", "")))
+        for i in items
+        if i.get("kind") == "status" and t_ns <= int(i.get("t_ns", -1) or -1) <= end_ns + int(END_SLACK_S * 1e9)
+    )
+    return bool(own) and own[-1][1] == "escaped" and all(st != "dead" for _t, st in own)
+
+
 def safe_video_windows(
     timeline: list[dict[str, Any]] | None, start_ns: int, end_ns: int, samples: Any = None
 ) -> list[tuple[int, int]]:
@@ -224,9 +236,9 @@ def safe_video_windows(
       nothing is shown any more. After the Esc ``menu`` the trial picture may come back, but a scoreboard
       misread as the menu and then SPECTATE reads exactly the same (review 10c): it opens again only with
       proof that the player WALKED ON (``walked_on``: their own forward key, which spectating does not
-      need) AND that their trial could not have been over when the menu came (``cannot_have_ended``; a
-      key can be held while spectating too, review 11). Without stored input, or with a controller, it
-      stays closed;
+      need) AND that their trial could not have been over when the menu came (``cannot_have_ended``, or
+      they escaped at its end, ``escaped_later``; a key can be held while spectating too, review 11).
+      Without stored input, or with a controller, it stays closed;
     * a window that is still open when the span ends has NO evidence of where the trial picture stopped
       (no screen text was read: OCR missing, the app closed mid-trial): it is not shown. The same goes
       for a timeline made without OCR (its ``stats`` item says so) and for no timeline at all;
@@ -275,7 +287,7 @@ def safe_video_windows(
             if (
                 not is_open
                 and samples is not None
-                and cannot_have_ended(items, start_ns, t_closed)
+                and (cannot_have_ended(items, start_ns, t_closed) or escaped_later(items, ts, end_ns))
                 and walked_on(samples, (ts - start_ns) / 1e9)
             ):
                 is_open, t_open = True, ts + int(EDGE_AFTER_S * 1e9)

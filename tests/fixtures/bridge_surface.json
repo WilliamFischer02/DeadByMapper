@@ -526,6 +526,12 @@
    {
     "access": "Public",
     "kind": "Slot",
+    "returns": "void",
+    "sig": "rejectRoute(QString,int,bool)"
+   },
+   {
+    "access": "Public",
+    "kind": "Slot",
     "returns": "QVariantMap",
     "sig": "routeEdit(QString,QString,QVariantMap)"
    },

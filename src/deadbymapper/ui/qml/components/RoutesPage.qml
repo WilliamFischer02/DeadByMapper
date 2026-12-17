@@ -75,7 +75,7 @@ Item {
     }
     onSelChanged: open()
     function edit(op, args, isLater) {
-        if (!evKey) return
+        if (!evKey || rejected) return  // a rejected route is looked at, not worked on
         if (isLater) { later = { op: op, args: args }; if (!frame.running) frame.start(); return }
         flush()
         take(bridge.routeEdit(evKey, op, args || ({})))
@@ -652,6 +652,7 @@ Item {
                     elide: Text.ElideRight
                     readonly property var cu: page.pbMine ? bridge.playCursor : ({})
                     text: page.blind ? page.fmt(bridge.playPos) + " · the program's route is hidden while you answer"
+                        : page.rejected ? page.fmt(bridge.playPos) + " · You at this moment"
                         : page.ev.ok === true && page.ev.timed !== true ? "Keyframes can be added once the recorded path is loaded."
                         : !page.pbMine || page.pb.state !== "ready" ? page.originLine()
                         : page.fmt(bridge.playPos) + " · " + (cu.known === true && !placer.youInView

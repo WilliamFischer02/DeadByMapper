@@ -313,6 +313,20 @@ def test_spectating_an_esc_menu_and_a_missing_timeline_are_never_shown():
     for kind in ("status", "gen_counter"):
         unread = [i for i in menu if i["kind"] != kind]
         assert safe_video_windows(unread, START_NS, END_NS, on) == both[:1], kind
+    # ... or they were hooked then, and the result screen at the end says ESCAPED: the trial went on (2026-12-17_115841,
+    # 823 s of picture gone for 2 s of Esc menu). Walking on is still needed, and one "dead" after the menu ends it.
+    hooked = [*menu, {"kind": "status", "t_ns": at, "status": "hooked"}]
+    esc = {"kind": "status", "t_ns": END_NS, "status": "escaped"}
+    assert safe_video_windows([*hooked, esc], START_NS, END_NS, on) == both
+    assert safe_video_windows([*hooked, esc], START_NS, END_NS, keys([(0, 20)])) == both[:1]
+    for end_word in ("dead", "injured"):
+        told = {**esc, "status": end_word}
+        assert safe_video_windows([*hooked, told], START_NS, END_NS, on) == both[:1], end_word
+    died = {"kind": "status", "t_ns": START_NS + 30 * s, "status": "dead"}
+    assert safe_video_windows([*hooked, died, esc], START_NS, END_NS, on) == both[:1]
+    # an "escaped" from before the menu says nothing about what came after it
+    early = {**esc, "t_ns": START_NS + 18 * s}
+    assert safe_video_windows([*hooked, early], START_NS, END_NS, on)[1:] == []
     never_back = [*begin, {"kind": "state", "t_ns": START_NS + 20 * s, "state": "menu"}]
     assert safe_video_windows(never_back, START_NS, END_NS) == [(START_NS, START_NS + 17 * s)]
     # a scoreboard, then "in_match" again inside ONE span (a label drawn across both): SPECTATING - the

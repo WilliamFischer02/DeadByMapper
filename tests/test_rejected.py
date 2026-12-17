@@ -163,7 +163,7 @@ from test_ui_routes_playback import (  # noqa: E402
 
 @pytest.mark.gui
 def test_rejecting_on_the_page_and_taking_it_back(qt, live, monkeypatch):  # noqa: F811
-    from PySide6.QtCore import QMetaObject, QObject, QUrl
+    from PySide6.QtCore import Q_ARG, QMetaObject, QObject, QUrl
     from PySide6.QtQml import QQmlApplicationEngine
 
     from deadbymapper.config.paths import qml_dir, recordings_dir
@@ -200,6 +200,11 @@ def test_rejecting_on_the_page_and_taking_it_back(qt, live, monkeypatch):  # noq
         assert _wait(qt, bridge, lambda: button.property("text") == "Use again")
         assert part("placementSummary").property("text").startswith("Rejected: nothing is learned")
         assert part("placeRoute").property("enabledLook") is False and part("proposals").property("visible") is False
+        seen = bridge.routeEdit(f"{SID}#0", "view", {})["keyCount"]
+        edit = part("routePlacer")
+        QMetaObject.invokeMethod(edit, "editRequested", Q_ARG("QVariant", "add_key"), Q_ARG("QVariant", {"t": 12.0}),
+                                 Q_ARG("QVariant", False))  # fmt: skip
+        assert bridge.routeEdit(f"{SID}#0", "view", {})["keyCount"] == seen  # looked at, not worked on
         # it can still be watched; the picture ends where the scoreboard begins, and the page says so there
         assert _wait(qt, bridge, lambda: bridge.playFrame > 0 and part("playbackFrame").property("visible"))
         QMetaObject.invokeMethod(button, "clicked")
