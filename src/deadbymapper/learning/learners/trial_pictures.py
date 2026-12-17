@@ -10,8 +10,9 @@ each the frame with the slowest camera of its second or so (a blurred picture is
 the cross-trial search was measured with (docs/research/2026-12-16/fixed_places.md section 1: 1 picture/s, 640 px).
 Time is enough to place a picture on the route: the trial's route and statuses are evidence of their own.
 
-PRIVACY: only the player's own trial picture (``playback.safe_video_windows``), the column of other players' names
-blacked out again before a picture is made smaller; no name mask = no pictures. They stay on this PC like the video.
+PRIVACY: only the player's own trial picture (``playback.safe_video_windows``, stricter: ``lasting_windows``), the
+column of other players' names blacked out again before a picture is made smaller; no name mask = no pictures. They
+stay on this PC like the video.
 
 ``needs_media``: the pruner never deletes a video this learner has not seen, and a later version keeps the pictures it
 finds when the video is gone.
@@ -40,7 +41,36 @@ MOVING_S = 1.0
 STILL_S = 4.0
 TURN_HALF_S = 0.07  # the camera's speed at a frame: mouse counts over +- this
 MOVE_KEYS = 0x0F  # K_FWD | K_BACK | K_LEFT | K_RIGHT (localization/track.py)
+END_MARGIN_S = 5.0  # cut off the end of the trial's last window, beyond playback's own margin
 CHECK_EVERY = 10  # pictures between two checkpoints (a decoded second each)
+
+
+def lasting_windows(
+    windows: Sequence[tuple[int, int]], timeline: Sequence[dict[str, Any]], start_ns: int, end_ns: int
+) -> list[tuple[int, int]]:
+    """``safe_video_windows`` made stricter for pictures that stay for good: nothing from being hooked until the next
+    own status that is not it, nothing from the last ``END_MARGIN_S``. After a last hook the game cuts to the result
+    screen seconds before anything reads it, and playback's 3 s let one such picture through (2026-12-14_202803)."""
+    if not windows:
+        return []
+    status = sorted(
+        (int(i["t_ns"]), str(i.get("status", "")))
+        for i in timeline
+        if i.get("kind") == "status" and i.get("t_ns") is not None and start_ns <= int(i["t_ns"]) <= end_ns
+    )
+    cuts: list[tuple[int, int]] = []
+    since: int | None = None
+    for t, st in status:
+        if st == "hooked":
+            since = t if since is None else since
+        elif since is not None:
+            cuts.append((since, t))
+            since = None
+    cuts.append((since if since is not None else max(b for _a, b in windows) - int(END_MARGIN_S * 1e9), end_ns + 1))
+    out = [(int(a), int(b)) for a, b in windows]
+    for ca, cb in cuts:
+        out = [p for a, b in out for p in ((a, min(b, ca)), (max(a, cb), b)) if p[1] > p[0]]
+    return sorted(out)
 
 
 def pick_frames(
@@ -181,7 +211,7 @@ class TrialPicturesLearner:
                 "file": "",
             }
             items.append(item)
-            windows = safe_video_windows(timeline, a, b, samples)
+            windows = lasting_windows(safe_video_windows(timeline, a, b, samples), timeline, a, b)
             picked = pick_frames(
                 ts_ns,
                 windows,

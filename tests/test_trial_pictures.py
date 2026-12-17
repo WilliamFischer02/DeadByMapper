@@ -52,6 +52,19 @@ def test_nothing_outside_the_windows_and_nothing_without_input():
     assert tp.pick_frames(ts, [(0, 20 * S)], 0, np.zeros(0), np.zeros(0), np.zeros(0, np.int64)) == []
 
 
+def test_a_last_hook_and_the_end_of_the_trial_are_never_kept():
+    def st(t, s):
+        return {"kind": "status", "t_ns": t * S, "status": s}
+
+    win = [(0, 100 * S)]
+    assert tp.lasting_windows([], [st(5, "hooked")], 0, 103 * S) == []
+    assert tp.lasting_windows(win, [], 0, 103 * S) == [(0, 95 * S)]
+    saved = [st(20, "carried"), st(25, "hooked"), st(40, "injured")]
+    assert tp.lasting_windows(win, saved, 0, 103 * S) == [(0, 25 * S), (40 * S, 95 * S)]
+    # hooked and never anything else again: the result screen comes unannounced
+    assert tp.lasting_windows(win, [*saved, st(60, "hooked")], 0, 103 * S) == [(0, 25 * S), (40 * S, 60 * S)]
+
+
 # --------------------------------------------------------------------------- the learner on a drawn video
 def _track(end_ns: int) -> dict[str, Any]:
     t = np.arange(0, end_ns // 1_000_000 + 1, 20, dtype=np.int64)
@@ -75,6 +88,7 @@ def shown(monkeypatch):
     from deadbymapper.ui import playback
 
     monkeypatch.setattr(playback, "safe_video_windows", lambda *a, **k: [(0, 2 * S)])
+    monkeypatch.setattr(tp, "END_MARGIN_S", 0.0)  # (the drawn trial is two seconds long)
     monkeypatch.setattr(playback, "name_mask_rects", lambda *a, **k: ((0.0, 0.0, 0.25, 1.0),))
     return playback
 

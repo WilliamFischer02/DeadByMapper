@@ -12,8 +12,8 @@ motion between frames (`camera_motion`, 15/s) and sound (`audio_cues` snippets).
 | events (keys, mouse, facts) | - | 14 MB, gzip about 1.2 MB (one file measured) | TODO: compress once the video is gone (readers: replayer, playback, digest) |
 | sound snippets | audio_cues | 6.6 MB | shipped |
 | routes, timeline, turn rate, labels | several | under 0.5 MB | shipped |
-| small pictures | trial_pictures | NOT MEASURED | written 2026-12-17, not run yet |
-| camera motion | camera_motion | NOT MEASURED | written 2026-12-17, not run yet |
+| small pictures | trial_pictures | 4-12 MB, mean 7.5 (6 matches, 224-574 pictures, 7-17 s of work) | new 2026-12-17 |
+| camera motion | camera_motion | 0.13-0.35 MB (6 matches, 22-88 s of work; picture gives the turn in 82-91 % of pairs; correlation with the counted turn 0.58-0.79) | new 2026-12-17 |
 
 ## Tools (licences read in the repositories on 2026-12-17)
 | tool | job | licence | test and stop rule |
