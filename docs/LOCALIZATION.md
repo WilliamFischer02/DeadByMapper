@@ -1607,6 +1607,76 @@ drag in piece 0 p95 4.9-6.9 ms, in piece 1 p95 7.5-7.9 ms (it re-solves piece 2 
 keyframes, its link pulls); a keyframe inside a gap 0.2 ms. At full rate (23 158 samples) warm p95 9.6 / 13.5 ms. Warm reuses the pieces before the change, any later piece whose own inputs are unchanged and
 the object grouping: bit-identical to a cold solve (test).
 
+### Route solver, round 3 (2026-12-16): one vote per free motion, guards, whose word a keyframe is
+
+The lead checked round 2 with inputs its simulator does not make (scratch `stay2.py`: 80 m map, exact shape, pieces
+turned at random; `stay.py`: wide walks, sizes 0.65-1.5) and found two faults. (A) The placement's turn argued with two
+exact keyframes: size right, 2 keyframes per piece, error p90 17.3 m where the rigid answer is exact. (B) It could fly
+apart: pins put on the drawn route moved it by p95 42.8 m, worst 220 m (809 / 1870 m in the lead's run), keyframes
+missed by up to 17 m. One cause under all of it: when two votes act on ONE free motion (the turn of a piece held by
+one keyframe, or by two close ones) and disagree by a hair, the cheapest compromise is to BEND the free stretch of
+walk beyond the keyframes. A pin that later ended one of the votes released the bend: the route moved where nobody
+touched it. Each vote below was found that way, measured, and given exactly one job.
+
+| Constant / rule | Value | Why |
+|---|---|---|
+| piece 0's turn: a CHORD vote, not a start-heading prior (FIRST_TURN_SIGMA_DEG, CHORD_HUBER; FIRST_ROBUST removed) | sigma chord x tan(20 deg), Huber 2 | a prior on the start heading bent the stretch before the first keyframe (lead's p90 17 m) |
+| TURN_KEYS_M | (1.5, 4.0) m, smoothstep | the vote fades while the keyframes learn to tell the turn: their largest distance, on the map AND along the route. (4, 12): exact pairs 4-7 m apart stayed off (p90 0.48 m); never voting: Coal Tower swung 111 m; always: p90 23.9 m |
+| CHORD_LOCAL, CHORD_MIN_M | on, 60 m | with keyframes the chord is centred on them: from the free start, a vote that argued with the 1 m pair bent 111 s of free walk (a pin: 1.5 m); 10 m long it held only the loop between the two visits (a 1 m drag of one visit: 25 m). Hard case at 10 / 40 / 60 / 120 m: idempotence 0.59 / 0.52 / 0.49 / 0.50 m, 1 m visit 25 / 5.2 / 3.6 / 2.9 m (chosen on the test case: say so) |
+| place prior beside a keyframe | its centre follows the solution | a 2-D vote on a 1-D freedom: at 1000 m it still bent 180 s of free walk by 8 deg when the placement's start lay a few hundred metres off (35 m) |
+| turn prior beside a keyframe | its centre follows the solution | flat (1000 deg) it still bent 146 s by 0.2 deg (0.8 m), and against the link's hinge beside one keyframe 0.9 m. With no other vote the piece keeps the turn it started from (the prior's) |
+| the carry link (LINK_PULLS_BELOW removed; LINK_TURN_ONLY) | pulls while the keyframes cannot tell the turn (same fade); beside keyframes a TURN-ONLY hinge | counting keyframes (2+: no pull) let a pin 1 s beside the only keyframe drop the link: 177-220 m. A 2-D hinge on the start bent the free walk when the circle was out of reach of a turn (5-17 m); a fixed bearing broke locality (piece 1 of the hard case swung 14 m with a generator of piece 0). The turn-only hinge counts only the part across the radius from the keyframes, beyond what the limit leaves, and nothing inside the circle. Switch off: same accuracy on tuning seeds |
+| starts | the rigid fit with and without the piece's own size (the cheaper); with keyframes too close to tell the turn also a start at the prior's turn and one turned toward the link; the cheapest end wins, a tie keeps the first | two keyframes 1 m apart gave a Procrustes turn 44 deg off and a minimum 177 m away |
+| GN_BACKTRACK | 6 halvings | the full cost (walk, priors, robust measurements) must fall at every step, or Gauss-Newton stops |
+| FALLBACK_ON_MISS, Issue `rigid_fallback` | on | a result that costs more than the rigid fit, or misses a player's keyframe by more than 3 sigma (and 1.5 m) that the rigid fit meets, is replaced by the rigid fit and says so ("This piece could not bend to its keyframes; it is shown placed as a whole."). Without the miss rule, stay.py missed keyframes by up to 104 m |
+| GIVES_WAY, YIELD_HUBER | ("hold", "draft"), 1 sigma | `Anchor.source` (contract): "hold" and "draft" lie where the PROGRAM drew the route - they hold it like a firm point and count for rule A like the player's, but give way: Huber at 1 sigma, never named in an anchor_conflict, and if a player's keyframe is still missed by more than 3 sigma the piece is solved again without them (test) |
+| walk terms of a step of no length | 0 | 0/0 made the cost NaN, and a NaN cost made the line search and the fallback comparisons silently false |
+
+Before / after (the lead's scripts, copies in the solver lane's scratch folder):
+
+| check | round 2 | round 3 |
+|---|---|---|
+| stay.py, pins on the drawn route: median / p95 / worst | 0.13 / 42.84 / 220 m | 0.00 / 0.00 / 0.00 m |
+| stay.py, keyframe misses: worst; unreported | 4.02 m; - | 1.07 m; none |
+| stay.py, 10 m edit -> other pieces with 2+ keyframes | 0.00 m (60 of 60) | 0.00 m (60 of 60) |
+| stay2.py, size right, +-180 deg, 2 keyframes: error p90 | 17.31 m | 0.00 m |
+| stay2.py, size right, +-180 deg, 3 keyframes: error p90 | 2.37 m | 0.00 m |
+| stay2.py, size 1.5, 2 keyframes: pins move worst / keyframe miss worst | 28.5 / 16.97 m | 0.17 / 0.40 m |
+| sim, 100 trials: idempotence / 1 m move worst / lever ratio / locality | 0.00 / 8.2 / 0.86 / 0.00 m | 0.00 / 7.05 / 0.86 / 0.00 m |
+| synthetic hard case: idempotence (12 test draws; 20 draws) / 1 m of one visit | 0.00 m / 7.8 m (with the 20 deg start prior) | 0.49 m; 0.52 m / 3.6 m |
+| real Coal Tower copy: idempotence (40 draws) / 10 m generator -> piece 2 / 1 m move | 0.0 / 0.0 / - | 0.0 / 0.0 / 2.6 m |
+
+The hard case's 0.5 m is rule A, not a fault: its piece 0 is held by one generator's two visits 1 m apart, which
+cannot tell a turn, so the placement's vote holds it and misses each visit by 0.15 m. A pin far enough away tells the
+turn, the vote ends, and the free end 110 s beyond the pair turns by about 0.2 deg: the player sees the far end of
+that piece move about half a metre and the keyframes not at all.
+
+Accuracy, scored ONCE on fresh seeds 4000-4049 (`cmp.py`, the runs of `tools/bench_route_solve.py`; whole-route
+median m; round 2 = the m16/integration solver), bar: nothing worse than round 2 by more than 0.5 m:
+
+| case | old r2 / r3 | kept r2 / r3 | free r2 / r3 | scale r2 / r3 |
+|---|---|---|---|---|
+| any 1 | 19.3 / 16.0 | 13.3 / 12.9 | 15.9 / 15.4 | 24.2 / 20.9 |
+| any 2 | 5.1 / 5.4 | **5.0 / 5.8** | **5.6 / 6.3** | **8.4 / 9.7** |
+| any 3 | 3.6 / 3.7 | 3.6 / 3.8 | 3.9 / 4.0 | 5.0 / 4.7 |
+| any 5 | 2.2 / 2.2 | 2.4 / 2.4 | 2.3 / 2.3 | 2.4 / 2.5 |
+| stops 1 | 23.7 / 22.6 | 16.6 / 15.2 | 21.1 / 21.1 | 27.6 / 25.2 |
+| stops 2 | 13.6 / 13.4 | 12.8 / 11.6 | 13.3 / 13.4 | 17.7 / 17.7 |
+| stops 3 | 7.4 / 7.3 | 7.4 / 7.6 | 7.9 / 8.1 | 11.7 / 11.8 |
+| stops 5 | 3.3 / 3.5 | 3.4 / 3.4 | 3.4 / 3.6 | 4.3 / 4.1 |
+
+The bar is MISSED in "any 2" in three worlds (+0.7 to +1.3 m). On the tuning seeds (1000-1049, world scale) the same
+row is 7.9 / 9.1 m, and 8.2 m with a vote that never fades (TURN_KEYS_M at 1e6 m): most of the loss is rule A itself -
+the simulator's placement turn is close to the truth, so its vote helped wherever two keyframes sit in one piece; the
+turn-only link is not it (9.1 m either way). Rule A was asked for (exact keyframes must give the rigid answer); the
+trade is the lead's call.
+
+Latency (`latency_real.py`, the longest recorded trial, 30 keyframes, one drag step; same script and laptop for both):
+drawn route (1500 points) cold p50 / p95 18.3 / 23.3 -> 33.4 / 43.4 ms, warm last piece 0.3 / 0.5 -> 0.3 / 0.6 ms; full
+rate cold 25 / 30 -> 41 / 47 ms, warm first piece 11.7 / 14.1 -> 18.3 / 25.1 ms, warm middle 15.2 / 21.4 -> 25.0 / 29.9 ms.
+The cost of the guards (a cost evaluation per step, backtracking, extra starts beside close keyframes); every drag stays
+under 50 ms p95. (Round 2's own numbers above came from a different script.)
+
 ## Simulator benchmarks (2026-11-10, round 2; before = round-1 code 4f5c871 with the same simulator and bench)
 Outline columns: runs (of 20) whose dot was ever within 5 m of the truth, median [p25-p75] time when
 it first was; "settled" = from then on >= 80 % of samples within 5 m; FALSE-LOCKED = LOCKED samples

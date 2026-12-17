@@ -110,6 +110,7 @@ LOST_FOLLOWS = False  # a lost piece's (flat) prior centred at 0, not at the end
 # "draft" (a new keyframe nobody moved yet), "auto" (a guess). Holds and drafts hold the drawn place like a firm point
 # but give way to the player's keyframes: Huber at YIELD_HUBER sigma, never named in an anchor_conflict, and if a
 # player's keyframe is still missed by more than CONFLICT_Z sigmas the piece is solved again without them.
+LINK_TURN_ONLY = True  # beside keyframes the link only turns the piece (off: the 2-D hinge; same accuracy, bends)
 GIVES_WAY = ("hold", "draft")
 YIELD_HUBER = 1.0
 MOVE_HUBER = 1.5  # the carry vector read from the picture (Gap.move): robust, it was wrong once in six
@@ -917,7 +918,7 @@ def _elastic(
         sig_l = math.hypot(LINK_SIGMA_M, max(gap.limit_m - lim, 0.0) / 2.0)  # a soft cost up to the hard bound
         sig_l /= math.sqrt(1.0 - fade)  # fading out while the keyframes learn to tell the turn (no jump in a drag)
         piv = None
-        if mine:  # keyframes that cannot tell the turn: the link only TURNS the piece about them
+        if mine and LINK_TURN_ONLY:  # keyframes that cannot tell the turn: the link only TURNS the piece about them
             w_k = 1.0 / np.array([max(a_.sigma_m, 0.25) for a_ in mine]) ** 2
             piv = tuple((pt(a_.t), float(wi)) for a_, wi in zip(mine, w_k / w_k.sum(), strict=True))
         meas.append(_Meas([(pt(float(t[pc.nodes[0]])), 1.0)], np.array(prev_end, np.float64), sig_l, LINK_HUBER,
