@@ -26,6 +26,24 @@ MEASURED / READ / GUESS marks every number.
   its camera motion is 3-7x too short. **The teacher is no source of metres.** Its depth shape may still be useful
   (recon: rescale per window, never trust `c2w` translation).
 
+### Retest the odometry lane's way (lead's request, 23:43-23:47)
+Differences to `m14/odometry/ma_run.py` (READ): they masked ONLY the name column (HUD and own character left in), 504 px,
+consecutive recorded frames (about 12 fps, chunks of 32), same pinhole intrinsics from the FOV; this lane masked name
+column + HUD + character (about 60 % of the picture black), 518 px, 10 frames over 1.6 s. 12 windows of 30 frames over
+2.5 s on low-turn walking stretches of the pinned routes, names-only masks, character masked in the OUTPUT only (the walk
+check's heading corrected to cam + turn - `turn` already holds psi, lane recon; that moved the earlier ratios 0.28x ->
+0.30x and 0.15x -> 0.15x):
+
+| trial | camera height, per window (m) | motion / walked, per window |
+|---|---|---|
+| 130138 Mount Ormond | 2.25 1.73 1.73 1.65 1.76 1.39 (median 1.73) | 1.41 1.16 1.08 0.82 1.13 1.04 (median 1.11) |
+| 164926 Dead Sands | 2.37 3.16 2.79 2.16 2.69 2.68 (median 2.69) | 2.42 2.34 2.14 1.01 2.01 1.53 (median 2.08) |
+
+So the masks WERE the main fault on Mount Ormond (height and motion right in 4-5 of 6), but on Dead Sands both
+independent checks say the teacher's scale is about 1.6-2x too large: the teacher has the same "scale changes with the
+map" disease as Depth Anything. Within 15 % / 20 % for "most windows": 4 of 12 heights, 6 of 12 motions - not met, so
+per the lead's rule nothing was regenerated and nothing was trained.
+
 ## Metric reference that is not the teacher: motion stereo (`tools/bench_depth.py`, from m14/depth)
 - Windows: forward key held, mouse still for 1.6 s, picture "moving", healthy/injured, 3 s from any status change.
 - Candidate windows before the tracking filters (MEASURED): 45 in 12 training sessions (0-8 per trial); on the held-out
