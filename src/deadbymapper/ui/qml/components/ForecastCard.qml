@@ -153,6 +153,16 @@ Card {
             text: fc.act.text || ""
             onClicked: fc.openRoute(fc.act.key)
         }
+        Text {
+            objectName: "forecastWaiting"
+            width: parent.width
+            visible: text !== ""
+            wrapMode: Text.WordWrap
+            text: fc.f.waiting ? fc.f.waiting + (fc.act.key ? " on the Routes page - this one helps most." : " on the Routes page.") : ""
+            color: theme.textDim
+            font.family: theme.font
+            font.pixelSize: 12
+        }
 
         Text {
             id: basis

@@ -185,3 +185,36 @@ def test_the_card_data_from_a_map_layout_section_names_an_unplaced_route():
     assert "16 Dec, 20:46" in d["action"]["text"] == f"Place the route of {MAPS[0]}, 16 Dec, 20:46"
     assert sum(b["chance"] for b in d["bars"]) == pytest.approx(1.0, abs=1e-3)
     assert trial_words("odd") == "odd"
+
+
+def test_routes_with_points_set_the_pace_and_the_old_pace_does_not():
+    from deadbymapper.learning.forecast import POINTS_PACE_FAST, POINTS_PACE_SLOW, points_pace
+
+    inputs = _owner_like()
+    (fast, _mid, slow), measured = points_pace(inputs, {MAPS[0]: 1})
+    assert not measured and (fast, slow) == (POINTS_PACE_FAST, POINTS_PACE_SLOW)
+    a = forecast(inputs, Pace(confirmed_per_route=0.05, routes=9, maps=4, measured=True), MAPS)
+    b = forecast(inputs, Pace(confirmed_per_route=3.0, routes=9, maps=4, measured=True), MAPS)
+    assert [s.need for s in a.states] == [s.need for s in b.states]  # the old kind's pace is only reported
+    assert "simulated pace" in a.basis
+
+
+def test_matches_already_recorded_can_be_placed_and_the_card_says_how_many():
+    from deadbymapper.learning.forecast import forecast_dict
+
+    near = _inp(MAPS[0], trials=6, placed=2, spots=(2, 2, 1))
+    keys = tuple(f"2026-12-16_1{i:05d}#0" for i in range(40))
+    f = forecast([near], Pace(), MAPS[:4], waiting={MAPS[0]: keys})
+    assert f.waiting == 40
+    lo, hi = f.backlog
+    assert 0.0 <= lo <= hi <= 1.0 and hi > 0
+    d = forecast_dict(f)
+    assert d["waiting"] == "40 recorded matches can be placed now"
+    g = forecast([near], Pace(), MAPS[:4], waiting={})
+    assert g.waiting == 0 and g.backlog == (0.0, 0.0) and forecast_dict(g)["waiting"] == ""
+
+
+def test_the_headline_counts_matches_and_keeps_the_two_truths():
+    f = forecast(_owner_like(), Pace(), MAPS)
+    assert "if you place each route" in f.headline
+    assert "never if no route is placed" in f.detail and "not reachable with today's method" in f.detail

@@ -201,12 +201,39 @@ The Learning page's first card on the right, "How close are you?". Pure function
 - **Per map**: placed routes still needed for Finds areas, by the readiness simulation (extended to `NEED_CAP` 80) at
   the pace range: measured pace x / `PACE_SPREAD` 2 (x / 1.3 once 10 or more routes are behind it) - a GUESS for
   "a pace from five routes is uncertain by about a factor of two".
+- **Pace, split by how a route was placed.** "With points" = the review label's alignment holds >= 2 anchors of source
+  "player" (keyframes, M16); everything else is the old rigid kind (chance-level agreement; the owner's 0.12 confirmed
+  spots per route is that kind and is only REPORTED). "Place every route" uses the with-points pace only: measured
+  once 2 maps have >= 2 such routes, until then SIMULATED once (`tools/forecast_pace.py --seeds 60`: 7 generators of
+  a pool, 4 visited per trial = the median of the owner's single-placed maps in `map_layout` (READ), radial place
+  error log-normal median 5 m / p90 12 or 20 m = the truth ledger (docs/research/2026-12-16/truth.md), the real
+  `layout_learning.cluster_stops` at 5 m, readiness weights 0.6 / 1.0). Confirmed weight right / WRONG (a spot is
+  right within 5 m of a true place not claimed by a heavier one):
+
+  | pool | p90 | k 2 | k 3 | k 5 | k 8 | k 12 | right per route after the first (k 8) |
+  |---|---|---|---|---|---|---|---|
+  | 14 | 12 m | 0.2 / 0.1 | 0.5 / 0.1 | 1.5 / 0.3 | 3.0 / 0.9 | 5.5 / 1.9 | 0.43 |
+  | 14 | 20 m | 0.1 / 0.0 | 0.4 / 0.1 | 1.4 / 0.3 | 3.2 / 0.6 | 5.9 / 1.2 | 0.46 |
+  | 24 | 12 m | 0.1 / 0.0 | 0.3 / 0.1 | 0.8 / 0.2 | 2.1 / 0.6 | 4.4 / 1.6 | 0.31 |
+  | 24 | 20 m | 0.1 / 0.0 | 0.3 / 0.1 | 1.0 / 0.2 | 2.4 / 0.6 | 4.9 / 1.1 | 0.35 |
+  | 40 | 12 m | 0.1 / 0.0 | 0.2 / 0.1 | 0.7 / 0.2 | 1.5 / 0.6 | 3.2 / 1.4 | 0.21 |
+  | 40 | 20 m | 0.1 / 0.0 | 0.2 / 0.0 | 0.6 / 0.1 | 1.6 / 0.4 | 3.6 / 0.9 | 0.22 |
+
+  5 m errors DO confirm wrong spots (about a fifth to a quarter of the confirmed weight at k 8-12); only right ones are
+  counted: `POINTS_PACE_FAST / MID / SLOW` = 0.43 (pool 14, p90 12) / 0.31 (pool 24, p90 12) / 0.22 (pool 40, p90 20).
+  Readiness itself cannot tell right from wrong spots, so a map that reaches Finds areas may rest partly on wrong ones.
+- **Matches already recorded**: unplaced trials whose session still holds video (`frames_*.mp4`) on a map with an
+  outline (`ui.views.learning.route_sources`: label files + a folder listing, 7 ms). The third situation, "place the
+  matches you already have": the chance after placing them all and playing none (`Forecast.backlog`).
 - **Matches until** 1 in 4 / 1 in 2 of matches land on a Finds-areas map: each map's time is a negative binomial
   (its need, at its p_m per match; maps treated as independent = Poissonised draw), `RUNS` 200, seed fixed; the
   range is p10 at the fast pace to p90 at the slow pace. "Places none" is never (automatic placement is off).
 - **Place first**: the map with an unplaced trial whose remaining need / p_m is smallest (two-floor maps never);
   the button opens that trial on Routes.
-- Owner, 2026-12-16 (copy of the knowledge): 0 % of matches on a Finds-areas or Locks-on map; 72 % Learning, 13 %
+- Owner, 2026-12-16 23:38 (with-points pace, simulated): 0 % today; 1 in 4 on Finds areas after about 250-600 more
+  matches placing each route, never without; 32 recorded matches can be placed now (all with video) and placing them
+  brings no map there yet (Disturbed Ward needs 6-11 more placed routes, it has 2 waiting). Locks on: not reachable.
+- Before the split (old pace 0.12), 0 % of matches on a Finds-areas or Locks-on map; 72 % Learning, 13 %
   outline only, 15 % no map data; 1 in 4 on Finds areas after about 450-2200 matches placing every route (1 in 2:
   about 600-2500), never without; Locks on not reachable. Cost 33-46 ms.
 

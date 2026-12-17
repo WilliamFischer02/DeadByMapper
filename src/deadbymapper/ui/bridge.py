@@ -75,7 +75,7 @@ from .views.finds import (
     route_to_map,
 )
 from .views.health import chips_view, link_view
-from .views.learning import FOOTAGE_GB, activity_view, learn_view_dict, map_forecast, map_training
+from .views.learning import FOOTAGE_GB, activity_view, learn_view_dict, map_forecast, map_training, route_sources
 from .views.library import TEST_GROUP, library_view, pickable_maps
 from .views.live import (
     beat_at,
@@ -797,7 +797,10 @@ class AppBridge(QObject):
             self._training_key = key
             self._training = map_training(maps, snap.learn.maps, rough)
             try:  # the "How close are you?" card (learning/forecast.py): never costs the page its library
-                self._forecast = map_forecast(maps, snap.learn.maps, rough)
+                from ..config.paths import knowledge_dir, recordings_dir
+
+                pts, wait = route_sources(snap.learn.maps, knowledge_dir() / "labels", recordings_dir())
+                self._forecast = map_forecast(maps, snap.learn.maps, rough, points=pts, waiting=wait)
             except Exception:
                 log.exception("forecast failed")
                 self._forecast = {}

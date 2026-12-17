@@ -50,6 +50,16 @@ SEED = 1729
 HORIZON = 5000  # matches; a target not reached by then is "not within reach"
 PACE_SPREAD = 2.0  # the measured pace may be off by this factor either way (GUESS: few routes behind it)
 PACE_SPREAD_MANY = 1.3  # ... once 10 or more routes are behind it
+# Routes placed WITH POINTS (>= 2 of the player's own keyframes): confirmed RIGHT spots per route after a map's first,
+# SIMULATED (tools/forecast_pace.py, 60 seeds, the real clustering, 4 generators visited per trial, place error
+# median 5 m / p90 12-20 m from the truth ledger; table in docs/LEARNING.md "Forecast"). fast = pool 14 / p90 12 m,
+# mid = pool 24 / p90 12 m, slow = pool 40 / p90 20 m. Replaced by the measured pace once POINTS_MIN_MAPS maps have
+# two or more such routes.
+POINTS_PACE_FAST = 0.43
+POINTS_PACE_MID = 0.31
+POINTS_PACE_SLOW = 0.22
+POINTS_MIN_ANCHORS = 2
+POINTS_MIN_MAPS = 2
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,6 +99,8 @@ class Forecast:
     place_key: str = ""  # that route's trial key
     headline: str = ""
     detail: str = ""
+    waiting: int = 0  # recorded matches that can be placed today
+    backlog: tuple[float, float] = (0.0, 0.0)  # chance on a Finds-areas map after placing them all (slow, fast)
     basis: str = ""
     draw: str = ""  # how the map draw was chosen
     states: tuple[MapState, ...] = field(default_factory=tuple)
@@ -184,9 +196,30 @@ def pace_range(pace: Pace) -> tuple[float, float, float]:
     return mid * k, mid, mid / k
 
 
-def map_state(inp: ReadinessInput, pace: Pace, *, name: str = "", unplaced: Sequence[str] = ()) -> MapState:
+def points_pace(inputs: Iterable[ReadinessInput], points: Mapping[str, int]) -> tuple[tuple[float, float, float], bool]:
+    """(fast, mid, slow) for routes placed with points, and whether it is MEASURED. Measured only when
+    ``POINTS_MIN_MAPS`` maps have two or more such routes (their maps' pace; older routes there count too - a
+    first approximation); else the simulated constants."""
+    maps = [i for i in inputs if int(points.get(i.map_id, 0)) >= 2]
+    if len(maps) >= POINTS_MIN_MAPS:
+        from .readiness import pace_of
+
+        pc = pace_of(maps)
+        if pc.measured:
+            return pace_range(pc), True
+    return (POINTS_PACE_FAST, POINTS_PACE_MID, POINTS_PACE_SLOW), False
+
+
+def map_state(
+    inp: ReadinessInput,
+    pace: Pace,
+    *,
+    name: str = "",
+    unplaced: Sequence[str] = (),
+    paces: tuple[float, float, float] | None = None,
+) -> MapState:
     r = readiness(inp, pace)
-    fast, mid, slow = pace_range(pace)
+    fast, mid, slow = paces or pace_range(pace)
     by_routes = r.stage in {"Learning", "Outline only"}
     need = routes_to_areas(inp, mid) if by_routes else (0 if r.stage in ("Finds areas", "Locks on") else None)
     lo = routes_to_areas(inp, fast) if by_routes else need
@@ -310,6 +343,32 @@ def _value_of_placing(states: Sequence[MapState], p: Mapping[str, float]) -> tup
     return best, key
 
 
+def _backlog_chance(states: Sequence[MapState], p: Mapping[str, float]) -> tuple[float, float]:
+    """Chance that a match lands on a Finds-areas (or better) map once every waiting match is placed and no new one
+    is played: (at the slow pace, at the fast pace)."""
+    good = ("Finds areas", "Locks on")
+    lo = hi = 0.0
+    for s in states:
+        pm = float(p.get(s.map_id, 0.0))
+        if s.stage in good:
+            lo += pm
+            hi += pm
+            continue
+        if s.multi_floor:
+            continue
+        n = len(s.unplaced)
+        if s.need_hi is not None and n >= s.need_hi:
+            lo += pm
+        if s.need_lo is not None and n >= s.need_lo:
+            hi += pm
+    return lo, hi
+
+
+def _chance_words(c: tuple[float, float]) -> str:
+    lo, hi = (round(x * 100) for x in c)
+    return f"about {hi} %" if lo == hi else f"{lo}-{hi} %"
+
+
 def _range_words(r: tuple[int, int]) -> str:
     lo, hi = r
     if hi < 0:
@@ -332,11 +391,18 @@ def forecast(
     *,
     names: Mapping[str, str] | None = None,
     unplaced: Mapping[str, Sequence[str]] | None = None,
+    points: Mapping[str, int] | None = None,
+    waiting: Mapping[str, Sequence[str]] | None = None,
 ) -> Forecast:
     """The whole answer (pure). ``inputs``: one per map in play (missing maps count as never played);
-    ``unplaced``: per map, its trials not placed by hand (newest last)."""
+    ``unplaced``: per map, its trials not placed by hand (newest last); ``points``: per map, routes placed with
+    the player's points; ``waiting``: per map, unplaced trials that can be placed TODAY (video kept), newest last.
+    The "place every route" forecast uses the with-points pace only (``points_pace``)."""
     names = names or {}
     unplaced = unplaced or {}
+    points = points or {}
+    waiting = waiting if waiting is not None else unplaced
+    paces, paces_measured = points_pace(inputs, points)
     by_id = {i.map_id: i for i in inputs}
     ids = list(dict.fromkeys(maps_in_play))
     states = tuple(
@@ -344,7 +410,8 @@ def forecast(
             by_id.get(m) or ReadinessInput(map_id=m, has_outline=True),
             pace,
             name=names.get(m, m),
-            unplaced=unplaced.get(m, ()),
+            unplaced=tuple(waiting.get(m, ())),
+            paces=paces,
         )
         for m in ids
     )
@@ -364,30 +431,42 @@ def forecast(
         else f"your {total} trials favour some maps ({obs:.0f} repeats where an even draw gives {exp:.0f}): "
         "the chances lean toward them"
     )
-    fast, mid, slow = pace_range(pace)
+    fast, _mid, slow = paces
+    old = pace.confirmed_per_route
     basis = (
-        f"{'your pace so far' if pace.measured else 'a guessed pace'}: {mid:.2f} confirmed generator spots per placed "
-        f"route (range {slow:.2f}-{fast:.2f}); {draw}; Locks on needs checked locks on real trials"
+        f"{'your measured pace' if paces_measured else 'a simulated pace'} for routes placed with points: "
+        f"{slow:.2f}-{fast:.2f} confirmed generator spots per route (older routes placed without points: "
+        f"{old:.2f}{'' if pace.measured else ', a guess'}); {draw}; Locks on needs checked locks on real trials"
     )
+    n_wait = sum(len(v) for m, v in waiting.items() if m in set(ids))
+    backlog = _backlog_chance(states, p)
     if not ids:
         return Forecast(0, 0, chance, (), (), None, "", "No maps known yet.", "", basis, draw, states)
     locked_now = chance.get("Locks on", 0.0)
     areas = next(r for r in reach if r.stage == "Finds areas" and r.target == TARGETS[0])
+    locks_txt = "Tracking you accurately (Locks on) is not reachable with today's method."
     if locked_now >= TARGETS[0]:
         headline = f"About {round(locked_now * 100)} % of your matches land on a map that tracks you accurately."
+        detail = ""
     elif total == 0:
         headline = "Nothing learned yet: play a few matches in learn mode, then place their routes."
-    else:
-        headline = "No map can track you accurately yet, and more matches alone will not change that."
-    if areas.places_every == (0, 0):
-        detail = "1 in 4 matches already lands on a map where the app finds your area (a rough region)."
+        detail = locks_txt
+    elif areas.places_every == (0, 0):
+        headline = "1 in 4 of your matches already lands on a map where the app finds your area."
+        detail = locks_txt
     elif areas.places_every is not None:
+        headline = f"{_range_words(areas.places_every).capitalize()} more matches, if you place each route."
         detail = (
-            f"Finding your area (a rough region) on 1 in 4 matches: {_range_words(areas.places_every)} more matches "
-            "if you place every route, never without."
+            "Until 1 in 4 of your matches lands on a map where the app finds your area (a rough region); never if "
+            "no route is placed. " + locks_txt
         )
     else:
-        detail = "Finding your area stays out of reach at today's pace, even placing every route."
+        headline = "Finding your area stays out of reach at today's pace, even placing every route."
+        detail = locks_txt
+    if n_wait and backlog[1] > 0:
+        detail += f" Placing the {n_wait} matches you already have: {_chance_words(backlog)} of matches."
+    elif n_wait:
+        detail += f" Placing the {n_wait} you already have brings no map there yet."
     return Forecast(
         maps_in_play=len(ids),
         trials=total,
@@ -398,6 +477,8 @@ def forecast(
         place_key=key,
         headline=headline,
         detail=detail,
+        waiting=n_wait,
+        backlog=backlog,
         basis=basis,
         draw=draw,
         states=states,
@@ -452,6 +533,7 @@ def forecast_dict(f: Forecast) -> dict[str, object]:
             "mapId": f.place_first.map_id,
             "text": f"Place the route of {f.place_first.name}, {trial_words(f.place_key)}",
         }
+    waiting_txt = f"{f.waiting} recorded match{'' if f.waiting == 1 else 'es'} can be placed now" if f.waiting else ""
     reach = [
         {
             "stage": r.stage,
@@ -469,6 +551,7 @@ def forecast_dict(f: Forecast) -> dict[str, object]:
         "bars": bars,
         "closest": closest,
         "action": act,
+        "waiting": waiting_txt,
         "reach": reach,
         "trials": f.trials,
         "maps": f.maps_in_play,
