@@ -101,6 +101,7 @@ class ScanEngine:
             self._wake.set()
         else:
             self._wake.clear()
+            self._drop_drawing()  # rule 3: no picture stays on screen while nothing is computed
 
     def latest(self) -> tuple[int, ScanFrame | None]:
         with self._lock:
@@ -127,6 +128,12 @@ class ScanEngine:
         with self._lock:
             if self._renderer.memory.started:
                 self._renderer.clear()
+            if self._out is not None:
+                self._out = None
+                self.seq += 1
+
+    def _drop_drawing(self) -> None:
+        with self._lock:
             if self._out is not None:
                 self._out = None
                 self.seq += 1
@@ -167,6 +174,7 @@ class ScanEngine:
                 if self._rects:  # names unknown: fail closed, no picture
                     pic = trial_picture(bgr, self._rects)
         if pic is None and self._renderer.memory.cells == 0:
+            self._drop_drawing()  # the last picture is older than MAX_AGE_S now
             return False
         x, y, hd = inp.pose if inp.pose is not None else (0.0, 0.0, 0.0)
         w, h = fit_size(inp.size)

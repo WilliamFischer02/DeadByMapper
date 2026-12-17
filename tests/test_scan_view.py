@@ -268,3 +268,19 @@ def test_drawing_keeps_the_items_aspect():
         w, h = fit_size(size)
         assert w <= SIZE_MAX[0] and h <= SIZE_MAX[1]
         assert abs(w / h - size[0] / size[1]) / (size[0] / size[1]) < 0.02
+
+
+def test_no_picture_stays_when_paused_or_stale():
+    eng, clk, _ = make_engine()
+    eng._thread = object()
+    eng.set_inputs(ScanInputs(active=True, keep=True, context=1, pose=None))
+    assert eng.step() and eng.latest()[1] is not None
+    eng.set_inputs(ScanInputs(active=False, keep=True, context=1, pose=None))  # downed / page hidden
+    assert eng.latest()[1] is None
+    eng.set_inputs(ScanInputs(active=True, keep=True, context=1, pose=None))
+    assert eng.step()
+    t_last, pic = eng._frames()
+    eng._frames = lambda: (t_last, pic)  # frames stop coming
+    clk.t += 2_000_000_000  # the picture is too old now, and no memory (no pose) to draw instead
+    assert not eng.step() and eng.latest()[1] is None
+    eng._thread = None
