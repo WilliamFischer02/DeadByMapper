@@ -92,13 +92,15 @@ def place_trial(
     anchors: Sequence[Anchor] = (),
     joins: Sequence[Sequence[float]] = (),
     splits: Sequence[float] = (),
+    origin: str | None = None,
 ) -> None:
-    """Record the player's placement and re-learn the map layout from all evidence."""
+    """Record the player's placement and re-learn the map layout from all evidence. ``origin`` "proposal": they
+    accepted the program's guess as it was (it then teaches like an automatic placement, not like their word)."""
     from ..localization.layout_learning import apply_placement
 
     apply_placement(
         store, session, trial, (float(x0), float(y0), float(psi_deg) % 360.0), scale=scale, dpc=dpc, pins=pins,
-        anchors=anchors, joins=joins, splits=splits,
+        anchors=anchors, joins=joins, splits=splits, origin=origin,
     )  # fmt: skip
 
 

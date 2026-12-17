@@ -134,3 +134,17 @@ def test_an_unknown_source_is_never_the_players_word():
 
     raw = [{"t": 1.0, "kind": "point", "x": 0, "y": 0, "source": "from a newer version"}]
     assert anchors_from(raw)[0].source == "auto"
+
+
+def test_an_accepted_guess_teaches_like_an_automatic_placement(tmp_path, arena):
+    """ "This is right" on the untouched proposal: half weight, marked approximate, so it never makes a spot alone.
+    Saved again after a real change it is the player's word."""
+    store, [(sid, _item, _res)] = _store(tmp_path, arena)
+    place_trial(store, sid, 0, 40.0, 50.0, 0.0)
+    own = store.section("map_layout")["by_map"][arena.id]["generators"]
+    place_trial(store, sid, 0, 40.0, 50.0, 0.0, origin="proposal")
+    guess = store.section("map_layout")["by_map"][arena.id]["generators"]
+    assert guess and all(g.get("approx") for g in guess) and not any(g.get("approx") for g in own)
+    assert sum(g["weight"] for g in guess) == pytest.approx(0.5 * sum(g["weight"] for g in own), rel=0.05)
+    place_trial(store, sid, 0, 40.0, 50.0, 0.0)
+    assert store.section("map_layout")["by_map"][arena.id]["generators"] == own

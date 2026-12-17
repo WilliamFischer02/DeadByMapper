@@ -1714,15 +1714,6 @@ class AppBridge(QObject):
 
 
 def _extra(a: dict[str, Any]) -> dict[str, Any]:
-    """What ``place_trial`` gets besides the placement; ``origin`` only where this build's place_trial takes it."""
-    import inspect
-
-    from ..learning import placement
-
-    keys = ["anchors", "joins", "splits"]
-    try:
-        if "origin" in inspect.signature(placement.place_trial).parameters:
-            keys.append("origin")
-    except (TypeError, ValueError):
-        pass
+    """What ``place_trial`` gets besides the placement."""
+    keys = ("anchors", "joins", "splits", "origin")
     return {k: a[k] for k in keys if k in a}

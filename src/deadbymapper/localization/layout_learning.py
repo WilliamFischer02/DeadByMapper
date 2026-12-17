@@ -130,6 +130,7 @@ class TrialData:
     anchors: tuple[Anchor, ...] = ()  # the player's keyframes (route_edit; label key "anchors")
     joins: tuple[tuple[float, ...], ...] = ()  # stop times the player said are one object
     splits: tuple[float, ...] = ()  # ... and the ones they said are not
+    guess: bool = False  # the saved placement is OUR proposal, accepted without any change (label "origin")
     batch: dict[str, Any] | None = None  # evidence item of the batch alignment
     start_logp: F64 | None = None  # (H, P) smoothed start-pose log posterior (map grid geometry)
     cues: list[tuple[float, str]] = field(default_factory=list)  # (t_s, exit_tail.EXIT_TICK_KINDS) if known
@@ -855,6 +856,11 @@ def learn_map(m: MapData, trials: list[TrialData], *, iterations: int = 2) -> La
             al = Alignment(x0, y0, psi, 1.0, "manual", dpc or td.dpc, td.manual_scale)
             aligns[td.key] = al
             points[td.key] = _placed_points(td, al)
+            if td.guess:
+                # proposals are built from learned spots: at full weight a guess would prove itself. It counts like an
+                # automatic placement (never alone on the map) until the player moves something in it.
+                points[td.key] = [(k, x, y, w * AUTO_SPOT_WEIGHT, key) for k, x, y, w, key in points[td.key]]
+                auto_keys.add(td.key)
         elif td.batch is not None:
             b = td.batch
             al = Alignment(
@@ -1114,6 +1120,22 @@ def pin_labels(store: KnowledgeStore, session: str) -> dict[int, tuple[Pin, ...]
     return out
 
 
+def guess_labels(store: KnowledgeStore, session: str) -> set[int]:
+    """Trials whose saved placement is the program's own proposal, accepted as it was (``"origin": "proposal"``)."""
+    from ..learning.placement import REVIEW_OWNER
+    from ..learning.store import read_json
+
+    items = read_json(store.root / "labels" / f"{session}.{REVIEW_OWNER}.json", None)
+    out: set[int] = set()
+    for it in items if isinstance(items, list) else []:
+        if isinstance(it, dict) and it.get("kind") == "alignment" and it.get("origin") == "proposal":
+            try:
+                out.add(int(it["trial"]))
+            except (KeyError, TypeError, ValueError):
+                continue
+    return out
+
+
 def edit_labels(
     store: KnowledgeStore, session: str
 ) -> dict[int, tuple[tuple[Anchor, ...], tuple[tuple[float, ...], ...], tuple[float, ...]]]:
@@ -1197,6 +1219,7 @@ def map_trials(store: KnowledgeStore, map_id: str, *, learner: str = "map_layout
             td.manual, td.manual_scale = placed[:4], placed[4]
             td.pins = pin_labels(store, sess).get(int(t.get("trial", 0)), ())
             td.anchors, td.joins, td.splits = edit_labels(store, sess).get(int(t.get("trial", 0)), ((), (), ()))
+            td.guess = int(t.get("trial", 0)) in guess_labels(store, sess)
         td.batch = batches.get(td.key)
         if td.batch is not None and td.batch_is_stale(td.batch):
             td.batch = None  # made with a turn rate since disproved: neither its shape nor its place counts
@@ -1363,11 +1386,14 @@ def apply_placement(
     anchors: Sequence[Anchor] = (),
     joins: Sequence[Sequence[float]] = (),
     splits: Sequence[float] = (),
+    origin: str | None = None,
 ) -> None:
     """Write (or remove, ``None``) the player's placement of one trial and re-learn that map now.
 
     ``anchors`` / ``joins`` / ``splits``: the route editor's keyframes and object decisions (``route_edit``), saved
     next to the old fields (``pins`` stays for old callers: an older app reads it and ignores the new keys).
+
+    ``origin``: "proposal" when the player accepted the program's guess without changing it (``guess_labels``).
 
     ``scale``: the size the player gave the route. ``dpc``: the turn rate the route was DRAWN with on the
     page (``TrialRoute.dpc``) - the placement is only true for that shape."""
@@ -1414,6 +1440,7 @@ def apply_placement(
                 **({"anchors": [a.to_json() for a in anchors_from(list(anchors))]} if anchors else {}),
                 **({"joins": [list(j) for j in joins_from(joins)]} if joins_from(joins) else {}),
                 **({"splits": list(splits_from(splits))} if splits_from(splits) else {}),
+                **({"origin": "proposal"} if origin == "proposal" else {}),
             }
         )
     write_manual_labels(store, session, items, owner=REVIEW_OWNER)
