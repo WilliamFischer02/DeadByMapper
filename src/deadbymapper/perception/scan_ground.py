@@ -51,7 +51,8 @@ HIDDEN_BOXES: tuple[tuple[float, float, float, float], ...] = (
     (0.88, 0.07, 1.00, 0.62),
 )
 # the virtual camera of the drawing (character-centred, heading up)
-VIEW_BACK_M, VIEW_UP_M, VIEW_PITCH_DEG, VIEW_HFOV_DEG = 7.0, 5.5, 34.0, 74.0
+# the VERTICAL angle is fixed: a wide, short card shows more to the sides, not less of the upright screen
+VIEW_BACK_M, VIEW_UP_M, VIEW_PITCH_DEG, VIEW_VFOV_DEG = 7.0, 5.5, 34.0, 50.0
 
 U8 = np.ndarray
 
@@ -285,7 +286,7 @@ class ScanFrame:
 
 
 def _view_project(r_m: np.ndarray, f_m: np.ndarray, z_m: np.ndarray, w: int, h: int) -> tuple[np.ndarray, np.ndarray]:
-    fv = w / 2.0 / math.tan(math.radians(VIEW_HFOV_DEG) / 2.0)
+    fv = h / 2.0 / math.tan(math.radians(VIEW_VFOV_DEG) / 2.0)
     p = math.radians(VIEW_PITCH_DEG)
     zf, yu = f_m + VIEW_BACK_M, z_m - VIEW_UP_M
     zc = -yu * math.sin(p) + zf * math.cos(p)
