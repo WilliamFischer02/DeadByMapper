@@ -1510,7 +1510,10 @@ class AppBridge(QObject):
         engine.addImageProvider("routeframe", make_frame_provider(self.frame_store))
         from .scan import make_scan_provider
 
-        engine.addImageProvider("scan", make_scan_provider(lambda: self._scan.engine))  # image://scan/<seq>
+        # the plain ScanControl, never a closure over the bridge; kept here too, so Python never collects the
+        # provider while the QML engine (torn down before the bridge) still uses it
+        self._scan_provider = make_scan_provider(self._scan)
+        engine.addImageProvider("scan", self._scan_provider)  # image://scan/<seq>
         self._frame_provider = True
         self.playFrameChanged.emit()
 

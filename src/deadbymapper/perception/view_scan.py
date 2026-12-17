@@ -12,7 +12,9 @@ Binding rules (docs/FAIR_PLAY.md; docs/DECISIONS.md 2026-12-16 "live scan"):
        remembered is floor colour, and shapes without any picture on them. So nobody - killer or survivor - stays
        painted in the scan after they left the screen.
     4. Nothing in it detects, marks, names or tracks a person. The HUD, the name column and the own character are
-       masked out before anything else.
+       masked out before anything else. Changed 2026-12-17 (coordinator): the own character stays out of the floor
+       and the memory, but the pixels of its box may be drawn from the CURRENT frame (rule 3) as an upright card at
+       the player's place, with the HUD and the name column still masked in it; never remembered.
     5. It is a drawing, never evidence: the localizer, the match model and the learners do not read it.
 """
 

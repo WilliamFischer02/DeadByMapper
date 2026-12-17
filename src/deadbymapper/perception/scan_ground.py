@@ -49,6 +49,8 @@ MIN_SPAN_S = 3.0
 CONFIRM_BASE_M = 1.0  # two of the views from camera positions this far apart ...
 CONFIRM_ANGLE_DEG = 12.0  # ... and this far apart as seen from the cell (walking straight at it does not count)
 FADE_S = 45.0
+CARD = True  # the own-character box as an upright card from the current frame (rule 4 as changed 2026-12-17)
+CARD_FEATHER_PX = 9
 REBUILD_S = 1.0  # the tone is rebuilt at most this often (it changes slowly; the rebuild costs ~10 ms)
 SAT_MAX = 8.0  # |channel - grey| kept: no hue survives
 TONE_DEV_MAX = 4.0  # |cell - its neighbourhood| kept: nothing smaller than the neighbourhood stands out
@@ -66,7 +68,7 @@ HIDDEN_BOXES: tuple[tuple[float, float, float, float], ...] = (
 )
 # the virtual camera of the drawing (character-centred, heading up)
 # the VERTICAL angle is fixed: a wide, short card shows more to the sides, not less of the upright screen
-VIEW_BACK_M, VIEW_UP_M, VIEW_PITCH_DEG, VIEW_VFOV_DEG = 5.0, 4.6, 40.0, 58.0
+VIEW_BACK_M, VIEW_UP_M, VIEW_PITCH_DEG, VIEW_VFOV_DEG = 3.1, 2.2, 18.0, 62.0
 
 U8 = np.ndarray
 
@@ -379,6 +381,7 @@ class ScanRenderer:
         self.proj = GroundProjector(cam)
         self.memory = FloorMemory()
         self._remembered_t = -np.inf
+        self._card: tuple | None = None
         self._floor_h: tuple[tuple[int, int], np.ndarray] | None = None
 
     def clear(self) -> None:
@@ -400,21 +403,47 @@ class ScanRenderer:
             self._floor_h = ((w, h), cv2.getPerspectiveTransform(src, np.stack([u, v], 1).astype(np.float32)))
         return self._floor_h[1]
 
-    def _upright_homography(self, w: int, h: int) -> tuple[np.ndarray, int]:
+    def _upright_homography(
+        self, w: int, h: int, dist_m: float = FLOOR_MAX_M, rect: tuple[float, float, float, float] | None = None
+    ) -> tuple[np.ndarray, int]:
+        """Picture -> view for an upright plane ``dist_m`` in front of the real camera (the far screen by default; the
+        own-character card at ``cam.arm_m``, i.e. at the player's place)."""
         cam, pw, phh = self.cam, self.proj.w, self.proj.h
         f = _focal(cam, pw)
         p = math.radians(cam.pitch_deg)
-        v_top, v_bot = 0.0, float(self.proj.v_far)
-        src = np.array([[0, v_top], [pw, v_top], [0, v_bot], [pw, v_bot]], np.float32)
+        u0, v_top, u1, v_bot = rect if rect is not None else (0.0, 0.0, float(pw), float(self.proj.v_far))
+        src = np.array([[u0, v_top], [u1, v_top], [u0, v_bot], [u1, v_bot]], np.float32)
         xc = (src[:, 0] - pw / 2.0) / f
         yc = (src[:, 1] - phh / 2.0) / f
         zcomp = -yc * math.sin(p) + math.cos(p)  # forward (horizontal) component of the ray
-        s = FLOOR_MAX_M / zcomp
+        s = dist_m / zcomp
         r = s * xc
         up = cam.height_m + s * (-yc * math.cos(p) - math.sin(p))
-        fwd = FLOOR_MAX_M - cam.arm_m
+        fwd = dist_m - cam.arm_m
         u, v = _view_project(r, np.full(4, fwd), up, w, h)
         return cv2.getPerspectiveTransform(src, np.stack([u, v], 1).astype(np.float32)), int(math.ceil(v_bot))
+
+    def _card_mask(self, ph: int, pw: int) -> np.ndarray:
+        """The own-character box minus every other hidden box (HUD, names), with soft edges (~8 px at view size)."""
+        if self._card is None or self._card[0] != (ph, pw):
+            x0, y0, x1, _y1 = HIDDEN_BOXES[0]
+            m = np.zeros((ph, pw), np.uint8)
+            m[int(y0 * ph) :, int(x0 * pw) : int(math.ceil(x1 * pw))] = 255
+            m[usable_mask(ph, pw, HIDDEN_BOXES[1:]) == 0] = 0
+            soft = cv2.blur(cv2.erode(m, np.ones((9, 9), np.uint8)), (CARD_FEATHER_PX, CARD_FEATHER_PX))
+            self._card = ((ph, pw), soft, (x0 * pw, y0 * ph, x1 * pw, float(ph)))
+        return self._card[1]
+
+    def _draw_card(self, pic: U8, seen: U8, out: U8, w: int, h: int) -> None:
+        """Contract rule 4 (changed 2026-12-17): the own-character box is drawn from the CURRENT frame only, as an
+        upright card at the player's place - never into the floor, never remembered."""
+        ph, pw = pic.shape[:2]
+        soft = self._card_mask(ph, pw)
+        alpha = (soft.astype(np.float32) * (seen > 0)) / 255.0
+        hc, _ = self._upright_homography(w, h, self.cam.arm_m, self._card[2])
+        col = cv2.warpPerspective(pic, hc, (w, h), flags=cv2.INTER_LINEAR)
+        a = cv2.warpPerspective(alpha, hc, (w, h), flags=cv2.INTER_LINEAR)[..., None]
+        np.copyto(out, (out * (1.0 - a) + col * a).astype(np.uint8))
 
     def player_px(self, w: int, h: int) -> tuple[float, float]:
         u, v = _view_project(np.zeros(1), np.zeros(1), np.zeros(1), w, h)
@@ -465,6 +494,8 @@ class ScanRenderer:
             ucol = cv2.warpPerspective(pic, hu, (w, y1), flags=flags)
             uok = cv2.warpPerspective(um, hu, (w, y1), flags=cv2.INTER_NEAREST)
             cv2.copyTo(ucol, uok, out[:y1])
+            if CARD:
+                self._draw_card(pic, seen, out, w, h)
         u, v = self.player_px(w, h)
         rgb = cv2.cvtColor(out, cv2.COLOR_BGR2RGB)
         return ScanFrame(rgb, u / w, v / h, self.memory.cells, pic is not None)

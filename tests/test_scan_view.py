@@ -11,6 +11,7 @@ import pytest
 from deadbymapper.perception import scan_ground as sg
 from deadbymapper.perception.view_scan import ViewCamera
 from deadbymapper.ui.scan.engine import ScanEngine, ScanInputs
+from test_ui_smoke import qt  # noqa: F401 - the fixture
 
 CAM = ViewCamera(hfov_deg=87.0)
 W, H = sg.WORK_W, int(round(sg.WORK_W * 9 / 16))
@@ -84,9 +85,9 @@ def test_checkerboard_squares_stay_square():
 
 
 def test_masks_never_reach_the_output():
-    # paint ONLY the hidden boxes (own character, HUD, names): nothing of that colour may come out
+    # paint ONLY the HUD / name boxes: nothing of that colour may come out (the own character is the card, below)
     pic = np.full((H, W, 3), 40, np.uint8)
-    hidden = sg.usable_mask(H, W) == 0
+    hidden = sg.usable_mask(H, W, sg.HIDDEN_BOXES[1:]) == 0
     pic[hidden] = (0, 0, 255)
     r = sg.ScanRenderer(CAM)
     for k in range(3):
@@ -96,6 +97,27 @@ def test_masks_never_reach_the_output():
     col, ok = r.proj.patch(pic)
     assert not ((col[..., 2] > 200) & ok).any()
     assert not (r.memory.conf_ok & (r.memory.conf[..., 2] > 200)).any()
+
+
+def test_the_own_character_is_a_card_from_the_current_frame_only():
+    # rule 4 as changed 2026-12-17: the own-character box is drawn from the current frame at the player's place,
+    # never into the floor or the memory, and gone with the frame
+    pic = np.full((H, W, 3), 40, np.uint8)
+    box = sg.usable_mask(H, W, sg.HIDDEN_BOXES[:1]) == 0
+    pic[box] = (0, 0, 255)
+    r = sg.ScanRenderer(CAM)
+    for k in range(12):
+        fr = r.render(pic, 0.0, 0.0, (0.0, 35.0, -35.0)[k % 3], 0.6 * k, (400, 250))
+    red = (fr.rgb[..., 0] > 200) & (fr.rgb[..., 2] < 60)
+    assert red.sum() > 1000  # drawn now, standing round the player
+    ys, xs = np.nonzero(red)
+    pu, pv = r.player_px(400, 250)
+    assert xs.min() < pu < xs.max() and ys.min() < pv
+    col, ok = r.proj.patch(pic)
+    assert not ((col[..., 2] > 200) & ok).any()  # not floor
+    assert not (r.memory.conf_ok & (r.memory.conf[..., 2] > 60)).any()  # not remembered
+    fr = r.render(None, 0.0, 0.0, 0.0, 9.0, (400, 250))
+    assert not ((fr.rgb[..., 0] > 200) & (fr.rgb[..., 2] < 60)).any()  # gone with the frame
 
 
 def test_name_rects_are_blacked_before_anything():
@@ -470,3 +492,34 @@ def test_names_are_masked_for_every_hud_scale_while_it_is_assumed():
     assert ScanControl(app)._hud_scales() == ()
     app.perception.settings_note = ""
     assert ScanControl(app)._hud_scales() == (1.0,)
+
+
+def test_the_scan_provider_keeps_no_bridge_alive_and_its_image_owns_its_pixels(qt):  # noqa: F811
+    import gc
+    import weakref
+    from types import SimpleNamespace
+
+    from PySide6.QtCore import QObject, QSize
+
+    from deadbymapper.ui.scan import make_scan_provider
+    from deadbymapper.ui.scan.control import ScanControl
+
+    class FakeBridge(QObject):  # holds the control the way AppBridge does
+        def __init__(self) -> None:
+            super().__init__()
+            self.ctl = ScanControl(SimpleNamespace())
+
+    bridge = FakeBridge()
+    ctl = bridge.ctl
+    provider = make_scan_provider(ctl)
+    ref = weakref.ref(bridge)
+    del bridge
+    gc.collect()
+    assert ref() is None  # the provider (owned by the QML engine) does not keep the bridge alive
+    frame = sg.ScanFrame(np.full((20, 30, 3), 77, np.uint8), 0.5, 0.5, 0, True)
+    ctl.engine = SimpleNamespace(latest=lambda f=frame: (1, f))
+    img = provider.requestImage("1", QSize(), QSize())
+    frame.rgb[:] = 0
+    del frame
+    gc.collect()
+    assert (img.width(), img.height()) == (30, 20) and img.pixelColor(5, 5).red() == 77  # a deep copy

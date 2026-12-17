@@ -9,9 +9,11 @@ from .engine import ScanEngine, ScanInputs, scan_view_dict
 __all__ = ["ScanEngine", "ScanInputs", "make_scan_provider", "scan_view_dict"]
 
 
-def make_scan_provider(engine_ref: Any) -> Any:
-    """A QQuickImageProvider for ``image://scan/<seq>``: the newest drawing of ``engine_ref()`` (a callable returning
-    the ScanEngine or None). Memory only: the pixels go to the screen and nowhere else."""
+def make_scan_provider(control: Any) -> Any:
+    """A QQuickImageProvider for ``image://scan/<seq>``: the newest drawing of ``control.engine`` (a plain
+    ``ScanControl``, never the bridge: the QML engine owns the provider, and a QObject held from there was the
+    pattern CLAUDE.md forbids). Memory only: the pixels go to the screen and nowhere else. The QImage returned is a
+    deep copy (it owns its pixels)."""
     import numpy as np
     from PySide6.QtCore import QSize
     from PySide6.QtGui import QImage
@@ -22,7 +24,7 @@ def make_scan_provider(engine_ref: Any) -> Any:
             super().__init__(QQuickImageProvider.ImageType.Image)
 
         def requestImage(self, _id: str, size: QSize, _requested: QSize) -> QImage:
-            eng = engine_ref()
+            eng = control.engine
             frame = eng.latest()[1] if eng is not None else None
             if frame is None:
                 img = QImage(2, 2, QImage.Format.Format_RGB888)
