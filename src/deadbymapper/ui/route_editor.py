@@ -492,6 +492,7 @@ class EditSession:
     untimed_stops: tuple[tuple[float, float, str], ...] = ()  # route-frame stops of an untimed route (drawn only)
     proposals: tuple[Proposal, ...] = ()
     saved_guess: bool = False  # what is on disk is the program's guess the player accepted (label "origin")
+    used_guesses: list[RouteEdit] = field(default_factory=list)  # guess cards chosen; the cards may be replaced later
     draft_guess: RouteEdit | None = None  # unsaved work of an earlier run that still lay where the program put it
     state: State = field(init=False)
     opened: State = field(init=False)
@@ -646,7 +647,8 @@ class EditSession:
         Only a keyframe of the player's, or the route drawn somewhere else, makes it theirs."""
         if any(a.source == PLAYER for a in self.edit.anchors):
             return False
-        made = [self._normal(State(_with_proposal(RouteEdit(), p.edit))).edit for p in self.proposals]
+        offered = [p.edit for p in self.proposals] + self.used_guesses
+        made = [self._normal(State(_with_proposal(RouteEdit(), e))).edit for e in offered]
         if self.saved is None or self.saved_guess:
             made.append(self.opened.edit)
         if self.saved is not None and self.saved_guess:
@@ -1104,6 +1106,8 @@ class EditSession:
         i = int(a["i"])
         if not 0 <= i < len(self.proposals):
             return
+        if self.proposals[i].edit not in self.used_guesses:
+            self.used_guesses.append(self.proposals[i].edit)
         new = _with_proposal(self.edit, self.proposals[i].edit)
         if any(x.source == DRAFT for x in new.anchors):
             # a keyframe nobody has moved lay on the guess before: it goes along, it does not hold the old place

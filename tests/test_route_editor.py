@@ -997,3 +997,11 @@ def test_an_older_save_of_a_route_never_lands_after_a_newer_one():
     job.run(lambda: wrote.append("old"), "s#0", a)
     job.run(lambda: wrote.append("other"), "s#1", a)
     assert wrote == ["new", "other"] and job.take_saves() == [("s#0", True), ("s#0", True), ("s#1", True)]
+
+
+def test_a_guess_chosen_before_the_placer_was_ready_is_still_a_guess():
+    """The cards are replaced when the automatic placement arrives 0.5-3 s later; the one chosen is still ours."""
+    s = _guess_case()
+    s.apply("proposal", {"i": 1})
+    s.set_proposals((Proposal(RouteEdit(90.0, 10.0, 70.0), 0.4),))
+    assert s.edit.x0 == 55.0 and s.save_args()["origin"] == "proposal"
