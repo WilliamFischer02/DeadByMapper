@@ -18,7 +18,7 @@ what's next, what we need from the user. Details go in DECISIONS.md, ROADMAP.md 
 ## 2026-12-17 (00:30) - M17 - live scan, first real errors in metres, "how many matches until ready", fixed buildings come back
 **Asked:** depth and 3-D geometry from the recordings, better map rebuilding, "how many games am I away from an accurate-detection-capable map",
 the live picture projected on the terrain. One hour, owner away.
-**State:** `c733339` on `m17/integration`, full run at `0b6d435`: 1977 passed / 2 skipped / 1 failed (the pinned bridge surface: additions only, copy regenerated); later full runs: see the line at the end of this entry, ruff clean. Not pushed.
+**State:** `c733339` on `m17/integration`, full run at `0b6d435`: 1977 passed / 2 skipped / 1 failed (the pinned bridge surface: additions only, copy regenerated); full run at `097fe9a` (the built commit): exit code 0, no crash; build smoke test 0, 276.8 MB, recorder hand-over 3 of 3, live scan drawn by the built exe on a replay; NOT installed yet, ruff clean. Not pushed.
 **Built:**
 - *Live scan* (Live page; `perception/view_scan.py` = contract with five rules, `scan_ground.py`, `ui/scan/`): the current picture on a FLAT floor and an upright
   screen around the player, own character as a card, remembered ground as coarse grey tone. No depth model. 8 views/s, about 10 % of one core. Survivor, own
