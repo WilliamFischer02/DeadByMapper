@@ -304,6 +304,7 @@ def _remember(views, posts=(), flats=()):
     for t, px, py, hd in views:
         col, ok = proj.patch(world_picture(CAM, px, py, hd, posts, flats))
         mem.update(col, ok, px, py, hd, t, CAM.arm_m)
+    mem._rebuild(views[-1][0])
     return mem
 
 

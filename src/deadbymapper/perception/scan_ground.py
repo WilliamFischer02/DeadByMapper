@@ -49,6 +49,7 @@ MIN_SPAN_S = 3.0
 CONFIRM_BASE_M = 1.0  # two of the views from camera positions this far apart ...
 CONFIRM_ANGLE_DEG = 12.0  # ... and this far apart as seen from the cell (walking straight at it does not count)
 FADE_S = 45.0
+REBUILD_S = 1.0  # the tone is rebuilt at most this often (it changes slowly; the rebuild costs ~10 ms)
 SAT_MAX = 8.0  # |channel - grey| kept: no hue survives
 TONE_DEV_MAX = 4.0  # |cell - its neighbourhood| kept: nothing smaller than the neighbourhood stands out
 NB_CELLS = 9  # 4.5 m
@@ -210,6 +211,7 @@ class FloorMemory:
         self.conf = np.zeros((n, n, 3), np.uint8)
         self.conf_ok = np.zeros((n, n), bool)
         self.started = False
+        self._built_t = -np.inf
         self._shown: tuple[U8, np.ndarray] | None = None
 
     def _shift(self, di: int, dj: int) -> None:
@@ -277,9 +279,11 @@ class FloorMemory:
             self.scx[ii, jj, k], self.scy[ii, jj, k] = cx, cy
             self.ptr[ii, jj] = (k + 1) % MEM_K
             self.last[ok] = t_s
-        self._rebuild(t_s)
+        if t_s - self._built_t >= REBUILD_S:
+            self._rebuild(t_s)
 
     def _rebuild(self, t_s: float) -> None:
+        self._built_t = t_s
         stale = self.last < t_s - FADE_S
         self.st[stale] = -np.inf
         live = self.st > t_s - FADE_S
@@ -374,6 +378,7 @@ class ScanRenderer:
         self.bg = bg_bgr
         self.proj = GroundProjector(cam)
         self.memory = FloorMemory()
+        self._remembered_t = -np.inf
         self._floor_h: tuple[tuple[int, int], np.ndarray] | None = None
 
     def clear(self) -> None:
@@ -434,7 +439,8 @@ class ScanRenderer:
             gray = cv2.cvtColor(pic, cv2.COLOR_BGR2GRAY)
             seen = cv2.erode(cv2.threshold(gray, 3, 255, cv2.THRESH_BINARY)[1], np.ones((5, 5), np.uint8))
             cur, ok = self.proj.patch(pic, seen)
-            if remember:
+            if remember and t_s - self._remembered_t >= SAMPLE_GAP_S / 2:  # the memory samples at 2/s anyway
+                self._remembered_t = t_s
                 self.memory.update(cur, ok, px, py, heading_deg, t_s, self.cam.arm_m)
             patch_col = patch_col.copy()
             patch_col[ok] = cur[ok]
