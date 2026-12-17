@@ -55,6 +55,7 @@ uv run python tools/fetch_overlays.py --list               # the ONLY network co
 uv run python tools/overlay_preview.py <map_id>            # check a map's outline + overlay registration (PNG under qa/)
 uv run python -m deadbymapper --demo --screenshot qa/screens/1 --screenshot-delay 45   # visual QA
 uv run python tools/bench_localization.py    # localization benchmark (paste before/after in reports)
+uv run python tools/truth_ledger.py          # errors in METRES against the owner's own points (on a copy of the knowledge folder)
 uv run python tools/bench_turn_rate.py       # learned turn rate: value, sigma, what one more trial can move
 uv run python tools/audio_cue_bench.py --knowledge <dir> --scratch <dir outside the repo> <session ...>
                                              #   sound cues on whole held-out trials (hits, false alarms, lag)
@@ -268,6 +269,7 @@ quit, tell me the folder name." Recordings land in `%LOCALAPPDATA%\DeadByMapper\
   counts, 0 without them), sigma about 14 deg with a heavy tail. So never switch `DROP_CLAMPED_*` on. A carry ends a median 10 m from its pickup (p90 22 m),
   not 3.68 m/s x time. Using the kept heading as a prior is built and OFF in both the solver and the placer: it added confident wrong answers.
   The intro fly-by is still not the player's camera.
+  First pinned carries (2026-12-16, n = 4): the heading jumped 8, 40, 62 and 84 deg - so "kept" is not safe to build on; the prior stays OFF.
 - Judge positioning and sound only on recordings made at a healthy capture rate: Toba Landing
   (`183932`) and the three trials of 2026-11-10 22:48-23:29 were recorded while the digest starved the
   app (3-9 fps, mouse counts arriving in bursts).
@@ -459,5 +461,11 @@ quit, tell me the folder name." Recordings land in `%LOCALAPPDATA%\DeadByMapper\
 - A fallback hides a broken call: "Help me place it" never asked one question in the real app, because the real function got a tuple for a callable, the
   exception was swallowed and the page said "good". Test through the real function, and let it fail loudly.
 - Saving in two steps (draft, then label): the draft goes only after the label is written; closing during a trial must not lose it.
+- The program's picture of the world must not outlive what the player sees: anything that REMEMBERS pixels (the live scan's floor) keeps no shape, no hue and no detail of a person.
+  Test it with a standing, a lying and a circled figure and a red stain, not with a checkerboard only (M17, the BLOCK).
+- Feeding a model a picture with 60 % blacked out breaks it: mask the own character and the HUD in the loss / output. Only the name column is always covered.
+- A teacher model's metres are checked per MAP against two things it does not know (camera height 1.7 m, walked distance) before anything is trained on them.
+- An object the QML engine owns (an image provider) must not hold the bridge, not even in a lambda: give it the plain object it reads.
+- A forecast inherits the faults of the data its pace was measured on: the routes of the old rigid tool made it 2-4 times too pessimistic.
 - Whose word a placement is must follow from the RESULT (the drawn line), not from a flag that each button sets: three reviews found four click paths that
   saved the program's own guess as the player's (`EditSession.is_guess`).

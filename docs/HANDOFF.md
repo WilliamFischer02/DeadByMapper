@@ -15,6 +15,36 @@ what's next, what we need from the user. Details go in DECISIONS.md, ROADMAP.md 
 
 ---
 
+## 2026-12-17 (00:30) - M17 - live scan, first real errors in metres, "how many matches until ready", fixed buildings come back
+**Asked:** depth and 3-D geometry from the recordings, better map rebuilding, "how many games am I away from an accurate-detection-capable map",
+the live picture projected on the terrain. One hour, owner away.
+**State:** `c733339` on `m17/integration`, full run at `0b6d435`: 1977 passed / 2 skipped / 1 failed (the pinned bridge surface: additions only, copy regenerated); later full runs: see the line at the end of this entry, ruff clean. Not pushed.
+**Built:**
+- *Live scan* (Live page; `perception/view_scan.py` = contract with five rules, `scan_ground.py`, `ui/scan/`): the current picture on a FLAT floor and an upright
+  screen around the player, own character as a card, remembered ground as coarse grey tone. No depth model. 8 views/s, about 10 % of one core. Survivor, own
+  trial that began on screen, trial screen only; memory only. In a trial it is the Live page; the switch is on the picture.
+- *How close are you?* (`learning/forecast.py`, Learning page): 190-550 more matches until 1 in 4 lands on a map at "Finds areas", if every route and the 32 waiting ones are
+  placed (250-600 without those 32), never without placing. "Locks on": not reachable with today's method. The pace is SIMULATED (0.22-0.43 right spots per route).
+- *Truth ledger* (`localization/truth_ledger.py`, `tools/truth_ledger.py`). Wall question of the route editor no longer loses the answer.
+- Research tools, nothing live reads them: `localization/scan_map.py`, `perception/scan_depth_model.py` (no weights), `perception/cross_trial_links.py`.
+**Measured (two trials pinned by the owner: Mount Ormond 19, Dead Sands 25 points; placed with the route in view, so part of it may be our own suggestion):**
+- Hidden point: median 5.3 / 4.8 m, p90 11.6 / 20.5; controls 17-46 m. With 2 / 3 / 5 points a piece 6.6-14.5 / 7-10 / 5.7-7.3 m: 2-3 times the simulator's promise.
+- Dead reckoning length 1.00 / 1.08, turn scale within 2 %. Heading jumped 8 / 40 / 62 / 84 deg across four pinned carries (against "kept, sigma 14").
+- Automatic placement 23 / 27 / 15 m off. Guided questions 21 -> 9 -> 6 and 16 -> 11 -> 10 m after 1 / 2 / 3 answers.
+- Tonight's 14 trials: 30 fps, every map recognised once, at most 4 generators and 2 gates per segment, no traceback.
+- Offline map scan (Depth Anything V2 S + pinned poses): does not beat turned / mirrored controls. First cause the depth scale (chance inside 25 s windows on one map),
+  second the pose (tolerates about 1 m / 2 deg).
+- Depth training stopped: the teacher (MapAnything) is right on Mount Ormond (height 1.73 m, motion 1.11x) and 1.6-2x too large on Dead Sands. Black masks over 60 % of
+  the picture break it: mask in the loss, not in the input.
+- Fixed buildings come back between trials: chance to see a known place within 3 min 0.22 / 0.39 / 0.60 / 0.80 after 1 / 2 / 3 / 4 trials (last two: few combinations), 1 of 35
+  wrong-map controls. Best: Freddy Fazbear's main building, Treatment Theatre's waiting room. Shacks repeat across a realm. 3 of 4 links right: too few for a lock.
+**Open:** a native access violation once in a full run (`test_ui_smoke`), not reproduced in 6 single runs, 2 UI-suite loops and the full run of 0b6d435; the image provider held the bridge then, it does not now - cause NOT
+proven. Live scan never seen on the owner's screen or in a real match; starts about 9 s into a trial; its floor is flat, not detected terrain.
+**Next (in order):** single-view "passed a known fixed building" sightings with a wrong-map bench -> metres from placed trials -> a false-LOCKED row; turn-compensated stereo for
+the depth scale; LoMa weights need the owner's OK.
+**Needs from the user:** close the app for the install; place the three Freddy Fazbear's trials (2026-11-09 22:56, 12-15 21:27, 12-16 10:32) or the three of Treatment Theatre, with
+"Help me place it" first (it hides the route, so those points may score the program).
+
 ## 2026-12-16 (evening) - M16 - the route editor: keyframes bend a route, one generator per generator, the best guess first
 **Asked:** finer, independent controls ("mesh warp"), keyframes, no artifacted routes, the distance of a carry, automatic placement from the
 generators, gates on walls and at most two, one generator whichever side it is worked on, live and after. Plus research on what comes next.
