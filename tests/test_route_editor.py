@@ -274,6 +274,10 @@ def test_a_route_nobody_placed_opens_on_the_best_guess_and_keeps_the_players_key
     s.apply("add_key", {"t": 5.0})
     s.apply("proposal", {"i": 1})
     assert s.edit.x0 == 60 and len(s.edit.anchors) == 1 and s.view()["undoWords"] == "Undo: use guess 2"
+    i = int(np.argmin(np.abs(s.inp.t - 5.0)))  # nobody had moved it: it went along to guess 2
+    assert math.dist((s.edit.anchors[0].x, s.edit.anchors[0].y), (s.solved().x[i], s.solved().y[i])) < 0.6
+    assert s.save_args()["origin"] == "proposal"
+    s.apply("move_anchor", {"t": 5.0, "x": 70.0, "y": 50.0, "snap": False})
     s.apply("best_fit")
     assert s.view()["undoWords"] == "Undo: fit the route to your keyframes"
 
@@ -873,7 +877,7 @@ def test_this_is_right_on_an_untouched_guess_saves_whose_guess_it_was():
     auto = tuple(Anchor(float(t), "point", 10.0 + t, 20.0, 4.0, None, "auto") for t in (5.0, 12.0, 20.0, 28.0))
     s = _session()
     assert s.set_proposals((Proposal(RouteEdit(30.0, 20.0, 0.0, 1.0, anchors=auto), 0.3),))
-    assert "origin" not in s.save_args()
+    assert not s.can_save
     s.apply("accept", {})
     assert s.can_save and s.save_args()["origin"] == "proposal"
 
@@ -930,3 +934,66 @@ def test_a_piece_the_solver_could_not_bend_is_said_like_a_keyframe_conflict(monk
     got = [i for i in s.view()["issues"] if i["kind"] == "rigid_fallback"]
     assert len(got) == 1 and got[0]["text"].startswith("This piece could not bend")
     assert got[0]["action"]["label"] == "Look at it" and got[0]["action"]["seek"] == 12.0
+
+
+def _guess_case():
+    auto = tuple(Anchor(float(t), "point", 10.0 + t, 20.0, 4.0, None, "auto") for t in (5.0, 12.0, 20.0, 28.0))
+    far = tuple(replace(a, x=a.x + 25.0, y=a.y + 15.0) for a in auto)
+    two = (
+        Proposal(RouteEdit(30.0, 20.0, 0.0, 1.0, anchors=auto), 0.3),
+        Proposal(RouteEdit(55.0, 35.0, 0.0, 1.0, anchors=far), 0.2),
+    )
+    s = _session()
+    assert s.set_proposals(two)
+    return s
+
+
+def test_no_click_turns_a_guess_into_the_players_word():
+    """Review 13, second pass: "I was here" without moving it, or choosing guess 2, saved the program's own placement
+    at the player's full weight, and nothing in the label said so."""
+    s = _guess_case()
+    s.apply("accept", {})
+    s.apply("add_key", {"t": 12.0})
+    assert s.dirty and s.save_args()["origin"] == "proposal"
+    s.apply("add_key", {"t": 25.0})
+    s.apply("best_fit", {})  # nothing of the player's to fit to: refused, the route stays
+    assert s.message and s.save_args()["origin"] == "proposal"
+    s = _guess_case()
+    s.apply("proposal", {"i": 1})
+    assert s.can_save and s.save_args()["origin"] == "proposal"
+    assert red.save_args_of_draft(red.draft_of(s))["origin"] == "proposal"
+
+
+def test_a_saved_guess_opened_again_stays_a_guess_until_something_is_moved():
+    s = _guess_case()
+    s.apply("accept", {})
+    edit = s.edit
+    s.mark_saved()
+    assert s.saved_guess
+    again = red.EditSession(s.key, s.inp, True, s.outline, edit, origin="placed", saved_guess=True)
+    again.apply("add_key", {"t": 12.0})
+    assert again.save_args()["origin"] == "proposal"
+    key = next(a for a in again.edit.anchors if a.source == "draft")
+    again.apply("move_anchor", {"t": key.t, "x": key.x + 9.0, "y": key.y, "snap": False})
+    assert any(a.source == "player" for a in again.edit.anchors), again.message
+    assert "origin" not in again.save_args()
+    again.mark_saved()
+    assert not again.saved_guess
+
+
+def test_a_guess_moved_as_a_whole_is_the_players():
+    s = _guess_case()
+    s.apply("transform", {"target": "route", "dx": 12.0})
+    assert s.dirty, s.message
+    assert "origin" not in s.save_args()
+
+
+def test_an_older_save_of_a_route_never_lands_after_a_newer_one():
+    from deadbymapper.ui.views.routes import RoutesJob
+
+    job, wrote = RoutesJob(None, None), []
+    a, b = job.next_seq(), job.next_seq()
+    job.run(lambda: wrote.append("new"), "s#0", b)
+    job.run(lambda: wrote.append("old"), "s#0", a)
+    job.run(lambda: wrote.append("other"), "s#1", a)
+    assert wrote == ["new", "other"] and job.take_saves() == [("s#0", True), ("s#0", True), ("s#1", True)]

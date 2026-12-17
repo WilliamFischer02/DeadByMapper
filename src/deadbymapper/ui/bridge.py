@@ -1154,7 +1154,7 @@ class AppBridge(QObject):
             return
         session, trial = key.rsplit("#", 1)
         a = save_args_of_draft(draft)
-        self._saving.setdefault(key, []).append((None, "", draft))  # the draft stays in _drafts until written
+        self._saving.setdefault(key, []).append((None, "", False, draft))  # the draft stays in _drafts until written
         self._place(session, int(trial), (a["x0"], a["y0"], a["psi"]), a["scale"], a["pins"], _extra(a), key=key)
 
     def quitNow(self) -> None:
@@ -1301,9 +1301,10 @@ class AppBridge(QObject):
         placed = item.get("state") == "placed"
         saved = edit_from_start(start) if placed else None
         origin = "placed" if placed else str(item.get("origin") or "centre")
+        guess = placed and bool(item.get("guess"))  # on disk is our own guess, accepted
         sess = self._editors.get(key)
         if sess is not None:
-            sess.reopen(saved, origin)
+            sess.reopen(saved, origin, guess)
         else:
             mp = self._registry_map(str(item.get("mapId", "")))
             data = self._pb_data if self._pb_data is not None and self._pb_data.key == key else None
@@ -1315,7 +1316,7 @@ class AppBridge(QObject):
                     False,
                 )
             sess = EditSession(
-                key, inp, timed, outline_of(mp), saved, origin=origin,
+                key, inp, timed, outline_of(mp), saved, origin=origin, saved_guess=guess,
                 box=(float(getattr(mp, "width_m", 0) or 0), float(getattr(mp, "height_m", 0) or 0)),
                 untimed_stops=tuple(
                     (float(s.get("x", 0)), float(s.get("y", 0)), str(s.get("what", "")))
@@ -1328,7 +1329,9 @@ class AppBridge(QObject):
                 self._editor_timed(sess, data)
             draft = self._drafts.pop(key, None)
             if draft is not None:  # unsaved work of an earlier run: back, unsaved (the file keeps it until then)
-                sess.restore_draft(edit_from_start(draft), str(draft.get("saved_at", "")))
+                sess.restore_draft(
+                    edit_from_start(draft), str(draft.get("saved_at", "")), draft.get("origin") == "proposal"
+                )
                 self._drafts_open.add(key)
             self._asked.pop(key, None)  # a new session counts its questions from 0 again (review 13)
             self._editors[key] = sess
@@ -1416,7 +1419,7 @@ class AppBridge(QObject):
         session, trial = key.rsplit("#", 1)
         a = sess.save_args()
         draft = draft_of(sess)
-        self._saving.setdefault(key, []).append((sess.saved, sess.origin, draft))
+        self._saving.setdefault(key, []).append((sess.saved, sess.origin, sess.saved_guess, draft))
         self._drafts[key] = draft  # on disk until place_trial has returned
         write_drafts(user_dir(), self._disk_drafts())
         self._place(session, int(trial), (a["x0"], a["y0"], a["psi"]), a["scale"], a["pins"], _extra(a), key=key)
@@ -1427,8 +1430,8 @@ class AppBridge(QObject):
         """Finished saves: a written one deletes its draft; a failed one keeps it and the route is unsaved again."""
         done = self._routes.take_saves()
         for key, written in done:
-            queue = self._saving.get(key) or [(None, "", {})]
-            before_saved, before_origin, draft = queue.pop(0)
+            queue = self._saving.get(key) or [(None, "", False, {})]
+            before_saved, before_origin, before_guess, draft = queue.pop(0)
             if not queue:
                 self._saving.pop(key, None)
             sess = self._editors.get(key)
@@ -1439,7 +1442,7 @@ class AppBridge(QObject):
                 continue
             if sess is not None:
                 if not sess.dirty:  # nothing changed since: unsaved again, the draft is the session itself
-                    sess.saved, sess.origin = before_saved, before_origin
+                    sess.saved, sess.origin, sess.saved_guess = before_saved, before_origin, before_guess
                 sess.message = "Could not save that placement: it is kept as unsaved work. Try again."
                 if key not in self._saving:
                     self._drafts.pop(key, None)
@@ -1681,7 +1684,8 @@ class AppBridge(QObject):
             cur = dict(self._s["routes"])
             cur["busy"] = True
             self._set("routes", cur, self.routesChanged)
-        self._run(self._routes.run, action, key, name="ui.routes")  # the job object, not a bound bridge method
+        seq = self._routes.next_seq() if action is not None else 0
+        self._run(self._routes.run, action, key, seq, name="ui.routes")  # the job object, not a bound bridge method
 
     @staticmethod
     def _run(fn: Any, *args: Any, name: str) -> None:

@@ -134,6 +134,7 @@ LINK_HUBER = 2.0  # robust too: a link the piece's own anchors contradict bends 
 TETHER_HUBER = 2.0
 # ---- numerics
 SOLVE_HZ = 2.0  # the elastic step runs on the route thinned to this rate (anchor moments are kept exactly)
+RIGID_FALLBACK_TEXT = "This piece could not bend to its keyframes; it is shown placed as a whole."
 GN_ITERS = 20  # the active hinge measures only along the link (a 2-D target on its circle iterated slowly)
 GN_MAX_TURN_STEP = 0.5  # rad: the largest turn one Gauss-Newton step may make anywhere in a piece (damping)
 FALLBACK_ON_MISS = True
@@ -484,8 +485,7 @@ def solve_route(
         if worst is not None:
             issues.append(_conflict_issue(worst[2], worst[3], len(mine)))
         if sol.fallback:
-            text = "This piece could not bend to its keyframes; it is shown placed as a whole."
-            issues.append(Issue(t_lo, "rigid_fallback", text))
+            issues.append(Issue(t_lo, "rigid_fallback", RIGID_FALLBACK_TEXT))
         for g in objects:  # where the visits of this piece ended up (for tethers of later pieces)
             for v in g.visits:
                 if t_lo <= v <= t_hi:
@@ -529,7 +529,13 @@ def solve_route(
             scales.update(length=round(edit.scale * math.exp(float((ws * f[:, 0]).sum() / ws.sum())), 4),
                           length_sigma=round(math.sqrt(1.0 / ws.sum()), 4))  # fmt: skip
     issues += ro.issues(objects)  # what counting decided (a third gate, an eighth generator)
-    return Solved(np.nan_to_num(x), np.nan_to_num(y), turn, np.nan_to_num(strain), tuple(links), objects, tuple(issues),
+    bad = ~(np.isfinite(x) & np.isfinite(y))
+    if bad.any():  # never points at the map's corner (learning would read stops there): placed as a whole, and said
+        cs, sn = edit.scale * math.cos(math.radians(edit.psi)), edit.scale * math.sin(math.radians(edit.psi))
+        x = np.where(bad, np.nan_to_num(cs * inp.x - sn * inp.y + edit.x0), x)
+        y = np.where(bad, np.nan_to_num(sn * inp.x + cs * inp.y + edit.y0), y)
+        issues.append(Issue(float(t[int(np.argmax(bad))]), "rigid_fallback", RIGID_FALLBACK_TEXT))
+    return Solved(x, y, turn, np.nan_to_num(strain), tuple(links), objects, tuple(issues),
                   miss, scales, state)  # fmt: skip
 
 

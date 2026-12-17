@@ -69,6 +69,7 @@ class TrialRoute:
     anchors: tuple[Anchor, ...] = ()  # the player's keyframes (old pins arrive here too) - route_edit.RouteEdit
     joins: tuple[tuple[float, ...], ...] = ()  # stop times the player said are one object
     splits: tuple[float, ...] = ()  # ... and the ones they said are not
+    guess: bool = False  # ``placed`` is the program's own guess, accepted without moving anything
 
 
 def trial_routes(store: KnowledgeStore, registry: MapRegistry, *, limit: int = 20) -> list[TrialRoute]:

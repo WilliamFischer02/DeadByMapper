@@ -162,6 +162,8 @@ Item {
     // how the route came to be where it is, in words (a guess is always called a guess)
     function originLine() {
         if (!sel || !ev.ok) return ""
+        if (ev.origin === "placed" && ev.savedGuess)
+            return "Saved as the program's guess: it counts less until you move something."
         if (ev.origin === "placed") return "Placed by you. Saving again is the only thing that changes what the map learns."
         if (sel.state === "auto") return "Placed automatically. Correct it only if it is clearly off."
         if (ev.origin === "proposal") {

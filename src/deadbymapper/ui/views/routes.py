@@ -56,6 +56,12 @@ class RoutesJob:
         self._one_at_a_time = threading.Lock()
         self._acting = 0  # placements being saved (and their map re-learned) right now
         self._saves: list[tuple[str, bool]] = []  # (route key, written) of finished saves, for the bridge to take
+        self._seq = 0  # saves in the order they were asked for ...
+        self._written: dict[str, int] = {}  # ... and the newest written per route: an older one never lands after it
+
+    def next_seq(self) -> int:
+        self._seq += 1
+        return self._seq
 
     @property
     def saving(self) -> bool:
@@ -105,12 +111,15 @@ class RoutesJob:
             log.exception("could not read why %s#%s was off", r.session, r.trial)
         return out
 
-    def run(self, action: Any, key: str = "") -> None:
+    def run(self, action: Any, key: str = "", seq: int = 0) -> None:
         detail, written = "", False
         if action is not None:
             try:
                 with self._one_at_a_time:  # two saves at once: the later re-learn must see both placements
-                    action()
+                    if not (key and 0 < seq < self._written.get(key, 0)):
+                        action()
+                        if key:
+                            self._written[key] = seq
                 written = True
             except (ImportError, AttributeError, NotImplementedError):
                 detail = "Placing routes arrives with the next update."
@@ -193,6 +202,7 @@ def route_view(r: Any, mp: MapData | None, *, now: float | None = None) -> dict[
         "length": f"{_i(round(_f(r.length_m)))} m",
         "duration": f"{dur // 60}:{dur % 60:02d}",
         "state": state,
+        "guess": r.placed is not None and bool(getattr(r, "guess", False)),  # our own guess, accepted as it was
         "stateLabel": {"placed": "Placed by you", "auto": "Placed automatically", "waiting": "Waiting"}[state],
         "route": [{"x": round(x, 2), "y": round(y, 2)} for x, y in pts],
         "centroid": {"x": round(cx, 2), "y": round(cy, 2)},

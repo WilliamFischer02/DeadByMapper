@@ -1357,6 +1357,7 @@ def routes_for_placement(store: KnowledgeStore, registry: MapRegistry, *, limit:
                 anchors=anchors,
                 joins=td.joins if td.manual is not None else (),
                 splits=td.splits if td.manual is not None else (),
+                guess=td.guess,
             )
         )
     return out

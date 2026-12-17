@@ -43,6 +43,7 @@ SIGMA_ABOUT = 6.0  # "about here"
 SIGMA_OBJECT = 1.5  # a generator / gate visit: whichever side it was worked on from, it is this close to its middle
 SIGMA_HANDLE = 4.0  # the two points that hold a piece the player moved or turned by hand
 HOLD_NEAR_S = 3.0  # a hold point this close in time to an existing keyframe is not needed
+GUESS_SAME_M = 0.5  # a drawn route this close to a guess everywhere IS that guess, whatever was clicked since
 SIGMA_HOLD = SIGMA_OBJECT  # ... held as firmly as a generator the player put (never firmer than their word)
 # A guess's own points (source "auto"): two per piece, exactly on ONE rigid pose of that piece (the guess's bends are no
 # evidence). They only say where an UNTOUCHED piece lies and never argue with the player (lead, 2026-12-16: 30 of the
@@ -490,6 +491,8 @@ class EditSession:
     leave_from: int = -1  # first drawn vertex from which an escape may leave the map (playback.exit_from)
     untimed_stops: tuple[tuple[float, float, str], ...] = ()  # route-frame stops of an untimed route (drawn only)
     proposals: tuple[Proposal, ...] = ()
+    saved_guess: bool = False  # what is on disk is the program's guess the player accepted (label "origin")
+    draft_guess: RouteEdit | None = None  # unsaved work of an earlier run that still lay where the program put it
     state: State = field(init=False)
     opened: State = field(init=False)
     corners: np.ndarray = field(init=False)
@@ -542,17 +545,17 @@ class EditSession:
     def dirty(self) -> bool:
         return self.state.edit != (self.saved if self.saved is not None else self.opened.edit)
 
-    def reopen(self, saved: RouteEdit | None, origin: str) -> None:
+    def reopen(self, saved: RouteEdit | None, origin: str, guess: bool = False) -> None:
         """The list was read again. Unsaved work stays (only what "saved" means is updated); otherwise the new saved
         state is shown. A save this page made itself, read back with fewer fields (an older backend), is not news."""
         if saved is not None and self.saved is not None and _same_placement(saved, self.saved):
             return
         if self.dirty:
-            self.saved = saved
+            self.saved, self.saved_guess = saved, guess
             return
         if saved is None and self.saved is None and self.origin == "proposal":
             return  # the list says "nobody placed it" - the guess on screen stays the guess it is
-        self.saved, self.origin = saved, origin
+        self.saved, self.origin, self.saved_guess = saved, origin, guess
         if saved is not None:
             self.state = self.opened = self._normal(_state_of(saved))
             self.undo_stack.clear()
@@ -569,7 +572,7 @@ class EditSession:
         """Where a route nobody placed starts (the suggestion, or the middle of the map): no change of the player's."""
         self.state = self.opened = self._normal(replace(self.state, edit=edit))
 
-    def restore_draft(self, edit: RouteEdit, when: str = "") -> None:
+    def restore_draft(self, edit: RouteEdit, when: str = "", guess: bool = False) -> None:
         """Unsaved work of an earlier run (the app was ended without asking): back as it was, unsaved, one undo step
         from the opening state."""
         before = self.state
@@ -578,6 +581,7 @@ class EditSession:
         )
         if st.edit == before.edit:
             return
+        self.draft_guess = edit if guess else None
         self.undo_stack.append(("bring back the unsaved changes", before))
         self.state = st
         self._cache = None
@@ -632,8 +636,40 @@ class EditSession:
         return replace(p, edit=replace(p.edit, anchors=tuple(sorted(mine + tuple(pts), key=lambda a: a.t)))), fit
 
     def mark_saved(self) -> None:
+        self.saved_guess = self.is_guess()  # before "saved" changes: it is one of the things compared with
         self.saved = self.state.edit
         self.origin = "placed"
+
+    def is_guess(self) -> bool:
+        """Does the route still lie where the PROGRAM put it? Decided by what is drawn, not by what was clicked: a new
+        keyframe nobody moved, another guess chosen, a join or a saved guess opened again say nothing about the place.
+        Only a keyframe of the player's, or the route drawn somewhere else, makes it theirs."""
+        if any(a.source == PLAYER for a in self.edit.anchors):
+            return False
+        made = [self._normal(State(_with_proposal(RouteEdit(), p.edit))).edit for p in self.proposals]
+        if self.saved is None or self.saved_guess:
+            made.append(self.opened.edit)
+        if self.saved is not None and self.saved_guess:
+            made.append(self.saved)
+        if self.draft_guess is not None:
+            made.append(self.draft_guess)
+        here = self._drawn(self.edit, self.state.handles)
+        return any(self._same_line(here, self._drawn(e, frozenset())) for e in made)
+
+    def _drawn(self, edit: RouteEdit, handles: frozenset[float]) -> tuple[np.ndarray, np.ndarray]:
+        """The line of an edit, solved apart from the page's own cache (a timed route) or placed as a whole."""
+        sol = _rigid_solved(self.inp, edit)
+        if self.timed:
+            try:
+                wall = self.outline if len(self.outline) >= 3 else None
+                sol = re_.solve(self.inp, self._effective(edit, handles), wall)
+            except Exception:
+                log.exception("route solve failed for %s", self.key)
+        return np.asarray(sol.x, dtype=np.float64), np.asarray(sol.y, dtype=np.float64)
+
+    @staticmethod
+    def _same_line(a: tuple[np.ndarray, np.ndarray], b: tuple[np.ndarray, np.ndarray]) -> bool:
+        return len(a[0]) == len(b[0]) and bool(np.all(np.hypot(a[0] - b[0], a[1] - b[1]) <= GUESS_SAME_M))
 
     # ------------------------------------------------------------------------------------------------ changes
     def _normal(self, st: State, prev: State | None = None) -> State:
@@ -1068,18 +1104,31 @@ class EditSession:
         i = int(a["i"])
         if not 0 <= i < len(self.proposals):
             return
-        self._change(f"use guess {i + 1}", replace(self.state, edit=_with_proposal(self.edit, self.proposals[i].edit)))
+        new = _with_proposal(self.edit, self.proposals[i].edit)
+        if any(x.source == DRAFT for x in new.anchors):
+            # a keyframe nobody has moved lay on the guess before: it goes along, it does not hold the old place
+            x_, y_ = self._drawn(
+                replace(new, anchors=tuple(x for x in new.anchors if x.source != DRAFT)), self.state.handles
+            )
+            t_ = self.inp.t
+            new = replace(new, anchors=tuple(
+                replace(x, x=float(np.interp(x.t, t_, x_)), y=float(np.interp(x.t, t_, y_)))
+                if x.source == DRAFT else x for x in new.anchors
+            ))  # fmt: skip
+        self._change(f"use guess {i + 1}", replace(self.state, edit=new))
         self.proposal_idx = i
 
     def _op_best_fit(self, a: dict[str, Any]) -> None:
         """Keep the player's keyframes and fit the route's placement and size to them (the piece with the widest spread
         of keyframes decides; the solver fits the other pieces to their own)."""
-        mine = [x for x in self.edit.anchors if x.source in (PLAYER, DRAFT)]  # the keyframes they see and ask to fit
-        if not mine:
+        # only what the player said: a keyframe nobody has moved lies where the program drew the route
+        if not any(x.source == PLAYER for x in self.edit.anchors):
+            if any(x.source == DRAFT for x in self.edit.anchors):
+                return self._refuse("Drag a keyframe to where you were first, or press “It is right here”.")
             return self._refuse("Add a keyframe first: pause where you know the place, press “I was here”.")
         best, spread = None, -1.0
         for k in range(len(self.inp.pieces)):
-            got = [x for x in self._piece_anchors(self.state, k) if x.source in (PLAYER, DRAFT)]
+            got = [x for x in self._piece_anchors(self.state, k) if x.source == PLAYER]
             if not got:
                 continue
             q = np.array([(x.x, x.y) for x in got])
@@ -1707,6 +1756,7 @@ class EditSession:
             and not self.looking,
             "placed": self.saved is not None,
             "origin": self.origin,
+            "savedGuess": self.saved_guess,
             "canUndo": bool(self.undo_stack) and self._gesture is None,
             "canRedo": bool(self.redo_stack) and self._gesture is None,
             "undoWords": ("Undo: " + self.undo_stack[-1][0]) if self.undo_stack else "",
@@ -1996,8 +2046,8 @@ class EditSession:
         stops = {round(t0, 2): w for t0, _t1, w in self.inp.stops}
         pins = [Pin(x.t, x.kind, x.x, x.y) for x in e.anchors if _old_pin_ok(x) and stops.get(round(x.t, 2)) == x.kind]
         out: dict[str, Any] = {}
-        if self.saved is None and self.origin == "proposal" and self.accepted and not self.dirty:
-            out["origin"] = "proposal"  # "This is right" on our guess, nothing changed: the label says whose it is
+        if self.is_guess():
+            out["origin"] = "proposal"  # it lies where the program put it: the label says whose it is
         return out | {
             "x0": e.x0,
             "y0": e.y0,
@@ -2316,6 +2366,7 @@ def draft_of(sess: EditSession) -> dict[str, Any]:
         "joins": [list(j) for j in e.joins],
         "splits": list(e.splits),
         "saved_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        **({"origin": "proposal"} if sess.is_guess() else {}),
     }
 
 
@@ -2325,6 +2376,7 @@ def save_args_of_draft(draft: dict[str, Any]) -> dict[str, Any]:
 
     e = edit_from_start(draft)
     return {
+        **({"origin": "proposal"} if draft.get("origin") == "proposal" else {}),
         "x0": e.x0,
         "y0": e.y0,
         "psi": e.psi % 360.0,
