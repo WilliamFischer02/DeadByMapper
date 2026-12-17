@@ -36,6 +36,8 @@ log = logging.getLogger(__name__)
 MEDIA_SUFFIXES = (".mp4", ".wav")
 PRUNING_SUFFIX = ".pruning"  # a media file renamed aside by the pruner, about to be deleted
 HARD_CEILING_FACTOR = 2.0  # above this multiple of the media budget even undigested sessions are pruned
+NEWEST_KEPT = 10  # the newest sessions' video goes last, placed or not: the player may still want to look at it
+MIN_VIDEO_SHARE = 0.4  # of the budget stays for full video, however much the kept evidence has grown
 KEEP_MARKER = "keep"  # a file with this name in a session folder: never prune or discard this session
 # Timeline items that do not mean a trial was played (see labels.py); every other kind does.
 _NEUTRAL_KINDS = ("eval", "terror")
@@ -558,6 +560,40 @@ def media_bytes(root: Path | None = None) -> int:
     return sum(p.stat().st_size for p in root.glob("*/*") if p.suffix in MEDIA_SUFFIXES)
 
 
+def kept_bytes(store: KnowledgeStore, root: Path | None = None) -> int:
+    """What is kept for good, beside the raw media: the evidence (small pictures and sound snippets included) and the
+    sessions' events and indexes. It grows with every trial, so the footage budget has to make room for it."""
+    root = root or recordings_dir()
+    total = 0
+    for base, pattern in ((store.root, "**/*"), (root, "*/*")):
+        for p in base.glob(pattern):
+            try:
+                if p.is_file() and not (base == root and p.suffix in MEDIA_SUFFIXES):
+                    total += p.stat().st_size
+            except OSError:  # replaced or tidied away meanwhile
+                continue
+    return total
+
+
+def _waits_for_the_player(session: str, store: KnowledgeStore) -> bool:
+    """A trial was played and no route of the session is placed yet: its video is what the player places it by."""
+    doc = store.evidence_doc("trial_timeline", session)
+    items = doc.get("items", []) if doc is not None else []
+    if not any(isinstance(i, dict) and i.get("kind") == "trial" for i in items):
+        return False
+    return not any(i.get("kind") == "alignment" for i in manual_labels(store, session))
+
+
+def prune_order(sessions: list[Path], store: KnowledgeStore) -> list[Path]:
+    """Whose video goes first: sessions with nothing left for the player to do (placed, or no trial in them), then the
+    ones still waiting to be placed, the ``NEWEST_KEPT`` newest last; the oldest first within each."""
+    newest = {d.name for d in sessions[-NEWEST_KEPT:]}
+    return sorted(
+        sessions,
+        key=lambda d: (2 if d.name in newest else 1 if _waits_for_the_player(d.name, store) else 0, d.name),
+    )
+
+
 def _finish_prune(d: Path) -> None:
     """A prune that was ENDED half way (the worker can end at any line). Media files still under their own
     name = it was still renaming: put the others back, the session is whole again. None left = all had
@@ -583,16 +619,21 @@ def prune_media(
     root: Path | None = None,
     *,
     protect: tuple[str, ...] = (),
+    also_kept: int = 0,
 ) -> list[str]:
-    """Delete raw video/audio of fully digested sessions, oldest first, until the total is under
-    ``keep_gb``. Events and evidence stay. Returns the session ids that were pruned.
+    """Delete raw video/audio of fully digested sessions (``prune_order``: placed ones first, then oldest
+    first) until the total is under ``keep_gb``. Events and evidence stay - the small pictures of every
+    trial among them (learners/trial_pictures.py). Returns the session ids that were pruned.
+
+    ``also_kept``: bytes of what stays for good (``kept_bytes``); they count against the same budget, so the
+    number the player chose is what the app uses in all. ``MIN_VIDEO_SHARE`` of it is always left for video.
 
     Hard ceiling: media a learner has not seen is normally never deleted - but a session whose digest
     keeps failing must not be able to fill the disk. Above ``HARD_CEILING_FACTOR x keep_gb`` the oldest
     sessions go regardless (logged), still never a protected (currently recording) one."""
     learners = learners if learners is not None else default_learners()
     root = root or recordings_dir()
-    budget = int(keep_gb * 1e9)
+    budget = max(int(keep_gb * 1e9) - also_kept, int(MIN_VIDEO_SHARE * keep_gb * 1e9))
     # Kept sessions are the player's own business: they neither count against the budget nor are pruned.
     sessions = sorted(p for p in root.iterdir() if p.is_dir() and not _kept(p))
     for d in sessions:
@@ -638,8 +679,9 @@ def prune_media(
             ledger["sessions"][d.name]["media"] = False  # informational: readers ask the disk (_has_media)
         return freed
 
+    order = prune_order(sessions, store)
     try:
-        for d in sessions:
+        for d in order:
             if total <= budget:
                 break
             if d.name in protect or not _has_media(d) or needs_digest(d, store, learners) or being_written(d):
@@ -647,7 +689,7 @@ def prune_media(
             total -= drop(d)
         # A zero budget means "keep no digested media", not "delete what was never learned from".
         ceiling = int(HARD_CEILING_FACTOR * budget) if budget > 0 else total
-        for d in sessions:
+        for d in order:
             if total <= ceiling:
                 break
             if d.name in protect or d.name in pruned or not _has_media(d) or being_written(d):

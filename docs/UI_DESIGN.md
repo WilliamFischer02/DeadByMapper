@@ -545,9 +545,9 @@ that two trials agree on steers the live map.
 The Learning card at full height beside "How it learns" (what it keeps, when it learns, what gets
 better, the optional Routes step). Under it, FOOTAGE KEPT: 10 / 20 / 30 / 50 GB
 (`settings.learn.keep_media_gb` through `bridge.setKeepMediaGb`, saved by the app, handed to the
-running learn service's pruner), with the honest line "Above this, the oldest trials' video is
-deleted for good after your next trial — also of trials you have not watched or placed yet. What was
-learned from them stays. Using 6.2 GB of 20 GB now." A value set by hand that is not one of the four shows
+running learn service's pruner), with the honest line "Above this, full video is deleted
+after your next trial: placed trials first, oldest first, then ones you have not placed. Routes, map data
+and small pictures of every trial stay. Using 6.2 GB of 20 GB now." A value set by hand that is not one of the four shows
 no selected segment.
 
 ### Calibrate (no wizard, no in-game step)

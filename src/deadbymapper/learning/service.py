@@ -103,6 +103,7 @@ class LearnService(Service):
         self.learners = learners if learners is not None else dg.default_learners()
         self.root = root
         self.keep_media_gb = keep_media_gb
+        self._kept_bytes: int | None = None  # what stays beside the raw media (``_measure_kept``)
         self.auto = auto
         self.busy = busy or (lambda: False)
         self.poll_s = poll_s
@@ -228,7 +229,14 @@ class LearnService(Service):
         self._last_gain = tuple(report.gains)
         protect = (self.active_session,) if self.active_session else ()
         try:
-            pruned = dg.prune_media(self.store, self.keep_media_gb, self.learners, self.root, protect=protect)
+            pruned = dg.prune_media(
+                self.store,
+                self.keep_media_gb,
+                self.learners,
+                self.root,
+                protect=protect,
+                also_kept=self._measure_kept(),
+            )
         except OSError:  # the ledger is busy this instant: prune after the next digest
             log.warning("could not prune recordings this time", exc_info=True)
             pruned = []
@@ -353,6 +361,11 @@ class LearnService(Service):
         except OSError:
             log.warning("could not tidy the recordings folder", exc_info=True)
 
+    def _measure_kept(self) -> int:
+        """Bytes of what stays for good; measured once per digest (a walk of the evidence folder)."""
+        self._kept_bytes = dg.kept_bytes(self.store, self.root)
+        return self._kept_bytes
+
     def _refresh(self, state: str, detail: str) -> None:
         with self._lock:
             before = self._view
@@ -366,7 +379,8 @@ class LearnService(Service):
             pending = before.sessions_pending
         trials = int(self.store.section("sessions").get("trials", 0))
         try:
-            gb = dg.media_bytes(self.root) / 1e9
+            kept = self._kept_bytes if self._kept_bytes is not None else self._measure_kept()
+            gb = (dg.media_bytes(self.root) + kept) / 1e9
         except OSError:
             gb = 0.0
         view = DigestView(

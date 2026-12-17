@@ -76,8 +76,9 @@ fair-play-reviewer agent blocks anything outside it.
   stored as read: the map title is recorded as the map's own name from the map list, action labels
   as whitelisted phrases. The digest keeps small evidence in
   `...\knowledge` (timestamps, numbers, and short raw GAME-audio snippets: a few seconds around each
-  cue plus up to 3 minutes of in-trial background per session as counter-examples) and prunes the
-  raw media. Nothing is uploaded; no game art or audio is committed.
+  cue plus up to 3 minutes of in-trial background per session as counter-examples; small pictures, about
+  one a second, of the player's own trial only - never a lobby, scoreboard, menu or spectated player, the
+  name column blacked out again) and prunes the raw media. Nothing is uploaded; no game art or audio is committed.
 - **The background recorder** (`DeadByMapper.exe --recorder`, `background_recorder.py`) records like
   Learn mode **even when the Learn mode switch is OFF** - it is a separate program the owner starts on
   purpose with `scripts\recorder.ps1 start`. It records ONLY while Dead by Daylight runs and the app is

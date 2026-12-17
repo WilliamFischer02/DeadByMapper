@@ -10,6 +10,7 @@ Extraction order comes from each learner's ``requires``, not from the order here
 | ``audio_cues`` | audio | what the game's trial-wide sound cues sound like on this PC |
 | ``mouse_yaw`` | localization | degrees of camera turn per mouse count |
 | ``trial_tracks`` | localization | the routes walked and where the player stopped to interact |
+| ``trial_pictures`` | lead | small pictures of every trial, kept after the full video is deleted |
 | ``leg_review`` | localization | why the counted path missed the generators the player moved (Routes page) |
 | ``leg_footage`` | localization | the stored picture of the stretches ``leg_review`` found wrong (evidence) |
 """
