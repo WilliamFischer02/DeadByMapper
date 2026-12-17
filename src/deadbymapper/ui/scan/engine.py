@@ -27,7 +27,7 @@ from ...perception.view_scan import MAX_AGE_S, ViewCamera
 
 log = logging.getLogger(__name__)
 
-RATE_HZ = 8.0  # MEASURED cost: see the report; 8 views/s keeps it near 10 % of one core
+RATE_HZ = 8.0  # MEASURED 6-12 ms per view (12 under load): 8/s stays under 10 % of one core
 SIZE_MIN, SIZE_MAX = (160, 100), (640, 400)  # larger is scaled by Qt: the budget wins over device pixels
 
 
@@ -61,6 +61,7 @@ class ScanEngine:
         frames: Callable[[], tuple[int, np.ndarray] | None],
         name_rects: Callable[[int, int], tuple[tuple[float, float, float, float], ...]],
         camera: ViewCamera,
+        name_key: Callable[[], Hashable] = lambda: None,
         *,
         now_ns: Callable[[], int] = time.monotonic_ns,
         bg_bgr: tuple[int, int, int] = (20, 18, 16),
@@ -68,6 +69,7 @@ class ScanEngine:
     ) -> None:
         self._frames = frames
         self._name_rects = name_rects
+        self._name_key = name_key  # what the name rects depend on besides the size (the HUD scale)
         self._now_ns = now_ns
         self._renderer = ScanRenderer(camera, bg_bgr)
         self._period = 1.0 / max(1.0, rate_hz)
@@ -81,7 +83,12 @@ class ScanEngine:
         self.seq = 0
         self.views = 0
         self.cpu_s = 0.0  # thread CPU time spent drawing (MEASURED by time.thread_time)
-        self._rects_key: tuple[int, int] | None = None
+        self._rects_key: object = None
+        self._rlock = threading.Lock()  # held by the worker while it renders; the Qt thread only TRIES it
+        self._clear_owed = False  # a drop that found the worker rendering: the worker clears right after
+        self._gen = 0  # bumped by every drop: a render begun before it is thrown away
+        self._camera_owed: ViewCamera | None = None
+        self._failed: Hashable = object()  # the context in which drawing failed (latched, logged once)
         self._rects: tuple[tuple[float, float, float, float], ...] = ()
 
     # ---- Qt side (plain values in, plain values out)
@@ -108,8 +115,9 @@ class ScanEngine:
             return self.seq, self._out
 
     def set_camera(self, camera: ViewCamera) -> None:
-        with self._lock:
-            self._renderer.set_camera(camera)
+        """A FOV read later reaches the drawing (N3); applied by the worker before its next view."""
+        if camera != self._renderer.cam:
+            self._camera_owed = camera
 
     def stop(self) -> None:
         self._stop.set()
@@ -121,16 +129,26 @@ class ScanEngine:
 
     @property
     def remembered_cells(self) -> int:
-        return self._renderer.memory.cells
+        return 0 if self._clear_owed else self._renderer.memory.cells
 
     # ---- worker
     def _drop(self) -> None:
+        """Memory and drawing go. The Qt thread never waits for a render (F3): if the worker is drawing, it clears the
+        memory itself right after, and the view it was making is thrown away (``_gen``)."""
         with self._lock:
-            if self._renderer.memory.started:
-                self._renderer.clear()
+            self._gen += 1
             if self._out is not None:
                 self._out = None
                 self.seq += 1
+        if self._rlock.acquire(blocking=False):
+            try:
+                if self._renderer.memory.started:
+                    self._renderer.clear()
+                self._clear_owed = False
+            finally:
+                self._rlock.release()
+        else:
+            self._clear_owed = True
 
     def _drop_drawing(self) -> None:
         with self._lock:
@@ -147,11 +165,13 @@ class ScanEngine:
             c0 = time.thread_time()
             try:
                 self.step()
-            except Exception:  # a drawing must never take the app down
-                log.exception("scan view failed - switched off for this trial")
+            except Exception:  # a drawing must never take the app down: latched for this context, logged once (F4)
                 with self._lock:
-                    self._inputs = ScanInputs()
-                self._wake.clear()
+                    ctx = self._context
+                if ctx != self._failed:
+                    log.exception("scan view failed - off until the next trial / map")
+                self._failed = ctx
+                self._drop_drawing()
             self.cpu_s += time.thread_time() - c0
             rest = self._period - (time.monotonic() - t0)
             if rest > 0:
@@ -160,8 +180,8 @@ class ScanEngine:
     def step(self) -> bool:
         """One view (also called directly by tests and offline renders). True when something was drawn."""
         with self._lock:
-            inp = self._inputs
-        if not (inp.active and inp.keep):
+            inp, gen, ctx = self._inputs, self._gen, self._context
+        if not (inp.active and inp.keep) or ctx == self._failed:
             return False
         got = self._frames()
         pic = None
@@ -169,8 +189,9 @@ class ScanEngine:
             ts_ns, bgr = got
             if (self._now_ns() - ts_ns) / 1e9 <= MAX_AGE_S and bgr is not None and bgr.ndim == 3:
                 h, w = bgr.shape[:2]
-                if self._rects_key != (w, h):
-                    self._rects_key, self._rects = (w, h), tuple(self._name_rects(w, h))
+                key = (w, h, self._name_key())
+                if self._rects_key != key:  # a HUD scale read later reaches the masks (N3)
+                    self._rects_key, self._rects = key, tuple(self._name_rects(w, h))
                 if self._rects:  # names unknown: fail closed, no picture
                     pic = trial_picture(bgr, self._rects)
         if pic is None and self._renderer.memory.cells == 0:
@@ -178,12 +199,23 @@ class ScanEngine:
             return False
         x, y, hd = inp.pose if inp.pose is not None else (0.0, 0.0, 0.0)
         w, h = fit_size(inp.size)
-        with self._lock:
-            if inp is not self._inputs and not (self._inputs.active and self._inputs.keep):
-                return False  # switched off while we were reading
+        with self._rlock:  # render OUTSIDE the state lock: the Qt thread never waits for it (F3)
+            if self._clear_owed:
+                self._renderer.clear()
+                self._clear_owed = False
+            cam = self._camera_owed
+            if cam is not None:
+                self._camera_owed = None
+                self._renderer.set_camera(cam)
             frame = self._renderer.render(
                 pic, x, y, hd, self._now_ns() / 1e9, (w, h), remember=inp.pose is not None and inp.remember
             )
+            if self._clear_owed:  # dropped while we drew: nothing of this view stays
+                self._renderer.clear()
+                self._clear_owed = False
+        with self._lock:
+            if gen != self._gen or not (self._inputs.active and self._inputs.keep):
+                return False  # dropped or switched off while we drew
             self._out = frame
             self.seq += 1
             self.views += 1

@@ -33,6 +33,7 @@ from ..core.events import (
     PoseEstimate,
     PoseStatus,
     Role,
+    ScreenObserved,
     TerrorRadiusObserved,
     TrialCue,
     TrialCueObserved,
@@ -312,6 +313,11 @@ class MatchSnapshot:
     # walked or segmented, and the own trial's outcome, finds and route stay as they were (the review). Without
     # own-end evidence a re-entered trial stays the player's own (a misread scoreboard must not blind it).
     own_trial: bool = True
+    # The live scan (M17) draws only a trial that BEGAN ON SCREEN (in_match right after a loading screen, not started by
+    # hand, not found running) and only while the LATEST screen reading is the trial itself (not the Esc menu, the
+    # scoreboard, a loading screen). Defaults say "no": when in doubt nothing is drawn.
+    began_on_screen: bool = False
+    screen: str = ""
     # Earlier segments' trails as walked (their own dead-reckoned coordinates): ((segment, ((x, y, walked), ...)),
     # ...) - the review draws the whole trial broken where it broke. ``linked_trails``: the earlier segments a relink
     # chain ties to the CURRENT one, in its frame: ((segment, spread_m, link_walked_m, ((x, y, walked), ...)), ...).
@@ -408,6 +414,7 @@ class MatchModel:
         bus.subscribe(MapCleared, self._on_map_cleared)
         bus.subscribe(UserMapOverride, self._on_map)
         bus.subscribe(MatchStateChanged, self._on_state)
+        bus.subscribe(ScreenObserved, self._on_screen)
         bus.subscribe(PoseEstimate, self._on_pose)
         bus.subscribe(PlayerStatusObserved, self._on_status)
         bus.subscribe(InteractionObserved, self._on_interaction)
@@ -473,6 +480,11 @@ class MatchModel:
         self._publish(map=m, gens=self._gen_tuple(), gates=tuple(self._gates.values()), trail=(), strategy=None)
         self._recompute_strategy()
 
+    def _on_screen(self, e: ScreenObserved) -> None:
+        scr = "menu" if e.menu_overlay else e.screen
+        if scr != self._snap.screen:
+            self._publish(screen=scr)
+
     def _on_state(self, e: MatchStateChanged) -> None:
         if e.state in (MatchState.LOADING, MatchState.LOBBY):
             self._left_trial = True  # whatever trial comes next is the player's own
@@ -489,7 +501,7 @@ class MatchModel:
             # another player's camera after the own end: keep the own trial (outcome, finds, route) as it was
             self._active_discovery = self._let_go = self._done = None
             self._active_gen = None
-            self._publish(own_trial=False, match_state=e.state, role=e.role, manual_trial=False)
+            self._publish(own_trial=False, began_on_screen=False, match_state=e.state, role=e.role, manual_trial=False)
             return
         if what == "same":
             # The finds, the counter and the route stay - but the localizer starts its route at zero again: a break.
@@ -541,9 +553,12 @@ class MatchModel:
                 player_status=PlayerStatus.UNKNOWN,
                 terror=None,
                 own_trial=True,
+                began_on_screen=opening,
             )
             if self._snap.map is not None:
                 self._load_map(self._snap.map.id)
+        if e.state != MatchState.IN_MATCH and self._snap.began_on_screen:
+            self._publish(began_on_screen=False)
         self._publish(match_state=e.state, role=e.role, manual_trial=e.manual and e.state == MatchState.IN_MATCH)
 
     def _on_pose(self, e: PoseEstimate) -> None:
