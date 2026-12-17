@@ -29,6 +29,7 @@ Item {
         width: parent.width
         // a stretch's or an issue's words are a sentence with advice: the full width, wrapped, the chips below it
         readonly property bool sentence: ins.what === "stretch" || ins.what === "issue"
+                                         || (ins.what === "anchor" && ins.p.selAnchor.draft === true)
         height: sentence ? chips.y + 28 : 28
         Text {
             id: headTxt
