@@ -2015,6 +2015,21 @@ closures (0.1043 .. 0.1161).
 **Needed to decide the cause of the scatter** (one deliberate recording, see the m9 report): slow and
 fast full turns in both directions on two maps and at two frame-rate caps.
 
+## Truth ledger (2026-12-16 night, M17 lane `truth`, `localization/truth_ledger.py`, `tools/truth_ledger.py`)
+The owner's own keyframes (`source: player`) on two densely pinned trials, hidden one group at a time and found again by
+the route solver. Full numbers, controls and the caveat: docs/research/2026-12-16/truth.md. Headline (MEASURED, the
+solver as shipped): leave-one-out median 5.3 m (Ormond, p90 11.6) and 4.8 m (Dead Sands, p90 20.5); two points per piece
+6.6 / 14.5 m where the simulator promised 5-6 m. Controls: a random time of the piece 17 / 46 m, the other trial's route
+29-34 m. The points were placed on a page that showed the program's route: agreement is partly the suggestion's.
+No solver constant was changed: no correction (length scale, turn scale, heading walk, length sigma) helped both trials.
+
+| constant | value | why |
+|---|---|---|
+| `DUP_S` | 1.5 s | the page left several of the owner's points < 1 s apart; hiding one while its twin stays scores nothing |
+| `CHORD_MIN_M` | 8 m | a chord between two groups shorter than this says nothing about turn (2 m pins: +-14 deg) |
+| `LONG_CHORD_M` | 20 m | the length ratio only from chords this long: a ratio of noisy short lengths is biased upwards |
+| `SIM_PROMISE_M` | 16 / 5.5 / 4 / 2.4 m | what the solver bench promised with 1 / 2 / 3 / 5 keyframes per piece (READ, outlook.md) |
+
 ## Known limitations / roadmap
 - Outline alone is weak on real maps (no structures yet): NO_FIX / SEARCHING, never LOCKED. Main
   building / shack footprints as solids are used immediately (occupancy) when the map lane adds them.
