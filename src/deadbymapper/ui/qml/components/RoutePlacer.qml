@@ -1309,6 +1309,10 @@ FocusScope {
             id: wallAsk
             objectName: "wallQuestion"
             readonly property var a: rp.selAnchor !== null && rp.selAnchor.askWall === true && mover.mode < 4 ? rp.selAnchor : null
+            // the keyframe asked about, kept when ``a`` turns null between the press and the click (the press can change the
+            // selection or the mover's mode): "wallAsk.a.t" then raised "TypeError: Value is null" (owner's log, 2026-12-16)
+            property real askedT: -1
+            onAChanged: if (a !== null) askedT = a.t
             visible: a !== null && ovl.width >= 200
             readonly property real ax: a !== null ? base.px(a.x) : 0
             readonly property real ay: a !== null ? base.py(a.y) : 0
@@ -1333,9 +1337,9 @@ FocusScope {
                 id: wallRow
                 x: 8; y: wallQ.y + wallQ.height + 4
                 spacing: 4
-                ActionButton { objectName: "wallOuter"; text: "Outer wall"; pad: 14; height: 24; onClicked: rp.send("set_anchor", { t: wallAsk.a.t, wall: "outer" }) }
-                ActionButton { objectName: "wallInner"; text: "Inside the level"; pad: 14; height: 24; onClicked: rp.send("set_anchor", { t: wallAsk.a.t, wall: "inner" }) }
-                ActionButton { text: "Not now"; pad: 12; height: 24; onClicked: rp.send("wall_later", { t: wallAsk.a.t }) }
+                ActionButton { objectName: "wallOuter"; text: "Outer wall"; pad: 14; height: 24; onClicked: if (wallAsk.askedT >= 0) rp.send("set_anchor", { t: wallAsk.askedT, wall: "outer" }) }
+                ActionButton { objectName: "wallInner"; text: "Inside the level"; pad: 14; height: 24; onClicked: if (wallAsk.askedT >= 0) rp.send("set_anchor", { t: wallAsk.askedT, wall: "inner" }) }
+                ActionButton { text: "Not now"; pad: 12; height: 24; onClicked: if (wallAsk.askedT >= 0) rp.send("wall_later", { t: wallAsk.askedT }) }
             }
         }
 
