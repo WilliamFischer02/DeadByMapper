@@ -38,6 +38,13 @@ MEM_CELL_M = 0.15
 MEM_N = 214  # 32 m square memory
 MEM_RECENTRE_M = 6.0
 CONFIRM_S = 1.0  # rule 3: two views at least this far apart
+# PARALLAX: ... and from camera positions at least this far apart. A floor point projects to the same cell from both;
+# anything upright (a person standing still, a pallet, a rock) projects elsewhere, so it is never confirmed. The camera
+# orbits the player on its 2.7 m arm: a turn of about 25 deg is enough.
+CONFIRM_BASE_M = 1.0
+# ... and the two cameras must be seen from the cell at least this angle apart (walking straight at a point gives a
+# long baseline but no parallax for it)
+CONFIRM_ANGLE_DEG = 12.0
 AGREE_TOL = 30.0  # mean |dBGR| below which two views agree on a cell's colour
 # 16:9 picture fractions (x0, y0, x1, y1) that never show the world: the own character with the progress label and
 # skill check under / over it, portraits and name column, perks, the top bar, the right-hand column. Wider than the
@@ -189,6 +196,8 @@ class FloorMemory:
         self.conf_ok = np.zeros((n, n), bool)
         self.pend = np.zeros((n, n, 3), np.uint8)
         self.pend_t = np.full((n, n), -1e9, np.float64)
+        self.pend_cx = np.zeros((n, n), np.float64)  # camera ground position of the pending view (route frame)
+        self.pend_cy = np.zeros((n, n), np.float64)
         self.pend_ok = np.zeros((n, n), bool)
         self.started = False
         self._shown: tuple[U8, np.ndarray] | None = None  # display copy (holes filled), rebuilt after a change
@@ -205,6 +214,7 @@ class FloorMemory:
 
         self.conf, self.conf_ok = roll(self.conf, 0), roll(self.conf_ok, False)
         self.pend, self.pend_ok, self.pend_t = roll(self.pend, 0), roll(self.pend_ok, False), roll(self.pend_t, -1e9)
+        self.pend_cx, self.pend_cy = roll(self.pend_cx, 0.0), roll(self.pend_cy, 0.0)
         self.ox += dj * MEM_CELL_M
         self.oy += di * MEM_CELL_M
         self._shown = None
@@ -226,8 +236,14 @@ class FloorMemory:
                 return
             self._shift(di, dj)
 
-    def update(self, col: U8, valid: np.ndarray, px: float, py: float, heading_deg: float, t_s: float) -> None:
-        """One view's floor patch (heading-aligned, player-centred) into the memory."""
+    def update(
+        self, col: U8, valid: np.ndarray, px: float, py: float, heading_deg: float, t_s: float, arm_m: float = 2.7
+    ) -> None:
+        """One view's floor patch (heading-aligned, player-centred) into the memory. A cell is confirmed (or a confirmed
+        one replaced) only by two views that agree, ``CONFIRM_S`` apart in time and ``CONFIRM_BASE_M`` apart in
+        camera position."""
+        hr = math.radians(heading_deg)
+        cx, cy = px - arm_m * math.sin(hr), py + arm_m * math.cos(hr)  # the camera stands behind the player
         self.follow(px, py)
         m = _world_to_patch(px, py, heading_deg, self.ox, self.oy)
         obs = cv2.warpAffine(col, m, (MEM_N, MEM_N), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP, borderValue=0)
@@ -237,16 +253,28 @@ class FloorMemory:
             return
         diff = np.abs(obs.astype(np.int16) - self.pend.astype(np.int16)).mean(axis=2)
         agree = ok & self.pend_ok & (diff <= AGREE_TOL)
-        mature = agree & (t_s - self.pend_t >= CONFIRM_S)
+        base = np.hypot(self.pend_cx - cx, self.pend_cy - cy)
+        mature = agree & (t_s - self.pend_t >= CONFIRM_S) & (base >= CONFIRM_BASE_M)
+        if mature.any():  # the angle between the two cameras as seen from each cell
+            wx = self.ox + (np.arange(MEM_N) + 0.5) * MEM_CELL_M
+            wy = self.oy + (np.arange(MEM_N) + 0.5) * MEM_CELL_M
+            ax, ay = self.pend_cx - wx[None, :], self.pend_cy - wy[:, None]
+            bx, by = cx - wx[None, :], cy - wy[:, None]
+            ang = np.degrees(np.abs(np.arctan2(ax * by - ay * bx, ax * bx + ay * by)))
+            mature &= ang >= CONFIRM_ANGLE_DEG
         if mature.any():
             self.conf[mature] = ((obs[mature].astype(np.uint16) + self.pend[mature]) // 2).astype(np.uint8)
             self.conf_ok[mature] = True
             self.pend[mature] = obs[mature]
             self.pend_t[mature] = t_s
-        fresh = ok & ~agree  # first sight, or a disagreement: the newer view waits for its own confirmation
+            self.pend_cx[mature], self.pend_cy[mature] = cx, cy
+        # first sight, or a disagreement: the newer view waits for its own confirmation (an agreeing view from too
+        # close keeps the OLDER pending view, so a later view from far enough can still confirm against it)
+        fresh = ok & ~agree
         self.pend[fresh] = obs[fresh]
         self.pend_t[fresh] = t_s
         self.pend_ok[fresh] = True
+        self.pend_cx[fresh], self.pend_cy[fresh] = cx, cy
         if mature.any():
             self._shown = None
 
@@ -363,7 +391,7 @@ class ScanRenderer:
             seen = cv2.erode(cv2.threshold(gray, 3, 255, cv2.THRESH_BINARY)[1], np.ones((5, 5), np.uint8))
             cur, ok = self.proj.patch(pic, seen)
             if remember:
-                self.memory.update(cur, ok, px, py, heading_deg, t_s)
+                self.memory.update(cur, ok, px, py, heading_deg, t_s, self.cam.arm_m)
             patch_col = patch_col.copy()
             patch_col[ok] = cur[ok]
             patch_ok = patch_ok | ok

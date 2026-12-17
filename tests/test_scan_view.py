@@ -114,41 +114,39 @@ def test_a_blob_seen_once_does_not_stay():
     proj = sg.GroundProjector(CAM)
     for t, pic in ((0.0, floor), (0.4, blob), (1.2, floor), (2.5, floor)):
         col, ok = proj.patch(pic)
-        mem.update(col, ok, 0.0, 0.0, 0.0, t)
-    assert mem.cells > 500
+        mem.update(col, ok, 0.0, 0.0, 35.0 * (round(t) % 2), t)  # looking around: the camera orbits 1.6 m
+    assert mem.cells > 30  # (only where the two turned views overlap)
     assert not (mem.conf_ok & (mem.conf[..., 0] > 200)).any()
 
 
 def test_one_view_alone_is_not_remembered_and_two_close_views_neither():
-    floor = floor_picture(CAM, checker)
+    floor = floor_picture(CAM, lambda r, f: np.full((*r.shape, 3), (60, 90, 120), np.uint8))
     mem = sg.FloorMemory()
     proj = sg.GroundProjector(CAM)
     col, ok = proj.patch(floor)
     mem.update(col, ok, 0, 0, 0, 0.0)
-    mem.update(col, ok, 0, 0, 0, 0.5)
+    mem.update(col, ok, 0, 0, 40, 0.5)  # moved enough, but too soon
     assert mem.cells == 0
-    mem.update(col, ok, 0, 0, 0, 1.1)
+    mem.update(col, ok, 0, 0, 0, 3.0)  # late enough, but from the first camera position: no parallax
+    assert mem.cells == 0
+    mem.update(col, ok, 0, 0, 40, 4.5)  # turned: the camera orbited 1.9 m
     assert mem.cells > 0
 
 
 def test_memory_follows_the_route_frame():
-    # walk 4 m "up" (heading 0): the floor that was ahead is now under / behind the player, still in memory
-    def world_floor(px, py):
-        # a stripe pattern fixed in the world: colour by world y (0.5 m bands)
-        return lambda r, f: checker(np.zeros_like(r), (f - py) * 2)
-
+    # walk about 5 m "up", looking left and right: the floor that was ahead is now behind the player, still in memory
     mem = sg.FloorMemory()
     proj = sg.GroundProjector(CAM)
-    for k in range(6):
-        py = -0.8 * k
-        col, ok = proj.patch(floor_picture(CAM, world_floor(0, py)))
-        mem.update(col, ok, 0.0, py, 0.0, 1.1 * k)
+    for k in range(8):
+        py, hd = -0.6 * k, (0.0, 30.0, -30.0)[k % 3]
+        col, ok = proj.patch(world_picture(CAM, 0.0, py, hd))
+        mem.update(col, ok, 0.0, py, hd, 1.1 * k, CAM.arm_m)
     assert mem.cells > 800
-    pc, pok = mem.patch(0.0, -4.0, 0.0)
+    pc, pok = mem.patch(0.0, -4.2, 0.0)
     # 1 m behind the player (out of the camera's floor) is filled from memory
     r_behind = int(round((sg.PATCH_F_M[1] + 1.0) / sg.CELL_M))
     c_mid = int(round(sg.PATCH_R_M / sg.CELL_M))
-    assert pok[r_behind, c_mid - 40 : c_mid + 40].mean() > 0.5  # (straight ahead stays hidden behind the character)
+    assert pok[r_behind, c_mid - 60 : c_mid + 60].mean() > 0.3  # (straight ahead stays hidden behind the character)
 
 
 def test_ground_depth_contract():
@@ -171,7 +169,7 @@ class Clock:
 
 def make_engine(frames=None):
     clk = Clock()
-    pic = floor_picture(CAM, checker, 1280, 720)
+    pic = floor_picture(CAM, lambda r, f: np.full((*r.shape, 3), (60, 90, 120), np.uint8), 1280, 720)
     calls = {"n": 0}
 
     def get():
@@ -199,8 +197,8 @@ def test_memory_dropped_on_trial_end_context_change_and_switch_off():
     ):
         eng, clk, _ = make_engine()
         eng._thread = object()  # keep the test synchronous: no worker thread
-        eng.set_inputs(ScanInputs(active=True, keep=True, context=1, pose=(0, 0, 0)))
-        for _k in range(4):
+        for k in range(4):
+            eng.set_inputs(ScanInputs(active=True, keep=True, context=1, pose=(0, -1.2 * k, 0.0)))
             clk.t += 600_000_000
             assert eng.step()
         assert eng.remembered_cells > 0 and eng.latest()[1] is not None
@@ -284,3 +282,84 @@ def test_no_picture_stays_when_paused_or_stale():
     clk.t += 2_000_000_000  # the picture is too old now, and no memory (no pose) to draw instead
     assert not eng.step() and eng.latest()[1] is None
     eng._thread = None
+
+
+def world_picture(cam, px, py, heading, posts=(), w=W, h=H):
+    """Ray-trace a 1 m checkerboard floor in the ROUTE frame and upright posts ((x, y, radius, height, bgr)) from the
+    camera behind the player at (px, py) looking along ``heading``."""
+    f = w / 2 / math.tan(math.radians(cam.hfov_deg) / 2)
+    p, hd = math.radians(cam.pitch_deg), math.radians(heading)
+    fwd, right = np.array([math.sin(hd), -math.cos(hd)]), np.array([math.cos(hd), math.sin(hd)])
+    cpos = np.array([px, py]) - cam.arm_m * fwd
+    vv, uu = np.mgrid[0:h, 0:w].astype(np.float64)
+    xc, yc = (uu + 0.5 - w / 2) / f, (vv + 0.5 - h / 2) / f
+    hor_f = math.cos(p) - yc * math.sin(p)
+    dx, dy = xc * right[0] + hor_f * fwd[0], xc * right[1] + hor_f * fwd[1]
+    up = -(yc * math.cos(p) + math.sin(p))
+    with np.errstate(divide="ignore", invalid="ignore"):
+        tf = np.where(up < -1e-6, cam.height_m / -up, np.inf)
+    wx, wy = cpos[0] + tf * dx, cpos[1] + tf * dy
+    on = ((np.floor(np.nan_to_num(wx)) + np.floor(np.nan_to_num(wy))) % 2).astype(bool)
+    img = np.zeros((h, w, 3), np.uint8)
+    img[on & np.isfinite(tf)] = (200, 200, 200)
+    img[~on & np.isfinite(tf)] = (40, 70, 40)
+    for x0, y0, r, ht, bgr in posts:
+        ox, oy = cpos[0] - x0, cpos[1] - y0
+        a = dx * dx + dy * dy
+        b = 2 * (ox * dx + oy * dy)
+        c = ox * ox + oy * oy - r * r
+        disc = b * b - 4 * a * c
+        with np.errstate(invalid="ignore"):
+            t = (-b - np.sqrt(np.maximum(disc, 0))) / (2 * a)
+        z = cam.height_m + t * up
+        hit = (disc >= 0) & (t > 0) & (t < tf) & (z >= 0) & (z <= ht)
+        img[hit] = bgr
+    return img
+
+
+POST = (2.2, -7.0, 0.2, 1.8, (0, 0, 255))  # a 1.8 m red post beside the way ahead
+
+
+def _post_colour_outside_footprint(mem):
+    n = sg.MEM_N
+    jj, ii = np.meshgrid(np.arange(n), np.arange(n))
+    wx = mem.ox + (jj + 0.5) * sg.MEM_CELL_M
+    wy = mem.oy + (ii + 0.5) * sg.MEM_CELL_M
+    away = np.hypot(wx - POST[0], wy - POST[1]) > POST[2] + 0.3
+    red = (mem.conf[..., 2] > 180) & (mem.conf[..., 1] < 80)
+    return int((mem.conf_ok & red & away).sum())
+
+
+def test_parallax_keeps_upright_things_out_of_memory():
+    proj = sg.GroundProjector(CAM)
+    mem = sg.FloorMemory()
+    t = 0.0
+    for k in range(8):  # walking past it, looking a little left and right
+        hd = (0.0, 15.0, -10.0)[k % 3]
+        py = -0.7 * k
+        col, ok = proj.patch(world_picture(CAM, 0.0, py, hd, (POST,)))
+        mem.update(col, ok, 0.0, py, hd, t, CAM.arm_m)
+        t += 1.1
+    assert mem.cells > 800  # the floor around the post is remembered
+    assert _post_colour_outside_footprint(mem) == 0
+
+
+def test_a_post_seen_long_from_one_place_is_not_remembered():
+    proj = sg.GroundProjector(CAM)
+    mem = sg.FloorMemory()
+    col, ok = proj.patch(world_picture(CAM, 0.0, 0.0, 0.0, (POST,)))
+    for k in range(11):  # 10 s, the camera does not move
+        mem.update(col, ok, 0.0, 0.0, 0.0, float(k), CAM.arm_m)
+    assert mem.cells == 0
+
+
+def test_a_confirmed_cell_is_replaced_by_newer_qualifying_views():
+    proj = sg.GroundProjector(CAM)
+    mem = sg.FloorMemory()
+    a = floor_picture(CAM, lambda r, f: np.full((*r.shape, 3), (60, 90, 120), np.uint8))
+    b = floor_picture(CAM, lambda r, f: np.full((*r.shape, 3), (200, 40, 40), np.uint8))
+    for k, pic in enumerate((a, a, b, b)):
+        col, ok = proj.patch(pic)
+        mem.update(col, ok, 0.0, 0.0, 35.0 * (k % 2), 1.5 * k, CAM.arm_m)
+    sel = mem.conf_ok
+    assert sel.sum() > 30 and np.median(mem.conf[sel][:, 0]) > 150
