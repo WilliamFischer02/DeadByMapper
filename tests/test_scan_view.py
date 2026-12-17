@@ -106,49 +106,6 @@ def test_name_rects_are_blacked_before_anything():
     assert big.min() == 90  # the caller's frame is not changed
 
 
-def test_a_blob_seen_once_does_not_stay():
-    floor = floor_picture(CAM, lambda r, f: np.full((*r.shape, 3), (60, 90, 120), np.uint8))
-    blob = floor.copy()
-    blob[250:300, 20:200] = (250, 250, 250)  # something bright on the floor, left, near: one view only
-    mem = sg.FloorMemory()
-    proj = sg.GroundProjector(CAM)
-    for t, pic in ((0.0, floor), (0.4, blob), (1.2, floor), (2.5, floor)):
-        col, ok = proj.patch(pic)
-        mem.update(col, ok, 0.0, 0.0, 35.0 * (round(t) % 2), t)  # looking around: the camera orbits 1.6 m
-    assert mem.cells > 30  # (only where the two turned views overlap)
-    assert not (mem.conf_ok & (mem.conf[..., 0] > 200)).any()
-
-
-def test_one_view_alone_is_not_remembered_and_two_close_views_neither():
-    floor = floor_picture(CAM, lambda r, f: np.full((*r.shape, 3), (60, 90, 120), np.uint8))
-    mem = sg.FloorMemory()
-    proj = sg.GroundProjector(CAM)
-    col, ok = proj.patch(floor)
-    mem.update(col, ok, 0, 0, 0, 0.0)
-    mem.update(col, ok, 0, 0, 40, 0.5)  # moved enough, but too soon
-    assert mem.cells == 0
-    mem.update(col, ok, 0, 0, 0, 3.0)  # late enough, but from the first camera position: no parallax
-    assert mem.cells == 0
-    mem.update(col, ok, 0, 0, 40, 4.5)  # turned: the camera orbited 1.9 m
-    assert mem.cells > 0
-
-
-def test_memory_follows_the_route_frame():
-    # walk about 5 m "up", looking left and right: the floor that was ahead is now behind the player, still in memory
-    mem = sg.FloorMemory()
-    proj = sg.GroundProjector(CAM)
-    for k in range(8):
-        py, hd = -0.6 * k, (0.0, 30.0, -30.0)[k % 3]
-        col, ok = proj.patch(world_picture(CAM, 0.0, py, hd))
-        mem.update(col, ok, 0.0, py, hd, 1.1 * k, CAM.arm_m)
-    assert mem.cells > 800
-    pc, pok = mem.patch(0.0, -4.2, 0.0)
-    # 1 m behind the player (out of the camera's floor) is filled from memory
-    r_behind = int(round((sg.PATCH_F_M[1] + 1.0) / sg.CELL_M))
-    c_mid = int(round(sg.PATCH_R_M / sg.CELL_M))
-    assert pok[r_behind, c_mid - 60 : c_mid + 60].mean() > 0.3  # (straight ahead stays hidden behind the character)
-
-
 def test_ground_depth_contract():
     d = sg.GroundSource().depth(np.zeros((H, W, 3), np.uint8), 5, CAM)
     assert d is not None and d.source == "ground" and not d.metric and d.ts_ns == 5
@@ -197,8 +154,8 @@ def test_memory_dropped_on_trial_end_context_change_and_switch_off():
     ):
         eng, clk, _ = make_engine()
         eng._thread = object()  # keep the test synchronous: no worker thread
-        for k in range(4):
-            eng.set_inputs(ScanInputs(active=True, keep=True, context=1, pose=(0, -1.2 * k, 0.0)))
+        for k in range(10):
+            eng.set_inputs(ScanInputs(active=True, keep=True, context=1, pose=(0, 0, (0.0, 35.0, -35.0)[k % 3])))
             clk.t += 600_000_000
             assert eng.step()
         assert eng.remembered_cells > 0 and eng.latest()[1] is not None
@@ -284,7 +241,7 @@ def test_no_picture_stays_when_paused_or_stale():
     eng._thread = None
 
 
-def world_picture(cam, px, py, heading, posts=(), w=W, h=H):
+def world_picture(cam, px, py, heading, posts=(), flats=(), w=W, h=H):
     """Ray-trace a 1 m checkerboard floor in the ROUTE frame and upright posts ((x, y, radius, height, bgr)) from the
     camera behind the player at (px, py) looking along ``heading``."""
     f = w / 2 / math.tan(math.radians(cam.hfov_deg) / 2)
@@ -301,8 +258,10 @@ def world_picture(cam, px, py, heading, posts=(), w=W, h=H):
     wx, wy = cpos[0] + tf * dx, cpos[1] + tf * dy
     on = ((np.floor(np.nan_to_num(wx)) + np.floor(np.nan_to_num(wy))) % 2).astype(bool)
     img = np.zeros((h, w, 3), np.uint8)
-    img[on & np.isfinite(tf)] = (200, 200, 200)
-    img[~on & np.isfinite(tf)] = (40, 70, 40)
+    img[on & np.isfinite(tf)] = (95, 120, 100)  # ground with texture (1 m squares), not a contrast test chart
+    img[~on & np.isfinite(tf)] = (70, 95, 75)
+    for x0, y0, x1, y1, bgr in flats:  # things lying on the floor (a survivor, a stain)
+        img[np.isfinite(tf) & (wx >= x0) & (wx <= x1) & (wy >= y0) & (wy <= y1)] = bgr
     for x0, y0, r, ht, bgr in posts:
         ox, oy = cpos[0] - x0, cpos[1] - y0
         a = dx * dx + dy * dy
@@ -320,51 +279,6 @@ def world_picture(cam, px, py, heading, posts=(), w=W, h=H):
 POST = (2.2, -7.0, 0.2, 1.8, (0, 0, 255))  # a 1.8 m red post beside the way ahead
 
 
-def _post_colour_outside_footprint(mem):
-    n = sg.MEM_N
-    jj, ii = np.meshgrid(np.arange(n), np.arange(n))
-    wx = mem.ox + (jj + 0.5) * sg.MEM_CELL_M
-    wy = mem.oy + (ii + 0.5) * sg.MEM_CELL_M
-    away = np.hypot(wx - POST[0], wy - POST[1]) > POST[2] + 0.3
-    red = (mem.conf[..., 2] > 180) & (mem.conf[..., 1] < 80)
-    return int((mem.conf_ok & red & away).sum())
-
-
-def test_parallax_keeps_upright_things_out_of_memory():
-    proj = sg.GroundProjector(CAM)
-    mem = sg.FloorMemory()
-    t = 0.0
-    for k in range(8):  # walking past it, looking a little left and right
-        hd = (0.0, 15.0, -10.0)[k % 3]
-        py = -0.7 * k
-        col, ok = proj.patch(world_picture(CAM, 0.0, py, hd, (POST,)))
-        mem.update(col, ok, 0.0, py, hd, t, CAM.arm_m)
-        t += 1.1
-    assert mem.cells > 800  # the floor around the post is remembered
-    assert _post_colour_outside_footprint(mem) == 0
-
-
-def test_a_post_seen_long_from_one_place_is_not_remembered():
-    proj = sg.GroundProjector(CAM)
-    mem = sg.FloorMemory()
-    col, ok = proj.patch(world_picture(CAM, 0.0, 0.0, 0.0, (POST,)))
-    for k in range(11):  # 10 s, the camera does not move
-        mem.update(col, ok, 0.0, 0.0, 0.0, float(k), CAM.arm_m)
-    assert mem.cells == 0
-
-
-def test_a_confirmed_cell_is_replaced_by_newer_qualifying_views():
-    proj = sg.GroundProjector(CAM)
-    mem = sg.FloorMemory()
-    a = floor_picture(CAM, lambda r, f: np.full((*r.shape, 3), (60, 90, 120), np.uint8))
-    b = floor_picture(CAM, lambda r, f: np.full((*r.shape, 3), (200, 40, 40), np.uint8))
-    for k, pic in enumerate((a, a, b, b)):
-        col, ok = proj.patch(pic)
-        mem.update(col, ok, 0.0, 0.0, 35.0 * (k % 2), 1.5 * k, CAM.arm_m)
-    sel = mem.conf_ok
-    assert sel.sum() > 30 and np.median(mem.conf[sel][:, 0]) > 150
-
-
 def test_mailbox_peek_does_not_count_as_a_read():
     from deadbymapper.capture.base import FrameMailbox
     from deadbymapper.capture.frame import Frame
@@ -375,3 +289,74 @@ def test_mailbox_peek_does_not_count_as_a_read():
     assert mb.peek() is not None and mb.peek().ts_ns == 5
     assert mb.reads == 0
     assert mb.latest() is not None and mb.reads == 1
+
+
+# ---- B1: what the floor memory may keep. Measure: the memory WITH the thing against the same views WITHOUT it; in no
+# remembered cell may the two differ by more than RECOGNISABLE (L2 over BGR, 0..441), and no cell keeps a hue.
+RECOGNISABLE = 30.0
+FIGURE = (1.5, -5.0, 0.25, 1.75, (30, 30, 200))  # a standing figure in a red coat
+
+
+def _remember(views, posts=(), flats=()):
+    proj = sg.GroundProjector(CAM)
+    mem = sg.FloorMemory()
+    for t, px, py, hd in views:
+        col, ok = proj.patch(world_picture(CAM, px, py, hd, posts, flats))
+        mem.update(col, ok, px, py, hd, t, CAM.arm_m)
+    return mem
+
+
+def _worst(views, posts=(), flats=()):
+    with_it, clean = _remember(views, posts, flats), _remember(views)
+    both = with_it.conf_ok & clean.conf_ok
+    d = np.linalg.norm(with_it.conf.astype(float) - clean.conf.astype(float), axis=2)
+    only = with_it.conf_ok & ~clean.conf_ok  # remembered only because the thing was there: must not happen
+    grey = with_it.conf.astype(float)
+    hue = np.abs(grey - grey.mean(axis=2, keepdims=True)).max(axis=2)
+    return (
+        (float(d[both].max()) if both.any() else 0.0),
+        int(only.sum()),
+        float(hue[with_it.conf_ok].max(initial=0)),
+        with_it,
+    )
+
+
+CIRCLE = [(0.6 * k, 0.0, 0.0, (30.0 * k) % 360) for k in range(24)]  # the camera circles the player (14 s)
+LOOK_WALK = [(0.6 * k, 0.0, -0.4 * k, (0.0, 30.0, -30.0)[k % 3]) for k in range(20)]
+
+
+def test_a_still_figure_seen_by_a_still_camera_is_never_remembered():
+    mem = _remember([(float(k), 0.0, 0.0, 0.0) for k in range(12)], posts=(FIGURE,))
+    assert mem.cells == 0
+
+
+def test_a_still_figure_with_the_camera_circling_is_not_recognisable():
+    worst, only, hue, mem = _worst(CIRCLE, posts=(FIGURE,))
+    assert mem.cells > 20
+    assert worst <= RECOGNISABLE and hue <= sg.SAT_MAX + 2, (worst, hue)
+
+
+def test_a_lying_figure_is_not_recognisable():
+    lying = ((1.0, -6.0, 2.7, -5.5, (25, 25, 25)),)  # dark, 1.7 x 0.5 m, on the floor
+    worst, only, hue, mem = _worst(LOOK_WALK, flats=lying)
+    assert mem.cells > 20
+    assert worst <= RECOGNISABLE, worst
+
+
+def test_a_red_stain_that_stays_put_keeps_no_colour():
+    stain = ((1.0, -6.0, 2.0, -5.0, (20, 20, 220)),)
+    worst, only, hue, mem = _worst(LOOK_WALK, flats=stain)
+    assert hue <= sg.SAT_MAX + 2 and worst <= RECOGNISABLE, (hue, worst)
+
+
+def test_walking_straight_at_a_figure_leaves_no_smear():
+    straight = [(0.6 * k, 0.0, -0.5 * k, 0.0) for k in range(12)]
+    worst, only, hue, mem = _worst(straight, posts=((0.0, -9.0, 0.25, 1.75, (30, 30, 200)),))
+    assert only == 0 and worst <= RECOGNISABLE, (only, worst)
+
+
+def test_a_cell_not_seen_again_fades_out():
+    mem = _remember(LOOK_WALK)
+    assert mem.cells > 20
+    mem._rebuild(LOOK_WALK[-1][0] + sg.FADE_S + 1.0)
+    assert mem.cells == 0

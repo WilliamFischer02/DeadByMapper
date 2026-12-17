@@ -10,9 +10,10 @@ picture -> ground mapping is a FIXED remap per camera, so a view costs a few sma
 1. ``trial_picture``: the 16:9 trial picture (the game's own letterbox at 16:10 cut off), names blacked out first.
 2. ``GroundProjector.patch``: picture rows below the floor limit -> a heading-aligned ground patch around the player
    (``CELL_M`` cells; the own character, HUD and name column masked out - never drawn, never remembered).
-3. ``FloorMemory``: floor colour in the ROUTE frame (the "Around you" frame), scrolling with the player. A cell is
-   kept only when two views at least ``CONFIRM_S`` apart agree on its colour (contract rule 3: a person or a moving
-   light seen once does not stay). Only floor colour is remembered; upright picture comes from the current frame.
+3. ``FloorMemory``: coarse floor TONE in the ROUTE frame (the "Around you" frame), 0.5 m cells: desaturated, the median
+   of >= 3 views over >= 3 s with two camera positions >= 1 m and >= 12 deg apart as seen from the cell, pulled to within
+   a few levels of its 4.5 m neighbourhood, dropped when unseen for 45 s (contract rule 3, fair-play review B1). Nothing a
+   person, a stain or an aura looks like survives it; sharp detail and upright picture come from the current frame only.
 4. ``ScanRenderer.render``: floor (memory under the current frame) by one perspective warp, then what stands above
    the floor limit on an upright screen at ``FLOOR_MAX_M`` (the bowl), from the current frame only.
 
@@ -22,6 +23,7 @@ It is a picture of what the camera sees on an ASSUMED flat floor, not a measured
 from __future__ import annotations
 
 import math
+import warnings
 from dataclasses import dataclass
 
 import cv2
@@ -34,18 +36,22 @@ CELL_M = 0.08  # ground patch cell
 PATCH_R_M = 12.0  # patch half-width (left / right of the player)
 PATCH_F_M = (-6.0, 16.0)  # patch extent behind .. ahead of the player
 FLOOR_MIN_M, FLOOR_MAX_M = 0.6, 9.0  # floor taken from the picture between these forward distances FROM THE CAMERA
-MEM_CELL_M = 0.15
-MEM_N = 214  # 32 m square memory
+# Floor TONE memory (contract rule 3, fair-play review B1): coarse cells, colour desaturated, the median of several views
+# from different places across the line of sight, pulled towards the surrounding ground, fading when not seen again.
+# Nothing a person, a stain or an aura looks like can survive that; sharp detail comes from the current frame only.
+MEM_CELL_M = 0.5
+MEM_N = 64  # 32 m square
+MEM_K = 8  # samples kept per cell
 MEM_RECENTRE_M = 6.0
-CONFIRM_S = 1.0  # rule 3: two views at least this far apart
-# PARALLAX: ... and from camera positions at least this far apart. A floor point projects to the same cell from both;
-# anything upright (a person standing still, a pallet, a rock) projects elsewhere, so it is never confirmed. The camera
-# orbits the player on its 2.7 m arm: a turn of about 25 deg is enough.
-CONFIRM_BASE_M = 1.0
-# ... and the two cameras must be seen from the cell at least this angle apart (walking straight at a point gives a
-# long baseline but no parallax for it)
-CONFIRM_ANGLE_DEG = 12.0
-AGREE_TOL = 30.0  # mean |dBGR| below which two views agree on a cell's colour
+SAMPLE_GAP_S = 0.5  # at most one sample per cell per this
+MIN_VIEWS = 3
+MIN_SPAN_S = 3.0
+CONFIRM_BASE_M = 1.0  # two of the views from camera positions this far apart ...
+CONFIRM_ANGLE_DEG = 12.0  # ... and this far apart as seen from the cell (walking straight at it does not count)
+FADE_S = 45.0
+SAT_MAX = 8.0  # |channel - grey| kept: no hue survives
+TONE_DEV_MAX = 4.0  # |cell - its neighbourhood| kept: nothing smaller than the neighbourhood stands out
+NB_CELLS = 9  # 4.5 m
 # 16:9 picture fractions (x0, y0, x1, y1) that never show the world: the own character with the progress label and
 # skill check under / over it, portraits and name column, perks, the top bar, the right-hand column. Wider than the
 # character itself on purpose: rule 4 masks the own character "before anything else".
@@ -168,11 +174,12 @@ class GroundProjector:
         return col, self.valid & ok
 
 
-def _world_to_patch(px: float, py: float, heading_deg: float, ox: float, oy: float) -> np.ndarray:
-    """2x3 affine: memory grid (j, i) -> patch (col, row), for warpAffine with WARP_INVERSE_MAP."""
+def _world_to_patch(
+    px: float, py: float, heading_deg: float, ox: float, oy: float, g: float = MEM_CELL_M
+) -> np.ndarray:
+    """2x3 affine: memory grid (j, i) of cell ``g`` -> patch (col, row), for warpAffine with WARP_INVERSE_MAP."""
     h = math.radians(heading_deg)
     ch, sh = math.cos(h), math.sin(h)
-    g = MEM_CELL_M
     # world w = (ox + (j + .5) g, oy + (i + .5) g); R = dx ch + dy sh; F = dx sh - dy ch
     ax, bx = g, ox + 0.5 * g - px
     ay, by = g, oy + 0.5 * g - py
@@ -183,50 +190,53 @@ def _world_to_patch(px: float, py: float, heading_deg: float, ox: float, oy: flo
 
 
 class FloorMemory:
-    """Floor colour in the route frame (+x right, +y down, metres), ``MEM_N`` x ``MEM_N`` cells of ``MEM_CELL_M``,
-    recentred on the player. A cell counts only after two views ``CONFIRM_S`` apart agreed (rule 3)."""
+    """Floor TONE in the route frame (+x right, +y down, metres): ``MEM_N`` x ``MEM_N`` cells of ``MEM_CELL_M``,
+    recentred on the player. A cell is shown only as the desaturated median of >= ``MIN_VIEWS`` views spanning
+    >= ``MIN_SPAN_S`` with two camera positions >= ``CONFIRM_BASE_M`` apart and >= ``CONFIRM_ANGLE_DEG`` apart across
+    the line of sight, pulled to within ``TONE_DEV_MAX`` of its neighbourhood; unseen for ``FADE_S`` it is dropped."""
 
     def __init__(self) -> None:
         self.clear()
 
     def clear(self) -> None:
-        n = MEM_N
+        n, k = MEM_N, MEM_K
         self.ox = self.oy = -n * MEM_CELL_M / 2.0
+        self.samp = np.zeros((n, n, k, 3), np.float32)
+        self.st = np.full((n, n, k), -np.inf, np.float64)
+        self.scx = np.zeros((n, n, k), np.float64)
+        self.scy = np.zeros((n, n, k), np.float64)
+        self.ptr = np.zeros((n, n), np.int64)
+        self.last = np.full((n, n), -np.inf, np.float64)
         self.conf = np.zeros((n, n, 3), np.uint8)
         self.conf_ok = np.zeros((n, n), bool)
-        self.pend = np.zeros((n, n, 3), np.uint8)
-        self.pend_t = np.full((n, n), -1e9, np.float64)
-        self.pend_cx = np.zeros((n, n), np.float64)  # camera ground position of the pending view (route frame)
-        self.pend_cy = np.zeros((n, n), np.float64)
-        self.pend_ok = np.zeros((n, n), bool)
         self.started = False
-        self._shown: tuple[U8, np.ndarray] | None = None  # display copy (holes filled), rebuilt after a change
+        self._shown: tuple[U8, np.ndarray] | None = None
 
     def _shift(self, di: int, dj: int) -> None:
+        n = MEM_N
+        si, sj = slice(max(0, di), n + min(0, di)), slice(max(0, dj), n + min(0, dj))
+        ti, tj = slice(max(0, -di), n + min(0, -di)), slice(max(0, -dj), n + min(0, -dj))
+
         def roll(a: np.ndarray, fill: object) -> np.ndarray:
             out = np.empty_like(a)
             out[...] = fill
-            n = MEM_N
-            si, sj = slice(max(0, di), n + min(0, di)), slice(max(0, dj), n + min(0, dj))
-            ti, tj = slice(max(0, -di), n + min(0, -di)), slice(max(0, -dj), n + min(0, -dj))
             out[ti, tj] = a[si, sj]
             return out
 
-        self.conf, self.conf_ok = roll(self.conf, 0), roll(self.conf_ok, False)
-        self.pend, self.pend_ok, self.pend_t = roll(self.pend, 0), roll(self.pend_ok, False), roll(self.pend_t, -1e9)
-        self.pend_cx, self.pend_cy = roll(self.pend_cx, 0.0), roll(self.pend_cy, 0.0)
+        self.samp, self.st = roll(self.samp, 0), roll(self.st, -np.inf)
+        self.scx, self.scy, self.ptr = roll(self.scx, 0.0), roll(self.scy, 0.0), roll(self.ptr, 0)
+        self.last, self.conf, self.conf_ok = roll(self.last, -np.inf), roll(self.conf, 0), roll(self.conf_ok, False)
         self.ox += dj * MEM_CELL_M
         self.oy += di * MEM_CELL_M
         self._shown = None
 
     def follow(self, px: float, py: float) -> None:
         half = MEM_N * MEM_CELL_M / 2.0
-        cx, cy = self.ox + half, self.oy + half
         if not self.started:
-            self._shift(0, 0)
             self.ox, self.oy = px - half, py - half
             self.started = True
             return
+        cx, cy = self.ox + half, self.oy + half
         if abs(px - cx) > MEM_RECENTRE_M or abs(py - cy) > MEM_RECENTRE_M:
             dj = int(round((px - cx) / MEM_CELL_M))
             di = int(round((py - cy) / MEM_CELL_M))
@@ -239,58 +249,92 @@ class FloorMemory:
     def update(
         self, col: U8, valid: np.ndarray, px: float, py: float, heading_deg: float, t_s: float, arm_m: float = 2.7
     ) -> None:
-        """One view's floor patch (heading-aligned, player-centred) into the memory. A cell is confirmed (or a confirmed
-        one replaced) only by two views that agree, ``CONFIRM_S`` apart in time and ``CONFIRM_BASE_M`` apart in
-        camera position."""
+        """One view's floor patch (heading-aligned, player-centred) into the memory."""
+        self.follow(px, py)
         hr = math.radians(heading_deg)
         cx, cy = px - arm_m * math.sin(hr), py + arm_m * math.cos(hr)  # the camera stands behind the player
-        self.follow(px, py)
-        m = _world_to_patch(px, py, heading_deg, self.ox, self.oy)
-        obs = cv2.warpAffine(col, m, (MEM_N, MEM_N), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP, borderValue=0)
-        okf = cv2.warpAffine(valid.astype(np.float32), m, (MEM_N, MEM_N), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP)
-        ok = okf > 0.99  # the whole cell was seen (no masked pixel mixed in)
-        if not ok.any():
+        fine = 4
+        m = _world_to_patch(px, py, heading_deg, self.ox, self.oy, MEM_CELL_M / fine)
+        n4 = MEM_N * fine
+        flags = cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP
+        okf = cv2.warpAffine(valid.astype(np.float32), m, (n4, n4), flags=flags)
+        okf = (okf > 0.99).astype(np.float32)
+        obs = cv2.warpAffine(col, m, (n4, n4), flags=flags).astype(np.float32) * okf[..., None]
+        frac = cv2.resize(okf, (MEM_N, MEM_N), interpolation=cv2.INTER_AREA)
+        obs = cv2.resize(obs, (MEM_N, MEM_N), interpolation=cv2.INTER_AREA)
+        ok = frac >= 0.9  # (nearly) the whole cell was seen
+        if ok.any():
+            obs = obs / np.maximum(frac, 1e-6)[..., None]
+            grey = obs.mean(axis=2, keepdims=True)
+            obs = grey + np.clip(obs - grey, -SAT_MAX, SAT_MAX)  # tone, not colour
+            ii, jj = np.nonzero(ok)
+            prev = self.st[ii, jj, (self.ptr[ii, jj] - 1) % MEM_K]
+            due = t_s - prev >= SAMPLE_GAP_S
+            ii, jj = ii[due], jj[due]
+            k = self.ptr[ii, jj]
+            self.samp[ii, jj, k] = obs[ii, jj]
+            self.st[ii, jj, k] = t_s
+            self.scx[ii, jj, k], self.scy[ii, jj, k] = cx, cy
+            self.ptr[ii, jj] = (k + 1) % MEM_K
+            self.last[ok] = t_s
+        self._rebuild(t_s)
+
+    def _rebuild(self, t_s: float) -> None:
+        stale = self.last < t_s - FADE_S
+        self.st[stale] = -np.inf
+        live = self.st > t_s - FADE_S
+        count = live.sum(axis=2)
+        cand = count >= MIN_VIEWS
+        if not cand.any():
+            if self.conf_ok.any():
+                self.conf_ok[:] = False
+                self._shown = None
             return
-        diff = np.abs(obs.astype(np.int16) - self.pend.astype(np.int16)).mean(axis=2)
-        agree = ok & self.pend_ok & (diff <= AGREE_TOL)
-        base = np.hypot(self.pend_cx - cx, self.pend_cy - cy)
-        mature = agree & (t_s - self.pend_t >= CONFIRM_S) & (base >= CONFIRM_BASE_M)
-        if mature.any():  # the angle between the two cameras as seen from each cell
-            wx = self.ox + (np.arange(MEM_N) + 0.5) * MEM_CELL_M
-            wy = self.oy + (np.arange(MEM_N) + 0.5) * MEM_CELL_M
-            ax, ay = self.pend_cx - wx[None, :], self.pend_cy - wy[:, None]
-            bx, by = cx - wx[None, :], cy - wy[:, None]
-            ang = np.degrees(np.abs(np.arctan2(ax * by - ay * bx, ax * bx + ay * by)))
-            mature &= ang >= CONFIRM_ANGLE_DEG
-        if mature.any():
-            self.conf[mature] = ((obs[mature].astype(np.uint16) + self.pend[mature]) // 2).astype(np.uint8)
-            self.conf_ok[mature] = True
-            self.pend[mature] = obs[mature]
-            self.pend_t[mature] = t_s
-            self.pend_cx[mature], self.pend_cy[mature] = cx, cy
-        # first sight, or a disagreement: the newer view waits for its own confirmation (an agreeing view from too
-        # close keeps the OLDER pending view, so a later view from far enough can still confirm against it)
-        fresh = ok & ~agree
-        self.pend[fresh] = obs[fresh]
-        self.pend_t[fresh] = t_s
-        self.pend_ok[fresh] = True
-        self.pend_cx[fresh], self.pend_cy[fresh] = cx, cy
-        if mature.any():
-            self._shown = None
+        tmin = np.where(live, self.st, np.inf).min(axis=2)
+        tmax = np.where(live, self.st, -np.inf).max(axis=2)
+        cand &= tmax - tmin >= MIN_SPAN_S
+        wx = (self.ox + (np.arange(MEM_N) + 0.5) * MEM_CELL_M)[None, :, None]
+        wy = (self.oy + (np.arange(MEM_N) + 0.5) * MEM_CELL_M)[:, None, None]
+        vx, vy = self.scx - wx, self.scy - wy  # cell -> camera, per sample
+        pair = np.zeros_like(cand)
+        min_cos = math.cos(math.radians(CONFIRM_ANGLE_DEG))
+        for a in range(MEM_K):
+            for b in range(a + 1, MEM_K):
+                both = live[..., a] & live[..., b]
+                base = np.hypot(self.scx[..., a] - self.scx[..., b], self.scy[..., a] - self.scy[..., b])
+                dot = vx[..., a] * vx[..., b] + vy[..., a] * vy[..., b]
+                nn = np.hypot(vx[..., a], vy[..., a]) * np.hypot(vx[..., b], vy[..., b]) + 1e-9
+                pair |= both & (base >= CONFIRM_BASE_M) & (dot / nn <= min_cos)
+        good = cand & pair
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)  # all-NaN cells are not `good`
+            med = np.nanmedian(np.where(live[..., None], self.samp, np.nan), axis=2)
+        med = np.nan_to_num(med).astype(np.float32)
+        # the MEAN tone of the 4.5 m neighbourhood: a thing of a few cells moves it little, and a cell may differ from it
+        # by at most TONE_DEV_MAX - what is remembered is the lie of the ground, not anything lying on it
+        gf = good.astype(np.float32)
+        num = cv2.boxFilter(med * gf[..., None], -1, (NB_CELLS, NB_CELLS), normalize=False)
+        den = cv2.boxFilter(gf, -1, (NB_CELLS, NB_CELLS), normalize=False)
+        nb = num / np.maximum(den, 1e-6)[..., None]
+        tone = nb + np.clip(med - nb, -TONE_DEV_MAX, TONE_DEV_MAX)
+        grey = tone.mean(axis=2, keepdims=True)
+        tone = grey + np.clip(tone - grey, -SAT_MAX, SAT_MAX)  # no hue, also after the neighbourhood
+        self.conf = np.clip(tone, 0, 255).astype(np.uint8)
+        self.conf_ok = good
+        self._shown = None
 
     def patch(self, px: float, py: float, heading_deg: float) -> tuple[U8, np.ndarray]:
-        """The confirmed floor as a heading-aligned patch around the player (same frame as the projector's)."""
+        """The remembered floor tone as a heading-aligned patch around the player (same frame as the projector's),
+        interpolated from the coarse cells so that it reads as ground, not tiles."""
         ph, pw = _patch_shape()
         m = cv2.invertAffineTransform(_world_to_patch(px, py, heading_deg, self.ox, self.oy))
         if self._shown is None:
             okf = self.conf_ok.astype(np.float32)
             num = cv2.boxFilter(self.conf.astype(np.float32) * okf[..., None], -1, (3, 3), normalize=False)
             den = cv2.boxFilter(okf, -1, (3, 3), normalize=False)
-            fill = (den >= 3.0) & ~self.conf_ok  # a hole with at least three confirmed neighbours
-            shown = self.conf.copy()
-            if fill.any():
-                shown[fill] = (num[fill] / den[fill, None]).astype(np.uint8)
-            self._shown = (shown, (self.conf_ok | fill).astype(np.float32))
+            # every shown cell (and a one-cell rim, for a soft edge) carries its neighbourhood's mean: smooth ground
+            shown = np.clip(num / np.maximum(den, 1e-6)[..., None], 0, 255).astype(np.uint8)
+            self._shown = (shown, (den >= 3.0).astype(np.float32) * (okf + (1 - okf) * 0.6))
         shown, show_ok = self._shown
         flags = cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP
         col = cv2.warpAffine(shown, m, (pw, ph), flags=flags, borderValue=0)
