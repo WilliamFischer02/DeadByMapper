@@ -18,7 +18,7 @@ what's next, what we need from the user. Details go in DECISIONS.md, ROADMAP.md 
 ## 2026-12-17 (00:30) - M17 - live scan, first real errors in metres, "how many matches until ready", fixed buildings come back
 **Asked:** depth and 3-D geometry from the recordings, better map rebuilding, "how many games am I away from an accurate-detection-capable map",
 the live picture projected on the terrain. One hour, owner away.
-**State:** `c733339` on `m17/integration`, full run at `0b6d435`: 1977 passed / 2 skipped / 1 failed (the pinned bridge surface: additions only, copy regenerated); full run at `097fe9a` (the built commit): exit code 0, no crash; build smoke test 0, 276.8 MB, recorder hand-over 3 of 3, live scan drawn by the built exe on a replay; NOT installed yet, ruff clean. Not pushed.
+**State:** `c733339` on `m17/integration`, full run at `0b6d435`: 1977 passed / 2 skipped / 1 failed (the pinned bridge surface: additions only, copy regenerated); full run at `097fe9a` (the built commit): exit code 0, no crash; build smoke test 0, 276.8 MB, recorder hand-over 3 of 3, live scan drawn by the built exe on a replay; installed 2026-12-17 09:55 (app and recorder). The laptop had restarted at 05:30, which ended the recorder: it has no autostart, by decision; started again by hand, ruff clean. Not pushed.
 **Built:**
 - *Live scan* (Live page; `perception/view_scan.py` = contract with five rules, `scan_ground.py`, `ui/scan/`): the current picture on a FLAT floor and an upright
   screen around the player, own character as a card, remembered ground as coarse grey tone. No depth model. 8 views/s, about 10 % of one core. Survivor, own
@@ -42,7 +42,7 @@ the live picture projected on the terrain. One hour, owner away.
 proven. Live scan never seen on the owner's screen or in a real match; starts about 9 s into a trial; its floor is flat, not detected terrain.
 **Next (in order):** single-view "passed a known fixed building" sightings with a wrong-map bench -> metres from placed trials -> a false-LOCKED row; turn-compensated stereo for
 the depth scale; LoMa weights need the owner's OK.
-**Needs from the user:** close the app for the install; place the three Freddy Fazbear's trials (2026-11-09 22:56, 12-15 21:27, 12-16 10:32) or the three of Treatment Theatre, with
+**Needs from the user:** place the three Freddy Fazbear's trials (2026-11-09 22:56, 12-15 21:27, 12-16 10:32) or the three of Treatment Theatre, with
 "Help me place it" first (it hides the route, so those points may score the program).
 
 ## 2026-12-16 (evening) - M16 - the route editor: keyframes bend a route, one generator per generator, the best guess first
