@@ -3,6 +3,7 @@ contract rule 1), hands it the pose, and says what the Live page shows. A plain 
 
 from __future__ import annotations
 
+import logging
 import math
 from typing import Any
 
@@ -11,6 +12,7 @@ from ...perception.view_scan import ViewCamera
 from .. import around as ar
 from .engine import ScanEngine, ScanInputs, scan_view_dict
 
+log = logging.getLogger(__name__)
 OWN_CAMERA = (PlayerStatus.HEALTHY, PlayerStatus.INJURED)  # rule 1: the camera is the player's
 
 
@@ -25,6 +27,7 @@ class ScanControl:
         self.shown = False  # the Live page shows the view and the dashboard is not minimised (from QML)
         self.size = (512, 320)
         self.view: dict[str, Any] = scan_view_dict("idle", None, 0)
+        self._why = ""
 
     def _frames(self) -> tuple[int, Any] | None:
         mb = getattr(getattr(self._app, "capture", None), "mailbox", None)
@@ -80,6 +83,26 @@ class ScanControl:
         own_cam = getattr(m, "player_status", None) in OWN_CAMERA
         keep = on and in_trial
         active = keep and own_cam and screen_ok and self.shown
+        why = next(
+            (
+                w
+                for w, bad in (
+                    ("off", not on),
+                    ("not in a trial", mode != "match"),
+                    ("not the own trial", not getattr(m, "own_trial", False)),
+                    ("trial did not begin on screen", not getattr(m, "began_on_screen", False)),
+                    ("not a survivor", getattr(m, "role", None) != Role.SURVIVOR),
+                    ("screen " + str(getattr(m, "screen", "")), not screen_ok),
+                    ("camera not the player's", not own_cam),
+                    ("not on screen", not self.shown),
+                )
+                if bad
+            ),
+            "drawing",
+        )
+        if why != self._why:  # the reason only, never a pixel (contract rule 2)
+            log.info("scan view: %s", why)
+            self._why = why
         if self.engine is None and not active:
             state = "off" if not on else "idle" if not in_trial else "paused"
             return scan_view_dict(state, None, 0), 0

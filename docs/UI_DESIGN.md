@@ -360,15 +360,18 @@ button captioned FALLBACK (primary only in the demo, where it is the restart), t
 A card right under the hero: the player's OWN trial picture laid onto a flat floor around a small figure of them (the
 `PlayerMarker` with its cone, heading up), seen from 7 m behind and 5.5 m above - a car's surround view. The floor ahead
 comes from the current frame out to 9 m (from the camera); what stands above that line is drawn on an upright screen
-there, from the current frame only. The ground behind the player is the floor MEMORY: route frame (the "Around you" frame),
-0.15 m cells, 32 m square, a cell kept only when two views at least 1 s apart agree on its colour (contract rule 3), not
-updated while interacting. Masked before anything else: the own character box, HUD, the name column (the stored video's
+there, from the current frame only. The ground behind the player is the floor TONE memory (fair-play review B1):
+route frame, 0.5 m cells, desaturated, the median of >= 3 views over >= 3 s from camera positions >= 1 m and >= 12 deg
+apart as seen from the cell, pulled to within 4 levels of its 4.5 m neighbourhood, dropped when unseen for 45 s - the
+lie of the ground, never anything on it (tests: still / circling / lying figure, red stain, straight approach). Masked before anything else: the own character box, HUD, the name column (the stored video's
 own black boxes count as unknown, never as black floor). Words: eyebrow LIVE SCAN, switch Off | On, the caption "What your
 camera sees, laid on a flat floor. A picture, not a measured map." Outside a trial the card is one line ("Shows in a
 trial"), off it says how to turn it on; while downed / carried / hooked it waits ("Shows while the camera is yours").
-Cost and gating: one below-normal worker thread, only while the card is on screen (the Live page shows, the dashboard is
-not minimised), the player's own trial runs, healthy or injured, switch on; otherwise no work at all. 8 views per
-second at up to 640 x 400 device px (Qt scales above that), MEASURED 6 ms per view on the laptop (about 5 % of one core).
+In a trial with the switch on the scan IS the page: the game link shrinks to its title line (problem chips still show),
+the drawing takes the rest of the height (>= 420 px at 1024 x 697, `tests/test_ui_scan_size.py`), switch and caption
+over its top edge (`ScanView.qml`). Gating: a survivor trial that BEGAN ON SCREEN (after loading), the latest screen is
+the trial itself, own trial, healthy or injured, the view on screen, switch on; otherwise no work. 8 views per second
+at up to 640 x 400 device px, MEASURED 6-12 ms per view (under 10 % of one core).
 Memory only; dropped on trial end, map change, new route segment, switch off.
 
 ### Routes (optional, only ever outside a trial): watch back and place
