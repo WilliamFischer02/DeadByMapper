@@ -169,8 +169,7 @@ class ScanEngine:
         if pic is None and self._renderer.memory.cells == 0:
             return False
         x, y, hd = inp.pose if inp.pose is not None else (0.0, 0.0, 0.0)
-        w = int(min(max(inp.size[0], SIZE_MIN[0]), SIZE_MAX[0]))
-        h = int(min(max(inp.size[1], SIZE_MIN[1]), SIZE_MAX[1]))
+        w, h = fit_size(inp.size)
         with self._lock:
             if inp is not self._inputs and not (self._inputs.active and self._inputs.keep):
                 return False  # switched off while we were reading
@@ -181,6 +180,14 @@ class ScanEngine:
             self.seq += 1
             self.views += 1
         return True
+
+
+def fit_size(size: tuple[int, int]) -> tuple[int, int]:
+    """The drawing's size for an item of ``size`` device px: the SAME aspect, at most ``SIZE_MAX`` (Qt scales the
+    rest uniformly - never stretched)."""
+    w, h = max(1, int(size[0])), max(1, int(size[1]))
+    k = min(1.0, SIZE_MAX[0] / w, SIZE_MAX[1] / h)
+    return max(SIZE_MIN[0] // 2, int(round(w * k))), max(SIZE_MIN[1] // 2, int(round(h * k)))
 
 
 def scan_view_dict(state: str, frame: ScanFrame | None, seq: int, source: str = "ground") -> dict[str, Any]:

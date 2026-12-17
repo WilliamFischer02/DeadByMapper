@@ -259,3 +259,12 @@ def test_view_cost_is_small(size):
         r.render(pic, 0.1 * k, 0, 3.0 * k, 0.2 * k, size)
     per = (time.perf_counter() - t0) / 10
     assert per < 0.03  # generous for CI; MEASURED numbers are in the report
+
+
+def test_drawing_keeps_the_items_aspect():
+    from deadbymapper.ui.scan.engine import SIZE_MAX, fit_size
+
+    for size in ((846, 222), (1400, 500), (300, 200), (2400, 1300)):
+        w, h = fit_size(size)
+        assert w <= SIZE_MAX[0] and h <= SIZE_MAX[1]
+        assert abs(w / h - size[0] / size[1]) / (size[0] / size[1]) < 0.02
