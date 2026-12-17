@@ -84,6 +84,7 @@ ISSUE_ADVICE = {
     "outside": "Move or turn that piece back inside the outline.",
     "too_many_gens": "A trial has seven generators: drag one onto another that is the same.",
     "solve_failed": "The last change could not be drawn; undo it.",
+    "rigid_fallback": "Look at its keyframes against the video: one of them may be in the wrong place.",
 }
 
 
@@ -92,6 +93,7 @@ ISSUE_RANK = {
     "solve_failed": 0,
     "gap_too_long": 1,
     "anchor_conflict": 2,
+    "rigid_fallback": 2,
     "outside": 3,
     "third_gate": 4,
     "too_many_gens": 5,
@@ -1910,6 +1912,15 @@ class EditSession:
                             )
                         actions.append({"op": "delete_anchor", "args": {"t": a.t}, "label": "Delete"})
                 action = actions[0] if actions else {}
+            elif i.kind == "rigid_fallback":
+                # the solver could not bend the piece to its keyframes and shows it placed as a whole: look at it
+                k = piece_index(self.inp, i.t)
+                a = self._anchor(st, i.t)
+                action = (
+                    {"select": f"anchor:{a.t}", "seek": a.t, "label": "Look at it"}
+                    if a is not None
+                    else {"select": f"piece:{k}", "seek": i.t, "label": "Look at it"}
+                )
             elif i.kind == "gap_too_long":
                 k = piece_index(self.inp, i.t)
                 action = {"select": f"piece:{k}", "label": f"Select piece {k + 1}"}

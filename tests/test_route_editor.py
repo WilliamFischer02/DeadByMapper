@@ -914,3 +914,19 @@ def test_an_asker_that_fails_is_logged_and_the_page_hears_it(monkeypatch, caplog
         job.run("k", 3, inp, mp, [], RouteEdit(), (), win, None)
     assert job.take() == ("k", 3, None, False)
     assert "choosing the next question failed" in caplog.text and "asker broke" in caplog.text
+
+
+def test_a_piece_the_solver_could_not_bend_is_said_like_a_keyframe_conflict(monkeypatch):
+    s = _session(saved=RouteEdit(10.0, 10.0, 0.0, 1.0))
+    real = red.re_.solve
+
+    def rigid(inp, edit, outline=None, warm=None):
+        sol = real(inp, edit, outline)
+        text = "This piece could not bend to its keyframes; it is shown placed as a whole."
+        return replace(sol, issues=(*sol.issues, re_.Issue(12.0, "rigid_fallback", text)))
+
+    monkeypatch.setattr(red.re_, "solve", rigid)
+    s._cache = None
+    got = [i for i in s.view()["issues"] if i["kind"] == "rigid_fallback"]
+    assert len(got) == 1 and got[0]["text"].startswith("This piece could not bend")
+    assert got[0]["action"]["label"] == "Look at it" and got[0]["action"]["seek"] == 12.0
