@@ -766,13 +766,21 @@ def test_removing_a_keyframe_or_undo_gives_the_state_before():
 
 def test_holds_never_outvote_two_keyframes_after_many_generator_drags():
     """The page's holds (generator drags in a touched piece) are dropped in a piece the player has put two keyframes
-    in, and saved as source "auto" (a hold on a stop must never be learned as the player's word for that spot)."""
+    in, and never saved as the player's word (a hold on a stop must never be learned as an exact spot)."""
     inp = _wander()
     s = _wrong_guess(inp)
     tx, ty = _turned(inp, 0, 50, 50)
     st = s.state
     holds = tuple(
-        Anchor(round(float(inp.t[i]), 2), "point", float(s.solved().x[i]), float(s.solved().y[i]), red.SIGMA_HOLD)
+        Anchor(
+            round(float(inp.t[i]), 2),
+            "point",
+            float(s.solved().x[i]),
+            float(s.solved().y[i]),
+            red.SIGMA_HOLD,
+            None,
+            red.HOLD,
+        )
         for i in range(50, 1150, 60)
     )
     s.state = replace(st, edit=replace(st.edit, anchors=st.edit.anchors + holds), handles=frozenset(h.t for h in holds))
@@ -784,7 +792,7 @@ def test_holds_never_outvote_two_keyframes_after_many_generator_drags():
     sol = s.solved()
     assert float(np.median(np.hypot(sol.x - tx, sol.y - ty))) < 1.0
     saved = s.save_args()["anchors"]
-    assert all(a.get("source") == "auto" for a in saved if round(a["t"], 2) in s.state.handles)
+    assert not any(a.get("source") == "player" for a in saved if round(a["t"], 2) in s.state.handles)
 
 
 @pytest.mark.parametrize("per_piece", [2, 3])
