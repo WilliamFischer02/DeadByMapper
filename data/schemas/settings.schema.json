@@ -99,6 +99,11 @@
           "default": 10.0,
           "title": "Keep Media Gb",
           "type": "number"
+        },
+        "keep_extracted_gb": {
+          "default": 15.0,
+          "title": "Keep Extracted Gb",
+          "type": "number"
         }
       },
       "title": "LearnSettings",

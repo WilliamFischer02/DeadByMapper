@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import shutil
 import sys
 import time
@@ -36,6 +37,8 @@ log = logging.getLogger(__name__)
 MEDIA_SUFFIXES = (".mp4", ".wav")
 PRUNING_SUFFIX = ".pruning"  # a media file renamed aside by the pruner, about to be deleted
 HARD_CEILING_FACTOR = 2.0  # above this multiple of the media budget even undigested sessions are pruned
+NEWEST_KEPT = 10  # the newest sessions' video goes last, placed or not: the player may still want to look at it
+MIN_PICTURE_SETS = 6  # per map: never thinned below this many trials' pictures
 KEEP_MARKER = "keep"  # a file with this name in a session folder: never prune or discard this session
 # Timeline items that do not mean a trial was played (see labels.py); every other kind does.
 _NEUTRAL_KINDS = ("eval", "terror")
@@ -184,7 +187,8 @@ def needs_digest(session_dir: Path, store: KnowledgeStore, learners: list[Learne
 def pending_sessions(
     store: KnowledgeStore, learners: list[Learner] | None = None, root: Path | None = None
 ) -> list[Path]:
-    """Recorded sessions (oldest first) that still have something to teach the current learners."""
+    """Recorded sessions that still have something to teach the current learners: the ones no digest has finished yet
+    first (the trials just played), then the ones a new or changed learner wants to see again; oldest first within."""
     learners = learners if learners is not None else default_learners()
     root = root or recordings_dir()
     out = []
@@ -193,7 +197,8 @@ def pending_sessions(
             continue
         if needs_digest(d, store, learners) and not being_written(d):
             out.append(d)
-    return out
+    known = store.ledger()["sessions"] if out else {}
+    return sorted(out, key=lambda d: (d.name in known, d.name))
 
 
 def digest_session(
@@ -558,6 +563,105 @@ def media_bytes(root: Path | None = None) -> int:
     return sum(p.stat().st_size for p in root.glob("*/*") if p.suffix in MEDIA_SUFFIXES)
 
 
+def kept_bytes(store: KnowledgeStore, root: Path | None = None) -> int:
+    """The EXTRACTED data: what stays when a video goes - the evidence (small pictures and sound snippets included) and
+    the sessions' events and indexes. It has its own limit (``learn.keep_extracted_gb``), beside the video's."""
+    root = root or recordings_dir()
+
+    def walk(folder: Path, skip: tuple[str, ...]) -> int:  # scandir: the size comes with the listing (Windows)
+        total = 0
+        try:
+            with os.scandir(folder) as entries:
+                for e in entries:
+                    try:
+                        if e.is_dir(follow_symlinks=False):
+                            total += walk(Path(e.path), skip)
+                        elif not e.name.endswith(skip):
+                            total += e.stat(follow_symlinks=False).st_size
+                    except OSError:  # replaced or tidied away meanwhile
+                        continue
+        except OSError:
+            return total
+        return total
+
+    return walk(store.root, ()) + walk(root, (*MEDIA_SUFFIXES, PRUNING_SUFFIX))
+
+
+def _waits_for_the_player(session: str, store: KnowledgeStore) -> bool:
+    """A trial was played and no route of the session is placed yet: its video is what the player places it by."""
+    doc = store.evidence_doc("trial_timeline", session)
+    items = doc.get("items", []) if doc is not None else []
+    if not any(isinstance(i, dict) and i.get("kind") == "trial" for i in items):
+        return False
+    return not any(i.get("kind") == "alignment" for i in manual_labels(store, session))
+
+
+def prune_order(sessions: list[Path], store: KnowledgeStore) -> list[Path]:
+    """Whose video goes first: sessions with nothing left for the player to do (placed, or no trial in them), then the
+    ones still waiting to be placed, the ``NEWEST_KEPT`` newest last; the oldest first within each."""
+    newest = {d.name for d in sessions[-NEWEST_KEPT:]}
+    return sorted(
+        sessions,
+        key=lambda d: (2 if d.name in newest else 1 if _waits_for_the_player(d.name, store) else 0, d.name),
+    )
+
+
+def _sweep_thinned(store: KnowledgeStore, learner: str) -> None:
+    """Picture files that were thinned on paper while somebody held them open (or the app ended in between)."""
+    for f in (store.root / "evidence" / learner).glob("*/*.zip"):
+        doc = store.evidence_doc(learner, f.parent.name)
+        items = doc.get("items", []) if doc is not None else []
+        named = any(i.get("file") == f.name for i in items)
+        if not named and any(i.get("why") == "thinned" for i in items):
+            try:
+                f.unlink(missing_ok=True)
+            except OSError:
+                log.info("pictures of %s are still in use", f.parent.name)
+
+
+def thin_pictures(store: KnowledgeStore, keep_gb: float, root: Path | None = None) -> list[str]:
+    """Bring the extracted data under ``keep_gb`` by dropping picture sets - the only large part that repeats itself:
+    always the oldest set of the map that has most of them, never below ``MIN_PICTURE_SETS`` per map. Numbers, routes,
+    labels and knowledge are never touched, so with few trials per map the total may stay above the limit (logged).
+    Returns the files dropped (``<session>/<file>``)."""
+    from .learners.trial_pictures import NAME
+
+    _sweep_thinned(store, NAME)
+    over = kept_bytes(store, root) - int(keep_gb * 1e9)
+    if over <= 0:
+        return []
+    sets: dict[str, list[tuple[str, str, int]]] = {}
+    for e in store.evidence(NAME):
+        if e.get("file"):
+            entry = (str(e["_session"]), str(e["file"]), int(e.get("bytes", 0)))
+            sets.setdefault(str(e.get("map_id") or ""), []).append(entry)
+    for s in sets.values():
+        s.sort()
+    dropped: list[str] = []
+    while over > 0 and sets:
+        most = max(sets, key=lambda m: (len(sets[m]), m))
+        if len(sets[most]) <= MIN_PICTURE_SETS:
+            log.warning("extracted data is %.1f GB over its limit: nothing left that may be thinned", over / 1e9)
+            break
+        session, name, size = sets[most].pop(0)
+        doc = store.evidence_doc(NAME, session)
+        if doc is None:
+            continue
+        # the note first, then the file: evidence never names pictures that are not there
+        items = [{**i, "file": "", "n": 0, "bytes": 0, "why": "thinned"} if i.get("file") == name else i
+                 for i in doc.get("items", [])]  # fmt: skip
+        store.write_evidence(NAME, session, int(doc.get("version", 1)), items)
+        try:
+            (store.evidence_dir(NAME, session) / name).unlink(missing_ok=True)
+        except OSError:
+            log.info("pictures of %s are in use: they go next time", session)
+            over -= size  # (as good as gone: another set must not pay for it)
+            continue
+        over -= size
+        dropped.append(f"{session}/{name}")
+    return dropped
+
+
 def _finish_prune(d: Path) -> None:
     """A prune that was ENDED half way (the worker can end at any line). Media files still under their own
     name = it was still renaming: put the others back, the session is whole again. None left = all had
@@ -584,8 +688,11 @@ def prune_media(
     *,
     protect: tuple[str, ...] = (),
 ) -> list[str]:
-    """Delete raw video/audio of fully digested sessions, oldest first, until the total is under
-    ``keep_gb``. Events and evidence stay. Returns the session ids that were pruned.
+    """Delete raw video/audio of fully digested sessions (``prune_order``: placed ones first, then oldest
+    first) until the total is under ``keep_gb``. Events and evidence stay - the small pictures of every
+    trial among them (learners/trial_pictures.py). Returns the session ids that were pruned.
+
+    ``keep_gb`` is for video and sound alone; what was extracted has its own limit (``thin_pictures``).
 
     Hard ceiling: media a learner has not seen is normally never deleted - but a session whose digest
     keeps failing must not be able to fill the disk. Above ``HARD_CEILING_FACTOR x keep_gb`` the oldest
@@ -638,8 +745,9 @@ def prune_media(
             ledger["sessions"][d.name]["media"] = False  # informational: readers ask the disk (_has_media)
         return freed
 
+    order = prune_order([d for d in sessions if _has_media(d)], store)
     try:
-        for d in sessions:
+        for d in order:
             if total <= budget:
                 break
             if d.name in protect or not _has_media(d) or needs_digest(d, store, learners) or being_written(d):
@@ -647,7 +755,7 @@ def prune_media(
             total -= drop(d)
         # A zero budget means "keep no digested media", not "delete what was never learned from".
         ceiling = int(HARD_CEILING_FACTOR * budget) if budget > 0 else total
-        for d in sessions:
+        for d in order:
             if total <= ceiling:
                 break
             if d.name in protect or d.name in pruned or not _has_media(d) or being_written(d):

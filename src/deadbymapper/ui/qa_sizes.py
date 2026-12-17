@@ -52,7 +52,7 @@ def _env(knowledge: Path | None) -> Path:
     atexit.register(shutil.rmtree, scratch, ignore_errors=True)
     os.environ["DBM_USER_DIR"] = str(scratch)  # always throw-away, whatever was set before
     if knowledge is not None:
-        shutil.copytree(knowledge, scratch / "knowledge", ignore=shutil.ignore_patterns("*.lock"))
+        shutil.copytree(knowledge, scratch / "knowledge", ignore=shutil.ignore_patterns("*.lock", "trial_pictures"))
     return scratch
 
 

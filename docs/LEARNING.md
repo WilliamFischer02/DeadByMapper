@@ -25,8 +25,18 @@ knowledge/<section>.json (+ sidecars)                               what the liv
 knowledge/ledger.json, metrics.json                                 provenance + quality over time
 ```
 - **Sessions** are private screen/audio captures. They never leave the PC, are git-ignored, and their
-  raw media is pruned (oldest first) once every learner has seen them and the total exceeds
-  `settings.learn.keep_media_gb` (default 10 GB, about 20 trials at ~0.5 GB each). Events and evidence stay.
+  raw media is pruned once every learner has seen them and the total exceeds `settings.learn.keep_media_gb`
+  (default 10 GB, about 20 trials at ~0.5 GB each). Events and evidence stay.
+- **Which video goes first** (`digest.prune_order`): sessions with nothing left for the player to do (route placed, or no
+  trial), then the ones still waiting to be placed, the 10 newest last; oldest first within each. That
+  budget is for video and sound ALONE (the owner, 2026-12-17: 50 GB of video, 15 GB of extracted data, 5 GB for training).
+- **Extracted data has its own limit** (`learn.keep_extracted_gb`, 15 GB; `digest.kept_bytes`): above it picture sets are
+  thinned, the oldest of the map that has most, never below 6 per map (`digest.thin_pictures`). Numbers are never dropped.
+- **Motion seen by the camera stays too** (`learners/camera_motion.py`): turn, speed signs and picture quality for every
+  stored frame pair, about 15 a second. It needs the full-rate video, so it cannot be made from the small pictures later.
+- **Small pictures of every trial stay for good** (`learners/trial_pictures.py`): about one 640 px WebP a second of the
+  player's own trial picture, names blacked out, chosen where the camera is slowest. Before this nothing that showed what
+  a map LOOKS like outlived the video, so recognising fixed buildings could only ever use the last ~100 trials.
 - **Menus cost (almost) nothing.** Only trials teach anything, so outside them the recorder keeps as
   little as it can without going blind:
   - 20 s after the screen says menu / lobby the picture drops to 1 fps without sound, and of that trail
@@ -53,7 +63,7 @@ knowledge/ledger.json, metrics.json                                 provenance +
 - A session started with `--record` carries `explicit_record` in its meta. Learn mode may add picture
   and sound to it, but never thins its events, trims its menu trail or tidies it away.
 - **Evidence** is the durable form of what a session taught us: timestamps, numbers, short labels,
-  2-3 s audio snippets around a labelled cue. Never names, never full frames.
+  2-3 s audio snippets around a labelled cue, small pictures of the player's own trial (`trial_pictures`). Never names.
 - **Knowledge** is rebuilt from all evidence every time. So an improved algorithm re-learns from
   every trial ever played (`tools/learn.py rebuild`), a learner version bump re-extracts the sessions
   whose media still exists, and deleting a session's evidence removes its influence completely.

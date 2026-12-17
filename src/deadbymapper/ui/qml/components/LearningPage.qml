@@ -81,10 +81,10 @@ Item {
                 Text {
                     width: parent.width
                     wrapMode: Text.WordWrap
-                    text: "Above this, the oldest trials' video is deleted for good after your next trial"
-                          + " — also of trials you have not watched or placed yet. What was learned from"
-                          + " them stays. Using " + parent.gb(page.lv.mediaGb || 0) + " of "
-                          + parent.gb(bridge.keepMediaGb) + " now."
+                    text: "Video only: " + parent.gb(page.lv.mediaGb || 0) + " of " + parent.gb(bridge.keepMediaGb)
+                          + " used. Above this, video is deleted after your next trial: placed trials first,"
+                          + " oldest first, then ones you have not placed. Routes, map data, motion and small"
+                          + " pictures stay (" + parent.gb(page.lv.extractedGb || 0) + " so far)."
                     color: theme.textDim
                     font.family: theme.font
                     font.pixelSize: 13
