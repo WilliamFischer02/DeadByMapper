@@ -356,6 +356,21 @@ normal path: trials, the map and the HUD are detected from the screen. Start tri
 button captioned FALLBACK (primary only in the demo, where it is the restart), the map field reads
 "Detected at the intro" until a map is known, and the mark keys are "Fallback keys if detection misses one" (the minimap key, F7, is named separately).
 
+#### Live scan (M17, `ui.scan_view` "on" | "off", default "on"; `ScanCard.qml`, `ui/scan/`, `perception/scan_ground.py`)
+A card right under the hero: the player's OWN trial picture laid onto a flat floor around a small figure of them (the
+`PlayerMarker` with its cone, heading up), seen from 7 m behind and 5.5 m above - a car's surround view. The floor ahead
+comes from the current frame out to 9 m (from the camera); what stands above that line is drawn on an upright screen
+there, from the current frame only. The ground behind the player is the floor MEMORY: route frame (the "Around you" frame),
+0.15 m cells, 32 m square, a cell kept only when two views at least 1 s apart agree on its colour (contract rule 3), not
+updated while interacting. Masked before anything else: the own character box, HUD, the name column (the stored video's
+own black boxes count as unknown, never as black floor). Words: eyebrow LIVE SCAN, switch Off | On, the caption "What your
+camera sees, laid on a flat floor. A picture, not a measured map." Outside a trial the card is one line ("Shows in a
+trial"), off it says how to turn it on; while downed / carried / hooked it waits ("Shows while the camera is yours").
+Cost and gating: one below-normal worker thread, only while the card is on screen (the Live page shows, the dashboard is
+not minimised), the player's own trial runs, healthy or injured, switch on; otherwise no work at all. 8 views per
+second at up to 640 x 400 device px (Qt scales above that), MEASURED 6 ms per view on the laptop (about 5 % of one core).
+Memory only; dropped on trial end, map change, new route segment, switch off.
+
 ### Routes (optional, only ever outside a trial): watch back and place
 The owner's words: "watch back the trial so I can confirm the placement" and "see the minimap with
 an indicator of the player's position along the route based on the timecode of the video".

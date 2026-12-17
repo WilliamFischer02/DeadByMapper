@@ -64,7 +64,9 @@ Item {
     }
 
     // ---- where each card goes (pure numbers: the cards bind to these)
-    readonly property real rowY: hero.height + gap
+    // the live scan sits right under the hero (compact outside a trial); everything else moves down with it
+    readonly property real rowY: scanCard.y + scanCard.height + gap
+    readonly property real scanViewH: Math.round(Math.max(200, Math.min(live.boxW * 0.56, ps.height - hero.height - gap - 96)))
     readonly property real fill3: Math.max(ps.height - rowY, plan.naturalHeight, paneCard.minHeight, 300)
     readonly property real rowA: Math.max(plan.naturalHeight, paneCard.minHeight)
     readonly property real learnH2: Math.max(ps.height - (rowY + rowA + gap), 320)
@@ -126,6 +128,13 @@ Item {
                     }
                 }
             }
+        }
+
+        ScanCard {
+            id: scanCard
+            y: hero.height + live.gap
+            width: live.boxW
+            viewH: live.scanViewH
         }
 
         LearnCard {
