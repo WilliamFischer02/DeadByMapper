@@ -84,6 +84,11 @@ PIECE_SCALE_SPREAD = 0.05  # the rigid START only: how far a piece's size may st
 # together (one generator's two visits, 1 m apart) cannot spin the piece (a 1 m move of one: 3.5 m; Cauchy 20: 7.8 m).
 FIRST_TURN_SIGMA_DEG = 20.0
 CHORD_HUBER = 2.0
+# With keyframes the chord is centred on them, CHORD_MIN_M long (straight, on the record): from the piece's free start
+# a vote that argued with two close keyframes bent the free stretch before them (hard case: released by a pin, 1.5 m);
+# 10 m long it held nothing but the loop between them (a 1 m drag of one visit: 25 m). 60 m: 0.49 / 3.6 m.
+CHORD_LOCAL = True
+CHORD_MIN_M = 60.0
 # The vote fades while the player's keyframes learn to tell the turn: two of them TURN_KEYS_M[0] apart (on the map AND
 # along the route) -> full vote, TURN_KEYS_M[1] apart -> none (smoothstep between: a drag never jumps at a threshold).
 TURN_KEYS_M = (1.5, 4.0)
@@ -170,7 +175,9 @@ class _Meas:
     sigma: float
     huber: float  # in sigmas; 0 = none
     hinge: float = 0.0  # > 0: one-sided - only the part of the vector beyond this length counts
-    axis: tuple[float, float] | None = None  # a unit vector: only the part along it counts (1-D)
+    # a TURN-ONLY hinge about these points (index, weight): only the part across the radius from their centre counts,
+    # beyond what the hinge leaves - what turning the piece about them can mend (never pulled by bending it)
+    pivot: tuple[tuple[int, float], ...] | None = None
 
 
 @dataclass
@@ -537,22 +544,26 @@ def _solve_piece(
         if sol is not None and len(hd) == len(held):
             break  # no hold / draft to give way
         fade = _turn_fade(pc, t, hd)
-        chord = _placement_chord(pc, t, fade) if k == 0 else None
-        ref = prior.th
-        brg = _bearing(hd, end, gap, move) if fade < 1.0 else None
-        if brg is not None:  # start turned so the piece's start lies toward the link from its keyframes (right side)
-            p_k = _base_at(pc, t, [a_.t for a_ in hd]) - pc.base[0]
-            mp = (np.array(brg[0])[:, None] * p_k).sum(0)
-            ref = math.atan2(brg[2][1], brg[2][0]) - math.atan2(-mp[1], -mp[0])
-        theta0, s0, c0 = _rigid_init(pc, t, hd, trial, follow, ref)  # where Gauss-Newton starts ...
-        alt = _rigid_init(pc, t, hd, trial, follow, ref, fit_size=False) if len(hd) > 1 else None
+        chord = _placement_chord(pc, t, fade, hd) if k == 0 else None
+        theta0, s0, c0 = _rigid_init(pc, t, hd, trial, follow, prior.th)  # where Gauss-Newton starts ...
+        alt = _rigid_init(pc, t, hd, trial, follow, prior.th, fit_size=False) if len(hd) > 1 else None
         tk = turn_only if len(hd) == 1 else []
         sol = _elastic(pc, t, theta0, s0, c0, hd, tethers, end, gap, prior, law, (0.0, TURN_SCALE_SIGMA**2), move,
                        None if hd else follow, tk, chord, alt, fade)  # fmt: skip
-        if len(hd) > 1 and fade < 1.0:  # keyframes too close to tell the turn: also start from the turn ``prior.th``
-            other = _elastic(pc, t, *_ref_start(pc, t, hd, trial, ref), hd, tethers, end, gap, prior, law,
-                             (0.0, TURN_SCALE_SIGMA**2), move, None, tk, chord, None, fade)  # fmt: skip
-            if other.cost < sol.cost - 1e-9 and not (other.fallback and not sol.fallback):
+        others = []  # keyframes too close to tell the turn: also start from a turn they do not set ...
+        if len(hd) > 1 and fade < 1.0:
+            others.append(_ref_start(pc, t, hd, trial, prior.th))
+        brg = _bearing(hd, end, gap, move) if fade < 1.0 else None
+        if brg is not None:  # ... and turned so the piece's start lies toward the link (the far side of the circle)
+            p_k = _base_at(pc, t, [a_.t for a_ in hd]) - pc.base[0]
+            mp = (np.array(brg[0])[:, None] * p_k).sum(0)
+            ref_b = math.atan2(brg[2][1], brg[2][0]) - math.atan2(-mp[1], -mp[0])
+            others.append(_rigid_init(pc, t, hd, trial, follow, ref_b) if len(hd) == 1 else
+                          _ref_start(pc, t, hd, trial, ref_b))  # fmt: skip
+        for st in others:  # the cheaper end wins (equal: the first, so a tie never flips)
+            other = _elastic(pc, t, *st, hd, tethers, end, gap, prior, law, (0.0, TURN_SCALE_SIGMA**2), move, None, tk,
+                             chord, None, fade)  # fmt: skip
+            if other.cost < sol.cost - 1e-6 * max(1.0, abs(sol.cost)) and not (other.fallback and not sol.fallback):
                 sol = other
         own = [a_ for a_ in held if a_.source == "player"]
         if not own or len(own) == len(hd):
@@ -570,8 +581,8 @@ def _solve_piece(
 def _bearing(
     held: list[Anchor], prev_end: tuple[float, float] | None, gap: Gap | None, move: F64 | None
 ) -> tuple[list[float], tuple[float, float], F64] | None:
-    """The link as a BEARING for a piece whose keyframes cannot tell its turn: (their weights, the unit vector across
-    the line from their centre to where the piece before ended (+ the carry vector), that line's unit vector)."""
+    """Where the link lies from a piece's keyframes (a START only, for a piece whose keyframes cannot tell its turn):
+    (their weights, the unit vector across the line from their centre to the end before (+ the carry vector), along)."""
     if not held or prev_end is None or gap is None:
         return None
     w = 1.0 / np.array([max(a_.sigma_m, 0.25) for a_ in held]) ** 2
@@ -614,18 +625,32 @@ def _turn_fade(pc: _Piece, t: F64, held: list[Anchor]) -> float:
     return w * w * (3.0 - 2.0 * w)
 
 
-def _placement_chord(pc: _Piece, t: F64, fade: float) -> tuple[float, float, F64, float] | None:
-    """The placement's vote on piece 0's turn: (t start, t far, chord vector as placed, sigma), or None once the
-    player's keyframes tell the turn alone (``fade`` 1). Fixed by the record and the placement but for the fade."""
+def _placement_chord(
+    pc: _Piece, t: F64, fade: float, held: list[Anchor] | None = None
+) -> tuple[float, float, F64, float] | None:
+    """The placement's vote on piece 0's turn: (t from, t to, chord vector as placed, sigma), or None once the
+    player's keyframes tell the turn alone (``fade`` 1). Without keyframes the chord runs from the start to the node
+    farthest from it; with keyframes it is centred on their weighted time, its ends widened node by node until they
+    are CHORD_MIN_M apart on the record (or the piece ends): a chord from the free start let a vote that argues with
+    two close keyframes bend the free stretch before them (0.3 deg over 111 s on the hard case; a pin: 1.5 m)."""
     if len(pc.base) < 2 or fade >= 1.0:
         return None
-    far = int(np.argmax(np.hypot(*(pc.base - pc.base[0]).T)))
-    vec = pc.base[far] - pc.base[0]
+    if held and CHORD_LOCAL:
+        w = 1.0 / np.array([max(a_.sigma_m, 0.25) for a_ in held]) ** 2
+        tk = float((w * np.array([a_.t for a_ in held])).sum() / w.sum())
+        tn = t[pc.nodes]
+        lo = hi = int(np.clip(np.searchsorted(tn, tk), 0, len(tn) - 1))
+        while float(np.hypot(*(pc.base[hi] - pc.base[lo]))) < CHORD_MIN_M and (lo > 0 or hi < len(tn) - 1):
+            lo, hi = max(lo - 1, 0), min(hi + 1, len(tn) - 1)
+        first, far = lo, hi
+    else:
+        first, far = 0, int(np.argmax(np.hypot(*(pc.base - pc.base[0]).T)))
+    vec = pc.base[far] - pc.base[first]
     length = float(np.hypot(*vec))
-    if far == 0 or length < 1.0:
+    if far == first or length < 1.0:
         return None
     sig = length * math.tan(FIRST_TURN_SIGMA_DEG * _DEG) / math.sqrt(1.0 - fade)
-    return float(t[pc.nodes[0]]), float(t[pc.nodes[far]]), vec.astype(np.float64), sig
+    return float(t[pc.nodes[first]]), float(t[pc.nodes[far]]), vec.astype(np.float64), sig
 
 
 def _held(mine: list[Anchor]) -> tuple[list[Anchor], list[Anchor]]:
@@ -875,6 +900,7 @@ def _elastic(
         hub = YIELD_HUBER if an.source in GIVES_WAY else ANCHOR_HUBER
         meas.append(_Meas([(pt(an.t), 1.0)], np.array([an.x, an.y]), max(an.sigma_m, 0.25), hub))
     if chord is not None:  # the placement's vote on the piece's turn (start -> far node), robust
+        chord_i = len(meas)
         meas.append(_Meas([(pt(chord[1]), 1.0), (pt(chord[0]), -1.0)], chord[2], chord[3], CHORD_HUBER))
     if turn_only and mine:  # proposals beside ONE player's keyframe: only where they lie FROM it, all together as one
         p0, spread = mine[0], math.sqrt(len(turn_only))
@@ -886,23 +912,23 @@ def _elastic(
             meas.append(_Meas([(pt(tb), 1.0)], np.array(fixed, np.float64), tsig, TETHER_HUBER))
         elif ta is not None:
             meas.append(_Meas([(pt(tb), 1.0), (pt(ta), -1.0)], np.zeros(2), tsig, TETHER_HUBER))
-    bearing = _bearing(mine, prev_end, gap, move) if fade < 1.0 else None
-    if bearing is not None:  # keyframes that cannot tell the turn: the link only TURNS the piece about them (1-D)
-        w_k, axis, _u = bearing
-        lim = gap.soft_limit_m if gap.soft_limit_m is not None else gap.limit_m  # type: ignore[union-attr]
-        sig_b = math.hypot(LINK_SIGMA_M, max(lim, 0.0)) / math.sqrt(1.0 - fade)
-        terms = [(pt(float(t[pc.nodes[0]])), 1.0)] + [(pt(a_.t), -wi) for a_, wi in zip(mine, w_k, strict=True)]
-        meas.append(_Meas(terms, np.zeros(2), sig_b, LINK_HUBER, 0.0, axis))
-    elif prev_end is not None and gap is not None and fade < 1.0:  # placed by keyframes that tell its turn: checked
+    if prev_end is not None and gap is not None and fade < 1.0:  # placed by keyframes that tell its turn: checked
         lim = gap.soft_limit_m if gap.soft_limit_m is not None else gap.limit_m
         sig_l = math.hypot(LINK_SIGMA_M, max(gap.limit_m - lim, 0.0) / 2.0)  # a soft cost up to the hard bound
+        sig_l /= math.sqrt(1.0 - fade)  # fading out while the keyframes learn to tell the turn (no jump in a drag)
+        piv = None
+        if mine:  # keyframes that cannot tell the turn: the link only TURNS the piece about them
+            w_k = 1.0 / np.array([max(a_.sigma_m, 0.25) for a_ in mine]) ** 2
+            piv = tuple((pt(a_.t), float(wi)) for a_, wi in zip(mine, w_k / w_k.sum(), strict=True))
         meas.append(_Meas([(pt(float(t[pc.nodes[0]])), 1.0)], np.array(prev_end, np.float64), sig_l, LINK_HUBER,
-                          max(lim, 0.0)))  # fmt: skip
+                          max(lim, 0.0), piv))  # fmt: skip
         if move is not None:
             meas.append(_Meas([(pt(float(t[pc.nodes[0]])), 1.0)], np.array(prev_end, np.float64) + move,
-                              math.hypot(LINK_SIGMA_M, gap.move_sigma), MOVE_HUBER))  # fmt: skip
-    # (a hinge pulling the start of a piece with a keyframe 2-D bent the free walk when the circle was out of reach of
-    # a turn, and a pin far enough away to end the pull released it: 5-17 m in the lead's wide walks)
+                              math.hypot(LINK_SIGMA_M, gap.move_sigma) / math.sqrt(1.0 - fade), MOVE_HUBER, 0.0,
+                              piv))  # fmt: skip
+    # (a 2-D hinge pulling the start of a piece with a keyframe bent the free walk when the circle was out of reach of
+    # a turn, and a pin far enough away to end the pull released it: 5-17 m in the lead's wide walks. A fixed BEARING
+    # instead broke locality - always active, it swung piece 1 of the hard case 14 m with a generator of piece 0.)
     if not meas:
         return sol
     jp, _fp = _points(pc, t, pts)
@@ -925,6 +951,7 @@ def _elastic(
     place0 = np.asarray(pc.base[0] if centre is None else centre, np.float64).copy()
     cpri = place0.copy()
     follows = 1.0 if mine else 0.0
+    turn_follows = 1.0 if mine else 0.0  # (the turn prior's vote: see the Gauss-Newton loop)
     lmat = np.zeros((2 * n_m, 2 * n_p))  # measurement rows <- point columns (2 x 2 identity blocks)
     for i, ms in enumerate(meas):
         for pi, cf in ms.pts:
@@ -933,9 +960,28 @@ def _elastic(
     z2 = np.array([ms.z for ms in meas], np.float64).reshape(n_m, 2)
     sig = np.array([ms.sigma for ms in meas])
     huber = np.array([ms.huber for ms in meas])
-    axes = np.array([ms.axis if ms.axis is not None else (0.0, 0.0) for ms in meas], np.float64)
-    has_axis = np.array([ms.axis is not None for ms in meas])
     hinge = np.array([ms.hinge for ms in meas])
+    tang = np.array([ms.pivot is not None for ms in meas])
+    one_d = tang
+    hmask = (hinge > 0.0) | tang  # one-sided measurements (a turn-only hinge may leave nothing: then always active)
+
+    def geometry(h: F64, mpos: F64) -> tuple[F64, F64, F64, F64]:
+        """Residuals, their measured length, the axis of turn-only hinges and what each hinge leaves free."""
+        r_ = h - z2
+        ax_ = np.zeros((n_m, 2))
+        hg_ = hinge.copy()
+        for i_ in np.flatnonzero(tang):
+            cen = sum(wv * mpos[pv] for pv, wv in meas[i_].pivot or ())
+            rv = h[i_] - cen
+            nr = float(np.hypot(*rv))
+            rho_ = rv / nr if nr > 1e-9 else np.array([1.0, 0.0])
+            ax_[i_] = (-rho_[1], rho_[0])  # across the radius: what a turn about the pivot moves
+            hg_[i_] = math.sqrt(max(hinge[i_] ** 2 - float(r_[i_] @ rho_) ** 2, 0.0))
+        d_ = np.where(one_d, np.abs((r_ * ax_).sum(1)), np.hypot(r_[:, 0], r_[:, 1]))
+        return r_, d_, ax_, hg_
+
+    qi = np.where(q > 0.0, 1.0 / np.maximum(q, 1e-300), 0.0)  # a step of no length has no walk (0/0 made the cost NaN)
+    ri = np.where(rr > 0.0, 1.0 / np.maximum(rr, 1e-300), 0.0)
     ii, jj = np.triu_indices(n_p)  # the kernel is symmetric: half the pairs
     use_k = pc.yaw is not None and kvar > 0.0
 
@@ -950,17 +996,22 @@ def _elastic(
         """The objective Gauss-Newton minimises (walk, priors, robust measurements) - for the guards."""
         mu_t = prior.th - sl.theta0  # the prior means in this state's own frame
         mu_l = prior.ls - math.log(sl.s0)
-        j_ = 0.5 * float(((sl.dd[1:]) ** 2 / q[1:]).sum() + (sl.dl[1:] ** 2 / rr[1:]).sum())
-        j_ += 0.5 * math.remainder(float(sl.dd[0]) - mu_t, 2 * math.pi) ** 2 / q[0]
+        j_ = 0.5 * float((sl.dd[1:] ** 2 * qi[1:]).sum() + (sl.dl[1:] ** 2 * ri[1:]).sum())
+        j_ += 0.5 * (1.0 - turn_follows) * math.remainder(float(sl.dd[0]) - mu_t, 2 * math.pi) ** 2 / q[0]
         j_ += 0.5 * (float(sl.dl[0]) - mu_l) ** 2 / rr[0]
         j_ += 0.5 * (1.0 - follows) * float(((sl.c - place0) ** 2).sum()) / sc2
         j_ += 0.5 * (sl.k - kbar) ** 2 / kvar if use_k else 0.0
-        hc = (lmat @ points(sl)[2].reshape(-1)).reshape(n_m, 2) - z2
-        dd_ = np.where(has_axis, np.abs((hc * axes).sum(1)), np.hypot(hc[:, 0], hc[:, 1]))
-        e_ = np.maximum(np.where(hinge > 0.0, dd_ - hinge, dd_), 0.0) / sig
+        mpos_ = points(sl)[2]
+        _r, dd_, _ax, hg_ = geometry((lmat @ mpos_.reshape(-1)).reshape(n_m, 2), mpos_)
+        e_ = np.maximum(np.where(hmask, dd_ - hg_, dd_), 0.0) / sig
         rho = np.where((huber > 0) & (e_ > huber), huber * e_ - 0.5 * huber**2, 0.5 * e_**2)
         return j_ + float(rho.sum())
 
+    if chord is not None:  # the vote's target from this model itself at the placement (turn 0, the size prior): the
+        # recorded nodes' chord differed from it by 5 cm and turned a piece nobody touched by 0.04 deg
+        ref_sol = _Sol(0.0, math.exp(prior.ls), np.zeros(g_n - 1), np.zeros(g_n - 1), place0.copy(), kbar, kvar)
+        pos = points(ref_sol)[2]
+        z2[chord_i] = sum(cf * pos[pi] for pi, cf in meas[chord_i].pts)
     if alt is not None:  # start from the better of the rigid fits: with and without the piece's own size
         cand = _Sol(alt[0], alt[1], np.zeros(g_n - 1), np.zeros(g_n - 1), np.asarray(alt[2], np.float64).copy(), kbar,
                     kvar)  # fmt: skip
@@ -975,10 +1026,17 @@ def _elastic(
     last: F64 | None = None
     sol.dd[0], sol.dl[0] = 0.0, 0.0  # Gauss-Newton starts at the rigid fit
     damped = False
+    # One vote per free motion: with a keyframe the turn prior has none (its centre follows the solution) - the
+    # keyframes, the chord vote or the link set the turn, and where none of them acts the piece keeps the turn it
+    # started from (the prior's). Even flat (1000 deg) it bent free walk: 0.2 deg over 146 s before two keyframes,
+    # and against the link's hinge beside one (0.8-0.9 m when a pin was added on the drawn route, lead's wide walks).
+    mu0_fix = mu0
     for it in range(GN_ITERS):
         q_moved = False
         if follows > 0.0:
             cpri = (1.0 - follows) * place0 + follows * sol.c
+        if turn_follows > 0.0:
+            mu0 = (1.0 - turn_follows) * mu0_fix + turn_follows * float(sol.dd[0])
         if prior.robust:  # Cauchy on the piece's turn (scale sqrt(2 var): N(0, var) near the prior mean)
             dev = math.remainder(float(sol.dd[0]) - mu0, 2 * math.pi)
             q0_new = q_walk0 + prior.th_var + 0.5 * dev * dev
@@ -1023,19 +1081,19 @@ def _elastic(
         h_cur = (lmat @ mp.reshape(-1)).reshape(n_m, 2)
         zhat = lmat @ pred.reshape(-1)
         # targets and weights (Huber, hinges) from the current residuals
-        r_vec = h_cur - z2
-        d = np.where(has_axis, np.abs((r_vec * axes).sum(1)), np.hypot(r_vec[:, 0], r_vec[:, 1]))
-        hinged = hinge > 0.0
-        active = ~hinged | (d > hinge)
-        z = (z2 + np.where((hinged & active)[:, None], r_vec * (hinge / np.maximum(d, 1e-9))[:, None], 0.0)).ravel()
-        excess = np.where(hinged, d - hinge, d) / sig
+        r_vec, d, ax, hg = geometry(h_cur, mp)
+        active = ~hmask | (d > hg)
+        side = np.sign((r_vec * ax).sum(1))[:, None] * ax * hg[:, None]  # a turn-only hinge: to its edge, across
+        rad = r_vec * (hg / np.maximum(d, 1e-9))[:, None]
+        z = (z2 + np.where((hmask & active)[:, None], np.where(tang[:, None], side, rad), 0.0)).ravel()
+        excess = np.where(hmask, d - hg, d) / sig
         w = np.where((huber > 0) & (excess > huber), huber / np.maximum(excess, 1e-9), 1.0)
         # noise blocks: isotropic, except an active hinge - it measures only ALONG the link (the side is free); a
         # full 2-D target on the circle turned the hinge into a fixed-point iteration (30 GN steps, round 2)
         var = np.where(active, sig**2 / np.maximum(w, 1e-9), _BIG)
         nvec = r_vec / np.maximum(d, 1e-9)[:, None]
-        along = np.where((hinged & active)[:, None, None], nvec[:, :, None] * nvec[:, None, :], np.eye(2)[None])
-        along = np.where(has_axis[:, None, None], axes[:, :, None] * axes[:, None, :], along)
+        along = np.where((hmask & active)[:, None, None], nvec[:, :, None] * nvec[:, None, :], np.eye(2)[None])
+        along = np.where(one_d[:, None, None], ax[:, :, None] * ax[:, None, :], along)
         nblk = var[:, None, None] * along + _BIG * (np.eye(2)[None] - along)
         a_mat = kmat.copy()
         for mi in range(n_m):
