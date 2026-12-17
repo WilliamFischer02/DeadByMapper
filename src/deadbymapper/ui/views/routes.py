@@ -21,7 +21,7 @@ ROUTES_LIMIT = 60  # every trial so far (24 on 2026-12-15, 1.4 s on a worker); 2
 def confidence_word(c: float) -> str:
     """How much to trust an automatic route placement, in words (never a percentage)."""
     c = _f(c)
-    return "fairly sure" if c >= 0.7 else "a rough guess" if c >= 0.4 else "a wild guess"
+    return "a guess" if c >= 0.4 else "a wild guess"  # never "sure" nor "likely" (M16: shares do not say that)
 
 
 def when_label(unix: float | None, now: float | None = None) -> str:
@@ -55,6 +55,13 @@ class RoutesJob:
         self._busy = False
         self._one_at_a_time = threading.Lock()
         self._acting = 0  # placements being saved (and their map re-learned) right now
+        self._saves: list[tuple[str, bool]] = []  # (route key, written) of finished saves, for the bridge to take
+        self._seq = 0  # saves in the order they were asked for ...
+        self._written: dict[str, int] = {}  # ... and the newest written per route: an older one never lands after it
+
+    def next_seq(self) -> int:
+        self._seq += 1
+        return self._seq
 
     @property
     def saving(self) -> bool:
@@ -70,6 +77,12 @@ class RoutesJob:
             if is_action:
                 self._acting += 1
             return True
+
+    def take_saves(self) -> list[tuple[str, bool]]:
+        """Finished saves: (route key, True when ``place_trial`` returned). A draft is deleted only after True."""
+        with self._lock:
+            got, self._saves = self._saves, []
+            return got
 
     def take(self) -> dict[str, Any] | None:
         with self._lock:
@@ -98,17 +111,24 @@ class RoutesJob:
             log.exception("could not read why %s#%s was off", r.session, r.trial)
         return out
 
-    def run(self, action: Any) -> None:
-        detail = ""
+    def run(self, action: Any, key: str = "", seq: int = 0) -> None:
+        detail, written = "", False
         if action is not None:
             try:
                 with self._one_at_a_time:  # two saves at once: the later re-learn must see both placements
-                    action()
+                    if not (key and 0 < seq < self._written.get(key, 0)):
+                        action()
+                        if key:
+                            self._written[key] = seq
+                written = True
             except (ImportError, AttributeError, NotImplementedError):
                 detail = "Placing routes arrives with the next update."
             except Exception:
                 log.exception("could not save the route placement")
-                detail = "Could not save that placement - try again."
+                detail = "Could not save that placement - it is kept as unsaved work; try again."
+            if key:
+                with self._lock:
+                    self._saves.append((key, written))
         try:
             from ...learning import placement
 
@@ -153,6 +173,10 @@ def review_lines(legs: list[dict[str, Any]], *, footage_pending: bool = False) -
     ]
 
 
+def _json(a: Any) -> Any:
+    return a.to_json() if hasattr(a, "to_json") else a
+
+
 def route_view(r: Any, mp: MapData | None, *, now: float | None = None) -> dict[str, Any]:
     """One TrialRoute for the Routes page: words for the list, points for the placer, and where the
     route starts: the player's placement, else the automatic suggestion, else centred on the map."""
@@ -178,6 +202,7 @@ def route_view(r: Any, mp: MapData | None, *, now: float | None = None) -> dict[
         "length": f"{_i(round(_f(r.length_m)))} m",
         "duration": f"{dur // 60}:{dur % 60:02d}",
         "state": state,
+        "guess": r.placed is not None and bool(getattr(r, "guess", False)),  # our own guess, accepted as it was
         "stateLabel": {"placed": "Placed by you", "auto": "Placed automatically", "waiting": "Waiting"}[state],
         "route": [{"x": round(x, 2), "y": round(y, 2)} for x, y in pts],
         "centroid": {"x": round(cx, 2), "y": round(cy, 2)},
@@ -191,6 +216,10 @@ def route_view(r: Any, mp: MapData | None, *, now: float | None = None) -> dict[
             "psi": round(start[2] % 360.0, 1),
             "scale": round(_f(r.scale, 1.0), 3) if r.placed is not None else 1.0,
             "pins": [p.to_json() for p in r.pins] if r.placed is not None else [],  # stops moved one by one
+            # what the player said on the editor (M16): keyframes, generators that are one, visits that are not
+            "anchors": [_json(a) for a in (getattr(r, "anchors", ()) or ())] if r.placed is not None else [],
+            "joins": [list(j) for j in (getattr(r, "joins", ()) or ())] if r.placed is not None else [],
+            "splits": list(getattr(r, "splits", ()) or ()) if r.placed is not None else [],
         },
         # the bent line on the map, drawn until the timed route is loaded (the bend needs its times)
         "onMap": [{"x": x, "y": y} for x, y in (r.on_map or ())],

@@ -18,7 +18,6 @@ from test_ui_routes_playback import (
     _track_item,
     _wait,
     _window,
-    _write_session,
     live,  # noqa: F401 - a fixture
     qt,  # noqa: F401 - a fixture
 )
@@ -57,149 +56,74 @@ def _footage_like_the_digest_does(store, session_dir) -> None:
 
 @pytest.mark.gui
 def test_a_generator_is_dragged_the_path_follows_and_it_is_saved(qt, live):  # noqa: F811
-    import os
+    """On the editor (M16) a generator is ONE marker; dragging it puts it where it was (a keyframe of its visits), one
+    undo takes the drag back, "It is right here" holds another, and saving teaches the map the spot."""
+    from deadbymapper.config.paths import recordings_dir
+    from deadbymapper.learning.placement import trial_routes
+    from test_ui_route_editor import Page
 
-    from PySide6.QtCore import QMetaObject, QObject, QPoint, QPointF, Qt, QUrl
-    from PySide6.QtQml import QQmlApplicationEngine, QQmlExpression, qmlContext
-    from PySide6.QtTest import QTest
-
-    from deadbymapper.config.paths import qml_dir, recordings_dir
-    from deadbymapper.learning.placement import place_trial, trial_routes
-    from deadbymapper.ui.bridge import AppBridge
-    from deadbymapper.ui.theme import theme
-
-    _write_two_generators(live.knowledge)
-    _write_session(recordings_dir(), video=False)
-    place_trial(live.knowledge, SID, 0, 30.0, 90.0, 0.0, scale=0.4)
-    bridge = AppBridge(live)
-    engine = QQmlApplicationEngine()
-    warnings: list[str] = []
-    engine.warnings.connect(lambda ws: warnings.extend(w.toString() for w in ws))
-    engine.rootContext().setContextProperty("bridge", bridge)
-    engine.rootContext().setContextProperty("theme", theme())
-    bridge.install_frame_provider(engine)
-    engine.load(QUrl.fromLocalFile(str(qml_dir() / "Main.qml")))
+    page = Page(qt, live, two_gens=True)
     try:
-        dash = _window(qt, "DeadByMapper")
-        dash.setProperty("page", "routes")
-        assert _wait(qt, bridge, lambda: bridge.playback.get("state") == "ready")
-        placer = dash.findChild(QObject, "routePlacer")
-        canvas = next(c for c in placer.childItems() if c.metaObject().className().startswith("MapCanvas"))
-        assert _wait(qt, bridge, lambda: placer.property("timed") and placer.property("hasMap"))
-        key = f"{SID}#0"
-        stops = bridge.playback["stops"]
-        g1, g2, gate = (next(s for s in stops if s["t"] == t) for t in (10.0, 34.0, 52.0))
 
-        def pins():
-            v = placer.property("pins")
-            return v.toVariant() if hasattr(v, "toVariant") else v
+        def obj(t):
+            return next(o for o in page.ev()["objects"] if t in o["visits"])
 
-        def js(code):
-            v = QQmlExpression(qmlContext(placer), placer, code).evaluate()
-            return v[0] if isinstance(v, tuple) else v
-
-        def where(t):
-            """Map metres of the route at trial time ``t``, as saved + moved now (what the page draws)."""
-            b = bridge._pb_data.bend(tuple(placer.property(k) for k in ("x0", "y0", "psi", "size")), pins())
-            return b.at(t)
-
-        def pixel(x, y):
-            s, ox, oy = (canvas.property(k) for k in ("s", "ox", "oy"))
-            p = canvas.mapToScene(QPointF(ox + x * s, oy + y * s))
-            return QPoint(round(p.x()), round(p.y()))
-
-        def drag(t, dx, dy, steps=6):
-            x, y = where(t)
-            a, b = pixel(x, y), pixel(x + dx, y + dy)
-            QTest.mousePress(dash, Qt.LeftButton, Qt.NoModifier, a)
-            for k in range(1, steps + 1):
-                QTest.mouseMove(
-                    dash, QPoint(a.x() + (b.x() - a.x()) * k // steps, a.y() + (b.y() - a.y()) * k // steps)
-                )
-                _pump(qt, bridge)
-            QTest.mouseRelease(dash, Qt.LeftButton, Qt.NoModifier, b)
-            _pump(qt, bridge, 2)
-
-        before = {t: where(t) for t in (5.0, 10.0, 34.0, 52.0)}
-        base = [placer.property(k) for k in ("x0", "y0", "psi", "size")]
-        drag(34.0, 9.0, 12.0)
-        assert [placer.property(k) for k in ("x0", "y0", "psi", "size")] == base  # not the whole route
-        assert len(pins()) == 1 and pins()[0]["t"] == 34.0
-        per_px = 1.0 / canvas.property("s")
-        assert where(34.0) == pytest.approx((before[34.0][0] + 9, before[34.0][1] + 12), abs=2 * per_px)
-        for t in (5.0, 10.0, 52.0):  # the generator before, the gate after and what lies beyond them stay
-            assert where(t) == pytest.approx(before[t], abs=1e-6)
-        # what QML draws is what Python computes, on every part of the route
-        for p in bridge.playback["path"][::9]:
-            got = [js(f"{f}({p['x']}, {p['y']}, {p['l']})") for f in ("mx", "my")]
-            assert got == pytest.approx(where(p["t"]), abs=0.1)
-        assert placer.property("canUndo") is True
-        if shot := os.environ.get("DBM_SHOT"):
-            _pump(qt, bridge, 10)
-            dash.grabWindow().save(shot)
-        # one undo takes the whole drag back; redo brings it again
-        QMetaObject.invokeMethod(placer, "undo")
-        assert pins() == []
-        QMetaObject.invokeMethod(placer, "redo")
-        assert len(pins()) == 1
-        # moving the whole route leaves the generator where the player put it
-        put = where(34.0)
-        placer.setProperty("x0", base[0] + 4.0)
-        assert where(34.0) == pytest.approx(put) and where(10.0)[0] == pytest.approx(before[10.0][0] + 4.0)
-        placer.setProperty("x0", base[0])
+        g2 = obj(34.0)
+        per_px = 1.0 / page.canvas.property("s")
+        page.drag(page.pixel(g2["x"], g2["y"]), page.pixel(g2["x"] + 9.0, g2["y"] + 12.0))
+        put = (obj(34.0)["x"], obj(34.0)["y"])
+        assert put == pytest.approx((g2["x"] + 9.0, g2["y"] + 12.0), abs=2 * per_px)
+        assert obj(34.0)["anchored"] and page.ev()["placement"]["psi"] == 0.0  # not the whole route's numbers
+        assert page.ev()["undoWords"] == "Undo: move the generator"
+        page.click("undoPlacement")
+        assert page.wait(lambda: not obj(34.0)["anchored"])
+        page.click("redoPlacement")
+        assert page.wait(lambda: obj(34.0)["anchored"])
         # the other generator is fine as it is: one button says so
-        x, y = where(10.0)
-        QTest.mouseClick(dash, Qt.LeftButton, Qt.NoModifier, pixel(x, y))
-        _pump(qt, bridge, 2)
-        button = dash.findChild(QObject, "stopPin")
-        assert button.property("visible") and button.property("text") == "It is right here"
-        QMetaObject.invokeMethod(button, "clicked")
-        _pump(qt, bridge, 2)
-        assert sorted(p["t"] for p in pins()) == [10.0, 34.0] and button.property("text") == "Put back"
-        assert where(10.0) == pytest.approx(before[10.0], abs=0.01)
-        # save: the label holds both, the map learned the spot where the player put it, the page shows it as saved
-        save = dash.findChild(QObject, "placeRoute")
+        g1 = obj(10.0)
+        page.tap(page.pixel(g1["x"], g1["y"]))
+        button = page.find("stopPin")
+        assert page.wait(lambda: button.property("visible") and button.property("text") == "It is right here")
+        page.click("stopPin")
+        assert page.wait(lambda: obj(10.0)["anchored"] and button.property("text") == "Put back")
+        # save: both are kept, the map learned the spot where the player put it, nothing is left to save
+        save = page.find("placeRoute")
         assert save.property("enabledLook") is True
-        QMetaObject.invokeMethod(save, "clicked")
-        assert _wait(
-            qt, bridge, lambda: len(bridge.routes["items"][0]["start"]["pins"]) == 2 and not bridge.routes.get("busy")
+        page.click("placeRoute")
+        assert page.wait(
+            lambda: len(page.bridge.routes["items"][0]["start"]["pins"]) == 2 and not page.bridge.routes.get("busy")
         )
-        _pump(qt, bridge, 3)
+        page.pump(3)
         route = trial_routes(live.knowledge, live.registry)[0]
         assert {round(p.t) for p in route.pins} == {10, 34}
         spots = live.knowledge.section("map_layout")["by_map"][ARENA]["generators"]
+        put = (obj(34.0)["x"], obj(34.0)["y"])
         assert any(math.hypot(g["x"] - put[0], g["y"] - put[1]) < 0.1 and g["weight"] == 1.0 for g in spots)
-        assert save.property("enabledLook") is False  # nothing left to save
+        assert page.wait(lambda: save.property("enabledLook") is False)
         # ... and once the digest has looked at the stretch between the two, the page says what it found
-        page = js("page")
-        assert bridge.routes["items"][0]["reviewPending"] is True
-        assert page.property("reviewLine").startswith("Looking for why")
+        assert page.bridge.routes["items"][0]["reviewPending"] is True
+        assert page.js("page.reviewLine").startswith("Looking for why")
         _review_like_the_digest_does(live.knowledge, recordings_dir() / SID)
-        bridge.refreshRoutes()
-        assert _wait(qt, bridge, lambda: len(bridge.routes["items"][0]["reviews"]) == 1)
-        _pump(qt, bridge, 2)
-        text = bridge.routes["items"][0]["reviews"][0]["text"]
+        page.bridge.refreshRoutes()
+        assert page.wait(lambda: len(page.bridge.routes["items"][0]["reviews"]) == 1)
+        text = page.bridge.routes["items"][0]["reviews"][0]["text"]
         assert text.startswith("Between generator 1 and generator 2 ")
-        line = dash.findChild(QObject, "placementSummary")  # generator 1 is selected; its footage is still owed
-        assert line.property("text") == text + " Looking at the footage…"
+        line = page.find("placementSummary")  # generator 1 is selected; its footage is still owed
+        assert page.wait(lambda: line.property("text") == text + " Looking at the footage…")
         _footage_like_the_digest_does(live.knowledge, recordings_dir() / SID)
-        bridge.refreshRoutes()
-        assert _wait(qt, bridge, lambda: bridge.routes["items"][0]["reviews"][0]["footage"])
-        _pump(qt, bridge, 2)
-        assert line.property("text") == text + " Footage: the video of this trial is gone."
-        # "put back": the stop returns to the recorded route
-        x, y = where(34.0)
-        QTest.mouseClick(dash, Qt.LeftButton, Qt.NoModifier, pixel(x, y))
-        _pump(qt, bridge, 2)
-        QMetaObject.invokeMethod(button, "clicked")
-        _pump(qt, bridge, 2)
-        assert [p["t"] for p in pins()] == [10.0] and where(34.0) == pytest.approx(before[34.0], abs=0.01)
-        assert key and g1["movable"] and g2["movable"] and gate["movable"]
-        assert json.dumps(bridge.checkPlacement(key, *base, pins()))  # plain types only
-        assert warnings == []
+        page.bridge.refreshRoutes()
+        assert page.wait(lambda: page.bridge.routes["items"][0]["reviews"][0]["footage"])
+        assert page.wait(lambda: line.property("text") == text + " Footage: the video of this trial is gone.")
+        # "put back": the generator follows the route again
+        g2 = obj(34.0)
+        page.tap(page.pixel(g2["x"], g2["y"]))
+        assert page.wait(lambda: button.property("text") == "Put back")
+        page.click("stopPin")
+        assert page.wait(lambda: not obj(34.0)["anchored"] and obj(10.0)["anchored"])
+        assert json.dumps(page.ev())  # plain types only
+        assert page.warnings == []
     finally:
-        bridge.flush()
-        del engine
+        page.close()
 
 
 @pytest.mark.gui
@@ -237,9 +161,8 @@ def test_a_saved_route_opens_exactly_where_it_was_saved(qt, live, monkeypatch): 
             page = page.parent()
         for trial, want in ((1, (560.0, 10.0)), (0, (30.0, 90.0)), (1, (560.0, 10.0))):
             page.setProperty("selKey", f"{SID}#{trial}")
-            _pump(qt, bridge, 3)
-            assert (placer.property("x0"), placer.property("y0")) == want
-            assert page.property("changed") is False
+            assert _wait(qt, bridge, lambda want=want: (placer.property("x0"), placer.property("y0")) == want)
+            assert page.property("dirty") is False
     finally:
         bridge.flush()
         del engine
@@ -298,6 +221,8 @@ def test_a_digest_that_ends_never_undoes_unsaved_work_nor_reads_during_a_trial(q
         monkeypatch.setattr(placement, "trial_routes", lambda _s, _r, *, limit=20: list(listed))
 
         # the player moves the route (not saved); the digest comes back with another opinion and a newer trial
+        js("sel = 'route'")
+        _pump(qt, bridge, 2)
         js("nudge(7, 0)")
         _pump(qt, bridge, 2)
         mine = (placer.property("x0"), placer.property("y0"))
@@ -310,14 +235,43 @@ def test_a_digest_that_ends_never_undoes_unsaved_work_nor_reads_during_a_trial(q
         assert _wait(qt, bridge, lambda: len(bridge.routes["items"]) == 2)
         _pump(qt, bridge, 5)
         assert (placer.property("x0"), placer.property("y0"), placer.property("psi")) == (*mine, 0.0)
-        # moved generators whose path is not there: the saved line, and nothing on it can be changed
-        js("(function(){ pins = [{t: 10, what: 'generator', x: 1, y: 2}] })()")
-        assert placer.property("frozen") is True
-        before = [placer.property(k) for k in ("x0", "y0", "psi", "size")]
-        js("(function(){ nudge(5, 5); nudgeTurn(5); nudgeSize(0.1); setPlacement({x0: 1, y0: 1, psi: 1}); undo() })()")
-        _pump(qt, bridge, 2)
-        assert [placer.property(k) for k in ("x0", "y0", "psi", "size")] == before
-        assert dash.findChild(QObject, "placeRoute").property("enabledLook") is False
+        # the list says so, and a visit to the newer trial does not throw the work away
+        assert f"{SID}#0" in bridge.editDirty
+        page = js("page")[0]
+        page.setProperty("selKey", f"{SID}#1")
+        assert _wait(qt, bridge, lambda: placer.property("x0") == pytest.approx(30.0))
+        page.setProperty("selKey", f"{SID}#0")
+        assert _wait(qt, bridge, lambda: (placer.property("x0"), placer.property("y0")) == pytest.approx(mine))
+        assert dash.findChild(QObject, "placeRoute").property("enabledLook") is True
     finally:
         bridge.flush()
         del engine
+
+
+@pytest.mark.gui
+def test_one_dragged_generator_teaches_its_own_spot_only_never_the_pages_holds(qt, live):  # noqa: F811
+    """Review 13: the holds that keep the rest of the piece where it is drawn were saved as the player's word and
+    learned as exact spots at stops nobody touched. They are source "hold": only the dragged generator is learned."""
+    from test_ui_route_editor import Page
+
+    page = Page(qt, live, two_gens=True)
+    try:
+
+        def obj(t):
+            return next(o for o in page.ev()["objects"] if t in o["visits"])
+
+        g1, g2 = obj(10.0), obj(34.0)
+        page.drag(page.pixel(g2["x"], g2["y"]), page.pixel(g2["x"] + 9.0, g2["y"] + 12.0))
+        put = (obj(34.0)["x"], obj(34.0)["y"])
+        sess = page.sess()
+        assert sess.state.handles and all(a.source == "hold" for a in sess.edit.anchors if a.t in sess.state.handles)
+        page.click("placeRoute")
+        assert page.wait(lambda: not page.bridge._saving and not page.bridge.routes.get("busy"), 10.0)
+        page.pump(3)
+        spots = live.knowledge.section("map_layout")["by_map"][ARENA]["generators"]
+        firm = [g for g in spots if g["weight"] == 1.0]
+        assert firm and all(math.hypot(g["x"] - put[0], g["y"] - put[1]) < 0.1 for g in firm)
+        assert not any(math.hypot(g["x"] - g1["x"], g["y"] - g1["y"]) < 0.5 for g in firm)  # the neighbour: not taught
+        assert page.warnings == []
+    finally:
+        page.close()

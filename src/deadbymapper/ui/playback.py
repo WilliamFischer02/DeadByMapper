@@ -43,8 +43,7 @@ from typing import Any
 
 import numpy as np
 
-from ..localization.exit_tail import exit_from_ticks, trailing_exit
-from ..localization.route_bend import KNOT_KINDS, Bend, pins_from, stop_groups
+from ..localization.exit_tail import EXIT_TAIL_M, exit_from_ticks, trailing_exit
 
 log = logging.getLogger(__name__)
 
@@ -141,12 +140,6 @@ class PlaybackData:
     def l_at(self, t: float) -> float:
         """Path length at trial time ``t``: which leg of a bent route a point belongs to."""
         return round(float(np.interp(t, self.t, self.length)), 2) if len(self.length) else 0.0
-
-    def bend(self, placement: tuple[float, float, float, float], pins: Any = ()) -> Bend:
-        """This route on the map, with the stops the player moved one by one."""
-        stops = [(float(s["t"]), str(s["what"])) for s in self.stops]
-        length = self.length if len(self.length) else np.zeros(len(self.t))
-        return Bend(self.t, self.x, self.y, length, stops, placement, pins_from(pins))
 
     @property
     def duration(self) -> float:
@@ -767,15 +760,11 @@ def load_playback(store: Any, recordings_root: Path, session: str, trial: int) -
 
 
 def suggestion_word(mass: float) -> str:
-    return "fairly sure" if mass >= 0.5 else "a rough guess" if mass >= 0.15 else "a wild guess"
+    return "a guess" if mass >= 0.15 else "a wild guess"  # never "sure" nor "likely" (M16: shares do not say that)
 
 
 def playback_view(data: PlaybackData) -> dict[str, Any]:
     """The QML side of a loaded trial (plain types only)."""
-    # stops the bend treats as one place (no step between them) carry the same number: the page moves them together
-    movable = sorted({float(s["t"]) for s in data.stops if s["what"] in KNOT_KINDS})
-    walked = [float(np.interp(t, data.t, data.length)) if len(data.length) else 0.0 for t in movable]
-    knot = dict(zip(movable, stop_groups(walked), strict=True))
     return {
         "state": "ready",
         "key": data.key,
@@ -783,12 +772,10 @@ def playback_view(data: PlaybackData) -> dict[str, Any]:
         "hasVideo": bool(data.frames),
         "videoNote": data.video_note,
         "aspect": round(data.frame_h / data.frame_w, 4) if data.frame_w > 0 and data.frame_h > 0 else 0.625,
-        # l = path length walked: says which leg of a bent route the point is on (localization/route_bend.py)
+        "frameW": int(data.frame_w),  # the stored frame's own pixel width: the page never shows it larger
+        # l = path length walked along the route
         "path": [{"x": p[0], "y": p[1], "t": p[2], "l": data.l_at(p[2])} for p in data.path],
-        "stops": [
-            {**s, "l": data.l_at(s["t"]), "movable": s["what"] in KNOT_KINDS, "knot": knot.get(s["t"], -1)}
-            for s in data.stops
-        ],
+        "stops": [{**s, "l": data.l_at(s["t"])} for s in data.stops],
         "marks": [{**m, "l": data.l_at(m["t"])} for m in data.marks],
         # drawing order: the basement area under everything, then vault spots, then pallets
         "places": [
@@ -1189,20 +1176,6 @@ def _span(p: np.ndarray) -> float:
     return float(np.ptp(p @ np.stack([np.cos(a), np.sin(a)]), axis=0).max())
 
 
-def bent_check(data: PlaybackData, bend: Bend, outline: np.ndarray, *, leave_from: int = -1) -> dict[str, Any]:
-    """``placement_check`` for a route with moved stops."""
-
-    def at(times: list[float]) -> np.ndarray:
-        return np.array([bend.at(t) for t in times], dtype=np.float64).reshape(-1, 2)
-
-    gens = at([s["t"] for s in data.stops if s["what"] == "generator"])
-    gates = [s["t"] for s in data.stops if s["what"] == "exit_gate"]
-    gates += [m["t"] for m in data.marks if m["kind"] == "exit_gate"]
-    xy = np.array([(p[0], p[1]) for p in data.path], dtype=np.float64).reshape(-1, 2)
-    path = bend.points(xy, np.array([data.l_at(p[2]) for p in data.path]))
-    return check_points(outline, gens, at(gates), path, leave_from=leave_from)
-
-
 def placement_check(
     outline: np.ndarray,
     gens: np.ndarray,
@@ -1278,8 +1251,11 @@ def check_points(
         out_mask = ~ins_p & (d > OUTSIDE_TOL_M)
         tail = trailing_exit(out_mask, d, leave_from)
         if tail >= 0:
-            out_mask[tail:] = False
             parts.append("the route ends through the outer wall, as an escape does")
+        if leave_from >= 0:
+            # from RouteInput.exit_t on the route may run on past the outer wall - out through a gate's passage and back
+            # in counts too - but not farther than an escape can be walked (exit_tail.EXIT_TAIL_M)
+            out_mask[leave_from:] &= d[leave_from:] > EXIT_TAIL_M
         outside = _runs(out_mask)
         frac = float(out_mask.mean())
         if frac > 0.02:

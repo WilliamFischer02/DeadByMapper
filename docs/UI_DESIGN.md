@@ -360,11 +360,31 @@ button captioned FALLBACK (primary only in the demo, where it is the restart), t
 The owner's words: "watch back the trial so I can confirm the placement" and "see the minimap with
 an indicator of the player's position along the route based on the timecode of the video".
 
-- **Left**: recent trials from `learning.placement.trial_routes` (map, when, duration, a state tag in
+- **Layout: the map is the work** (designed first for the owner's side screen, a 1024 x 697 dashboard on a
+  1024 x 768 monitor; lead, 2026-12-16). While a route is edited the MAP takes the wide column, square, the whole
+  height of the work card; the left column holds, top to bottom: the guesses and the page's own actions (Help me
+  place it, ?, "Large picture"; a Flow, wraps), a small PICTURE with its transport and timeline (a small picture is
+  enough to recognise a place), the moments / keyframes list while nothing is selected and there is room, the
+  selection's controls (`RouteInspector`) or the question (`RouteGuide`), one line of words, then Undo / Redo /
+  Reset / Save (a right-to-left Flow: Save keeps the corner). Nothing covers the map.
+  - Measured map drawing area (shorter side, keyframe selected): 1024 x 697: 488 (before: 136); 1080 x 720: 544
+    (170); 1400 x 900: 738 (388); 2560 x 1600: 1346 (1122). Pinned by
+    `test_the_map_is_the_big_thing_while_a_route_is_edited_down_to_the_owners_side_screen` (>= 440 / 440 / 600).
+  - **Large picture**: a click on the picture or the button swaps the columns (picture ~60 %, map ~40 %), "Large
+    map" swaps back; remembered while the app runs (`RoutesPage.bigPicture`). **Guided mode** (Help me place it):
+    both halves alike, the picture to recognise and the map to click, the question right under the picture.
+  - The trial list is docked beside the work only on a page >= `bpRoutesList` (1300) wide; narrower, it is one
+    click away ("All trials (n)" in the work card's header opens it over the work; a pick or "Close the list"
+    closes it). Under 1000 px of window height (`bpRoutesRoomy`) the dashboard drops its subtitle and footer and the
+    work card its eyebrow while a route is open (`DashboardWindow.routesFocus`): the height goes to the map.
+  - Side by side while the map keeps 360 px beside a 340 px left column; narrower (800 x 600 and less), stacked:
+    picture, map (square, full width), controls, the page scrolls.
+  - The map column's size depends only on the card's width, its held height and the mode: whatever wraps or
+    appears in the left column during a press (a guess card, "Changed") never moves the map.
+- **The list** (`learning.placement.trial_routes`): map, when, duration, a state tag in
   words + shape: Yours = filled dot, Auto = ring, Waiting = hollow ring, Not saved = filled square),
   the one line of why at the bottom.
-- **Centre, side by side** (stacked under 600 px of card width): the trial's VIDEO and its MAP, one
-  clock for both. The trial time ("1:40 / 13:15") sits on the video and under the map.
+- **The picture and the map** share one clock. The trial time ("1:40 / 13:15") sits on the video and under the map.
   - Video (`TrialPlayback`): the stored learn video, TRIAL SPAN ONLY - the bridge never decodes a
     frame from the lobby or the scoreboard (other players' names are unmasked there). Shown at most
     at its own pixel size, never upscaled. Play / pause, previous / next event, 1x 2x 4x 8x, a
@@ -387,26 +407,104 @@ an indicator of the player's position along the route based on the timecode of t
     rendering does not clip vector shapes).
   - Linked both ways: click the route / a stop / a mark on the map to watch from that moment, drag
     "you" along the route to scrub.
-- **Placing**: drag off the line to move; turn with the round handle, Q / E (Shift 5 degrees), [ ],
-  the wheel (Shift 1 degree) or -90 / -5 / +5 / +90; arrows 1 m (Shift 5 m). While "you" is on the map
-  turning is ABOUT "you" (pause on a frame that shows a landmark, move the route until "you" sits
-  on it, then turn the rest into place), otherwise about the route's middle, which stays inside the
-  map box. Size: a row of -10 / -2 / +2 / +10 % under the turn row with the value beside it (keys + / -,
-  Ctrl + wheel; 40 - 200 %, same pivot as a turn). Undo / redo (Ctrl+Z / Ctrl+Y, one step per gesture), Reset, and the offline alignment's
-  candidates as starting points ("Suggestion 2 of 4 · a rough guess"), never saved by themselves.
-- **One generator at a time** (owner's wish 2026-12-15): drag a generator or exit-gate marker to where it really was. The
-  path to the stop before and to the stop after it turns and stretches to connect them; everything else stays. A moved
-  stop wears the white "yours" keyline, belongs to the MAP (moving or turning the whole route leaves it there), and
-  is saved with the placement. Click selects it (ring, and the video jumps there): "It is right here" confirms it without
-  moving, "Put back" returns it to the recorded route; Alt + arrows 1 m (Shift 5 m), Delete, Escape, undo as usual. It wins
-  over "you" and over the turn handle lying on it. Geometry in `localization/route_bend.py`; QML only applies the legs.
+- **The editor (M16)**: the map is an editor on `localization/route_edit.solve`. ALL geometry is Python's
+  (`ui/route_editor.py` `EditSession`, one per trial, owned by the bridge); QML sends gestures through ONE slot,
+  `bridge.routeEdit(key, op, args)`, and draws what comes back (`xs/ys` per drawn vertex, pieces, keyframes, objects,
+  links, issues, strain). Drags are coalesced to one call per frame (16 ms); measured through the bridge on a real
+  1500-point trial: p95 3.9 ms (route), 5.3 ms (piece), 5.0 ms (keyframe, with snapping).
+  - **Keyframes**: "I was here (K)" under the video adds one at the playhead (kind from the moment: generator, gate,
+    else point; corner when it lands on an outline corner). It starts as a DRAFT - where the program draws the route,
+    nobody's word yet: drawn hollow (no centre dot), the inspector says "Drag it to where you were, or press It is right
+    here". It becomes the player's when it is moved, locked or confirmed ("It is right here"); a click in Help me place
+    it is the player's at once. Whose word an anchor is (`Anchor.source`, review 13): "player" (the only one learned
+    from), "hold" (the page keeps the route where it is drawn), "draft", "auto" (a guess). Drag it to where you were: it snaps to an outline corner /
+    the wall (Alt: no snap); after a snap "Is this the outer wall? Outer wall / Inside the level / Not now" stands at
+    the point - never blocking, never answered by default. The route BENDS through keyframes (`localization/route_solve`):
+    on a guess one keyframe carries its piece along, two in a piece turn and size it; on a piece the player has put
+    somewhere, moving one generator bends only its neighbourhood in its piece (the stops next to it and the piece's ends
+    are held, as hidden "holds", source "hold": a saved placement is evidence, the page's statement that the rest of the
+    piece is where the player left it). Holds are never learned from and never outvote the player: in a piece with two
+    keyframes of the player's they are not given to the solver. A GUI test pins the page's side: an untouched piece
+    with two keyframes moves <= 1 m when a generator of another piece is dropped. Opening a saved route never resizes
+    it; the size follows the player's keyframes (never a moved generator) by itself once two in a piece can tell it,
+    and the placement the solver starts from takes the first piece's turn from its keyframes (the solver uses that turn
+    as a prior: a guess's turn left there bent the route 6.5 m between two perfect keyframes).
+    Kinds, Exact / About here (target ring vs. a circle of where it may be; "about here" teaches the map a rough place
+    only), Lock (L; a locked thing never moves, a drag on it says why), Delete. A Keyframes tab and a lane on the timeline list them (click = jump).
+  - **Independent control**: select the whole route, a piece (tabs on the map, < 3 pieces > in the inspector), a
+    keyframe or an object. Move / turn / size about a visible pivot (drag the crosshair to move it); typed numbers
+    (`NumField`: Enter commits, Esc reverts, Up / Down 1 m / 1 deg / 1 %, Shift finer); Ctrl+drag moves the selection,
+    the grips turn it. A piece after a carry turns alone; size is the whole route's (it is the walking speed). Carries
+    are dashed links with a small neutral mark; their words ("Carried 23 s") only for the hovered / selected piece, the
+    metres only between two pieces the player placed (else they are only where the pieces happen to lie), amber when the
+    killer could not have carried that far. Piece numbers likewise: in the piece selector and on the hovered piece only;
+    generator labels are placed so that none lies on another or on a marker (the least important is left out).
+  - **No accidents**: dragging the empty map PANS (wheel zooms, + / - / fit buttons, F / Home fit), never moves the
+    route; the drag shows a ghost of where it was; undo / redo per gesture with words ("Undo: size the whole route");
+    "Reset this" per selection; hold "Compare with saved" (or C) to see the saved placement; unsaved work survives a
+    list reload and switching trials ("Not saved" in the list); issues sit at their place on the map (triangle) and the
+    summary line says the first one (worst first) with its advice and "(N more, marked on the map)". A GUESS nobody has
+    touched shows no warnings, only "A guess. Put two or three keyframes on each piece, or use Help me place it."; after that,
+    only issues of the pieces the player touched. A keyframe that does not fit the others: "Look at it", "About here",
+    "Delete". Strain (`Solved.strain`, per sample) is drawn only where clearly above 1 (>= 1.5; a wider band, not
+    colour only); a click on it says "Stretched 2.8 × more than walking explains: one more keyframe here would settle
+    it." Strain over (nearly) a whole piece is its size or turn, not a place: drawn and said where the piece's
+    keyframes are farthest apart ("Piece 3 had to bend 2.9 × ...: one more keyframe between 6:04 and 7:01 ..."). When
+    EVERY piece is strained about the same (medians within 1.25 x), that is the trial's size, not a place: no piece is
+    blamed, and the summary says it once ("This trial's route is drawn 53 % too large for its walking: every piece bends
+    the same, so it is the size (or the walking was counted short), not one wrong place."). Closing
+    the dashboard with unsaved routes asks once in the page's style ("Save 1 changed route?  Save / Discard / Keep
+    open"); the quit.request file and the recorder's hand-over never wait: the edits become drafts
+    (`route_drafts.json` in the user folder) that come back, unsaved and said, when their trial is opened. A draft is
+    deleted only after its save has been WRITTEN (`place_trial` returned); a save that fails leaves the route unsaved
+    with "Could not save that placement", and Save in the quit question during a trial saves nothing (no re-learning
+    in a trial) - all of it stays a draft. Nothing is editable while a trial runs ("Placing waits until the trial is over").
+  - **Generators and gates**: one marker per object (`route_objects.group`) with "visited N times" (an F9 / F10 press
+    counts as a visit), click jumps to the visit. Drop one generator on another to join them (one undo step); split a
+    visit off. A grouping below `route_objects.APPLY_SURE` is a QUESTION: its visits drawn apart, joined by a dashed
+    line, a "?" in the middle, and selected "Same generator?  Yes / No" - two buttons that look alike (the proposed
+    merge can be wrong), both undoable; the same row in the inspector. Counting's sentences (an eighth generator, a
+    third gate) come from `route_objects.issues`. A gate off the wall: "Put it on the wall".
+  - **Opening**: on the saved placement, else the best automatic guess; on a trial nobody placed "Help me place it" is
+    the primary button beside the guesses; the guesses as small cards above the map ("1 · a guess", the chosen one
+    underlined), and "Fit to my keyframes" (keep the keyframes, find the best fit). The automatic placement
+    (`route_autoplace.propose`, 0.5-3 s off the Qt thread) LANDS BY ITSELF only while the player has not interacted with
+    the route at all: a press on the map, a key on the page, "I was here", Help me place it, a size / turn field,
+    zooming or panning ends that (`EditSession.interacted`; the page sends `touch` for what it handles itself). A later
+    result only fills the cards. While it is worked out, one calm line: "Looking for the best placement…". When it
+    lands on an untouched route: nothing to undo, no animation, the view fitted once (`fitSeq`). The row of cards is
+    always there on a timed route (a row appearing moved the map under a press), and while a press lasts the map and
+    the work area keep their size (`RoutePlacer.gestureOn`). Share words never overclaim (calibrated shares, placer round 2 on
+    600 cases: below 0.2 right 3 %, 0.2-0.5 31 %, 0.5-0.8 75 %, 0.8 and more 51 %): "a guess" from 0.5 up, "a wild guess"
+    below - never "likely" or "sure". "fits your keyframes within N m" is a measured fact (the guess's line passes that
+    close to every keyframe of the player's), never a probability. A guess is ONE rigid pose per piece (two hidden
+    points at its ends); its points only say where an UNTOUCHED piece lies: with one keyframe of the player's the piece
+    moves with it keeping its turn, with two or more the guess has no say there (``EditSession._effective``).
+  - **Saving** ("Save — teaches the map") is the only thing that teaches; saved with anchors, joins and splits. An
+    UNTOUCHED guess cannot be saved with one click (it would teach the map our own guess): Save is off until the player
+    changed something or pressed "This is right" on the guess row (`canSave`, `accept`; the bridge refuses too); saved
+    that way it carries `origin: "proposal"` (passed on when `place_trial` takes it). Saved anchors keep their source:
+    holds as "hold", drafts as "draft"; the `pins` list for older apps holds only the player's exact word.
+  - **Help me place it** (a button, never forced): the page shows a few seconds around one moment and asks "Where were
+    you here?"; click the spot, Confirm (Enter) - or "Not sure, another one", "Not a place I know", Back, Stop. While a
+    question is open the program's route and guesses are HIDDEN (built blind in Python, nothing to leak); keyframes made
+    so are `blind`. The panel says what is left ("Piece 2: within about 6 m") and when it is good enough. Questions
+    from `route_autoplace.ask_next` off the Qt thread, else start / end / middle of the longest unanswered piece. When
+    ask_next has nothing to ask (the automatic placements agree) while a piece has no point of the player's, the page
+    still asks for that piece in its own order: agreeing guesses are not a placed route.
+  - **First use**: a 3-step hint over the map until "Got it" (`ui.routes_hint_done`), again from "?". It and the calm
+    line ask for two or three keyframes on each piece (three: median 4.4 m off, two: 7.1 m - placer bench).
+  - **Small windows**: see "Layout" above; the loupe magnifies under the pointer while dragging a keyframe. Where the
+    legend does not fit beside the scale bar in one line, its two parts stack (places above "reference, may
+    differ"); a map too narrow for either part leaves the legend out (never over the route). The keyframe's kind
+    switch shrinks its segments to its column (`SegmentedSwitch.fit`), never past the edge.
 - **Why it was off**: with two or more moved generators saved, the digest worker compares the stretches between them with the
   recording (`learning/learners/leg_review.py`) and then with its footage (`leg_footage.py`). The summary line (three lines high then) first says that it is looking, then how
   many stretches were right / explained / unclear; a selected generator shows its stretch's own sentence.
 - **One summary line** (`bridge.checkPlacement`, plain words): "3 of 5 generator stops are inside
   the map; the exit gate mark is 9 m from the outer wall." / "... part of the route leaves the
   outline." - in `warn` when something is off.
-- Save: "Place route here" / "Save placement" -> `place_trial`, "Remove placement" ->
+- Save: "Save placement" / "Save — teaches the map" -> `place_trial` (anchors, joins, splits), "Remove placement" ->
   `unplace_trial` (both off the Qt thread). State in the card header: Placed by you / Placed
   automatically / Not placed yet / Changed — not saved.
 - Honest gaps: no video kept ("The video of this trial was deleted to stay within the footage
@@ -473,7 +571,9 @@ come from breakpoints in `ui/theme.py`, read by every page:
 | `bpShort` | window < 560 high | no subtitle, no footer line, the activity pill shrinks to its glyph and word |
 | `bpThreeCol` | page >= 820 wide | Live: three cards in a row (the 960 x 680 dashboard keeps three) |
 | `bpTwoCol` | page >= 680 wide | Live: plan + pane card side by side, Learning beside; Learning / Calibrate: two columns |
-| `bpWideRoutes` | page >= 760 wide | Routes: the trial list beside the work card; narrower, the list (232 px) sits above it |
+| `bpWideRoutes` | page >= 760 wide | Routes: the work card full width with the list one click away; narrower, the list (232 px) sits above it |
+| `bpRoutesList` | page >= 1300 wide | Routes: the trial list docked beside the work card |
+| `bpRoutesRoomy` | window >= 1000 high | Routes: below it, while a route is open, no subtitle, no footer, no eyebrow (the map gets the height) |
 
 - **Every page scrolls** (`PageScroll`): when the window is shorter than the page needs, the page
   scrolls vertically (wheel, drag, the slim bar). Never sideways, never a card cut off. The gutter for

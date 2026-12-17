@@ -479,7 +479,9 @@ def test_an_escape_may_leave_the_map_through_the_outer_wall():
     far = np.array([[x, 40.0] for x in range(40, 161, 5)], dtype=float)
     assert check(far, 8)["level"] == "warn"  # 60 m past the wall is a wrong placement
     back = np.vstack([path, [[60.0, 40.0]]])
-    assert check(back, 8)["level"] == "warn"  # outside and back in again: not an escape
+    # out through an open gate's passage and back in: allowed from exit_t on (RouteInput.exit_t, the M16 contract)
+    assert check(back, 8)["outside"] == []
+    assert check(back, -1)["level"] == "warn"  # ... but not before the gates had power
     assert check(path + np.array([200.0, 0.0]), 0)["level"] == "warn"  # never inside at all
 
     drawn = [(float(i), 0.0, float(i)) for i in range(10)]
@@ -586,6 +588,10 @@ def test_watching_back_moves_you_along_the_route_with_the_video(qt, live, monkey
         dash.setProperty("page", "routes")
         assert _wait(qt, bridge, lambda: bridge.playback.get("state") == "ready")
         assert _wait(qt, bridge, lambda: bridge.playFrame > 0)  # the first frame is on screen
+        # the automatic placement (0.5-3 s) may turn this unplaced route when it lands: wait for it, never race it
+        key = bridge.playback["key"]
+        assert _wait(qt, bridge, lambda: key in bridge._editors and not bridge._editors[key].looking, 15.0)
+        psi = bridge.routeEdit(key, "view", {})["placement"]["psi"]
         pb = bridge.playback
         path_t = [p["t"] for p in pb["path"]]
 
@@ -602,7 +608,9 @@ def test_watching_back_moves_you_along_the_route_with_the_video(qt, live, monkey
         frame = dash.findChild(QObject, "playbackFrame")
         assert frame.property("source").toString().startswith("image://routeframe/")
         you = dash.findChild(QObject, "playbackYou")
-        assert you.property("visible") is True and you.property("heading") == 90.0  # route at psi 0
+        assert you.property("visible") is True and you.property("heading") == pytest.approx(
+            (90.0 + psi) % 360.0, abs=2.0
+        )  # the solved route bends a little
         bridge.setPlaySpeed(4.0)
         bridge.setPlaying(True)
         t0, p0 = time.monotonic(), bridge.playPos
@@ -726,31 +734,40 @@ def test_the_route_can_be_sized_with_visible_buttons_and_the_size_is_saved(qt, l
         dash = _window(qt, "DeadByMapper")
         dash.setProperty("page", "routes")
         assert _wait(qt, bridge, lambda: len(bridge.routes.get("items", [])) == 1)
-        placer, button = dash.findChild(QObject, "routePlacer"), dash.findChild(QObject, "sizeDownBig")
-        readout = dash.findChild(QObject, "sizeReadout")
-        assert _wait(qt, bridge, lambda: placer.property("hasMap"))
-        assert button.property("visible") and readout.property("text") == "Size 100%"
-        before = (placer.property("cmx"), placer.property("cmy"))
+        placer = dash.findChild(QObject, "routePlacer")
+        assert _wait(qt, bridge, lambda: placer.property("hasMap") and placer.property("x0") == 30.0)
+        # the size is the whole route's: pick it, then 1 % steps (typed numbers too)
+        QMetaObject.invokeMethod(dash.findChild(QObject, "selectRoute"), "clicked")
+        button, field = dash.findChild(QObject, "sizeDown"), dash.findChild(QObject, "sizeField")
+        assert _wait(qt, bridge, lambda: button.property("visible") and field.property("visible"))
+        assert field.property("value") == pytest.approx(100.0)
+        pivot = (
+            placer.property("pivot").toVariant()
+            if hasattr(placer.property("pivot"), "toVariant")
+            else placer.property("pivot")
+        )
         QMetaObject.invokeMethod(button, "clicked")
         QMetaObject.invokeMethod(button, "clicked")
-        _pump(qt, bridge, 3)
-        assert placer.property("size") == pytest.approx(0.8) and readout.property("text") == "Size 80%"
+        assert _wait(qt, bridge, lambda: placer.property("size") == pytest.approx(0.98))
+        assert field.property("value") == pytest.approx(98.0)
+        ev = bridge.routeEdit(f"{SID}#0", "view", {})
+        assert ev["undoWords"] == "Undo: size the whole route"  # two clicks, one step
         # about the route's middle (no video here): the middle stays where it was
-        assert (placer.property("cmx"), placer.property("cmy")) == pytest.approx(before, abs=0.01)
+        assert (ev["routePivot"]["x"], ev["routePivot"]["y"]) == pytest.approx((pivot["x"], pivot["y"]), abs=0.05)
         x0, y0, psi = (placer.property(k) for k in ("x0", "y0", "psi"))
         QMetaObject.invokeMethod(dash.findChild(QObject, "placeRoute"), "clicked")
         assert _wait(qt, bridge, lambda: bool(saved) and bridge.routes["items"][0]["state"] == "placed")
         assert saved[0] == (
             SID,
             0,
-            pytest.approx(x0),
-            pytest.approx(y0),
+            pytest.approx(x0, abs=1e-3),
+            pytest.approx(y0, abs=1e-3),
             pytest.approx(psi),
-            pytest.approx(0.8),
+            pytest.approx(0.98),
             0.1324,
         )
         _pump(qt, bridge, 5)
-        assert placer.property("size") == pytest.approx(0.8)  # shown as saved
+        assert placer.property("size") == pytest.approx(0.98)  # shown as saved
         assert warnings == []
     finally:
         bridge.flush()

@@ -1229,6 +1229,454 @@ and the budget stopped two sessions at 150 s with 8 of 9 / 5 of 6 windows measur
 18 deg parting (+- 3, 22 views) on untouched counts - the same unknowable kind as the control jumps above. Not verified: a real stretch with real pins; the 4:3 / 5:4 / 16:10 layouts beyond
 the two laptop trials; the StaticMask of the heading audit (status icons that stay put) is not applied.
 
+## Object grouping (2026-12-16, M16 lane `tether`, `localization/route_objects.py`)
+One generator worked on from several sides, or revisited after the route drifted, is ONE object - on the live pane
+(`world/match_model.py` `_visit` calls `route_objects.decide`), after the trial and on the Routes page
+(`route_edit.group_objects(inp, edit=None)` = `route_objects.group`: the same rule replayed over the whole trial - the
+stops, the player's F9 / F10 presses `inp.marks` as visits without an end, the HUD readings `inp.counter` - then the
+player's joins and splits; an empty `counter` / `marks` means "not known": nothing is taken for done). `tests/test_route_objects.py` pins that the live MatchModel ends a simulated trial with the offline groups.
+
+**Rule.** A new generator / gate visit is compared with every earlier object of its kind whose LAST visit lies in the same
+route piece (match-model segment). Likelihood ratio of "the same" (Rayleigh, sigma below) against "another one" (a 40 m
+disc that keeps the minimum gap, blurred by the same drift); posterior over all candidates and "new"; merged at
+`MERGE_P`. A done generator (counter dropped while the player was at it, let go within 3 s) is 20x less likely to be it
+- except right at it, where the minimum gap decides (the drop was a teammate's; it is reopened). Two done groups are never
+one. One more object than exist (8 generators, 3 gates) joins the likeliest pair: in one piece by the ratio, across a
+carry / hook only pairs that pass the ring test (an unknown turn about the carry point keeps the distance to it, give or
+take the carry limit + 3 sigma); `sure` = the pair's share of the evidence. Across a break a merge is a PROPOSAL
+(`sure` <= 0.6 < `APPLY_SURE`) unless one pair holds >= 99 % of it. The why sentence says the drift ("the route drifted
+about N m between them") and `route_objects.issues` turns it into `third_gate` / `too_many_gens`.
+
+| constant | value | why |
+|---|---|---|
+| `SIDE_SIGMA_M` / `DRIFT_PER_M` | 2.5 m / 0.042 per m | Rayleigh fit of `ui/around.py`'s MEASURED revisit errors (p90 3 m + 9 %, median 2.5 m + 3.5 % of the walked length; 13 picture-confirmed revisits); the four repair sides of one generator stand ~4-5 m apart |
+| `DRIFT_PER_TURN` | 0 | the path direction per metre is dominated by strafing (median 22 deg per metre walked over 127 revisit pairs of the owner's trials) - no evidence beyond the walked length. `RouteInput.yaw` (the signed counted camera heading) exists since the M16 contract; no turn term is built on it yet |
+| `GEN_MIN_GAP_M` | 12 m | ASSUMPTION (`turn_scale.DIFF_MIN_GAP_M`). Closest picture-confirmed DIFFERENT pairs: 10.8 m after 56 m walked (Eyrie, 2026-12-14_213709), 12.2 m after 101 m (RPD, 2026-12-14_195606) - consistent with >= 12 m within the drift, not a proof |
+| `GATE_SIDE_SIGMA_M` / `GATE_MIN_GAP_M` | 4 m / 24 m | a gate is ~8 m wide (switch and way out) / GUESS: the two gates stand in different stretches of the wall |
+| `DONE_FACTOR` | 0.05 | GUESS; picture: a REPAIR 7.3 m from a done generator after 52 m was another one (Dead Dawg 2026-11-10_224642) |
+| `MERGE_P` = `APPLY_SURE` | 0.8 | set before scoring (not tuned on the pairs below) |
+| `CROSS_SURE_MAX` / `COUNT_CERTAIN` | 0.6 / 0.99 | a merge across a carry is never applied by itself |
+| `SAME_VISIT_S` | 6 s | resumed within 6 s and within 2 sigma + 2 m: one visit (not counted twice) |
+| `match_model.RETETHER_SPREAD` | on | display only, see below |
+
+Time between visits is used only for `SAME_VISIT_S`: the walked length carries the drift (picture: 250 s and 285 m apart,
+8 m off, the same generator - Torment Creek), and the old 20 s window split such revisits. Changed on purpose:
+`test_far_or_late_or_done_generators_are_other_ones` ("late" = 13 m after a 40 m walk instead of 7.7 m after 40 s with
+8 m walked, which is now the same generator: `test_back_at_it_after_standing_long_is_still_the_same_one`).
+
+**The owner's 50 trials** (knowledge/evidence/trial_tracks, read-only; scratch `m16/tether/measure.py`): 283 generator
+stops -> objects: old reference (6 m from the first place, one piece) 209, old live rule (+ 10 m within 20 s) 207, new
+197 (198 with the two proposals kept apart). Trials above 7: stops 12, reference 1, old live 1 (Mother's Dwelling
+2026-11-10_165507), new 0 (applied only: that one, its 8th object is a proposal). Exit gates above 2: old 1, new 0.
+**Pictures** (own trial picture only, `playback.safe_video_windows` + name mask, 24 pairs, nothing left the scratch
+folder): merges the new rule makes and an old rule did not - 11 of 11 judged the same generator (0 wrong; 1 unsure,
+1 not viewable: no safe window); of 7 near pairs nobody merges (< 15 m, one piece) 5 different, 1 the same (missed:
+9.6 m after 74 m with a different generator 10.8 m away competing), 1 unsure. The old live rule missed 7 of the 12
+picture-confirmed same pairs, the old reference 10. Proposals: Mother's Dwelling 8th generator (19 m after 614 m,
+sure 0.41) looks like a different generator - correctly only a proposal; Sanctum's third gate (across a carry, 0.5) unsure.
+
+**Simulator** (`tools/bench_route_objects.py`, `sim/route_visits.py`, 100 seeds x 600 s, one carry + hook, 3 gate visits;
+"off/m" = median metres off per metre walked of true revisits; the owner's median is 0.035):
+| drift | off/m | stops / gens | objects ref / old live / new | wrong merges ref / old / new | missed in one piece ref / old / new | missed across a carry (all) | gates (max) |
+|---|---|---|---|---|---|---|---|
+| 2 % | 0.037 | 5.18 / 3.55 | 3.72 / 3.70 / 3.68 | 0 / 0 / 0 | 4 / 2 / 0 | 13 | 2 |
+| 5 % | 0.055 | | 3.82 / 3.78 / 3.70 | 0 / 0 / 0 | 14 / 10 / 2 | 13 | 2 |
+| 10 % | 0.089 | | 3.93 / 3.86 / 3.81 | 2 / 2 / 1 | 27 / 20 / 14 | 13 | 2 |
+`group()` costs 0.4 ms per trial (median).
+
+**Re-tethering live** (`match_model._retether`, `RETETHER_SPREAD`): back at a generator of the same segment, the drawn
+past moves onto the present by the drift's share of the offset since the LAST visit's recorded place (drift variance /
+(drift + side variance)) - a touch draws the find at the visit, so a later revisit corrects only what drifted after it;
+a carry ends the segment and with it any shift of the older one - in full up to
+the last visit and linearly less to nothing at the player: the trail runs back into the generator, which is drawn once.
+The recorded places (`rx`, `ry`) stay; `lx`, `ly` and `seg_trail` move. Never an input to the localizer, the display
+governor or LOCKED (no event is published). Around-you error at the revisit, before -> after (bench, p90):
+| drift | trail between the visits | the object's first place | finds before it |
+|---|---|---|---|
+| 2 % | 1.9 -> 2.1 m | 2.1 -> 2.0 m | 6.0 -> 6.1 m |
+| 5 % | 4.5 -> 3.5 m | 4.1 -> 2.6 m | 14.1 -> 15.2 m |
+| 10 % | 6.7 -> 4.3 m | 5.6 -> 3.2 m | 25.5 -> 26.0 m |
+Medians move by <= 0.3 m. Older finds do not gain (their error is the heading, which a translation cannot mend); they move
+with the trail so that they stay on it. Not wired: a live merge by COUNTING (8th generator / 3rd gate) - wrong merges are
+worse live, and on the owner's trials the new rule never needs one inside a segment.
+
+## Placing a route automatically (2026-12-16, M16 lane `placer`, `localization/route_autoplace.py`)
+The Routes page asks `propose(inp, map, learned, edit=None, limit=5, *, exclude=None)` off the Qt thread for the best placements of a trial,
+best first, each a `RouteEdit` (the player's anchors in `edit` kept as the same objects), a `share` and plain reasons, and
+`ask_next(inp, map, learned, edit=None, proposals=None, *, showable=None, exclude=None)` for the one moment worth the
+player's answer. `inp.exit_t` (exit_tail.exit_open_t: from when the route MAY run past the wall) and `inp.escaped` come
+with the route. `exclude` = the trial itself ((session, start_ns): every trial of that session; or "<session>#<trial>"):
+its own visits are taken out of every learned place (weight by their share; a place only it made is gone). Without
+`exclude` only places with two or more trials behind them are used, so forgetting it cannot make a trial confirm itself
+(test `test_a_trial_is_not_placed_by_its_own_earlier_placement`). Pure and deterministic: nothing is written, nothing is learned
+from a proposal, `AUTO_PLACE` stays False, the last two runs are kept in memory (`_RUNS`, keyed by the identity of the
+caller's objects: ask `propose` and `ask_next` with the SAME objects). `()` / None when there is nothing to say (no
+outline, two floors, `{"waiting_for": "floors"}`, odd input - it never raises).
+
+**Model.** A trial is cut into PIECES at its gaps (carry, hook, ... `RouteInput.pieces`) and each piece into SEGMENTS of
+at most `SEG_M` of path. Per segment an exact grid posterior over (turn, start cell); a chain links the segments: inside a
+piece the next segment starts where this one ends and its turn differs by a 4 deg core or a 20 deg jump (heading audit),
+across a gap the next piece starts anywhere within the gap's `limit_m` (+3 m, soft 3 m edge) with a free turn. Exact
+forward-backward gives every segment's marginal. Evidence per segment, each a switch in `Terms` (ablation below):
+inside the outline (one point per 4 m, the exit tail allowed past the wall), gates at the wall, an escaped route ends at
+the wall, generator groups (`route_edit.group_objects`, the lane `tether` rule) near expected places (learned spots by
+quality, published spots at their chance value, tile slots and the main building OFF), and the player's anchors.
+Across pieces (outside the chain): two generator groups 4-12 m apart cost 1.5 nats (one generator re-visited, or two at
+least 12 m apart), every gate place beyond two costs 3 nats. A tether group with `sure < route_objects.APPLY_SURE` counts
+as its separate visits and is never paired with itself; inside one piece no pair term at all (the route's own drift is
+in the route sigma).
+
+**Proposals and share.** Every piece is judged at its middle segment. The proposals are the disjoint families (8 m, 20
+deg) of the most uncertain of those, each completed by the best placement of every other segment; `share` = P(every
+piece's middle lies in this proposal's family), computed exactly by a restricted forward pass for the top
+`EXACT_SHARES`, by the same ratio for the rest. Disjoint at the lead, so the shares add up to at most 1. Below
+`SURE_SHARE` the first reason says "A guess: ...". The list of places may be wrong for the whole trial (another layout,
+a shuffled list): the evidence is a mixture of "the list holds" (`LIST_TRUST`) and "it says nothing", weighted by how
+well each explains the trial.
+
+| constant | value | why |
+|---|---|---|
+| `CELL_M` | 2.5 m | a third of the 8 m "right" radius; 2.0 m cost 1.6x for no measured gain |
+| `PSI_STEP_DEG` | 6 | 4.2 m at 40 m from a segment's start; 5 deg cost 1.2x |
+| `SCALE_BANK` | (1.0,) | the size bank (0.94, 1.0, 1.06) bought nothing measurable on 24 tuning seeds with a +-4 % speed error (all pieces right: pool 25 vs 21 %, miss25 21 vs 17 % - one seed each) at 2.8x the cost; the segments absorb the size error |
+| `SEG_M` | 80 m | rigid pieces were confidently wrong (one 371 m piece: 18 m rms residual of its own best rigid fit, 80 m off at share 0.78); 50 / 120 m in the ablation |
+| `HEAD_CORE_DEG` / `HEAD_JUMP_DEG` / `HEAD_JUMP_RATE_S` | 4 / 20 / 1/60 s | turn-rate error over one segment / heading audit jumps (10-25 deg) / autofit's rate |
+| `OUT_TOL_M`, `OUT_COST_PER_M`, `OUT_CAP`, `OUT_WEIGHT` | 2 m, 1.2, 4, 0.5 | the outline's drawing error, global_match's cost, a capped corner, points 4 m apart are not independent |
+| `ESCAPE_WALL_M` / `P_GATE_ESCAPE` | 4 m / 0.75 | with the gates open (`exit_t` known) an escape ends past the wall or this close inside with probability 0.75, else anywhere inside (the hatch): "escaped" never forces the end to the wall (test `test_an_escape_through_the_hatch_is_not_forced_to_the_wall`); without `exit_t` no escape term at all |
+| `ROUTE_SIGMA_M` + `ROUTE_SIGMA_FRAC` | 2 m + 2 % of the segment | where a stop lies in its segment |
+| `P_OFF_LIST_MIN` | 0.3 | a generator is on none of the listed places at least this often (missing places) |
+| `LIST_TRUST` | 0.7 | prior that the list holds for this trial; 1.0 = the list believed whole (row trust1) |
+| `GENS_SAME_M` / `GENS_APART_M` / `GENS_BETWEEN_NATS` | 4 / 12 m / 1.5 | one generator vs two (layout_learning.AUTO_GEN_GAP_M) |
+| `THIRD_GATE_NATS` | 3 | at most two gates |
+| `EXACT_SHARES` / `MINOR_MODEL_W` | 3 / 0.15 | cost: the rest of the proposals take the exact ones' ratio; a reading of the list under 15 % borrows the main reading's restricted pass (error <= its weight) |
+| `TEMPER` | 1.0 | the shares were calibrated within bin noise on the tuning seeds (below); no temper chosen |
+| `ASK_SPREAD_M` | 8 m | no question when the remaining placements lie closer than the "right" radius everywhere |
+| `ASK_AWAY_S` / `ASK_STEP_S` / `ASK_FIXED_M` | 3 s / 2 s / 5 m | not next to a point already set / moments considered / a piece fixed by two points this far apart |
+
+**ask_next.** A piece nobody has touched first (the longest): its first generator stop + 1 s, else its first moment;
+then the moment where the remaining placements lie farthest apart (the posterior spread per moment from the segment
+marginals); None when that spread is under `ASK_SPREAD_M` everywhere. Never inside a gap (+-0.5 s), never within 3 s of a
+point the player set, never where `showable(t)` says no picture (the caller's predicate: downed, carried, no video).
+
+**Bench** (`tools/bench_autoplace.py`; simulator on six real outlines, 14 Poisson generator places, two gates on the
+wall, 70 % of trials carried, half escaped, every third with an extra gap, turn rate off by up to +-5 %, speed by
++-4 %). Lists: `pool` = the 14 true places, `miss25` = a quarter of them missing, `wrong` = the true ones plus as many
+false ones, `none`, and the controls `shuffled` (places drawn anywhere) and a wrong map's outline. "Right" = within 8 m
+(median) and 20 deg per piece. Chosen on seeds 5000-5029 (and 24 seeds for the size bank), scored ONCE on fresh seeds
+7000-7049:
+
+| row (50 fresh seeds) | first piece right | all pieces right | right in top 3 | share >= 0.5: n / right | ms p50 / p90 |
+|---|---|---|---|---|---|
+| today (batch_trial) pool / miss25 / none | 32 / 20 / 2 % | 10 / 6 / 0 % | - | - | - |
+| autofit (m14) pool / miss25 | 40 / 18 % | 6 / 2 % | - | - | - |
+| **placer** pool / miss25 / wrong / none | 36 / 18 / 22 / 4 % | 14 / 8 / 10 / 2 % | 24 / 12 / 16 / 4 % | 6/67 %, 3/33 %, 4/50 %, 0 | 570 / 1170 |
+| placer, shuffled list (control) | 0 % | 0 % | 4 % | 1 / 0 % (trust1: 4 / 0 %) | |
+| placer, wrong map (control) | - | - | - | 0 (mean share 0.02) | |
+| + 1 / 2 / 3 player anchors, list miss25 | 42 / 46 / 70 % | 20 / 24 / 36 % | 26 / 34 / 48 % | 9/67, 15/67, 18/72 % | |
+| + 1 / 2 / 3 player anchors, no list | 28 / 34 / 62 % | 14 / 10 / 26 % | 16 / 20 / 36 % | 7/57, 9/44, 13/77 % | |
+
+Ablation on `miss25` (first / all pieces right, base 18 / 8 %): outline OFF 2 / 2, learned places OFF 4 / 2, rigid pieces
+(`SEG_M` 0) 10 / 2 with 5 sure and 0 right, `SEG_M` 50: 22 / 10 at 1.5x the cost, 120: 16 / 6; gates, escape, two
+gates, generators apart, published spots, gap links OFF: within one seed (16-18 / 6-8). The size bank 10 / 8 at 2.8x the
+cost. The list-doubt mixture (`LIST_TRUST`): with the list believed whole a shuffled list gave 4 sure placements, all
+wrong; with the mixture 1. Only the outline, the places and the segments carry the result today; the terms that
+measure nothing here (gates, escape, gens apart) stay because they are the rules the player knows, cost nothing, and the
+simulator's gates are random points on the wall.
+
+Calibration on the fresh seeds (all lists incl. the shuffled control): share 0-0.2 -> 3 % right (n 210), 0.2-0.4 -> 9 %
+(22), 0.4-0.6 -> 44 % (9), 0.6-0.8 -> 40 % (5), 0.8-1.0 -> 75 % (4); with anchors 0.9 -> 80 % (41). On the tuning seeds
+the same bins read 2 / 36 / 60 / 100 / 83 %: the share is somewhat OVERconfident on fresh seeds above 0.2 (few cases).
+`TEMPER` stays 1.0; fitting it needs a third seed set. The page must keep "a guess" below 0.5 and show the alternatives.
+
+Real trials (owner's 44 stored trials on a copy of the knowledge folder, each without its own places): 0 of 44 get a
+share >= 0.5 - every one is shown as a guess. Agreement with the owner's rigid placement on the first piece (13 of the
+placed ones; agreement, not accuracy - those placements are rigid and twisted after carries): within 8 m on 2
+(Disturbed Ward 2026-12-14_223818 8 m, Ormond 2026-11-09_225642 7 m), 20 m on one, 39-120 m on the rest. The pinned trial
+2026-12-15_221311 (Coal Tower, 5 pins, 3 pieces): with no pin the best proposal finds 1 of 5 within 8 m; with one pin
+in the first piece (111 s or 135 s) 3 of the other 4; pins in the second / third piece are found only when a pin of
+that piece is shown - the pieces are independent across a carry. Cost on real trials: p50 about 0.8 s, max 3.0 s (a
+long Coal Tower and Thompson House trial): over the 2 s goal on the longest trials.
+
+`ask_next` bench (`bench_autoplace.py ask`, fresh seeds 7000-7019, no list of places, answers with 2 m / 4 m noise and one
+answer in ten anywhere on the map; answers until every piece is right, at most 6, a failure counts as 7): the rule needs
+4.70 / 5.10 answers on average (median 4 / 6), "first, last, middle of the longest piece" 6.10 / 6.35, generators only
+5.90 / 6.20, random moments 5.35 / 5.20. The rule saves 1.4 / 1.25 answers per trial against the fixed order, so it
+ships. 7-8 of the 20 trials are not right within six answers with any order (three-piece trials: each piece needs its
+own two points; and the rule stops asking when the placements agree within 8 m even when they agree on a wrong place).
+
+Cost on one thread, below-normal priority (`bench_autoplace.py cost`, simulator seeds 9000-9009): 3 scales / 2.0 m
+cells / exact shares for all: p50 2872, p90 5618 ms; now (1 scale, 2.5 m, exact top three): p50 447, p90 1015, max
+1028 ms. Not yet used: the carry lane's kept heading across a gap (`Gap.heading_sigma`, 14 deg) and `Gap.move` - a gap
+is still a free turn here; the bench above was measured before that merge.
+
+### Round 2 (2026-12-16, lane `placer`): the kept heading across a gap - built, measured, OFF
+Lane carry measured that the counted heading mostly survives carry + hook (`Gap.heading_sigma` 14 deg, heavy-tailed;
+`Gap.soft_limit_m`). Built: across a gap the next piece's turn follows (1 - `GAP_HEAD_EPS`) N(0, sigma) + `GAP_HEAD_EPS`
+uniform (the forward / backward passes convolve every turn image with the radial term, cv2 channels), and the soft
+limit becomes a Gaussian radial term (95 % radius = soft limit + 3 m, `SOFT_RADIAL`). `GAP_HEAD_EPS` 0.05 / 0.2 / 0.4 were
+alike on the tuning seeds 5000-5029 (0.2 kept). Fresh seeds 8000-8049, three simulator worlds (`bench_autoplace.py sim
+--world kept|free|kept10 --baseline`; kept = N(0, 14 deg) with 10 % outliers per carry and per extra gap; free = the
+round-1 simulator, the carried camera is the killer's and the unhook a new view, every gap still CLAIMS a kept heading).
+All pieces right, round 1 -> with the kept heading:
+
+| world | pool | miss25 | none | 3 anchors, no list | 3 anchors, miss25 | later pieces' turn right (pool / miss25) | share >= 0.5 and wrong (3 anchors: none / miss25) |
+|---|---|---|---|---|---|---|---|
+| kept | 7 -> 7 | 2 -> 3 | 0 -> 0 | 10 -> 11 | 19 -> 21 | 15 -> 24 / 8 -> 18 of 49 | 5 -> 9 / 6 -> 6 |
+| free | 7 -> 6 | 2 -> 3 | 0 -> 0 | 9 -> 9 | 20 -> 18 (4 lost, 2 gained) | 13 -> 11 / 9 -> 10 | 7 -> 9 / 8 -> 5 |
+
+The turns of the later pieces improve a lot where the heading is kept, the placements hardly: across a carry the
+PLACE is still open by the soft radius (12 m sigma), and the first piece is typically 8-10 m off. Tying the pieces together
+raises the share, so near misses (8-11 m against the 8 m bar) became confident: confident wrong answers were added in both
+worlds. The lead's rule (the free world loses <= 2 trials and adds no confident wrong answer) fails: OFF
+(`Terms.gap_heading = 0`, `SOFT_RADIAL = False`; tests pin both and keep the built path working). **What would reopen
+it:** a first piece placed to better than about 4 m - for example by two of the player's keyframes - so that the kept
+heading carries a well-placed piece instead of spreading a near miss; then re-run the three worlds with `--heading`.
+`Gap.move` (the carry vector from the picture) would close the place across the gap; nothing fills it yet.
+
+**Share calibration.** `TEMPER` 1.5 / 2.2 calibrated better (log-loss 0.237 -> 0.194 / 0.165 on seeds 9000-9049, mixed
+worlds) but placed worse (first piece right with the full list 18 -> 10 / 6 of 50): it stays 1.0. Instead the share is
+mapped by `_calibrated`: sigma(1.15 logit(share) - 0.7) (raw 0.5 -> 0.33, 0.7 -> 0.57, 0.9 -> 0.86), then renormalised
+to sum <= 1. Monotone, so the ORDER of the proposals is unchanged (test). Checked against the page's words on the fresh
+seeds 8000-8049 (shipped configuration, both worlds, 600 cases): share >= 0.8 right 51 % (37 cases, ALL with three
+player anchors), 0.5-0.8 75 % (32), 0.2-0.5 31 % (65), below 0.2 3 % (466). So "a guess" below 0.5 holds; "likely"
+at 0.8 does NOT: the misses there are pieces the anchors fix at their middle but that are 8-11 m off in median or bent
+more than 20 deg overall. The share judges each piece at its MIDDLE segment, the bench the whole piece. Next: the share
+over every segment of a piece (one restricted pass, same cost), then refit the map. Until then the page should not use a
+second, stronger word above 0.5.
+
+Also in round 2: at most `MAX_SEGMENTS` = 14 segments per trial (a long real trial gets longer segments: the 3 s cases);
+`ask_next` logs and RAISES a failure (None only means "nothing left to ask"), `showable` may be a callable or (t0, t1)
+windows; proposals hand out plain floats; only `source == "player"` anchors are evidence ("hold" / "draft" are where
+the program drew the route). Cost: the shipped path is the round-1 code plus the segment cap and the map (one thread p50
+447 ms measured before round 2; not re-measured, the owner was playing); with the kept heading on +10-25 % (pool 650 ->
+710 ms p50, two threads, loaded machine). The 3 s real trials were not re-timed either.
+
+## Route solver (2026-12-16, M16 lane `solver`, `localization/route_solve.py`, entry `route_edit.solve`)
+
+The route editor's keyframes ("I was HERE at t") place a recorded route. A route parts at every carry / hook
+(`RouteInput.pieces`); pieces are solved in TIME ORDER and an earlier one never sees a later one (a gap passes on the
+position of the next link only - since round 2 neither a turn nor the trial's scales, see "round 2" below). Per piece: (1) a rigid weighted Procrustes fit (one
+keyframe moves the piece, two fix turn and size); (2) an elastic step in which the route gives way the way dead
+reckoning errs - heading and log-length as random walks, a per-trial turn scale k (heading error = k x counted turn,
+`RouteInput.yaw`) - least squares in DUAL form (the system is as large as the measurements: 2 per keyframe, tether,
+link; the increments come back by suffix sums), Gauss-Newton on the exact rotating model, keyframes / tethers / the
+link robust (Huber). Heading and length are integrated, so a solved route cannot tear, kink or mirror. `strain` per
+sample: the bend within 20 s against the walk the law allows (+ 5 deg), the size against the speed scale, k against
+its prior, in units of STRAIN_Z = 3 sigmas (1 = the limit). Impossible demands are reported (`anchor_conflict` names
+the keyframe that fits least, `gap_too_long`), never absorbed. Pure numpy.
+
+| Constant | Value | Why |
+|---|---|---|
+| HEADING_WALK_DEG2_PER_S / _PER_M / _PER_DEG | 4 / 2.7 / 0.1 | heading audit: 10-25 deg lost per minute (same as `leg_review`); per metre at 1.5 m/s; per counted degree at ~2 200 deg counted per minute (leg_review evidence of 2026-12-15_221311) |
+| HEADING_LAW | "time" ("distance" without `yaw`) | bench: "by turn" beats "by time" in 56 % of trials on both seed sets, below the stop rule's 2/3 (outlook 4.3) |
+| TURN_SCALE_SIGMA | 0.074 | learned turn rate +- 7.4 % (mouse_yaw v5); passed on with the posterior computed with the piece's FULL turn / size sigmas (the rigid fit used the same keyframes: counting them twice made k over-sure) |
+| LENGTH_WALK_PER_M | 2e-4 | ASSUMPTION: ~10 % over 50 m (haste, obstacles, vault lunges) |
+| SPEED_SCALE_SIGMA / LENGTH_SCALE_SIGMA / PIECE_SCALE_SPREAD | 0.05 / 0.15 / 0.05 | strain limit from the simulator's speed error; the size prior is wide because real routes were 16-24 % long (outlook 4.3), so two keyframes can fix a size while one wrong one cannot double it; pieces of a trial differ (ASSUMPTION) |
+| FIRST_TURN_SIGMA_DEG, FIRST_ROBUST / LOST_TURN_SIGMA_DEG, LOST_ROBUST | 20, Cauchy / 1000 (flat), off | round 2, below |
+| ROOM_TURN_SIGMA_DEG / ROOM_SCALE_SIGMA | 3 / 0.03 | room beyond the rigid fit (a walk must not absorb a 40 deg misplacement two keyframes fix) |
+| RIGID_PRIOR_SIGMAS | 0.5 | the reference turn (placement; after a gap the end correction of the piece before) counts like keyframes spread over half their sigma: close keyframes cannot spin a piece |
+| ANCHOR_HUBER / LINK_HUBER / TETHER_HUBER | 3 / 2 / 2 sigmas | one wrong keyframe bends the route a bounded amount and stays visible as a miss |
+| LINK_SIGMA_M, LINK_TOL_M | 2 m (+ how far the previous end can drift), 3 m or 2 sigma of that drift | the end of a piece is an extrapolation from its last keyframe: walk, its turn / size from its keyframes, k (`_end_var`) |
+| tether sigma | `route_objects.sigma_m(0, kind) / sqrt(sure)`; none below APPLY_SURE | the side an object is worked from; NOT sigma_m(walked): its drift term is the elastic walk |
+| JUMP_EVERY_S / JUMP_SIGMA_DEG | 0 (off) / 20 | rare heading jumps as a change-point test (rank-1 Bayes factor per step against the odds of a jump per 40 s): no measurable effect at k <= 5 keyframes, kept OFF |
+| SOLVE_HZ, GN_ITERS, GN_TOL_M | 2 Hz, 20, 1 cm on every NODE | round 2: keyframes lie between nodes (the node grid no longer depends on them); stopping when only the measured points stood still left two close keyframes' pivot turning |
+
+Bench (`tools/bench_route_solve.py`, test arena, every realism switch, one down/carry/hook per trial, turn rate off by
+N(0, 7.4 %), placement +- 2 m / 5 deg, keyframes 2 m rms off; tuned on seeds 1000-1049, scored once on 2000-2049).
+Whole-route median error of walked samples (m), fresh seeds; `any` = k keyframes per piece, `stops` = k generator /
+gate stops of the trial (route_bend's kind):
+
+| k | rigid (`solve_rigid`) | old `route_bend` (stops) | solver | pieces worse than rigid by > 1 m / > 5 m |
+|---|---|---|---|---|
+| any 1 | 21.3 | - | 16.2 | 10 % / 4 % |
+| any 2 | 7.9 | - | 7.1 | 20 % / 5 % |
+| any 3 | 7.9 | - | 4.4 | 7 % / 0 % |
+| any 5 | 6.2 | - | 2.6 | 2 % / 1 % |
+| stops 2 | 18.7 | 19.6 | 14.0 | 23 % / 8 % |
+| stops 3 | 9.7 | 15.6 | 9.4 | 19 % / 6 % |
+| stops 5 | 7.7 | 8.0 | 3.3 | 3 % / 2 % |
+
+One of 5 keyframes per piece 20-40 m wrong: median 2.7 -> 4.0 m (rigid 8.6 m); that keyframe named in 74 %, another
+one in 1 %. Turn scale fitted vs the injected turn-rate error: corr 0.92, median |k - eps| 0.016 against 0.059 for the
+control (another trial's eps). Pieces worse than rigid by > 5 m come mostly from pieces with 1-2 keyframes after a carry
+(a heading jump the keyframes cannot locate, a link to a badly anchored end): not ~0 yet. Latency, one solve per drag
+step, 30 keyframes, laptop at ~45 % load from other lanes: the longest recorded trial (2026-11-10_165507, 1158 s) as the
+page draws it (1500 points) p50 7.9-8.3 ms, p95 9.1-10.6 ms; at full rate (23 158 samples) p95 11-12 ms.
+
+Learning: a placed trial with the player's keyframes is learned from its solved positions (`layout_learning
+._solved_points`): a keyframe on a stop is that stop at full weight; other stops drift from the nearest keyframe of their
+piece (STOP_DRIFT_FRAC, plus how far that keyframe had to be moved), CARRY_TRUST per break, / strain^2 beyond 1;
+keyframes with source "auto" never count. Without keyframes nothing changed (golden test, `tests/test_route_placement.py`).
+
+Case 2026-12-15_221311 (the owner's pins as keyframes): the reference left the last piece 10.1 m from both pins
+because a rigid piece may not change size: counted chord 37.8 m, pinned 58.0 m, (58.0 - 37.8) / 2 = 10.1 m per pin.
+The carry link (72.3 m vs 58.8 m) joins two extrapolations: the end of piece 2 is 65 s past its last pin, the start of
+piece 3 118 m of path before its first. The statuses are complete (downed 288.6 -> carried 294.1 -> hooked 310.1 ->
+injured 329.7; 0.4 m crawled, nothing while carried or hooked); the limit (16.0 s x 3.68 m/s) is consistent; the
+-355 deg counted while hooked lie inside the gap (dropped from `yaw`; in x / y only a constant turn of the piece). The
+short chord is a 38 % size error (beyond anything measured, and real routes erred LONG) or one heading jump of ~43 deg
+inside the stretch (one jump near 409 s can explain it; leg_footage saw -27 deg there, "too little to compare"). This
+session cannot tell the two apart: one more keyframe between 364 and 421 s would. The solver fits both pins (0.1 m)
+and shows strain 2.8 on the piece.
+
+### Route solver, round 2 (2026-12-16): the route must not jump when points are put where they belong
+
+The owner's complaint, reproduced on Coal Tower 2026-12-15_221311 (copy of the session's evidence, the owner's five
+pins): keyframes put ON the solved route moved it by 28.1 m, a 10 m move of the generator at 111 s moved piece 2 (held
+by one keyframe) by 91.5 m, and every piece showed strain 2.8. Causes, each measured separately: (1) priors centred at
+data-dependent fits (the rigid fit of the piece's own keyframes, the translation prior at the rigid start: a 22 m
+different start moved the result 28 m through a 1e-6 weight on a long lever); (2) posterior variances, size and turn
+scale handed from piece to piece (a "trial scale" one edit re-fits: 19.4 m); (3) the carry link pulling a piece the
+player had placed with two keyframes (32.6 m, sim seed 9); (4) keyframes inserted as NODES changed the discretisation
+(1.2-1.7 m per keyframe); (5) Gauss-Newton stopping on the measured points while the rest of a piece still turned. A
+joint MAP smoother over all pieces was built and rejected: its kept-heading chain spread the last piece's 217 deg turn
+back to piece 0 and a 10 m edit moved other pieces 6-10 m.
+
+The solver is now a forward filter with FIXED-CENTRE priors: every prior (turn, size, turn scale, place) is centred at
+the placement, never at a fit or at what the pieces before found; a piece hands on only where it ended (for the link
+of a piece with fewer than LINK_PULLS_BELOW keyframes) and the solved places of objects (tethers). Then the cost each
+piece minimises is a fixed function: a keyframe on its minimum leaves it there. Start-independence checked: the rigid
+start turned by 0.15 rad or sized 5 % changes the result by < 1 mm (one minimum, no branch to stay on; the proposed
+"stay with the last solution" parameter is not needed and was not added).
+
+| Constant | Value | Why |
+|---|---|---|
+| FIRST_TURN_SIGMA_DEG, FIRST_ROBUST | 20 deg, Cauchy | two keyframes 1 m apart (one generator's two visits) must not spin piece 0: a 1 m move swung it 31 m at a Gaussian 60 deg, 7.8 m now; two far keyframes that say 90 deg meet almost no pull (Gaussian 20 deg: 86.6 deg) |
+| LOST_TURN_SIGMA_DEG, LOST_ROBUST, LOST_FOLLOWS | 1000 (flat), off, off | after a carry the heading is lost; 90 deg left two keyframes of such a piece 6-7 m off. Centred at 0, not at the end turn before (it hands nothing on). A Cauchy 15-90 deg helped 1-keyframe rows a little and cost 2-keyframe rows up to 9 points of "worse" (tuning seeds, before and after damping): off |
+| KEPT_HEADING_ON | off | the carry lane's Gap.heading_sigma (14 deg) as a robust prior: tuning seeds, free world, stops 1: -2.1 m of median; fresh seeds: -0.6 m (passes the 1 m ship rule there), but an edit in one piece turned the next by 6.5-6.8 m through it (locality). Built, benched, OFF |
+| GN_MAX_TURN_STEP | 0.5 rad | damping, below |
+| proposals (`Anchor.source == "auto"`, `route_solve._held`) | rule | with two or more of the player's own keyframes in a piece they count nothing; with one they only say where they lie FROM it (a difference measurement: turn and size about that keyframe, all together weighted like one keyframe); without one they are all the piece has. Measured on the merged code: 30 wrong proposals (sigma 4) held a 300 m piece 150 m off against 2-3 exact keyframes, strain 0.6, no Issue. An anchor_conflict names the player's worst-fitting keyframe before any proposal; any of the player's keyframes left beyond 3 sigma (and 1.5 m) means an Issue (tests) |
+| LINK_PULLS_BELOW | 2 | the carry link pulls a piece with 0 or 1 keyframes; with two it is only checked (Link.ok, gap_too_long). 1 or 0: no row improved |
+| MOVE_HUBER | 1.5 sigma | Gap.move (carry vector from the picture), when somebody fills it: robust, it was wrong once in six |
+| CONTINUITY_LEVER (test) | 1.0 | a 1 m move of a keyframe moves no point by more than 1 + R / separation metres (R: distance from the piece's other keyframe); worst over 200 trials 0.87 of it (before: 0.91) |
+
+Stability, worst cases (`tests/test_route_stability.py`; 200 simulated trials with two carries and two keyframes per
+piece, and a synthetic copy of the Coal Tower case; before = the solver of m16/integration):
+
+| property | before | now |
+|---|---|---|
+| idempotence, 1-5 keyframes on the drawn route, sim (worst of 400) | 9.57 m | 0.00 m |
+| idempotence, synthetic Coal Tower | 71.3 m | 0.00 m |
+| idempotence, REAL Coal Tower (40 draws, 0-10 keyframes) | 28.1 m | 0.0 m |
+| 10 m move in one piece -> another piece with two keyframes, sim | 14.1 m | 0.00 m |
+| 10 m generator move in piece 1 -> piece 2 (one keyframe), REAL Coal Tower | 91.5 m | 0.0 m |
+| 1 m move of one keyframe, sim: worst / p95 of the per-trial worst | 10.7 / 5.9 m | 8.2 / 5.8 m |
+| 1 m move of one visit of the 1 m-apart generator, synthetic / real Coal Tower | 198 / 32.6 m | 7.8 / 9.4 m (the lever of two close keyframes: evidence, smooth) |
+| strain per piece, real Coal Tower | 2.8 on every piece | 0.1 / 0.0 / 0.5 |
+
+The owner's 217 deg: on the real case the last piece is turned to 233 deg against 21-27 deg for the others and meets
+both pins within 0.3 m, with and without the kept-heading prior: nothing passes a turn on, the keyframes decide.
+
+Accuracy (the runs and cases of `tools/bench_route_solve.py`; tuned on 1000-1049, scored on 3000-3049 - TWICE, honestly:
+once before and once after the damping fix below, which a 2-seed smoke run of the tuning set found; whole-route median
+m; before = the m16/integration solver; worse = pieces worse than rigid by > 5 m), fresh seeds, world "old":
+
+| k | rigid | before | now | worse > 5 m before / now |
+|---|---|---|---|---|
+| any 1 | 21.3 | 14.8 | 15.3 | 6 % / 7 % |
+| any 2 | 7.2 | 7.7 | 5.4 | 6 % / 1 % |
+| any 3 | 6.5 | 3.8 | 3.6 | 1 % / 0 % |
+| any 5 | 5.6 | 2.6 | 2.4 | 2 % / 1 % |
+| stops 1 | 25.3 | 22.5 | 21.2 | 4 % / 2 % |
+| stops 2 | 16.2 | 13.4 | 11.9 | 6 % / 12 % |
+| stops 3 | 11.0 | 9.0 | 8.2 | 8 % / 5 % |
+| stops 5 | 6.7 | 4.2 | 3.4 | 1 % / 0 % |
+
+Other worlds (before -> now): kept any 1 14.1 -> 14.8, any 2 8.4 -> 5.7, stops 1 16.3 -> 15.2; free any 1 14.9 -> 13.5,
+stops 1 18.6 -> 21.7, any 2 8.0 -> 6.3; scale any 1 21.5 -> 24.5, stops 1 26.3 -> 27.3, any 2 11.6 -> 8.7; from 2 keyframes
+or 3 stops on, every world is better. "Worse than rigid by > 5 m at most 2 %": met at any 2-5 in world "old" (1 %, 0 %,
+1 %) and at 3+ keyframes everywhere; NOT met at one keyframe or 1-2 stops (2-17 % across worlds, stops 2 old 12 %, scale
+any 1 17 %). What those pieces share: a piece after a carry with ONE keyframe has no turn evidence but the link
+inequality - inside the killer's limit its turn is a flat valley. Rigid keeps the placement's turn (the simulator's
+carries mostly leave it right), the round-1 solver handed the previous piece's end turn on - exactly what made one edit
+swing the next piece (91.5 m on the real case). Stability won (M16 rule: the route must not jump); with one keyframe
+the page says "one more keyframe here would settle it".
+
+GN_MAX_TURN_STEP = 0.5 rad (damping): in that flat valley a full Gauss-Newton step with a pulling link spun a piece by
+40 rad and threw it 800 m off (tuning seeds 1000 / 1001, world "scale", one keyframe: medians of 422-641 m in the
+smoke run, hidden in the medians of 50 seeds). Damped, the 1-keyframe rows of the fresh set moved any 1 17.0 -> 15.3,
+stops 1 21.8 -> 21.2, worse 12 % -> 7 % and 17 % -> 2 %. A piece without keyframes is centred where it follows on
+(the end before plus the recorded offset); one WITH keyframes keeps the placement as its (1e-6) place centre - centred
+at the end before, the flat valley let that weight swing a 1-keyframe piece 12 m with an edit before it.
+A Gaussian 180 deg instead of flat would make the valley unique, but moved that piece 2.2 m and failed the misplaced-
+truth tests: flat stays.
+
+Latency, the longest recorded trial (2026-11-10_165507, 1158 s, three pieces) as the page draws it (1500 points),
+30 keyframes, one drag step, laptop shared with other lanes: cold p50 10-11 ms, p95 12-16 ms; ``warm=<last Solved>``:
+drag in piece 0 p95 4.9-6.9 ms, in piece 1 p95 7.5-7.9 ms (it re-solves piece 2 too: that one has fewer than two
+keyframes, its link pulls); a keyframe inside a gap 0.2 ms. At full rate (23 158 samples) warm p95 9.6 / 13.5 ms. Warm reuses the pieces before the change, any later piece whose own inputs are unchanged and
+the object grouping: bit-identical to a cold solve (test).
+
+### Route solver, round 3 (2026-12-16): one vote per free motion, guards, whose word a keyframe is
+
+The lead checked round 2 with inputs its simulator does not make (scratch `stay2.py`: 80 m map, exact shape, pieces
+turned at random; `stay.py`: wide walks, sizes 0.65-1.5) and found two faults. (A) The placement's turn argued with two
+exact keyframes: size right, 2 keyframes per piece, error p90 17.3 m where the rigid answer is exact. (B) It could fly
+apart: pins put on the drawn route moved it by p95 42.8 m, worst 220 m (809 / 1870 m in the lead's run), keyframes
+missed by up to 17 m. One cause under all of it: when two votes act on ONE free motion (the turn of a piece held by
+one keyframe, or by two close ones) and disagree by a hair, the cheapest compromise is to BEND the free stretch of
+walk beyond the keyframes. A pin that later ended one of the votes released the bend: the route moved where nobody
+touched it. Each vote below was found that way, measured, and given exactly one job.
+
+| Constant / rule | Value | Why |
+|---|---|---|
+| piece 0's turn: a CHORD vote, not a start-heading prior (FIRST_TURN_SIGMA_DEG, CHORD_HUBER; FIRST_ROBUST removed) | sigma chord x tan(20 deg), Huber 2 | a prior on the start heading bent the stretch before the first keyframe (lead's p90 17 m) |
+| TURN_KEYS_M | (1.5, 4.0) m, smoothstep | the vote fades while the keyframes learn to tell the turn: their largest distance, on the map AND along the route. (4, 12): exact pairs 4-7 m apart stayed off (p90 0.48 m); never voting: Coal Tower swung 111 m; always: p90 23.9 m |
+| CHORD_LOCAL, CHORD_MIN_M | on, 60 m | with keyframes the chord is centred on them: from the free start, a vote that argued with the 1 m pair bent 111 s of free walk (a pin: 1.5 m); 10 m long it held only the loop between the two visits (a 1 m drag of one visit: 25 m). Hard case at 10 / 40 / 60 / 120 m: idempotence 0.59 / 0.52 / 0.49 / 0.50 m, 1 m visit 25 / 5.2 / 3.6 / 2.9 m (chosen on the test case: say so) |
+| place prior beside a keyframe | its centre follows the solution | a 2-D vote on a 1-D freedom: at 1000 m it still bent 180 s of free walk by 8 deg when the placement's start lay a few hundred metres off (35 m) |
+| turn prior beside a keyframe | its centre follows the solution | flat (1000 deg) it still bent 146 s by 0.2 deg (0.8 m), and against the link's hinge beside one keyframe 0.9 m. With no other vote the piece keeps the turn it started from (the prior's) |
+| the carry link (LINK_PULLS_BELOW removed; LINK_TURN_ONLY) | pulls while the keyframes cannot tell the turn (same fade); beside keyframes a TURN-ONLY hinge | counting keyframes (2+: no pull) let a pin 1 s beside the only keyframe drop the link: 177-220 m. A 2-D hinge on the start bent the free walk when the circle was out of reach of a turn (5-17 m); a fixed bearing broke locality (piece 1 of the hard case swung 14 m with a generator of piece 0). The turn-only hinge counts only the part across the radius from the keyframes, beyond what the limit leaves, and nothing inside the circle. Switch off: same accuracy on tuning seeds |
+| starts | the rigid fit with and without the piece's own size (the cheaper); with keyframes too close to tell the turn also a start at the prior's turn and one turned toward the link; the cheapest end wins, a tie keeps the first | two keyframes 1 m apart gave a Procrustes turn 44 deg off and a minimum 177 m away |
+| GN_BACKTRACK | 6 halvings | the full cost (walk, priors, robust measurements) must fall at every step, or Gauss-Newton stops |
+| FALLBACK_ON_MISS, Issue `rigid_fallback` | on | a result that costs more than the rigid fit, or misses a player's keyframe by more than 3 sigma (and 1.5 m) that the rigid fit meets, is replaced by the rigid fit and says so ("This piece could not bend to its keyframes; it is shown placed as a whole."). Without the miss rule, stay.py missed keyframes by up to 104 m |
+| GIVES_WAY, YIELD_HUBER | ("hold", "draft"), 1 sigma | `Anchor.source` (contract): "hold" and "draft" lie where the PROGRAM drew the route - they hold it like a firm point and count for rule A like the player's, but give way: Huber at 1 sigma, never named in an anchor_conflict, and if a player's keyframe is still missed by more than 3 sigma the piece is solved again without them (test) |
+| walk terms of a step of no length | 0 | 0/0 made the cost NaN, and a NaN cost made the line search and the fallback comparisons silently false |
+
+Before / after (the lead's scripts, copies in the solver lane's scratch folder):
+
+| check | round 2 | round 3 |
+|---|---|---|
+| stay.py, pins on the drawn route: median / p95 / worst | 0.13 / 42.84 / 220 m | 0.00 / 0.00 / 0.00 m |
+| stay.py, keyframe misses: worst; unreported | 4.02 m; - | 1.07 m; none |
+| stay.py, 10 m edit -> other pieces with 2+ keyframes | 0.00 m (60 of 60) | 0.00 m (60 of 60) |
+| stay2.py, size right, +-180 deg, 2 keyframes: error p90 | 17.31 m | 0.00 m |
+| stay2.py, size right, +-180 deg, 3 keyframes: error p90 | 2.37 m | 0.00 m |
+| stay2.py, size 1.5, 2 keyframes: pins move worst / keyframe miss worst | 28.5 / 16.97 m | 0.17 / 0.40 m |
+| sim, 100 trials: idempotence / 1 m move worst / lever ratio / locality | 0.00 / 8.2 / 0.86 / 0.00 m | 0.00 / 7.05 / 0.86 / 0.00 m |
+| synthetic hard case: idempotence (12 test draws; 20 draws) / 1 m of one visit | 0.00 m / 7.8 m (with the 20 deg start prior) | 0.49 m; 0.52 m / 3.6 m |
+| real Coal Tower copy: idempotence (40 draws) / 10 m generator -> piece 2 / 1 m move | 0.0 / 0.0 / - | 0.0 / 0.0 / 2.6 m |
+
+The hard case's 0.5 m is rule A, not a fault: its piece 0 is held by one generator's two visits 1 m apart, which
+cannot tell a turn, so the placement's vote holds it and misses each visit by 0.15 m. A pin far enough away tells the
+turn, the vote ends, and the free end 110 s beyond the pair turns by about 0.2 deg: the player sees the far end of
+that piece move about half a metre and the keyframes not at all.
+
+Accuracy, scored ONCE on fresh seeds 4000-4049 (`cmp.py`, the runs of `tools/bench_route_solve.py`; whole-route
+median m; round 2 = the m16/integration solver), bar: nothing worse than round 2 by more than 0.5 m:
+
+| case | old r2 / r3 | kept r2 / r3 | free r2 / r3 | scale r2 / r3 |
+|---|---|---|---|---|
+| any 1 | 19.3 / 16.0 | 13.3 / 12.9 | 15.9 / 15.4 | 24.2 / 20.9 |
+| any 2 | 5.1 / 5.4 | **5.0 / 5.8** | **5.6 / 6.3** | **8.4 / 9.7** |
+| any 3 | 3.6 / 3.7 | 3.6 / 3.8 | 3.9 / 4.0 | 5.0 / 4.7 |
+| any 5 | 2.2 / 2.2 | 2.4 / 2.4 | 2.3 / 2.3 | 2.4 / 2.5 |
+| stops 1 | 23.7 / 22.6 | 16.6 / 15.2 | 21.1 / 21.1 | 27.6 / 25.2 |
+| stops 2 | 13.6 / 13.4 | 12.8 / 11.6 | 13.3 / 13.4 | 17.7 / 17.7 |
+| stops 3 | 7.4 / 7.3 | 7.4 / 7.6 | 7.9 / 8.1 | 11.7 / 11.8 |
+| stops 5 | 3.3 / 3.5 | 3.4 / 3.4 | 3.4 / 3.6 | 4.3 / 4.1 |
+
+The bar is MISSED in "any 2" in three worlds (+0.7 to +1.3 m). On the tuning seeds (1000-1049, world scale) the same
+row is 7.9 / 9.1 m, and 8.2 m with a vote that never fades (TURN_KEYS_M at 1e6 m): most of the loss is rule A itself -
+the simulator's placement turn is close to the truth, so its vote helped wherever two keyframes sit in one piece; the
+turn-only link is not it (9.1 m either way). Rule A was asked for (exact keyframes must give the rigid answer); the
+trade is the lead's call.
+
+Latency (`latency_real.py`, the longest recorded trial, 30 keyframes, one drag step; same script and laptop for both):
+drawn route (1500 points) cold p50 / p95 18.3 / 23.3 -> 33.4 / 43.4 ms, warm last piece 0.3 / 0.5 -> 0.3 / 0.6 ms; full
+rate cold 25 / 30 -> 41 / 47 ms, warm first piece 11.7 / 14.1 -> 18.3 / 25.1 ms, warm middle 15.2 / 21.4 -> 25.0 / 29.9 ms.
+The cost of the guards (a cost evaluation per step, backtracking, extra starts beside close keyframes); every drag stays
+under 50 ms p95. (Round 2's own numbers above came from a different script.)
+
 ## Simulator benchmarks (2026-11-10, round 2; before = round-1 code 4f5c871 with the same simulator and bench)
 Outline columns: runs (of 20) whose dot was ever within 5 m of the truth, median [p25-p75] time when
 it first was; "settled" = from then on >= 80 % of samples within 5 m; FALSE-LOCKED = LOCKED samples

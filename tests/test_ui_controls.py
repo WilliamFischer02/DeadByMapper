@@ -190,8 +190,10 @@ def test_route_view_starts_placed_then_suggested_then_centred():
     assert centred["when"].startswith("Today ")
     sug = route_view(_route(suggestion=(30.0, 60.0, 370.0), suggestion_confidence=0.55), arena)
     assert sug["origin"] == "suggestion"
-    assert sug["start"] == {"x0": 30.0, "y0": 60.0, "psi": 10.0, "scale": 1.0, "pins": []}
-    assert sug["confidenceWord"] == "a rough guess"
+    assert sug["start"] == {
+        "x0": 30.0, "y0": 60.0, "psi": 10.0, "scale": 1.0, "pins": [], "anchors": [], "joins": [], "splits": []
+    }  # fmt: skip
+    assert sug["confidenceWord"] == "a guess"
     placed = route_view(_route(suggestion=(1.0, 2.0, 3.0), placed=(20.0, 75.0, 35.0)), arena)
     assert placed["state"] == "placed" and placed["origin"] == "placed" and placed["start"]["psi"] == 35.0
     auto = route_view(_route(auto_placed=True, suggestion=(1.0, 2.0, 3.0), suggestion_confidence=0.9), arena)
@@ -808,8 +810,10 @@ def test_routes_page_lists_and_places_through_learning_placement(qt, live, fake_
         60.0,
         10.0,
     )  # the suggestion
-    placer.turnBy(90)  # turning keeps the centroid where it is
-    assert placer.property("psi") == 100.0
+    placer.setProperty("sel", "route")
+    _pump(qt, bridge, 1)
+    placer.turnTo(100)  # a typed turn, about the route's middle
+    assert _wait(qt, bridge, lambda: placer.property("psi") == pytest.approx(100.0))
     view = bridge.routeMap("test_realm.test_arena")
     assert view["map"]["name"] == "Test Arena" and len(view["gens"]) > 0
     bridge.placeRoute("s2", 0, 31.5, 61.0, 100.0)

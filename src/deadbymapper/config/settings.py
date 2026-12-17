@@ -83,6 +83,7 @@ class UiSettings(_Base):
     map_tiles: bool = True
     # The pane zooms in (1.6x, centred on the dot) while a LOCKED dot is shown (docs/UI_DESIGN.md "Zoom on lock").
     lock_zoom: bool = True
+    routes_hint_done: bool = False  # the Routes page's first-use hint was followed or put away once
     # How the map is drawn on the Maps page and the pane: "3d" (seen from the south, tilted; our own meshes,
     # docs/UI_DESIGN.md "3-D map") or "2d" (top-down). A plain string like pane_mode: an unknown value is "3d"
     # in the UI and never invalidates the settings file; a file that says "2d" keeps it.

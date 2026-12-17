@@ -52,7 +52,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
 from deadbymapper.localization import leg_review as lr  # noqa: E402
-from deadbymapper.localization.route_bend import Pin  # noqa: E402
+from deadbymapper.localization.old_labels import Pin  # noqa: E402
 from deadbymapper.sim.learning_sim import track_from_sim  # noqa: E402
 from deadbymapper.sim.simulator import Realism, TrialPlan, run_trial_scenario  # noqa: E402
 from deadbymapper.world.map_registry import MapRegistry  # noqa: E402

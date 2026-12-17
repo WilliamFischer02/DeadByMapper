@@ -15,6 +15,35 @@ what's next, what we need from the user. Details go in DECISIONS.md, ROADMAP.md 
 
 ---
 
+## 2026-12-16 (evening) - M16 - the route editor: keyframes bend a route, one generator per generator, the best guess first
+**Asked:** finer, independent controls ("mesh warp"), keyframes, no artifacted routes, the distance of a carry, automatic placement from the
+generators, gates on walls and at most two, one generator whichever side it is worked on, live and after. Plus research on what comes next.
+**State:** merged on `m16/integration`; test count, build and install in the top line of CLAUDE.md's packaging row once done.
+**Changed:**
+- Contract: `localization/route_edit.py` (Anchor with `source`, Gap, Question, Solved, Issue). Solver: `route_solve.py`. A route is in pieces that
+  part at every carry / hook; two exact keyframes decide a piece.
+- `route_objects.py` + `match_model._visit / _retether`: visits grouped into generators / gates, live and after. Reviewed on footage: 0 wrong of 13
+  new merges, 1 missed; more than 7 generators 1 -> 0 trials, more than 2 gates 1 -> 0.
+- `route_autoplace.py`: proposals and "which moment to ask next". `carry_motion.py`: how far a carry can go (median 10 m, p90 22 m).
+- The page: `ui/route_editor.py`, `RoutePlacer.qml`, `RouteInspector.qml`, `RouteGuide.qml`; drafts on disk; undo / redo; "Help me place it".
+- Learning takes only the player's own points; an accepted guess counts half and never makes a spot alone.
+**Measured (simulation unless said):** pinning a route where it is drawn moves it 0.00 m (worst 0.17 m; round 1: 28.5 m, 59 m on a real copy); wrong guess
+against two exact keyframes 150 m -> 0 m; whole-route median with 1 / 2 / 3 / 5 random keyframes 16 / 5-6 / 4 / 2.4 m. Automatic placement: all pieces right in
+8 % without a keyframe, 36 % with three; 0 of 44 real trials are more than "a guess". It is a start for the player, not an answer.
+**Not good / open:**
+- Two keyframes on a WHOLE route are 0.7-1.3 m worse than in solver round 2 in three of four simulated worlds: accepted, the alternative is a guess that
+  argues with the player.
+- Dragging a whole route or a piece is 15-25 ms per step on long routes (goal 16).
+- Two saves of one route of which ONE fails can restore the wrong "unsaved" state until the list is read again (nothing is lost; `_take_saves` pairs by
+  order, not by number). "Take off the map" is not ordered against a save still on its way.
+- The share above 0.8 was right in 51 % of cases: never use a stronger word than "a guess" before it is judged over the whole piece.
+- The kept heading across a carry is built and OFF in solver and placer. Carry round 2 (`m16/carry` 171ead7, a learned carry vector) is NOT merged: no
+  quality gate works, one trial of six gets worse.
+- `route_bend.py` lives on only for `leg_review` / `leg_footage` (removing it is a learner version bump).
+**Next (in order):** the owner places 2-3 routes with keyframes -> compare with the simulation; a truth ledger from keyframes placed with the route hidden;
+exit-gate icons from the footage AFTER the trial under the review's conditions (DECISIONS); a learned matcher (its weights need the owner's OK).
+**Needs from the user:** two or three keyframes per piece on a route that used to go wrong.
+
 ## 2026-12-16 (night) - M14 - recorder without the app, finds without keys, 3-D map, and what can pin the player at all
 **Asked:** a pinpoint all match, 3-D, training bars, small windows, projection of the view onto the map, automatic checkpoints and route
 fitting, an independent recorder, many research agents, then an optimisation round. Owner opens / closes the app on request.

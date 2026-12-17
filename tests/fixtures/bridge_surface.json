@@ -131,6 +131,12 @@
     "access": "Public",
     "kind": "Signal",
     "returns": "void",
+    "sig": "quitAskChanged()"
+   },
+   {
+    "access": "Public",
+    "kind": "Signal",
+    "returns": "void",
     "sig": "underlayChanged()"
    },
    {
@@ -291,6 +297,18 @@
    },
    {
     "access": "Public",
+    "kind": "Signal",
+    "returns": "void",
+    "sig": "editSeqChanged()"
+   },
+   {
+    "access": "Public",
+    "kind": "Signal",
+    "returns": "void",
+    "sig": "routesHintChanged()"
+   },
+   {
+    "access": "Public",
     "kind": "Slot",
     "returns": "void",
     "sig": "refresh()"
@@ -431,6 +449,12 @@
     "access": "Public",
     "kind": "Slot",
     "returns": "void",
+    "sig": "answerQuit(QString)"
+   },
+   {
+    "access": "Public",
+    "kind": "Slot",
+    "returns": "void",
     "sig": "dismissPane()"
    },
    {
@@ -485,6 +509,24 @@
     "access": "Public",
     "kind": "Slot",
     "returns": "QVariantMap",
+    "sig": "routeEdit(QString,QString,QVariantMap)"
+   },
+   {
+    "access": "Public",
+    "kind": "Slot",
+    "returns": "void",
+    "sig": "saveRoute(QString)"
+   },
+   {
+    "access": "Public",
+    "kind": "Slot",
+    "returns": "void",
+    "sig": "setRoutesHintDone(bool)"
+   },
+   {
+    "access": "Public",
+    "kind": "Slot",
+    "returns": "QVariantMap",
     "sig": "routeMap(QString)"
    },
    {
@@ -534,12 +576,6 @@
     "kind": "Slot",
     "returns": "void",
     "sig": "stepPlayback(int)"
-   },
-   {
-    "access": "Public",
-    "kind": "Slot",
-    "returns": "QVariantMap",
-    "sig": "bendRoute(QString,double,double,double,double,QVariantList)"
    },
    {
     "access": "Public",
@@ -679,6 +715,18 @@
     "constant": true,
     "notify": "",
     "type": "double",
+    "writable": false
+   },
+   "editDirty": {
+    "constant": false,
+    "notify": "editSeqChanged()",
+    "type": "QVariantList",
+    "writable": false
+   },
+   "editSeq": {
+    "constant": false,
+    "notify": "editSeqChanged()",
+    "type": "int",
     "writable": false
    },
    "floorHotkey": {
@@ -963,6 +1011,12 @@
     "type": "QVariantMap",
     "writable": false
    },
+   "quitAsk": {
+    "constant": false,
+    "notify": "quitAskChanged()",
+    "type": "int",
+    "writable": false
+   },
    "quitting": {
     "constant": false,
     "notify": "quittingChanged()",
@@ -979,6 +1033,12 @@
     "constant": false,
     "notify": "routesChanged()",
     "type": "QVariantMap",
+    "writable": false
+   },
+   "routesHintDone": {
+    "constant": false,
+    "notify": "routesHintChanged()",
+    "type": "bool",
     "writable": false
    },
    "showDashboardInMatch": {
@@ -1026,6 +1086,8 @@
    "discovered": "a33001dee7a38fe1",
    "dpcMax": "d84bdb34d4eeef40",
    "dpcMin": "9fca51987c96ba92",
+   "editDirty": "4f53cda18c2baa0c",
+   "editSeq": "5feceb66ffc86f38",
    "floorHotkey": "171f17c69e8dd84e",
    "footageOptions": "1de4e88c0c55c234",
    "frameProvider": "fcbcf165908dd18a",
@@ -1073,9 +1135,11 @@
    "player": "670c6cbcdac48fb8",
    "playing": "fcbcf165908dd18a",
    "quality": "78911ec507b0d0dd",
+   "quitAsk": "5feceb66ffc86f38",
    "quitting": "fcbcf165908dd18a",
    "regions": "99aebaa803851c14",
    "routes": "a07373d5692a9864",
+   "routesHintDone": "fcbcf165908dd18a",
    "showDashboardInMatch": "b5bea41b6c623f7c",
    "terror": "7410be1a1dec3ea0",
    "trail": "4f53cda18c2baa0c",
@@ -1099,6 +1163,8 @@
    "discovered": "0b5dd386cddd6ab4",
    "dpcMax": "d84bdb34d4eeef40",
    "dpcMin": "9fca51987c96ba92",
+   "editDirty": "4f53cda18c2baa0c",
+   "editSeq": "5feceb66ffc86f38",
    "floorHotkey": "171f17c69e8dd84e",
    "footageOptions": "1de4e88c0c55c234",
    "frameProvider": "fcbcf165908dd18a",
@@ -1146,9 +1212,11 @@
    "player": "8ffd27487deefb81",
    "playing": "fcbcf165908dd18a",
    "quality": "a0c3e7267b533cbc",
+   "quitAsk": "5feceb66ffc86f38",
    "quitting": "fcbcf165908dd18a",
    "regions": "4f53cda18c2baa0c",
    "routes": "a07373d5692a9864",
+   "routesHintDone": "fcbcf165908dd18a",
    "showDashboardInMatch": "b5bea41b6c623f7c",
    "terror": "7410be1a1dec3ea0",
    "trail": "4f53cda18c2baa0c",
@@ -1172,6 +1240,8 @@
    "discovered": "b9e1a964e8e37bda",
    "dpcMax": "d84bdb34d4eeef40",
    "dpcMin": "9fca51987c96ba92",
+   "editDirty": "4f53cda18c2baa0c",
+   "editSeq": "5feceb66ffc86f38",
    "floorHotkey": "171f17c69e8dd84e",
    "footageOptions": "1de4e88c0c55c234",
    "frameProvider": "fcbcf165908dd18a",
@@ -1219,9 +1289,11 @@
    "player": "9f5f3c375a7331d7",
    "playing": "fcbcf165908dd18a",
    "quality": "7b261a267850231d",
+   "quitAsk": "5feceb66ffc86f38",
    "quitting": "fcbcf165908dd18a",
    "regions": "4f53cda18c2baa0c",
    "routes": "a07373d5692a9864",
+   "routesHintDone": "fcbcf165908dd18a",
    "showDashboardInMatch": "b5bea41b6c623f7c",
    "terror": "2512cd5577c10e74",
    "trail": "e1a49f8bf7e02b35",
@@ -1245,6 +1317,8 @@
    "discovered": "bf3e09fc0fd8bbae",
    "dpcMax": "d84bdb34d4eeef40",
    "dpcMin": "9fca51987c96ba92",
+   "editDirty": "4f53cda18c2baa0c",
+   "editSeq": "5feceb66ffc86f38",
    "floorHotkey": "171f17c69e8dd84e",
    "footageOptions": "1de4e88c0c55c234",
    "frameProvider": "fcbcf165908dd18a",
@@ -1292,9 +1366,11 @@
    "player": "ae419fd8b54c0db6",
    "playing": "fcbcf165908dd18a",
    "quality": "67259b6dd7ad2d47",
+   "quitAsk": "5feceb66ffc86f38",
    "quitting": "fcbcf165908dd18a",
    "regions": "4f53cda18c2baa0c",
    "routes": "a07373d5692a9864",
+   "routesHintDone": "fcbcf165908dd18a",
    "showDashboardInMatch": "b5bea41b6c623f7c",
    "terror": "510a2cddf95bed2f",
    "trail": "3faa8b732eeda962",
@@ -1318,6 +1394,8 @@
    "discovered": "a33001dee7a38fe1",
    "dpcMax": "d84bdb34d4eeef40",
    "dpcMin": "9fca51987c96ba92",
+   "editDirty": "4f53cda18c2baa0c",
+   "editSeq": "5feceb66ffc86f38",
    "floorHotkey": "171f17c69e8dd84e",
    "footageOptions": "1de4e88c0c55c234",
    "frameProvider": "fcbcf165908dd18a",
@@ -1365,9 +1443,11 @@
    "player": "5f07bc6208fd45dc",
    "playing": "fcbcf165908dd18a",
    "quality": "bd81dfc65234be7c",
+   "quitAsk": "5feceb66ffc86f38",
    "quitting": "fcbcf165908dd18a",
    "regions": "4f53cda18c2baa0c",
    "routes": "a07373d5692a9864",
+   "routesHintDone": "fcbcf165908dd18a",
    "showDashboardInMatch": "b5bea41b6c623f7c",
    "terror": "7410be1a1dec3ea0",
    "trail": "4f53cda18c2baa0c",
@@ -1391,6 +1471,8 @@
    "discovered": "ac6c8eeac47b06ea",
    "dpcMax": "d84bdb34d4eeef40",
    "dpcMin": "9fca51987c96ba92",
+   "editDirty": "4f53cda18c2baa0c",
+   "editSeq": "5feceb66ffc86f38",
    "floorHotkey": "171f17c69e8dd84e",
    "footageOptions": "1de4e88c0c55c234",
    "frameProvider": "fcbcf165908dd18a",
@@ -1438,16 +1520,17 @@
    "player": "ae419fd8b54c0db6",
    "playing": "fcbcf165908dd18a",
    "quality": "c97ea5628600ff23",
+   "quitAsk": "5feceb66ffc86f38",
    "quitting": "fcbcf165908dd18a",
    "regions": "4f53cda18c2baa0c",
    "routes": "a07373d5692a9864",
+   "routesHintDone": "fcbcf165908dd18a",
    "showDashboardInMatch": "b5bea41b6c623f7c",
    "terror": "7410be1a1dec3ea0",
    "trail": "9a74fe3b8a62dfe0",
    "underlay": "44136fa355b3678a"
   },
   "slots": {
-   "bendRoute(unknown)": "ad2c8db90d603243",
    "checkPlacement(unknown)": "3455af0a9d897e3a",
    "map3dFor(arena,0,0)": "0417fd5bbab00b4c",
    "map3dFor(none)": "dc5ce97e1c051c81",

@@ -23,7 +23,7 @@ Item {
     // layer at 1:1 does (as the inset and PageScroll); the hardware backends clip by themselves
     // (and as the pane's inset: its soft area reaches past the small box). A software layer has no alpha: the inset gets
     // an opaque backing in the inset frame's colour there (offscreen QA only)
-    readonly property bool softLayer: GraphicsInfo.api === GraphicsInfo.Software && (inset || zt > 0) && Screen.devicePixelRatio === 1
+    readonly property bool softLayer: GraphicsInfo.api === GraphicsInfo.Software && (inset || zt > 0 || userZoom > 1) && Screen.devicePixelRatio === 1
     layer.enabled: softLayer
 
     property bool live: true
@@ -87,11 +87,16 @@ Item {
     // ... and, only while a LOCKED dot is shown, a little closer (docs/UI_DESIGN.md "Zoom on lock"):
     // `zoom` eases 1 -> zoomK, the view centres on the player (a dead-zone camera that re-centres only
     // when the player leaves the middle of the view) and never shows space beyond the map's border.
-    readonly property real s: s0 * zoom
+    // the Routes editor's own zoom and pan (never live): `userZoom` x the fit, centred on (userCX, userCY) metres -
+    // the view is recomputed (strokes stay 1 px, text is laid out at its size), never a bitmap zoom
+    property real userZoom: 1
+    property real userCX: mapW / 2
+    property real userCY: mapH / 2
+    readonly property real s: s0 * (live ? zoom : userZoom)
     readonly property real sy: s * squash
     readonly property real zt: zoomK > 1 ? Math.max(0, Math.min(1, (zoom - 1) / (zoomK - 1))) : 0
-    readonly property real viewCX: (mapW / 2) * (1 - zt) + camX * zt
-    readonly property real viewCY: (mapH / 2) * (1 - zt) + camY * zt
+    readonly property real viewCX: !live && userZoom > 1 ? userCX : (mapW / 2) * (1 - zt) + camX * zt
+    readonly property real viewCY: !live && userZoom > 1 ? userCY : (mapH / 2) * (1 - zt) + camY * zt
     readonly property real ox: Math.round(axisOrigin(width, fitW, viewCX, s))
     // in 3-D the drawing starts e3y above the map's 0 (the heights of whatever stands at its top edge)
     readonly property real oy: Math.round(axisOrigin(height, fitH + e3y, viewCY + e3y, sy) + e3y * sy)
@@ -325,7 +330,7 @@ Item {
         return out
     }
 
-    Rectangle { anchors.fill: parent; visible: cv.inset && cv.softLayer; color: theme.paneBase }
+    Rectangle { anchors.fill: parent; visible: (cv.inset || !cv.live) && cv.softLayer; color: cv.inset ? theme.paneBase : theme.bg }
 
     // ------------------------------------------------------------ tap-to-fix ("I am here")
     MouseArea {
@@ -525,11 +530,13 @@ Item {
 
     // scale bar on a small dark backing (legible over any scene behind; map labels use the same backing)
     Item {
+        id: scaleBar
         visible: cv.hasMap && !cv.inset
         x: cv.ox + 4
         y: Math.round(cv.oy + cv.fitH * cv.sy) - Math.round(22 * cv.k)
+        width: Math.round(8 * cv.s) + scaleTxt.implicitWidth + 17
         Rectangle {
-            width: Math.round(8 * cv.s) + scaleTxt.implicitWidth + 17; height: Math.round(18 * cv.k)
+            width: scaleBar.width; height: Math.round(18 * cv.k)
             radius: 4
             color: theme.onLight
             opacity: 0.7
@@ -551,19 +558,41 @@ Item {
     // the places the host draws on top of this map (`hostPlaces`, the Routes page: pallet / vault / basement)
     property var hostPlaces: []
     Item {
+        id: legendBox
         objectName: "refLegend"
-        visible: cv.legendInside && (cv.refShown || cv.hostPlaces.length > 0)
-        width: legendRow.width + 12; height: Math.round(18 * cv.k)
-        x: Math.round(cv.ox + cv.fitW * cv.s) - width - 4
-        y: Math.round(cv.oy + cv.fitH * cv.sy) - Math.round(22 * cv.k)
+        // right-aligned beside the scale bar, one line; where that line does not fit, its two parts stack (the
+        // places above the reference words); on a map too narrow for either part it is left out (never over the route)
+        readonly property real gap: Math.round(10 * cv.k)
+        // from the conditions, never from `visible` (a child's visible follows this box's: a loop)
+        readonly property real placeW: cv.hostPlaces.length > 0 ? placeLegend.width : 0
+        readonly property real refW: cv.refShown ? refLegend.width : 0
+        readonly property real lineW: placeW + refW + (placeW > 0 && refW > 0 ? gap : 0)
+        readonly property real roomW: Math.round(cv.ox + cv.fitW * cv.s) - 4 - (scaleBar.x + scaleBar.width + 6) - 12
+        readonly property bool stacked: lineW > roomW
+        readonly property real boxW: stacked ? Math.max(placeW, refW) : lineW
+        readonly property real rightX: Math.round(cv.ox + cv.fitW * cv.s) - width - 4
+        readonly property bool besideBar: rightX >= scaleBar.x + scaleBar.width + 6
+        visible: cv.legendInside && (cv.refShown || cv.hostPlaces.length > 0) && besideBar
+        width: boxW + 12
+        height: stacked && placeW > 0 && refW > 0 ? Math.round(34 * cv.k) : Math.round(18 * cv.k)
+        x: rightX
+        y: Math.round(cv.oy + cv.fitH * cv.sy) - Math.round(4 * cv.k) - height
         Rectangle { anchors.fill: parent; radius: 4; color: theme.mapLabelBack }
-        Row {
-            id: legendRow
+        PlaceLegend {
+            id: placeLegend
+            objectName: "mapPlaceLegend"
+            visible: cv.hostPlaces.length > 0
+            kinds: cv.hostPlaces
+            k: cv.k
             x: 6
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: Math.round(10 * cv.k)
-            PlaceLegend { objectName: "mapPlaceLegend"; visible: cv.hostPlaces.length > 0; kinds: cv.hostPlaces; k: cv.k }
-            RefLegend { visible: cv.refShown; k: cv.k }
+            y: Math.round(cv.k)
+        }
+        RefLegend {
+            id: refLegend
+            visible: cv.refShown
+            k: cv.k
+            x: legendBox.stacked || legendBox.placeW === 0 ? 6 : 6 + legendBox.placeW + legendBox.gap
+            y: legendBox.stacked && legendBox.placeW > 0 ? Math.round(17 * cv.k) : Math.round(cv.k)
         }
     }
 
