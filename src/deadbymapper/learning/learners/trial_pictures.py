@@ -5,7 +5,8 @@ outlive the video anyway (they are evidence), but until this learner NOTHING tha
 recognising the fixed buildings needs exactly that, across trials that may lie months apart.
 
 Per trial one zip of small WebP pictures (``WIDTH`` px wide, the shape of the frame kept), named by their time
-(``<ms since the trial's start>.webp``): one per ``MOVING_S`` while a movement key is held, else one per ``STILL_S``, each the frame with the slowest camera of its second or so (a blurred picture is worth nothing). The recipe is the one
+(``<ms since the trial's start>.webp``): one per ``MOVING_S`` while a movement key is held, else one per ``STILL_S``,
+each the frame with the slowest camera of its second or so (a blurred picture is worth nothing). The recipe is the one
 the cross-trial search was measured with (docs/research/2026-12-16/fixed_places.md section 1: 1 picture/s, 640 px).
 Time is enough to place a picture on the route: the trial's route and statuses are evidence of their own.
 
