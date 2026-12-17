@@ -57,6 +57,11 @@ def map_training(maps: list[MapData], progress: tuple[MapProgress, ...], turn_ro
     return {inp.map_id: readiness_dict(readiness(inp, pace)) for inp in training_inputs(maps, progress, turn_rough)}
 
 
+def _has_video(session_dir: Path) -> bool:
+    """Any stored video segment: the first one may be gone (the recorder drops idle menu segments)."""
+    return any(p.suffix in (".mp4", ".mkv") for p in session_dir.glob("frames_*"))
+
+
 def route_sources(
     progress: tuple[MapProgress, ...], labels_dir: Path | None, recordings_dir: Path | None
 ) -> tuple[dict[str, int], dict[str, tuple[str, ...]]]:
@@ -94,7 +99,7 @@ def route_sources(
         if session not in media:
             try:
                 d = recordings_dir / session if recordings_dir is not None else None
-                media[session] = bool(d) and any(p.suffix in (".mp4", ".mkv") for p in d.glob("frames_*"))
+                media[session] = bool(d) and _has_video(d)
             except OSError:
                 media[session] = False
         return media[session]
@@ -115,7 +120,7 @@ def forecast_stamp(
     progress: tuple[MapProgress, ...], labels_dir: Path | None, recordings_dir: Path | None
 ) -> tuple[Any, ...]:
     """What ``route_sources`` read, cheaply (stats only): the label files' names and times, and which unplaced
-    trials still have their first video segment. The bridge adds it to its cache key, at most every few seconds."""
+    trials still have video. The bridge adds it to its cache key, at most every few seconds."""
     labels: tuple[tuple[str, int], ...] = ()
     try:
         if labels_dir is not None and labels_dir.is_dir():
@@ -127,7 +132,7 @@ def forecast_stamp(
         for k in p.unplaced:
             s = k.split("#", 1)[0]
             try:
-                videos.append((s, recordings_dir is not None and (recordings_dir / s / "frames_000.mp4").exists()))
+                videos.append((s, recordings_dir is not None and _has_video(recordings_dir / s)))
             except OSError:
                 videos.append((s, False))
     keys = tuple((p.map_id, p.unplaced, p.placed_keys) for p in progress)

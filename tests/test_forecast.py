@@ -263,6 +263,19 @@ def test_the_stamp_changes_when_a_video_goes_or_a_label_is_written(tmp_path):
     assert forecast_stamp(prog, labels, rec) != b
 
 
+def test_the_stamp_sees_the_video_go_when_the_first_segment_was_already_dropped(tmp_path):
+    from deadbymapper.ui.views.learning import forecast_stamp
+
+    d = tmp_path / "rec" / "2026-12-16_204650"
+    d.mkdir(parents=True)
+    video = d / "frames_003.mp4"  # it began in the menus: the idle segments 0-2 are gone
+    video.write_bytes(b"0")
+    prog = (_prog(MAPS[0], unplaced=("2026-12-16_204650#0",)),)
+    a = forecast_stamp(prog, None, tmp_path / "rec")
+    video.unlink()
+    assert forecast_stamp(prog, None, tmp_path / "rec") != a
+
+
 def test_percentiles_round_up_not_down():
     import numpy as np
 
