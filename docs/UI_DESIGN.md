@@ -375,6 +375,12 @@ at up to 640 x 400 device px, MEASURED 6-12 ms per view (under 10 % of one core)
 Memory only; dropped on trial end, map change, new route segment, switch off.
 
 ### Routes (optional, only ever outside a trial): watch back and place
+
+  - **Reject / Use again** (card header, beside the state tag): the recording is no good. No question first: one click takes it
+    back. A rejected trial stays in the list (tag "Rejected", a short bar; dimmed name), can be watched, cannot be edited, and
+    is never the one the page opens on. The line under the controls says what rejecting did.
+  - **No picture is said, never bridged**: where the picture is hidden (Esc menu, results screen) or missing, the box says so and
+    until when (`playback.hidden_spans`). The last frame left standing looked like a frozen recording (2026-12-17).
 The owner's words: "watch back the trial so I can confirm the placement" and "see the minimap with
 an indicator of the player's position along the route based on the timecode of the video".
 

@@ -1195,17 +1195,20 @@ def save_start_posterior(directory: Any, trial: int, logp: F64) -> None:
     np.savez_compressed(directory / f"start_{trial}.npz", q=quantize_logp(logp))
 
 
-def map_trials(store: KnowledgeStore, map_id: str, *, learner: str = "map_layout") -> list[TrialData]:
-    """Every stored trial of one map with its labels, batch alignment and start posterior."""
+def map_trials(
+    store: KnowledgeStore, map_id: str, *, learner: str = "map_layout", rejected: bool = False
+) -> list[TrialData]:
+    """Every stored trial of one map with its labels, batch alignment and start posterior. ``rejected``: also the ones
+    the player rejected (to SHOW them; nothing may be learned from those)."""
     yaw = store.section("mouse_yaw")
     batches = {
         f"{e.get('_session')}#{e.get('trial')}": e
-        for e in store.evidence(learner)
+        for e in store.evidence(learner, rejected=rejected)
         if e.get("kind") == "batch" and e.get("map_id") == map_id
     }
     labels: dict[str, dict[int, tuple[float, float, float, float | None, float]]] = {}
     out = []
-    for t in store.evidence("trial_tracks"):
+    for t in store.evidence("trial_tracks", rejected=rejected):
         if t.get("kind") != "track" or t.get("map_id") != map_id:
             continue
         td = trial_data_from_track(t, yaw)
@@ -1231,8 +1234,11 @@ def map_trials(store: KnowledgeStore, map_id: str, *, learner: str = "map_layout
 
 def kept_entry(store: KnowledgeStore, before: dict[str, Any]) -> dict[str, Any]:
     """A map's earlier knowledge, kept because rebuilding it failed (one odd trial must not empty the live map):
-    marked ``stale``, and without the spots of a placement the player has taken back since (review 12b)."""
-    gone = set()
+    marked ``stale``, and without the spots of a placement the player has taken back since (review 12b) or of a trial
+    they rejected."""
+    from ..learning.rejected import keys
+
+    gone = set(keys(store))
     for key, a in (before.get("alignments") or {}).items():
         sess, _, trial = str(key).rpartition("#")
         if a.get("source") == "manual" and int(trial or 0) not in alignment_labels(store, sess):
@@ -1283,26 +1289,30 @@ def _display_dpc(td: TrialData) -> float:
 
 
 def routes_for_placement(store: KnowledgeStore, registry: MapRegistry, *, limit: int = 20) -> list[TrialRoute]:
-    """Trials whose route can be drawn on their map (map known, outline known), newest first.
+    """Trials whose route can be drawn on their map (map known, outline known), newest first; rejected ones are in the
+    list (so that it can be taken back) and do not count against ``limit``.
 
     The route is drawn at the turn rate its alignment used (the player's placement, else the batch
     alignment's corrected turn scale when it has any confidence, else the learned turn rate)."""
     from ..learning.placement import RouteStop, TrialRoute
+    from ..learning.rejected import keys
+
+    gone = keys(store)
 
     section = store.section("map_layout").get("by_map", {})
     started = _ledger_started(store)
-    tracks = [t for t in store.evidence("trial_tracks") if t.get("kind") == "track" and t.get("map_id")]
+    tracks = [t for t in store.evidence("trial_tracks", rejected=True) if t.get("kind") == "track" and t.get("map_id")]
     tracks.sort(key=lambda t: (str(t.get("_session", "")), int(t.get("trial", 0))), reverse=True)
     trials_by_map: dict[str, dict[str, TrialData]] = {}
     out: list[TrialRoute] = []
     for t in tracks:
-        if len(out) >= limit:
+        if sum(1 for r in out if not r.rejected) >= limit:
             break
         map_id = str(t["map_id"])
         if map_id not in registry or not registry.get(map_id).has_geometry:
             continue
         if map_id not in trials_by_map:
-            trials_by_map[map_id] = {td.key: td for td in map_trials(store, map_id)}
+            trials_by_map[map_id] = {td.key: td for td in map_trials(store, map_id, rejected=True)}
         key = f"{t.get('_session', '')}#{t.get('trial', 0)}"
         td = trials_by_map[map_id].get(key)
         if td is None:
@@ -1358,6 +1368,7 @@ def routes_for_placement(store: KnowledgeStore, registry: MapRegistry, *, limit:
                 joins=td.joins if td.manual is not None else (),
                 splits=td.splits if td.manual is not None else (),
                 guess=td.guess,
+                rejected=key in gone,
             )
         )
     return out

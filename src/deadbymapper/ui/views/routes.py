@@ -15,6 +15,12 @@ from .common import _f, _i
 log = logging.getLogger("deadbymapper.ui.bridge")  # the bridge's log name: its lines read as before
 
 
+STATE_LABEL = {
+    "placed": "Placed by you",
+    "auto": "Placed automatically",
+    "waiting": "Waiting",
+    "rejected": "Rejected",
+}
 ROUTES_LIMIT = 60  # every trial so far (24 on 2026-12-15, 1.4 s on a worker); 20 hid the oldest ones
 
 
@@ -111,7 +117,7 @@ class RoutesJob:
             log.exception("could not read why %s#%s was off", r.session, r.trial)
         return out
 
-    def run(self, action: Any, key: str = "", seq: int = 0) -> None:
+    def run(self, action: Any, key: str = "", seq: int = 0, failed: str = "") -> None:
         detail, written = "", False
         if action is not None:
             try:
@@ -125,7 +131,7 @@ class RoutesJob:
                 detail = "Placing routes arrives with the next update."
             except Exception:
                 log.exception("could not save the route placement")
-                detail = "Could not save that placement - it is kept as unsaved work; try again."
+                detail = failed or "Could not save that placement - it is kept as unsaved work; try again."
             if key:
                 with self._lock:
                     self._saves.append((key, written))
@@ -190,7 +196,8 @@ def route_view(r: Any, mp: MapData | None, *, now: float | None = None) -> dict[
         start, origin = tuple(_f(v) for v in r.suggestion), "suggestion"
     else:
         start, origin = (w / 2 - cx, h / 2 - cy, 0.0), "centre"
-    state = "placed" if r.placed is not None else "auto" if r.auto_placed else "waiting"
+    rejected = bool(getattr(r, "rejected", False))
+    state = "rejected" if rejected else "placed" if r.placed is not None else "auto" if r.auto_placed else "waiting"
     dur = max(0, _i(round(_f(r.duration_s))))
     return {
         "key": f"{r.session}#{_i(r.trial)}",
@@ -203,7 +210,8 @@ def route_view(r: Any, mp: MapData | None, *, now: float | None = None) -> dict[
         "duration": f"{dur // 60}:{dur % 60:02d}",
         "state": state,
         "guess": r.placed is not None and bool(getattr(r, "guess", False)),  # our own guess, accepted as it was
-        "stateLabel": {"placed": "Placed by you", "auto": "Placed automatically", "waiting": "Waiting"}[state],
+        "stateLabel": STATE_LABEL[state],
+        "rejected": rejected,
         "route": [{"x": round(x, 2), "y": round(y, 2)} for x, y in pts],
         "centroid": {"x": round(cx, 2), "y": round(cy, 2)},
         "stops": [

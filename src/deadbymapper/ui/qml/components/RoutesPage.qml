@@ -40,6 +40,7 @@ Item {
     readonly property var sel: {
         for (var i = 0; i < items.length; ++i)
             if (items[i].key === selKey) return items[i]
+        for (i = 0; i < items.length; ++i) if (!items[i].rejected) return items[i]  // never opens on a rejected one
         return items.length ? items[0] : null
     }
     property var view: ({})
@@ -54,7 +55,9 @@ Item {
     property bool hintOpen: false  // the three-step hint, opened again from Help
     readonly property var gd: ev.ok ? (ev.guide || ({})) : ({})
     readonly property bool blind: gd.blind === true
-    readonly property bool editable: sel !== null && ev.ok === true && placer.hasMap && !busy && ev.compare !== true
+    readonly property bool rejected: sel !== null && sel.rejected === true
+    readonly property int rejectedCount: items.filter(r => r.rejected).length
+    readonly property bool editable: sel !== null && !rejected && ev.ok === true && placer.hasMap && !busy && ev.compare !== true
     readonly property bool dirty: ev.ok === true && ev.dirty === true
     readonly property var dirtyKeys: bridge.editDirty || []
 
@@ -72,7 +75,7 @@ Item {
     }
     onSelChanged: open()
     function edit(op, args, isLater) {
-        if (!evKey) return
+        if (!evKey || rejected) return  // a rejected route is looked at, not worked on
         if (isLater) { later = { op: op, args: args }; if (!frame.running) frame.start(); return }
         flush()
         take(bridge.routeEdit(evKey, op, args || ({})))
@@ -130,7 +133,7 @@ Item {
     Shortcut { sequences: [StandardKey.Redo]; enabled: page.onScreen && page.editable && !placer.activeFocus; onActivated: page.edit("redo") }
 
     // placed / not placed / not saved - in words, with a shape (PlacementTag)
-    readonly property string placeState: !sel ? "" : dirty ? "changed"
+    readonly property string placeState: !sel ? "" : rejected ? "rejected" : dirty ? "changed"
         : sel.state === "placed" ? "placed" : sel.state === "auto" ? "auto" : "waiting"
 
     readonly property string mapLearned: sel ? ((page.rs.progress || {})[sel.mapId] || "") : ""
@@ -184,12 +187,14 @@ Item {
         return "Starts in the middle of the map. Pause in a corner, press \u201cI was here\u201d, drag the point there."
     }
     // a trial nobody placed and nothing changed yet: "Help me place it" is the primary action, beside the guesses
-    readonly property bool helpFirst: sel !== null && sel.state !== "placed" && !dirty && ev.timed === true
+    readonly property bool helpFirst: sel !== null && sel.state !== "placed" && !rejected && !dirty && ev.timed === true
                                       && gd.on !== true && !blind
     // ONE line under the map: what is wrong and what to do, else how it sits
     readonly property string summaryLine: {
         if (!sel) return ""
         if (busy) return "Saving and re-learning the map\u2026"
+        if (rejected) return (rs.detail || "") !== "" ? rs.detail
+            : "Rejected: the app no longer learns from it. \u201cUse again\u201d takes this back, but its video and pictures are the first to be deleted when space runs out."
         if (ev.ok === false && (ev.reason || "") !== "") return ev.reason
         if ((ev.message || "") !== "") return ev.message
         if ((rs.detail || "") !== "") return rs.detail
@@ -207,7 +212,7 @@ Item {
         if (chk !== "") return chk
         return originLine()
     }
-    readonly property bool summaryWarn: !busy && ((ev.message || "") !== "" || (ev.issues || []).length > 0
+    readonly property bool summaryWarn: !busy && !rejected && ((ev.message || "") !== "" || (ev.issues || []).length > 0
                                                   || (rs.detail || "") !== "" || (lost > 0 && !dirty)
                                                   || (!!ev.check && ev.check.level === "warn" && (ev.guessLine || "") === ""))
 
@@ -227,7 +232,7 @@ Item {
         height: page.wide ? page.workH : page.listH
         bodyNatural: 0
         eyebrow: "Recent trials"
-        title: page.items.length ? page.items.length + (page.items.length === 1 ? " route" : " routes")
+        title: page.items.length ? (page.items.length - page.rejectedCount) + (page.items.length - page.rejectedCount === 1 ? " route" : " routes")
                                    + ((page.rs.waiting || 0) > 0 ? " · " + page.rs.waiting + " waiting" : "")
                                  : "No routes yet"
         Item {
@@ -273,7 +278,7 @@ Item {
                         verticalAlignment: Text.AlignVCenter
                         elide: Text.ElideRight
                         text: modelData.mapName
-                        color: theme.text
+                        color: modelData.rejected ? theme.textMute : theme.text
                         font.family: theme.font
                         font.pixelSize: 13
                         font.weight: Font.DemiBold
@@ -292,7 +297,7 @@ Item {
                     PlacementTag {
                         id: stateTag
                         x: parent.width - width - 10; y: 9
-                        tagState: page.dirtyKeys.indexOf(modelData.key) >= 0 ? "changed" : modelData.state
+                        tagState: !modelData.rejected && page.dirtyKeys.indexOf(modelData.key) >= 0 ? "changed" : modelData.state
                     }
                     HoverHandler { id: rowHover; cursorShape: Qt.PointingHandCursor }
                     TapHandler { onTapped: { page.selKey = modelData.key; page.listOpen = false; list.forceActiveFocus() } }
@@ -367,6 +372,20 @@ Item {
                     long: true
                 }
                 ActionButton {
+                    objectName: "rejectRecording"
+                    visible: page.sel !== null && !page.blind
+                    height: 28
+                    pad: 12
+                    text: page.rejected ? "Use again" : "Reject"
+                    enabledLook: !page.busy && bridge.playAllowed
+                    Accessible.name: page.rejected ? "Use this recording again: the app learns from it like before"
+                        : "Reject this recording: nothing is learned from it any more. You can take this back."
+                    onClicked: {
+                        page.selKey = page.sel.key  // stays on it: the way back is the same button
+                        bridge.rejectRoute(page.sel.session, page.sel.trial, !page.rejected)
+                    }
+                }
+                ActionButton {
                     objectName: "allTrials"
                     visible: page.wide && !page.listDocked
                     height: 28
@@ -419,7 +438,7 @@ Item {
             Flow {
                 id: topRow
                 objectName: "proposals"
-                visible: page.sel !== null && !page.blind && page.ev.ok === true && page.ev.timed === true
+                visible: page.sel !== null && !page.rejected && !page.blind && page.ev.ok === true && page.ev.timed === true
                 width: body.leftW
                 spacing: 4
                 // on a trial nobody placed, the main way in: two good points per piece bring a guess from ~40 m
@@ -571,7 +590,7 @@ Item {
                 Rectangle {
                     id: hint
                     objectName: "routesHint"
-                    visible: page.sel !== null && page.ev.ok === true && page.ev.timed === true && !page.blind
+                    visible: page.sel !== null && !page.rejected && page.ev.ok === true && page.ev.timed === true && !page.blind
                              && (page.hintOpen || !bridge.routesHintDone) && placer.height >= 200
                     x: placer.x + 8; y: placer.y + 8
                     width: Math.min(placer.width - 60, 340)
@@ -633,6 +652,7 @@ Item {
                     elide: Text.ElideRight
                     readonly property var cu: page.pbMine ? bridge.playCursor : ({})
                     text: page.blind ? page.fmt(bridge.playPos) + " · the program's route is hidden while you answer"
+                        : page.rejected ? page.fmt(bridge.playPos) + " · You at this moment"
                         : page.ev.ok === true && page.ev.timed !== true ? "Keyframes can be added once the recorded path is loaded."
                         : !page.pbMine || page.pb.state !== "ready" ? page.originLine()
                         : page.fmt(bridge.playPos) + " · " + (cu.known === true && !placer.youInView
