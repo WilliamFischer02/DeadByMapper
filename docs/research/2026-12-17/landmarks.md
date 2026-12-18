@@ -49,7 +49,22 @@ The strongest same-realm false matches do not fall (RootSIFT 90 / 93 / 93 inlier
 matches Blood Lodge's shack has no verified match to a THIRD sibling trial inside m18's top-3 shortlists, so nothing marks it. That is
 a coverage limit of (a); (b) uses every kept picture of every sibling trial.
 
-(b) Filter from MegaLoc against the full bank of kept pictures (`step1_mega.py`): (result below)
+(b) Filter from MegaLoc against the full bank of kept pictures (`step1_mega.py`, MEASURED): a catalogue frame is shared when its MegaLoc
+(masked) cosine to ANY of the 25 422 kept pictures of a sibling-map trial (pair members excluded) is >= tau; tau in {none, 0.8 ... 0.35}.
+
+| method | tune f1 -> f2 (15 same-map, 6 same-realm, 40 other) | tune f2 -> f1 (16, 24, 41) | in-sample 0-false ceiling |
+|---|---|---|---|
+| RootSIFT, VLAD-3 | tau 0.4, thr 94: **2**, 0 false | tau 0.4, thr 65: 7, but **3 same-realm + 3 other false** | 3/31 (tau <= 0.4) |
+| RootSIFT, MegaLoc-3 | no filter: **2**, 0 false | tau 0.4, thr 65: 7, **2 same-realm + 3 other false** | 3/31 at every tau |
+| LoMa-B, VLAD-3 | tau 0.55, thr 333: 4, **1 same-realm false** | tau 0.4, thr 289: 7, **3 same-realm false** | 6/31 (tau <= 0.4) |
+| LoMa-B, MegaLoc-3 | tau 0.55, thr 360: **1**, 0 false | tau 0.35, thr 289: 5, **2 same-realm false** | 6/31 (tau <= 0.4) |
+
+**Verdict step 1: NO-GO, road closed (stop rule met).** Held out, at 0 false, the filter finds 1-2 of 15 (the f2 -> f1 direction never
+reaches 0 false: the tuning fold has only 6 same-realm nulls, so its threshold is too low for fold 1's 24). Even the in-sample ceiling,
+chosen on the very pairs it is scored on, is 6 of 31 for LoMa and 3 of 31 for RootSIFT - at the bar, not above it. The filter lowers
+the worst same-realm false matches (LoMa 446 -> 332, RootSIFT 93 -> 64-76 at tau 0.35-0.4) but the next shared match is as strong, and
+the same-map pairs lose their own best frames with them (AUC moves 0.825 -> 0.857 at most). What a realm shares is not a few frames that
+can be cut out; it is most of what two trials of one map have in common.
 
 ## 3. Step 2 - recognising the unique thing directly
 ## 4. Step 3 - held-out score
