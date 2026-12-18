@@ -840,20 +840,20 @@ def test_a_digest_ended_in_the_deferral_branch_is_finished_by_the_next_one(
     cheap, heavy = Cheap(), Heavy()
     learners = [cheap, heavy]
     store, (_a, _b, c) = _deferred_debt(tmp_path, learners)
-    if where == "cheap aggregate":
-        monkeypatch.setattr(cheap, "aggregate", lambda ev, ctx: (_ for _ in ()).throw(Killed()))
-        defer = True
-    elif where == "before the note":
-        monkeypatch.setattr(dg, "_note_aggregates", lambda store, names, **_kw: (_ for _ in ()).throw(Killed()))
-        defer = True
-    else:
-        heavy.die_in_aggregate = True
-        defer = False
-    with pytest.raises(Killed):
-        dg.digest_session(c, store, learners, defer_heavy=defer)
-    assert "heavy" in dg.aggregates_owed(store)  # still owed: never on record as rebuilt
-    monkeypatch.undo()
-    monkeypatch.setattr(dg, "HEAVY_AGGREGATE_S", 0.05)
+    # (its own patches in a context: ``monkeypatch.undo()`` would also end the isolation from the player's real folder)
+    with monkeypatch.context() as mp:
+        if where == "cheap aggregate":
+            mp.setattr(cheap, "aggregate", lambda ev, ctx: (_ for _ in ()).throw(Killed()))
+            defer = True
+        elif where == "before the note":
+            mp.setattr(dg, "_note_aggregates", lambda store, names, **_kw: (_ for _ in ()).throw(Killed()))
+            defer = True
+        else:
+            heavy.die_in_aggregate = True
+            defer = False
+        with pytest.raises(Killed):
+            dg.digest_session(c, store, learners, defer_heavy=defer)
+        assert "heavy" in dg.aggregates_owed(store)  # still owed: never on record as rebuilt
     heavy.die_in_aggregate = False
     cheap.aggregate = Cheap.aggregate.__get__(cheap)  # type: ignore[method-assign]
     assert dg.digest_session(c, store, learners).ok

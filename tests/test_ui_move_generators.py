@@ -203,22 +203,23 @@ def test_a_digest_that_ends_never_undoes_unsaved_work_nor_reads_during_a_trial(q
             return QQmlExpression(qmlContext(placer), placer, code).evaluate()
 
         jobs = []
-        monkeypatch.setattr(bridge, "_routes_job", jobs.append)
-        for state in ("digesting", "waiting", "digesting", "waiting"):  # held by a trial: not the end of it
-            bridge._refresh_after_digest(state)
-        assert jobs == []
-        bridge._refresh_after_digest("idle")
-        assert jobs == [None]
-        bridge._refresh_after_digest("idle")
-        assert jobs == [None]  # once per digest
-        for attr in ("_pb_active", "_play_allowed"):
-            bridge._refresh_after_digest("digesting")
-            monkeypatch.setattr(bridge, attr, False)
+        # (in a context: ``monkeypatch.undo()`` here also ended the isolation from the player's REAL folder - the rest
+        # of this test, and the app's stop, ran against it at every full run until ``user_dir`` refused, 2026-12-17)
+        with monkeypatch.context() as mp:
+            mp.setattr(bridge, "_routes_job", jobs.append)
+            for state in ("digesting", "waiting", "digesting", "waiting"):  # held by a trial: not the end of it
+                bridge._refresh_after_digest(state)
+            assert jobs == []
             bridge._refresh_after_digest("idle")
-            monkeypatch.setattr(bridge, attr, True)
-        assert jobs == [None]
-        monkeypatch.undo()
-        monkeypatch.setattr(placement, "trial_routes", lambda _s, _r, *, limit=20: list(listed))
+            assert jobs == [None]
+            bridge._refresh_after_digest("idle")
+            assert jobs == [None]  # once per digest
+            for attr in ("_pb_active", "_play_allowed"):
+                bridge._refresh_after_digest("digesting")
+                mp.setattr(bridge, attr, False)
+                bridge._refresh_after_digest("idle")
+                mp.setattr(bridge, attr, True)
+            assert jobs == [None]
 
         # the player moves the route (not saved); the digest comes back with another opinion and a newer trial
         js("sel = 'route'")
