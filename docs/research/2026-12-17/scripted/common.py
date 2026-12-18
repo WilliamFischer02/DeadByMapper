@@ -1,9 +1,9 @@
 """Shared helpers for the m20/scripted research (docs/research/2026-12-17/scripted.md).
 
-Data lives OUTSIDE the repository: ``SCRIPTED_SCRATCH`` (default: the lane's scratch folder) holds ``knowledge/`` (a COPY of
-the owner's knowledge folder, no sound, no pictures); ``ODO_PAIRS`` points at the m20/odometry lane's per-pair tables
-(read-only). Recordings are only READ. Run with the repository's ``uv run`` and ``PYTHONPATH=<this folder>``.
-"""
+Data lives OUTSIDE the repository: ``SCRIPTED_SCRATCH`` (default: the lane's scratch folder) holds ``knowledge/`` (a
+COPY of the owner's knowledge folder, no sound, no pictures); ``ODO_PAIRS`` points at the m20/odometry lane's per-
+pair tables (read-only). Recordings are only READ. Run with the repository's ``uv run`` and ``PYTHONPATH=<this
+folder>``."""
 
 from __future__ import annotations
 

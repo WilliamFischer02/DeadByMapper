@@ -7,7 +7,15 @@ crops and contact sheets stay in the lane's scratch folder, never in git. The ow
 evidence used was COPIED first (no sound, no pictures). Video was decoded with the game closed (checked before every trial),
 below-normal priority, two threads. No GPU.
 
-STATUS: in progress (this file is written as the work goes).
+STATUS: done for this round (2026-12-17 evening). Verdicts:
+
+| question | verdict | one line |
+|---|---|---|
+| A1 the swing is the same | **GO (timing) / PARTLY (angle)** | starts 0.5 s after the cut, lasts 5.8-5.9 s (robust spread 0.7-1.3 %); angle within 2.4 % on the desktop, laptop robust 1.9-2.6 % but plain 3.4-6.0 % (measurement fails next to near walls) |
+| A2 degrees per pixel / real FOV | **GO as a measurement** | the swing gives the picture's FOV to +- 1 deg over ten trials: desktop 95.4 (ini 95), laptop **96.1 (ini 87)** - confirmed by the player's own turns (94.1) |
+| A3 strips / do starts repeat | **NO-GO as place recognition**, strips good for the eye | same-map starts are 35 m apart (median); same-map strips match no better than same-realm strips; 15 of 21 strips are clear stills |
+| A4 metric depth from the swing | **NO-GO (not measured)** | one camera cannot give the arm's length without a known size |
+| B gate-switch auras | **GO by the stop rule, PARTLY in substance** | held out: median 4.0 m from the gate the player used (8 trials), 0 false points in 10 trials without power; but the reader accepted a teammate's shirt in 2 frames and generator pistons in 5, and time-shuffled bearings also form points (closer than chance in 5 of 8 only) |
 
 ## Stop rules (written before each experiment)
 
@@ -148,7 +156,8 @@ Do starts repeat per map? Two independent answers, both NO:
 
 Verdict A3: **NO-GO as a place recogniser** (starts do not repeat, strips of one map do not match better than strips of its
 realm);
-strips are good stills for a person's eye (EYE) - a possible aid on the Routes page, not an input to the localizer.
+strips are good stills for a person's eye (EYE) - a possible aid on the Routes page (under the playback privacy rules:
+teammates are in them), not an input to the localizer.
 
 ## A4. Metric depth from the swing (report only)
 
@@ -157,6 +166,74 @@ GUESS about 2.7 m) and every depth scale together. A metric arm needs one known 
 height (a GUESS, and it differs per survivor) or the camera height (1.7 m, the GUESS the M17 teacher check uses). With the A1
 confound (the essential-matrix angle follows the assumed focal) an arm fitted from parallax would inherit the FOV error. NO-GO
 for this lane; the honest way is the teacher check's: per map, against walked distance.
+
+## B1-B2. Exit-gate switch auras: reader and held-out score (MEASURED / EYE, `gates_common.py`, `b1_scan.py`, `b2_summary.py`, `b3_triangulate.py`)
+
+**Reader** (research scripts only): white compact blob + lamp pixels above + dark ring + no orange ring + upright shape +
+height >= 28 px at 1280 px + outside HUD boxes and the own character's box + not at the edge. Built on the 16 development
+trials. Two freezes, both before any held-out frame was read: the first had a "red ring" test against the hooked-teammate
+icon; EYE on the development scan showed it rejected 96 of 96 real switches on Torment Creek (a red-lit map), so it was
+switched off and the size test (the hook icon is 16-19 px high, switches 36-130) does that job. Then ONE scan of the
+held-out and no-power trials, scored once.
+
+**Firing by time** (frames with an accepted icon / frames; time from the HUD's "gates powered"):
+
+| set | -62..-2 s | 0..2 s | 2..6 s | 6..10 s | 10..14 s | 14..22 s |
+|---|---|---|---|---|---|---|
+| development (16) | 2 / 11,210 | 122 / 380 | 374 / 748 | 310 / 743 | 111 / 746 | 0 / 1,491 |
+| held out (15) | 1 / 11,151 | 119 / 374 | 348 / 744 | 283 / 749 | 165 / 749 | 0 / 1,493 |
+| no power (10 trials, 120-180 s) | 7 / 7,635 frames in all | | | | | |
+
+The aura is on screen from about 0.5-2 s after the HUD changes to about 12 s; nothing after 14 s in any trial.
+
+**EYE, development**: every accepted icon of ten trials (601 icons; 2026-11-10_155752, 2026-12-14_164517 #1, 210756,
+2026-12-15_192747, 215247, 2026-12-16_121600, 200253, 204650, 225158, 2026-12-17_115841): 599 are exit-gate switches, 2 are not
+(164517, 14.7 s and 4.4 s before power: a bright patch at the picture's top edge over barrels). Seen beside accepted switches:
+a teammate's aura at the switch (orange figure, 192747), yellow item / generator auras (204650, 215247) - not accepted.
+**EYE, false accepts outside the window**: held 2026-12-17_104951, 17.5 s before power: a lit box at the picture's edge;
+no-power 2026-11-11_174648: **2 frames on a teammate's white shirt** standing close to the camera; no-power 2026-12-15_201310:
+5 frames on white generator pistons while repairing. **EYE, a miss**: held 2026-12-17_145726 (Eyrie of Crows) has 0 accepted
+icons; the switch aura is visible at +8..+11 s (EYE) but was not accepted (the player had just been unhooked, the vignette is
+pale against a sand-coloured sky; not investigated further - held-out data are not tuned on).
+
+**Points** (rays from the route of `trial_tracks` with the session's turn rate, the bearing through the ini FOV, frozen
+parameters: window power..+15 s, >= 4 rays within 5 deg, >= 3 m of walking, >= 8 deg crossing; a point is "reported" if it
+passes all). Distance to the gate the player then used (the first exit-gate interaction of the timeline, same route frame);
+CONTROL: the same bearings shuffled in time, 20 runs.
+
+| held-out trial | map | reported point to the used gate | shuffled control, median | shuffled runs with a point |
+|---|---|---|---|---|
+| 2026-11-10_165507 | Mother's Dwelling | 20.3 m | 32.8 m | 19/20 |
+| 2026-11-11_004523 | Thompson House | 1.9 m | 13.0 m | 20/20 |
+| 2026-12-14_204348 | Dead Dawg Saloon | 6.1 m | 4.0 m | 13/20 |
+| 2026-12-15_221311 | Coal Tower | 1.6 m | 6.6 m | 20/20 |
+| 2026-12-16_105155 | Sanctum of Wrath | 28.4 m | 28.3 m | 17/20 |
+| 2026-12-16_124845 | Disturbed Ward | 1.4 m | 3.5 m | 18/20 |
+| 2026-12-16_222953 | Ironworks of Misery | 24.3 m | 22.0 m | 20/20 |
+| 2026-12-17_104951 | The Game | 1.0 m | 10.3 m | 19/20 |
+| **median (8 scored)** | | **4.0 m** | 11.7 m | |
+
+7 more held-out trials have no score: 5 have a point but no gate interaction afterwards (the player left by the other gate,
+died or was opened for), 1 has bearings but no reported point, 1 no icon (the miss above).
+- Sensitivity, decided before the held-out read: with the laptop's measured FOV (96) instead of the ini's 87 the median is
+  4.7 m and the bearings beat their shuffled control in 7 of 8 trials (5 of 8 with 87).
+- Map frame: only one held-out trial has a keyframed placement and a gate pin of the owner (Coal Tower 221311): the
+  reported point lies 0.6 m from the map outline and 1.1 m from the owner's gate pin. Development: Suffocation Pit 115841,
+  2.6 m from the outline, 11.7 m from the pin. Too few to say more.
+- No-power control: 7 accepted icons in 10 trials, **0 points** (none of the windows had 4 consistent rays).
+- Minute before power: 1 frame in 15 held-out trials (2 in 16 development trials), no point.
+- Colour-blind control: impossible - all 80 recorded sessions have `ColorBlindMode = 0`.
+
+What the controls say: the stop rule is met (median 4.0 m <= 8 m; 0 false points without power). But a reported POINT is
+weak evidence by itself: time-shuffled bearings also produce reported points in 13-20 of 20 runs, because the geometry of a
+walk toward the gate makes rays cross near the walk's end. The bearings carry real information in 5 of 8 trials at the ini
+FOV (7 of 8 at the measured FOV); in 3 trials the point is 20-28 m off - one of the two gates, a wrong pairing, or the
+dead-reckoned walk. And the image test is not clean of people: 2 accepts on a teammate's clothing in the no-power control.
+
+Verdict B: **GO by the written stop rule, PARTLY in substance.** It is worth a bench row and a second, stricter reader
+version, not app code: (1) a teammate test before anything is kept (the shirt passed white + lamps + ring), (2) a point only
+from rays that ALSO beat their own time-shuffle (a per-trial control the live reader can run), (3) the measured FOV per
+setup (A2), (4) a false-LOCKED bench row before it may constrain the localizer (B3).
 
 ## B3. Design note for the fair-play reviewer and the lead (NOT built)
 
@@ -181,6 +258,10 @@ generators / totems / chests (yellow), the own character's Visual Terror Radius 
   and its size. Nothing else: no crop, no pixel, no descriptor, no colour of anything. A rejected blob is dropped without its
   position (a rejected blob may be a teammate's hook icon: where it was is not ours to keep - the research scan already works
   this way). Derived: at most two points per trial ("exit gate here, from its aura"), in the trial's own route frame.
+- MEASURED RISK: the research reader accepted a teammate's white shirt in 2 frames (no-power control, B2). Before a
+  live reader keeps even a position, it needs a test that rejects people (a figure / skin / cloth test, or: keep only
+  icons that belong to a ray bundle that stays put in the WORLD for >= 1 s while the camera moves, which a walking
+  teammate does not) - and that test needs its own control.
 - WHAT IT CAN NEVER STORE: anything about another player (teammate or killer auras, hook icons, positions, bearings), any
   aura other than the switch, anything outside the 15 s window, anything from a spectated or foreign camera.
 
@@ -206,3 +287,16 @@ in the outer wall, generates the aura rays with the measured bearing noise and t
 the measured false-icon rate and rays from a wrong-FOV assumption (the laptop's ini says 87 while the picture measures about
 96, A2), and the bench counts wrong LOCKED runs with and without the new constraint, on fresh seeds (choose on one set, score
 on another). Default OFF until that row reads 0 wrong runs and the held-out score below holds on trials recorded after this note.
+
+## What was not verified / what the owner can do
+
+Not verified: the swing on other maps' starts that were never recorded; whether a patch changed the swing between November
+(desktop) and December (laptop); why the laptop draws ~96 deg at an ini FOV of 87 (a check by the owner: set the in-game FOV
+to 95 on the laptop for one evening of public matches with Learn mode on - A2 should then read about 104 deg if the offset is
+real, or 95 if the ini was simply not what the game used); the aura reader on any colour-blind setting; the reader on 1080p
+trials beyond the two development / two held-out desktop ones; the teammate rejection (none built). Accuracy of points in
+the MAP frame rests on two placed trials. No app code, no learner, nothing in `src/`.
+
+Owner asks (batched, optional): in the next public matches with Learn mode on, when the gates are powered, stand still for
+two seconds and turn the camera slowly once around (it gives clean bearings to both switch auras), then press F10 at the
+switch you open - that gives held-out gate positions for the reader's second version.
