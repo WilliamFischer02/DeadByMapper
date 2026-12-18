@@ -1,6 +1,6 @@
-"""'What is this?' on the Routes page through the REAL bridge and the REAL QML (offscreen): the collapsed card, opened by
-the player; answers by click and by key; skip the rest; come back and change an answer, take one back; nothing asked
-during a trial; the Learning page's line. GUI waits are for a RESULT, never a number of pumps."""
+"""'What is this?' on the Routes page through the REAL bridge and the REAL QML (offscreen): the collapsed card, opened
+by the player; answers by click and by key; skip the rest; come back and change an answer, take one back; nothing
+asked during a trial; the Learning page's line. GUI waits are for a RESULT, never a number of pumps."""
 
 from __future__ import annotations
 
