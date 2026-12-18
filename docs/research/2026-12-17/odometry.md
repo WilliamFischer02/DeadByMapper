@@ -138,8 +138,8 @@ picture (0.098 vs 0.108, ratios 0.940 / 0.936) but at a scatter of 8-17 % per tr
 - **No speed-dependent gain.** The per-pair bins dip at both ends, but whole turn episodes, which do not care about
   timing, give the same ratio at every peak speed (fast / slow 1.02-1.04). The desktop's slow-bin excess (1.22 in 10 of
   10 trials) is TIMING, not gain: its picture is spread over the neighbouring pairs (impulse response 0.84 at lag 0
-  against the laptop's 0.96, symmetric: jitter between input and frame timestamps rather than smoothing, which would be
-  one-sided), so the small-count pairs at the start and end of a turn collect picture from the larger ones. The same
+  against the laptop's 0.96, and symmetric - GUESS: jitter between input and frame timestamps rather than mouse
+  smoothing, which would put the spread on one side only), so the small-count pairs at the start and end of a turn collect picture from the larger ones. The same
   effect is the "gain falls with turn speed 0.108 -> 0.065" of the first desktop calibration (docs/LOCALIZATION.md). It
   is harmless for dead reckoning (integrated it vanishes) - the speed stop rule fails (laptop 4.9 %, desktop opposite
   signs in the two outer bins), consistent with docs/research/2026-12-16/odometry.md 2e.
