@@ -155,6 +155,51 @@ def test_live_learn_mode_records_one_session_per_trial_and_digests_it(monkeypatc
         app.stop()
 
 
+def test_the_event_trail_thins_out_while_the_game_sends_no_picture(monkeypatch):
+    """The app left open with the game closed wrote 32 clock ticks a second (6 MB an hour, 2026-12-18): no screen
+    was seen, so nothing counted as idle. No new frame for a while, no trial, nobody walking: the events thin out.
+    The picture's own rule is untouched - a detector that is broken still gets frames and keeps everything."""
+    from deadbymapper.learn_capture import NO_PICTURE_NS
+
+    monkeypatch.setattr(app_mod.App, "_build_live", _fake_live)
+    app = App("live", Settings(), learn=True)
+    app.start()
+    try:
+        media, rec = app.media, app.recorder
+        assert media is not None and rec is not None and rec.idle is not None
+        t0, s = app.clock.now_ns(), 1_000_000_000
+
+        def tick(at_s: float) -> None:
+            app.bus.publish(Tick(ts_ns=t0 + int(at_s * s)))
+            assert _wait_for(lambda: app.learning.idle_checked_ns == t0 + int(at_s * s))
+
+        tick(1)
+        assert rec.idle() is False  # only just started: nothing is known yet
+        tick(1 + NO_PICTURE_NS / s - 1)
+        assert rec.idle() is False
+        tick(3 + NO_PICTURE_NS / s)
+        assert rec.idle() is True and media.idle is False  # no game: a thin trail of ticks, the picture rule as it was
+        before = rec.thinned
+        for i in range(30):
+            app.bus.publish(Tick(ts_ns=t0 + (20 + NO_PICTURE_NS // s) * s + i * 1_000_000))
+        assert _wait_for(lambda: rec.thinned >= before + 29)
+
+        # the game starts: one new frame and everything is written again from the next check on
+        app.capture.mailbox.put(Frame(ts_ns=app.clock.now_ns(), image=np.full((90, 160, 3), 40, np.uint8)))
+        tick(40 + NO_PICTURE_NS / s)
+        assert rec.idle() is False
+        # that frame stays the newest one (the game was closed again): thin again after the same wait
+        tick(42 + 2 * NO_PICTURE_NS / s)
+        assert rec.idle() is True
+        # a trial that the app believes in is never thinned, with or without a picture
+        app.bus.publish(MatchStateChanged(ts_ns=t0 + 100 * s, state=MatchState.LOADING))
+        assert _wait_for(lambda: rec.idle() is False)
+        tick(200)
+        assert rec.idle() is False
+    finally:
+        app.stop()
+
+
 def test_menus_thin_out_to_an_idle_trail_only_while_detection_is_alive(monkeypatch):
     monkeypatch.setattr(app_mod.App, "_build_live", _fake_live)
     app = App("live", Settings(), learn=True)

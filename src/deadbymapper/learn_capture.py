@@ -117,6 +117,10 @@ def stored_video_mask_for() -> Callable[[int, int], Rects]:
 # ---------------------------------------------------------------------- the learn capture of a live run
 DETECTION_ALIVE_NS = 15_000_000_000  # a screen observation this recent = automatic detection is working
 IDLE_AFTER_NS = 20_000_000_000  # menus are recorded at full rate this long before thinning out
+# No new frame from the capture for this long, no trial and nobody walking: there is no game to record. The EVENT
+# trail thins out then too (the app left open with the game closed wrote 32 clock ticks a second: 6 MB an hour,
+# measured 2026-12-18). The picture and the sound keep their own rule - there is none to store anyway.
+NO_PICTURE_NS = 15_000_000_000
 MOVE_HOLD_NS = 1_000_000_000  # a movement key held this long is walking, not typing in a menu
 MOVE_STALE_NS = 120_000_000_000  # a hold with no report for this long: its release was not seen
 MOVING_RECENT_NS = 30_000_000_000  # walked this recently = a trial is being played, whatever the screen says
@@ -148,6 +152,9 @@ class LearnCapture:
         self.state_ns = 0
         self.screen_seen_ns: int | None = None
         self.idle_checked_ns = 0
+        self.picture_seq: int | None = None  # the capture's newest frame at the last check ...
+        self.picture_ns = 0  # ... and when it last was a new one
+        self.no_picture = False
         self.move_vks = frozenset(
             vk
             for a in (Action.MOVE_FORWARD, Action.MOVE_BACK, Action.MOVE_LEFT, Action.MOVE_RIGHT)
@@ -281,7 +288,7 @@ class LearnCapture:
         if self.owns_recorder:
             # Menus: a thin trail of ticks and per-frame observations instead of 60+ lines a second.
             # A session the player asked for with --record keeps every event (exact replay).
-            recorder.idle = lambda m=media: m.idle
+            recorder.idle = lambda m=media, c=self: m.idle or c.no_picture
         self.session_had_trial = False
         app.digest.active_session = recorder.dir.name
 
@@ -373,6 +380,7 @@ class LearnCapture:
 
     def _walked(self, ts_ns: int) -> None:
         self.moving_ns = ts_ns
+        self.no_picture = False
         media = self.media
         if media is not None:
             media.idle = False  # at once, not at the next check
@@ -398,12 +406,20 @@ class LearnCapture:
                 self.moving_ns = e.ts_ns
         moving = self.moving_ns is not None and e.ts_ns - self.moving_ns < MOVING_RECENT_NS
         media.idle = detecting and not in_trial and not moving and e.ts_ns - self.state_ns > IDLE_AFTER_NS
+        # A broken detector still gets frames; a game that is not running sends none.
+        frame = media.mailbox.peek() if media.mailbox is not None else None
+        seq = frame.seq if frame is not None else 0
+        if seq != self.picture_seq:
+            self.picture_seq, self.picture_ns = seq, e.ts_ns
+        self.no_picture = not in_trial and not moving and e.ts_ns - self.picture_ns > NO_PICTURE_NS
 
     def on_state(self, e: MatchStateChanged) -> None:  # bus thread: keep it tiny
         """One learn session per trial: when the player is back in the menus after a trial, close the
         session (the digest worker picks it up right away) and open a fresh one. (App's own handler for
         this event, subscribed just before this one, clears the trial's map and applies the turn rate.)"""
         self.state, self.state_ns = e.state, e.ts_ns
+        if e.state in (MatchState.LOADING, MatchState.IN_MATCH):
+            self.no_picture = False
         if e.state in (MatchState.LOADING, MatchState.IN_MATCH) and self.media is not None:
             self.media.idle = False  # full rate from the first frame of the load-in
         if e.state == MatchState.IN_MATCH:

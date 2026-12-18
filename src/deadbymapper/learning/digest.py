@@ -39,6 +39,7 @@ from .store import KnowledgeStore, read_json, write_json
 log = logging.getLogger(__name__)
 
 MEDIA_SUFFIXES = (".mp4", ".wav")
+_MEDIA_IDX = ("frames.idx", "audio.idx")  # recording/media.py: one line per stored frame / block of sound
 PRUNING_SUFFIX = ".pruning"  # a media file renamed aside by the pruner, about to be deleted
 HARD_CEILING_FACTOR = 2.0  # above this multiple of the media budget even undigested sessions are pruned
 NEWEST_KEPT = 10  # the newest sessions' video goes last, placed or not: the player may still want to look at it
@@ -74,6 +75,18 @@ def default_learners() -> list[Learner]:
 
 def _has_media(session_dir: Path) -> bool:
     return any(p.suffix in MEDIA_SUFFIXES for p in session_dir.glob("*"))
+
+
+def _never_had_media(session_dir: Path) -> bool:
+    """The recorder ran and stored not one frame and not one block of sound: the game was not running. Both index
+    files must be there and empty - a session whose video was pruned keeps its indexes, and a folder without them
+    was not written by the learn recorder (nothing is concluded from it)."""
+    if _has_media(session_dir):
+        return False
+    try:
+        return all((session_dir / name).is_file() and (session_dir / name).stat().st_size == 0 for name in _MEDIA_IDX)
+    except OSError:
+        return False
 
 
 def _kept(session_dir: Path) -> bool:
@@ -1021,8 +1034,14 @@ def _played(session_dir: Path, store: KnowledgeStore) -> bool | None:
     sid = session_dir.name
     timeline = store.evidence_doc("trial_timeline", sid)
     sessions = store.evidence_doc("sessions", sid)
-    if timeline is None or sessions is None:
+    if sessions is None:
         return None
+    if timeline is None:
+        # No picture was ever stored (the app was open, the game was not): the screen timeline has nothing to look
+        # at and never will - the recorded events decide alone. One such folder stayed per start of the app.
+        if not _never_had_media(session_dir):
+            return None
+        timeline = {}
     for item in timeline.get("items", []):
         kind = item.get("kind")
         if kind in _NEUTRAL_KINDS or (kind == "state" and item.get("state") in _MENU_STATES):

@@ -561,6 +561,46 @@ def _add_events(session_dir: Path, events: list[Any]) -> None:
             f.write(json.dumps(to_record(e), separators=(",", ":")) + "\n")
 
 
+class MediaTimeline(TimelineStub):
+    """... and, like the real one, it needs the picture."""
+
+    needs_media = True
+
+
+def test_a_session_of_the_app_without_the_game_is_removed_and_a_pruned_one_never(tmp_path):
+    """The app open with the game closed (2026-12-18, 100 minutes): no frame and no sound was ever stored, so the screen
+    timeline was skipped as "media already pruned", nobody could say that nothing was played, and the folder stayed for
+    good - one per start of the app. Empty index files say that there never was a picture; then the events decide."""
+    root = tmp_path / "rec"
+    store = KnowledgeStore(tmp_path / "know")
+    learners = [MediaTimeline(), SessionsLearner()]
+
+    def no_game(name: str, **kw: Any) -> Path:
+        d = make_session(root, name, media=False, **kw)
+        (d / "meta.json").write_text(json.dumps({"learn": True}), encoding="utf-8")
+        for idx in ("frames.idx", "audio.idx"):
+            (d / idx).write_text("", encoding="utf-8")
+        return d
+
+    closed = no_game("a_game_closed", trial=False)
+    walked = no_game("b_no_picture_but_walked", trial=False)  # a capture that failed while the player played
+    _add_events(walked, [KeyEvent(ts_ns=i, vk=0x57, down=True) for i in range(dg.MIN_PLAY_KEY_EVENTS)])
+    trial = no_game("c_no_picture_but_a_trial")  # ... or the app saw a trial
+    pruned = no_game("d_video_pruned", trial=False)  # its video is gone, its indexes say there was one
+    (pruned / "frames.idx").write_text("0,0,0\n", encoding="utf-8")
+    foreign = no_game("e_no_indexes", trial=False)  # not written by the learn recorder: nothing is concluded
+    (foreign / "frames.idx").unlink()
+    for d in (closed, walked, trial, pruned, foreign):
+        report = dg.digest_session(d, store, learners)
+        assert report.ok and report.skipped == {"trial_timeline": "media already pruned"}
+
+    assert [s.session for s in dg.empty_sessions(store, learners, root)] == ["a_game_closed"]
+    assert [s.session for s in dg.discard_empty_sessions(store, learners, root)] == ["a_game_closed"]
+    assert not closed.exists() and all(d.exists() for d in (walked, trial, pruned, foreign))
+    assert store.ledger()["sessions"]["a_game_closed"]["discarded"] == "nothing was played"
+    assert dg.discard_empty_sessions(store, learners, root) == []
+
+
 def test_a_session_in_which_nothing_was_played_is_removed_once_it_was_looked_at(tmp_path):
     """The game sat in a menu while learn mode was on: nothing to learn, so not a byte is kept. Every
     doubt keeps the session - a trial the detectors missed is the recording a developer needs."""
