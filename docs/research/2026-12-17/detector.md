@@ -1,6 +1,8 @@
 # Lane m20/detector: static map objects in the player's own picture (2026-12-17, evening)
 
-Status: IN PROGRESS (this note is written as the lane goes; if it stops, the last section says where).
+Status: DONE for this round. Verdict: GO for `generator` (research evidence, held-out maps: EYE precision 89-94 %, recall 12/12 visible,
+proxy 83 %); NO-GO for pallet, locker, hook, exit gate, window, chest, totem and the killer shack (the zero-shot teacher cannot box them).
+The learner `object_sightings` is built, tested and UNREGISTERED.
 
 ## Material (MEASURED)
 - 25 422 kept pictures (`trial_pictures`, 640 px, own trial only, names blacked out), 78 trials, 38 maps, 77 sessions; copied to
@@ -111,6 +113,17 @@ band check used 96 validation crops.
 - Through `nets.open_net` (card, licence and hash gate) and `object_sightings.preprocess/decode`: CPU at 2 threads 539-548 ms per picture,
   DirectML 15.7-16.7 ms per picture (model only, MEASURED on 200 / 2 661 / 3 559 pictures).
 - Card and install: `tools/install_net.py` into a throw-away user folder (scratch) - "installed object_detector generator-1 (Apache-2.0)".
+
+### The learner on three copied held-out sessions (CPU, 2 threads, scratch user folder, MEASURED)
+| session | pictures | time | ms / picture (decode + model) | sightings | evidence |
+|---|---|---|---|---|---|
+| 2026-11-09_225642 (2 trials) | 590 | 330 s | 560 | 83 | 22 kB |
+| 2026-12-14_210756 | 397 | 223 s | 560 | 115 | 31 kB |
+| 2026-12-16_123024 | 471 | 356 s | 756 | 101 | 26 kB |
+Private bytes: 55 MB before, 189 MB with the model loaded, 263 MB peak over 40 pictures. So about 4-6 min of 2 CPU cores per match in the
+digest worker (DirectML would be about 8 s per match, but the worker runs beside the game's next trial only when paused - the lead decides),
+and 20-30 kB of evidence per match. Registering it would put this bill on every new session and, through `input_stamp`, on every session whose
+pictures are kept (about 78 trials: about 6 h of 2 cores once).
 
 ## Not done
 - Step 7 (does the bearing of a detected generator from the placed route point at a generator the player later repaired, against a
