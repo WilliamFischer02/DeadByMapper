@@ -131,6 +131,10 @@ SCENES = (
     "around_relink_3d",
     "around_review_2d",  # escaped after a hook: the whole trial's own route, broken at the hook, start and end
     "around_review_3d",
+    "routes_sights",  # Routes: "Help it learn this map" collapsed above the playback (drawn pictures, never a game's)
+    "routes_sights_open",  # ... opened: the picture's place, the four answers, the map beside it
+    "routes_sights_answered",  # ... paged back to an answered picture: "You said ...", the answer checked, Take back
+    "learning_sights",  # the Learning page's line: how many building pictures were confirmed, on how many maps
 )
 ARENA = "test_realm.test_arena"
 THOMPSON = "coldwind_farm.thompson_house"  # a real outline-only map: no generator / gate spots
@@ -316,6 +320,60 @@ def write_places_trial(knowledge: Any, recordings: Path) -> Any:
         stops=(RouteStop(0.0, -20.0, "generator", 26.0),),
         placed=(22.0, 80.0, 0.0),
     )
+
+
+def draw_sight(k: int, w: int = 640, h: int = 360) -> Any:
+    """A DRAWN stand-in for a kept trial picture (vector shapes only; never game art): a sky, the ground, and by turns a
+    big house, a small shed, trees or nothing - so a render shows what the card looks like with a picture in it."""
+    import cv2
+    import numpy as np
+
+    img = np.zeros((h, w, 3), np.uint8)
+    horizon = int(h * (0.52 + 0.04 * math.sin(k)))
+    for y in range(horizon):
+        img[y, :] = (70 + y * 50 // max(1, horizon), 58 + y * 30 // max(1, horizon), 48)
+    img[horizon:, :] = (40, 62, 52)
+    kind = k % 4
+    cx = int(w * (0.3 + 0.4 * ((k * 37) % 10) / 10))
+    if kind == 0:  # a big house with a roof and windows
+        x0, x1, top = cx - 150, cx + 150, horizon - 120
+        cv2.rectangle(img, (x0, top), (x1, horizon + 10), (92, 96, 104), -1)
+        cv2.fillPoly(img, [np.array([[x0 - 14, top], [cx, top - 70], [x1 + 14, top]], np.int32)], (60, 58, 66))
+        for i in range(5):
+            wx = x0 + 22 + i * 56
+            cv2.rectangle(img, (wx, top + 26), (wx + 26, top + 62), (40, 120, 150), -1)
+    elif kind == 1:  # a small shed
+        cv2.rectangle(img, (cx - 46, horizon - 64), (cx + 46, horizon + 6), (70, 84, 96), -1)
+        cv2.rectangle(img, (cx - 12, horizon - 40), (cx + 12, horizon + 6), (36, 40, 46), -1)
+    elif kind == 2:  # trees
+        for i in range(6):
+            tx = int(w * (0.1 + 0.15 * i)) + (k * 13) % 30
+            cv2.fillPoly(img, [np.array([[tx - 26, horizon + 8], [tx, horizon - 110 - 12 * (i % 3)],
+                                         [tx + 26, horizon + 8]], np.int32)], (38, 82, 46))  # fmt: skip
+    cv2.rectangle(img, (w // 2 - 12, h - 120), (w // 2 + 12, h - 30), (30, 30, 34), -1)  # the own character, a block
+    return img
+
+
+def write_sight_pictures(knowledge: Any, session: str, start_ns: int, dur_s: float, map_id: str) -> int:
+    """Kept pictures for one trial in the QA user folder, as ``trial_pictures`` writes them: one every 2 s, drawn."""
+    import zipfile
+
+    import cv2
+
+    from deadbymapper.learning.learners import trial_pictures as tp
+
+    path = knowledge.evidence_dir(tp.NAME, session) / "trial_00.zip"
+    n = 0
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_STORED) as z:
+        for k, t in enumerate(range(2, int(dur_s) - 4, 2)):
+            ok, buf = cv2.imencode(".webp", draw_sight(k), [cv2.IMWRITE_WEBP_QUALITY, 80])
+            if ok:
+                z.writestr(f"{t * 1000:08d}.webp", buf.tobytes())
+                n += 1
+    item = {"kind": "pictures", "trial": 0, "map_id": map_id, "start_ns": start_ns, "hfov": 87.0, "n": n,
+            "bytes": path.stat().st_size, "file": path.name}  # fmt: skip
+    knowledge.write_evidence(tp.NAME, session, 1, [item])
+    return n
 
 
 def install_fake_placement(routes: list[Any]) -> list[tuple[str, int, Any]]:
@@ -1036,6 +1094,7 @@ def main(argv: list[str] | None = None) -> int:
     engine.warnings.connect(lambda ws: warnings.extend(w.toString() for w in ws))
     engine.rootContext().setContextProperty("bridge", bridge)
     engine.rootContext().setContextProperty("theme", theme())
+    bridge.install_frame_provider(engine)  # as the app does (qt_app.py): playback frames, the scan, kept pictures
     engine.load(QUrl.fromLocalFile(str(qml_dir() / "Main.qml")))
     if not engine.rootObjects():
         print("\n".join(warnings), file=sys.stderr)
@@ -1334,6 +1393,48 @@ def main(argv: list[str] | None = None) -> int:
         pump(1.5)  # the trial opens off the Qt thread
         bridge.seekPlayback(50.0)  # after the basement, before the last two vaults (those are dim)
 
+    def routes_page() -> Any:
+        from PySide6.QtCore import QObject
+
+        for win in qapp.topLevelWindows():
+            if win.title() == DASH_TITLE:
+                return win.findChild(QObject, "routesPage")
+        return None
+
+    def routes_sights() -> None:
+        from deadbymapper.config.paths import recordings_dir
+        from deadbymapper.core.events import MatchState, MatchStateChanged
+
+        director.pub(MatchStateChanged(ts_ns=director.now(), state=MatchState.MENU))
+        if not any(r.session == PLACES_SID for r in fake_routes):
+            fake_routes.insert(0, write_places_trial(app.knowledge, recordings_dir()))
+        write_sight_pictures(app.knowledge, PLACES_SID, PLACES_START_NS, PLACES_DUR_S, ARENA)
+        page("live")()
+        pump(0.3)
+        route(f"{PLACES_SID}#0")()
+        pump(1.5)
+        rp = routes_page()
+        if rp is not None:
+            rp.setProperty("sightsOpen", False)
+
+    def sights_open() -> None:
+        rp = routes_page()
+        if rp is not None:
+            rp.setProperty("sightsOpen", True)
+
+    def sights_answered() -> None:
+        items = (bridge.sights or {}).get("items") or []
+        if len(items) >= 2:
+            bridge.answerSight(items[0]["picture"], "main_building")
+            bridge.answerSight(items[1]["picture"], "neither")
+        pump(0.5)
+        from PySide6.QtCore import QObject
+
+        rp = routes_page()
+        card = rp.findChild(QObject, "sightsCard") if rp is not None else None
+        if card is not None:
+            card.setProperty("idx", 0)
+
     two = ((30.0, 66.0, 9.0, 0.45), (74.0, 26.0, 12.0, 0.3))
     three = ((30.0, 66.0, 9.0, 0.4), (74.0, 26.0, 12.0, 0.25), (62.0, 80.0, 22.0, 0.12))
     steps: dict[str, tuple[Callable[[], None], tuple[str, ...]]] = {
@@ -1436,6 +1537,10 @@ def main(argv: list[str] | None = None) -> int:
         "around_relink_3d": (around("3d", hook=True, relink=True), ("pane",)),
         "around_review_2d": (around("2d", hook=True, relink=True, escape=True), ("pane",)),
         "around_review_3d": (around("3d", hook=True, escape=True, area=True), ("pane",)),
+        "routes_sights": (routes_sights, ("dashboard",)),
+        "routes_sights_open": (sights_open, ("dashboard",)),
+        "routes_sights_answered": (sights_answered, ("dashboard",)),
+        "learning_sights": (page("learning"), ("dashboard",)),
     }
     delays = {
         "switch_mid": 0.18,

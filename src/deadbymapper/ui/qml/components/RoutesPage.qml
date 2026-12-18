@@ -551,8 +551,10 @@ Item {
                 visible: page.sightsOffered
                 y: body.topH
                 width: body.leftW
+                // open beside the map: its own height, at most what the column has (the picture shrinks first)
                 height: !page.sightsShown ? headH
-                    : body.wide ? Math.max(headH + 160, body.mainH - y - body.bottomH - 8) : naturalOpenH
+                    : body.wide ? Math.min(naturalOpenH, Math.max(headH + 160, body.mainH - y - body.bottomH - 8))
+                    : naturalOpenH
                 sv: page.sv
                 open: page.sightsShown
                 enabledLook: !page.busy

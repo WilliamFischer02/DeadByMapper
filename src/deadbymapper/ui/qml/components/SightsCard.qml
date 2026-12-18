@@ -145,9 +145,11 @@ FocusScope {
                 id: pic
                 objectName: "sightsImage"
                 source: card.open && card.cur !== null && card.cur.url ? card.cur.url : ""
-                // never larger than the picture itself; whole pixels
+                // never larger than the picture itself in DEVICE pixels (a 640 px picture is 320 logical px at 200 %);
+                // whole pixels, centred
+                readonly property real dpr: Screen.devicePixelRatio > 0 ? Screen.devicePixelRatio : 1
                 readonly property real k: implicitWidth > 0 && implicitHeight > 0
-                    ? Math.min(1, picBox.width / implicitWidth, picBox.height / implicitHeight) : 0
+                    ? Math.min(1 / dpr, picBox.width / implicitWidth, picBox.height / implicitHeight) : 0
                 width: Math.floor(implicitWidth * k)
                 height: Math.floor(implicitHeight * k)
                 x: Math.round((picBox.width - width) / 2)
