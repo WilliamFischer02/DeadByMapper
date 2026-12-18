@@ -1,6 +1,6 @@
 """B, second round: score the FROZEN reader v2 (MEASURED). Research only. Stop rule: scripted.md "Second round".
 
-    uv run python b5_v2_score.py heldout <recs copy dir> <out json> <session ...>   # new sessions (v1 never read them)
+    uv run python b5_v2_score.py heldout <recs copy dir> <out json> <session ...>   # sessions v1 never read
     uv run python b5_v2_score.py relook <out json>                                   # v1's held-out trials, a SECOND look
 
 Per trial: frames only from the HUD's "gates powered" to +15 s while the own status is healthy / injured (none known =
@@ -108,8 +108,8 @@ def score_trial(recs: Path, session: str, track: dict, meta: dict, rng) -> dict:
             pts += r["points"]
             n_icons += r["icons"]
         counted = [p for p in pts if p.get("counts")]
-        row = {"icons": n_icons, "reported": sum(p["reported"] for p in pts), "counted": len(counted),
-               "points": [{k: (round(v, 2) if isinstance(v, float) else v) for k, v in p.items()} for p in pts]}  # fmt: skip
+        kept = [{k: (round(v, 2) if isinstance(v, float) else v) for k, v in p.items()} for p in pts]
+        row = {"icons": n_icons, "reported": sum(p["reported"] for p in pts), "counted": len(counted), "points": kept}
         if stops and counted:
             ds = [min(math.hypot(p["x"] - s["x"], p["y"] - s["y"]) for s in stops) for p in counted]
             row["d_stop"] = round(min(ds), 2)
@@ -152,8 +152,10 @@ def run(recs: Path, sessions: list[str], out: Path, seed: int = 7) -> None:
             res[key] = r
             out.write_text(json.dumps(res, indent=1), encoding="utf-8")
             mm = r.get("measured", {})
-            print(key, "power", r["power_s"], "frames", r["frames"], "with icon", r["frames_with_icon"],
-                  "reported", mm.get("reported"), "counted", mm.get("counted"), "d_stop", mm.get("d_stop"), flush=True)  # fmt: skip
+            print(key, "power", r["power_s"], "frames", r["frames"], "with icon", r["frames_with_icon"], flush=True)
+            print(
+                "   reported", mm.get("reported"), "counted", mm.get("counted"), "d_stop", mm.get("d_stop"), flush=True
+            )
 
 
 def main() -> int:
