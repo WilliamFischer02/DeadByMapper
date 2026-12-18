@@ -4,6 +4,13 @@ Status: DONE for this round. Verdict: GO for `generator` (research evidence, hel
 proxy 83 %); NO-GO for pallet, locker, hook, exit gate, window, chest, totem and the killer shack (the zero-shot teacher cannot box them).
 The learner `object_sightings` is built, tested and UNREGISTERED.
 
+Round 2 (same day, night; section "Round 2" at the end): the learner runs on the graphics card (7.2 min for all 81 kept trials
+against about 6 h on two cores) and lets go of the model when the worker pauses (71 MiB of video memory stay with the process).
+Bearing from a box: usable to about 10 m only (the approached generator is boxed in 1-6 % of the pictures beyond 10 m); range from
+the box width: NO (31 % median error at 10 m on the larger set: bearing only); on the player's placed maps the sightings carry NO
+information the controls do not (hit rate 39 % against 41 % for another trial's sightings): NOT worth building on. No design
+written (step 5 needs step 4 to hold).
+
 ## Material (MEASURED)
 - 25 422 kept pictures (`trial_pictures`, 640 px, own trial only, names blacked out), 78 trials, 38 maps, 77 sessions; copied to
   the lane's scratch. 20 314 at 640x400 (laptop, 16:10, the game's own bars top and bottom), 5 108 at 640x360 (desktop).
@@ -145,3 +152,112 @@ pictures are kept (about 78 trials: about 6 h of 2 cores once).
 ## Licences (READ) and the models budget
 OWLv2 base (Apache-2.0, 593 MB) and RF-DETR Nano COCO weights (Apache-2.0, 350 MB) are in `scratchpad/models/`; Grounding DINO base
 (Apache-2.0, 892 MB) was downloaded, judged useless and deleted. Our model file: 107.6 MB ONNX, trained here.
+
+
+## Round 2 (lead's brief of 2026-12-17 night): GPU, bearing, range, what a sighting is worth on the map
+
+Stop rules: the lead's, as given in the brief BEFORE any run of this round (range: worse than 30 % at 10 m = bearing only; map:
+median miss under 5 m at ranges up to 20 m AND at most half the controls' hit rate). Material: a fresh copy of the owner's
+knowledge folder (85 sessions, 81 trials with kept pictures, 26 121 pictures; `trial_tracks`, `mouse_yaw`, `map_layout`, labels)
+in the lane's scratch, `DBM_USER_DIR` pointed there. Main merged first (`3b4bccd`).
+
+### Step 1: the learner on the graphics card (MEASURED, this laptop, RTX-class GPU through DirectML)
+- `object_sightings` asks `open_net(..., gpu=True)` and falls back to two CPU cores (`load_detector`). The model is held by one object
+  per session (`_GpuHold`): each checkpoint runs the worker's wait on a helper thread; a wait longer than 0.25 s (the game needs the
+  machine) drops the model BEFORE the wait goes on and opens it again afterwards; the session's end drops it too. Tests with a fake
+  net: a long pause frees the model (weak reference dead during the pause), a short one keeps it (opened once), CPU fallback.
+  `version` 2 (the scan item carries `provider`).
+- All 81 kept trials (79 sessions, 26 121 pictures): **433 s in all (7.2 min), 16.6 ms a picture with decoding, 11.7 ms the model**,
+  5.3 s per trial. The same NUMBER of sightings as the CPU run on the session both measured (83 on 2026-11-09_225642; boxes
+  DirectML vs CPU were compared in round 1: 200 of 200 pictures).
+- Sightings per trial: median 48, p10 18, p90 94, max 115; one trial with none. 4 255 in all.
+- Video memory (`nvidia-smi`, whole card, nothing else running; 46 MiB idle): **272 MiB while loaded (+226), 117 MiB 4 s and 8 s
+  into a simulated pause and after the session (+71), 46 MiB again once the process ended.** The 71 MiB are what
+  onnxruntime-directml keeps per PROCESS (its DirectML / D3D12 device); dropping the session does not return them and the Python
+  API has no call that does. Holding nothing through a trial would need the GPU work in a child process that ends at the pause, or
+  the worker restarting after a GPU learner (lead's call; the worker is already a process of its own).
+- (First measurement was wrong and is not used: its scripted pause sat in the second wait of a checkpoint, after the release point.)
+
+### Step 2: bearing from a box (MEASURED; both FOVs shown)
+Bearing of a box centre = atan((2 cx - 1) tan(hfov / 2)). Two FOVs: the ini (desktop 95, laptop 87) and lane m20/scripted's
+measured picture FOV (desktop 95.4, laptop 96.1; the laptop's ini is 14 % off).
+- **REPAIR scatter** (largest generator box during a generator stop): desktop 386 of 479 pictures with a box, median +0.5 deg, half
+  within 9.8-9.9 deg, IQR -8 / +13, 37 % within 5 deg; laptop 1 926 of 2 325, median -2.1 (ini) / -2.4 (measured), half within
+  11.4 (ini) / 13.4 (measured), IQR +-11.5 / +-13.3, 20-23 % within 5 deg. The generator is NOT within a few degrees of straight
+  ahead: it is next to the own character, wherever the camera looks. **Which FOV it prefers: neither** - the median is near 0 under
+  both and the FOV only stretches the spread.
+- **Approach runs** (pictures of the last 20 s before a generator stop, same piece; the generator 1.5 m beyond where she stood, along
+  her last metre walked; the camera 3 m behind her - both chosen on the training maps' sessions, D >= 5 m). Share of pictures in
+  which the approached generator (in view by dead reckoning) is boxed within 12 deg, and the error of those:
+
+| distance | laptop, training maps | laptop, held-out maps | desktop, training maps |
+|---|---|---|---|
+| 2-5 m | 76 % boxed, median abs 8.6 deg (ini) / 12.6 (measured) | 80 %, 3.3 / 6.8 | 66 %, 12.7 |
+| 5-10 m | 40 %, 6.7 / 7.9 | 45 %, 4.5 / 5.8 | 38 %, 6.3 |
+| 10-20 m | **4 %**, 16-19 | **3 %**, 10-11 | **1 %** (1 picture) |
+| 20-40 m | 4 %, 26 | 5-6 %, 38-43 | 2 % |
+
+  Control: a random expected bearing finds a box within 12 deg in 3.7-3.9 % of the same pictures - beyond 10 m the "boxed" share is
+  at the control's level. On one fixed set of pictures (one box, every camera distance in view; no matching window) the median
+  |error| is 12-15 deg on the laptop (n = 92) and 5.6-11 deg on the desktop (n = 13) for every FOV from 87 to 100 and camera distance
+  0-6 m: dead reckoning and the generator's place dominate; the data cannot tell 87 from 96 deg (laptop 12.1 vs 13.6, the narrower
+  FOV is ahead within the noise). A least-squares FOV from the matched pairs (D >= 5 m) gives 87 deg on both machines with the
+  measured FOV used for matching (laptop CI90 84-90) and 80 with the ini (77-83): it follows the matching window and the camera
+  distance, it is not a measurement. **Use lane m20/scripted's measured FOV**; my geometry cannot overrule it.
+- Verdict: a box gives a bearing to about +-6-8 deg (median) at 5-10 m when it is the right box; beyond 10 m the generator is
+  almost never boxed (the student sees near generators: 33 of 527 held-out boxes were narrower than 15 % of the width).
+
+### Step 3: range from the box width (MEASURED) - verdict: BEARING ONLY
+w x D x 2 tan(hfov/2) = k: k = 2.33 m (ini FOV) / 2.61 m (measured FOV), the median over 108-116 matched training-map pictures
+(boxes cut by the picture's edge not used). Single-picture range error, median (p90), measured FOV:
+
+| distance | fit: training maps (both machines) | held-out maps, laptop | held-out maps, desktop |
+|---|---|---|---|
+| 3-7.5 m | 20 % (46 %), n = 108 | 12 % (58 %), n = 16 | 17 %, n = 1 |
+| 7.5-15 m | **31 % (54 %), bias +21 %**, n = 24 | 24 % (65 %), n = 8 | 27 %, n = 1 |
+| 15-30 m | 77 %, n = 3 | 48 %, n = 1 | - |
+
+With the ini FOV: 21 / 32 / 76 % on the fit set, 18 / 20 / 48 % held-out laptop. At 10 m the larger set is over the 30 % line and
+the held-out numbers rest on 8 pictures; at 20 m there are no data (no boxes). The generator is not round: front and side give
+different widths.
+
+### Step 4: what a sighting is worth on the map (MEASURED) - verdict: NOT worth building on
+- Material: **11** trials hold the player's own keyframes (`Anchor.source == "player"`), not 32: the other 21 review files hold a
+  placement without keyframes. 48 generator pins (the player's `generator` points). Pose at the picture's time: the route solved
+  through all the player's points (`solve_route`, the truth ledger's `load`), heading = counted heading + solved turn, camera 3 m
+  behind her, measured FOV. Only keyed pieces, nothing in a gap. Sanity check of the heading: the sightings AT a generator stop
+  (335) point at that stop's pin within a median 22 deg (79 % pass within 5 m) against 63 deg (36 %) turned at random.
+- (a) The 152 sightings away from generator stops: median miss 4.4 m, but at a median angle of 41 deg; within 5 m of a pin 39 % -
+  **another trial's sightings on the same route: 41 %** (median miss 3.4 m), heading turned at random 15 %. Where she stood 6 m or
+  more from every pin (97): 8 % against 11 % (other trial) and 6 % (turned). The "hits" are the pins being near, not the rays.
+- (b) Triangulation: 17 clusters in 11 trials (0 or 1 in ten trials, 10 in one), 4 of them within 5 m of a pin, 11 more than 8 m
+  from every pin; 4 of 48 pins found. A trial has 7 generators in 1v4 (game rules note 2.5: 7 spawn, 5 to repair; 4 / 2 in
+  custom games): the sightings do not recover them.
+- (c) Pieces after a carry (20 pieces with other pieces' pins): the player's placement beats all seven turned versions (30-180 deg)
+  in 5, all are zero hits in 10, a turned version scores more in 7. Not an answer to the solver's question.
+- Why: the kept pictures are about one per 1.5-2 s and most generator boxes are of the generator being repaired or walked to; far
+  generators are not boxed; the poses between keyframes and the heading carry metres and degrees of their own.
+- **What it is good for**: "a generator is in view / at hand" in a picture (REPAIR proxy 83 % vs 6 % outside), and the bearing of a
+  near (< 10 m) generator. Not map evidence. Step 5 (design for `map_layout` / the Routes page and its false-LOCKED bench row): not
+  written, as the brief says.
+
+### A person boxed as a generator? (held-out predictions, EYE, all 527 boxes at 0.30 after the furniture filter)
+0 of 527 boxes lie on a person alone. Persons INSIDE a generator box are common: the own character working or standing at it (most
+of the near boxes) and possibly teammates repairing the same generator (a crouched, dark-clothed figure on about 7 crops of one
+trial; from the crops alone I cannot tell her from the own character) - the box is the generator's; nothing about a person is
+stored (a sighting is class, box, score, time).
+Seen wrong instead (not persons): car wrecks and junk piles, debris walls, an exit-gate-like panel - about 20-25 of 527 (4-5 %),
+consistent with the 89-94 % precision. One crop shows red spiked legs in front of a generator (a killer's?) - the box is on the
+generator.
+
+### Not verified (round 2)
+- The camera distance (3 m) and the generator offset (1.5 m) are fitted, not measured; every approach number depends on them and
+  on dead reckoning over 20 s.
+- The FOV question is open in MY data (step 2); lane m20/scripted's homography and mouse measurements decide it.
+- Step 4 rests on 11 trials and 152 rays; the player's keyframes were placed on a page that showed the program's route (the truth
+  ledger's caveat).
+- The 71 MiB residual: measured with `nvidia-smi` on the whole card (WDDM shows no per-process figure).
+
+### Scripts (round 2, `detector/`)
+`gpu_run.py` (all trials on the GPU, video memory, a scripted pause), `sight_geometry.py` (steps 2-3, `--fov ini|measured`),
+`sight_map.py` (step 4, `--in-stops` = the heading sanity check). Outputs live in the lane's scratch only.
