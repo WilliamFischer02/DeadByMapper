@@ -410,23 +410,22 @@ def test_a_refit_shares_what_does_not_change_and_learns_the_same_model(monkeypat
     warm = {loo: fit(loo) for loo in (False, True)}  # the memoised rises of the first fits are reused
     cuelib.clear_row_cache()
     calls = []
-    real = cuelib._lda_from_stats
+    real = cuelib._lda_base  # the scatter product: what a refit costs
 
     def counting(*a, **kw):
         calls.append(1)
         return real(*a, **kw)
 
-    monkeypatch.setattr(cuelib, "_rise_cached", cuelib._rise, raising=False)  # no memo
-    monkeypatch.setattr(cuelib, "_lda_from_stats", counting)
+    monkeypatch.setattr(cuelib, "_lda_base", counting)
     plain = fit(False)
     shared_fits = len(calls)
     plain_loo = fit(True)
     for loo, ref in ((False, plain), (True, plain_loo)):
         same(cold[loo], ref)
         same(warm[loo], ref)
-    grid = len(cuelib.SHRINK_GRID)
-    assert shared_fits <= grid * (cuelib.NEG_FOLDS + 1) + 1  # was grid * (folds + examples) + 1
-    assert len(calls) - shared_fits >= grid * len(pos)  # held out: one model per example, as before
+    # one scatter product per background fold, one shared, one final - for all shrinkages together
+    assert shared_fits <= cuelib.NEG_FOLDS + 2  # was grid * (folds + examples) + 1 fits
+    assert len(calls) - shared_fits >= len(pos)  # held out: one model per example, as before
     cuelib.clear_row_cache()
 
 
@@ -614,3 +613,73 @@ def test_the_replay_eval_tool_scores_withheld_models_too(tmp_path, trained):
     _write_knowledge(store, [withheld])
     det = tool.own_cue_detector(store)
     assert [m.cue for m in det.models] == [TrialCue.GENERATOR_COMPLETED] and det.active
+
+
+# --------------------------------------------------------------------------- m20: the vectorised aggregate is the same
+def _scalar_patches(steps, p, b, starts):
+    out, idx = [], []
+    levels = cuelib.step_levels(steps)
+    for s in starts:
+        x = cuelib.patch(steps, s, p, b, levels)
+        if x is not None:
+            out.append(x)
+            idx.append(s)
+    return (np.asarray(out), np.asarray(idx)) if out else (np.zeros((0, p * 24)), np.zeros(0, dtype=int))
+
+
+def _worlds():
+    rng = np.random.default_rng(31)
+    yield cuelib.steps_of(example(rng, 0.05)[0])
+    yield cuelib.steps_of(background(rng, 12.0))
+    y = np.zeros(SR * 25, np.float32)  # silence, then sound, a dropout and a cue: the background checks bite
+    y[SR * 4 :] = background(rng, 21.0)
+    y[SR * 12 : SR * 13] *= 0.001
+    y[SR * 15 : SR * 15 + SR // 2] = 0.0
+    c = the_cue(rng, 0.1)
+    y[SR * 18 : SR * 18 + c.size] += c
+    yield cuelib.steps_of(y)
+
+
+@pytest.mark.parametrize(("p", "b"), [(10, 20), (15, 20), (20, 30), (3, 20), (1, 1)])
+def test_vectorised_patches_are_the_per_step_patches_to_the_bit(p, b):
+    for st in _worlds():
+        starts = list(range(-3, st.shape[0] + 3))
+        xa, ia = cuelib.patches(st, p, b, starts)
+        xb, ib = _scalar_patches(st, p, b, starts)
+        assert np.array_equal(ia, ib) and np.array_equal(xa, xb)
+        assert xa.shape[1] == p * 24
+
+
+def test_vectorised_rises_are_the_per_step_rises_to_the_bit():
+    w = np.random.default_rng(3).random(24)
+    for st in _worlds():
+        cuelib.clear_row_cache()
+        table, valid = cuelib._rise_table(st, 20)
+        for s in range(st.shape[0]):
+            r = cuelib._rise_bands(st, s, 20)
+            assert (r is None) == (not valid[s])
+            if r is not None:
+                assert np.array_equal(r, table[s])
+        for band_w in (None, w):
+            got = cuelib._rises_weighed(st, -2, st.shape[0] + 1, 20, band_w)
+            ref = [
+                cuelib._rise(st, s, 20, band_w) if 0 <= s < st.shape[0] else -np.inf for s in range(-2, st.shape[0] + 2)
+            ]
+            assert np.array_equal(got, np.asarray(ref))
+    cuelib.clear_row_cache()
+
+
+def test_one_scatter_per_model_is_one_fit_per_shrinkage():
+    rng = np.random.default_rng(4)
+    xp = rng.standard_normal((30, 48))
+    neg = cuelib._stats(rng.standard_normal((200, 48)) + 0.3)
+    base = cuelib._lda_base(xp, neg)
+    for sh in cuelib.SHRINK_GRID:
+        mn, sn, nn = neg
+        mp = xp.mean(axis=0)
+        zp = xp - mp
+        cov = (zp.T @ zp + sn) / max(xp.shape[0] + nn - 2, 1)
+        cov = (1.0 - sh) * cov + sh * max(float(np.trace(cov)) / 48, 1e-6) * np.eye(48)
+        w = np.linalg.solve(cov, mp - mn)
+        a = cuelib._lda_finish(base, neg, sh)
+        assert np.array_equal(a[0], w) and a[1] == float(w @ mn) and a[2] == max(float(w @ mp) - float(w @ mn), 1e-9)

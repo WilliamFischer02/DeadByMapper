@@ -326,3 +326,70 @@ def test_snippets_with_missing_audio_blocks_are_not_extracted():
             return x[: x.size // 3], sr
 
     assert audio16k(Gappy(full.x), ns(5.0), ns(11.0)) is None
+
+
+# --------------------------------------------------------------------------- m20: the per-session steps cache
+def _cue_store(tmp_path, cue_session):
+    from deadbymapper.learning.labels import write_manual_labels
+
+    session, gens = cue_session
+    store = KnowledgeStore(tmp_path / "k")
+    write_manual_labels(store, session.id, _labels(gens))
+    ln = AudioCuesLearner()
+    ctx = LearnerContext(store, {}, store.evidence_dir(ln.name, session.id))
+    store.write_evidence(ln.name, session.id, ln.version, ln.extract(session, ctx))
+    return store, store.evidence_dir(ln.name, session.id)
+
+
+def _section(store):
+    import json
+
+    ln = AudioCuesLearner()  # a fresh learner: nothing in memory
+    ln.held_out_quality = False
+    return json.dumps(ln.aggregate(store.evidence(ln.name), LearnerContext(store)), sort_keys=True)
+
+
+def test_the_steps_cache_changes_nothing_and_follows_its_snippets(tmp_path, cue_session):
+    from deadbymapper.learning.learners import audio_cues as lc
+
+    store, folder = _cue_store(tmp_path, cue_session)
+    cache = folder / lc.STEPS_CACHE
+    first = _section(store)  # computed from the snippets, cache written
+    assert cache.exists() and not list(folder.glob("*.tmp*"))
+    stamp = cache.stat().st_mtime_ns
+    assert _section(store) == first  # read from the cache: the same section
+    assert cache.stat().st_mtime_ns == stamp  # nothing recomputed, nothing rewritten
+
+    # a snippet that changes (re-extracted) is computed again from its file, the others are kept
+    snip = sorted(folder.glob("neg_*.npy"))[0]
+    a = np.load(snip)
+    np.save(snip, (a // 2).astype(a.dtype))
+    changed = _section(store)
+    cache.unlink()
+    assert _section(store) == changed  # == computing everything from the snippets
+
+    # an unreadable cache is only slower
+    cache.write_bytes(b"not a cache")
+    assert _section(store) == changed
+    loaded = lc.SessionSteps.load(folder, [snip.name])
+    assert not loaded.dirty  # rewritten by the aggregate above, readable again
+
+    # a cache of another feature version is not used
+    import json
+
+    with np.load(cache) as z:
+        meta = json.loads(bytes(z["meta"]).decode())
+        arrays = {k: z[k] for k in z.files if k != "meta"}
+    meta["version"] = lc.STEPS_CACHE_VERSION + 1
+    np.savez(cache, meta=np.frombuffer(json.dumps(meta).encode(), dtype=np.uint8), **arrays)
+    assert lc.SessionSteps.load(folder, [snip.name]).dirty
+
+
+def test_the_steps_cache_goes_with_its_session(tmp_path, cue_session):
+    from deadbymapper.learning.learners import audio_cues as lc
+
+    store, folder = _cue_store(tmp_path, cue_session)
+    _section(store)
+    assert (folder / lc.STEPS_CACHE).exists()
+    store.clear_evidence("audio_cues", cue_session[0].id)  # a re-extraction or a purge
+    assert not folder.exists()

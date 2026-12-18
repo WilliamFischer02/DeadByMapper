@@ -39,6 +39,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+from numpy.lib.stride_tricks import sliding_window_view
 
 from ..core.events import TrialCue, TrialCueObserved
 from .features import HOP, N_BANDS, SR, BandFrontEnd, log_bands, pool_db
@@ -141,17 +142,41 @@ def patch(steps: np.ndarray, s: int, p: int, b: int, levels: np.ndarray | None =
     return np.clip(steps[s : s + p] - bg, *PATCH_CLIP).reshape(-1)
 
 
+def _background_ok_many(levels: np.ndarray, starts: np.ndarray, b: int) -> np.ndarray:
+    """``background_ok`` for many starts at once (each start already has ``s - b >= 0``): the same
+    comparisons on the same numbers, so the same answers (tested against the scalar version)."""
+    n = levels.shape[0]
+    if starts.size == 0:
+        return np.zeros(0, dtype=bool)
+    silent = np.concatenate([[0], np.cumsum(levels <= SILENCE_DB)])
+    ok = (silent[starts] - silent[starts - b]) == 0
+    lo = sliding_window_view(levels, b)[starts - b].min(axis=1)
+    pad = np.concatenate([np.full(AMBIENT_STEPS, -np.inf), levels])  # pad[s : s + A] = levels[s - A : s]
+    hmax = sliding_window_view(pad, AMBIENT_STEPS)[np.minimum(starts, n)].max(axis=1)
+    fast = lo >= hmax - DROPOUT_DB
+    for k in np.flatnonzero(ok & ~fast):  # rare: the background dips well below the loudest recent step
+        s = int(starts[k])
+        hist = levels[max(0, s - AMBIENT_STEPS) : s]
+        hist = hist[hist > SILENCE_DB]
+        ok[k] = not float(lo[k]) < float(np.median(hist)) - DROPOUT_DB
+    return ok
+
+
 def patches(steps: np.ndarray, p: int, b: int, starts: Iterable[int]) -> tuple[np.ndarray, np.ndarray]:
-    out, idx = [], []
-    levels = step_levels(steps)
-    for s in starts:
-        x = patch(steps, s, p, b, levels)
-        if x is not None:
-            out.append(x)
-            idx.append(s)
-    if not out:
+    """Patches for many starts at once - bit-identical to calling ``patch`` per start (tested), without a
+    Python loop per step (the per-step medians were a quarter of the aggregate)."""
+    n = steps.shape[0]
+    s_arr = np.fromiter((int(s) for s in starts), dtype=np.int64)
+    s_arr = s_arr[(s_arr - b >= 0) & (s_arr + p <= n)]
+    if s_arr.size:
+        s_arr = s_arr[_background_ok_many(step_levels(steps), s_arr, b)]
+    if s_arr.size == 0:
         return np.zeros((0, p * N_BANDS)), np.zeros(0, dtype=int)
-    return np.asarray(out), np.asarray(idx)
+    # median over the window axis: np.median of (b, bands) along axis 0 == of the (bands, b) view along -1
+    bg = np.median(sliding_window_view(steps, b, axis=0)[s_arr - b], axis=-1)
+    body = sliding_window_view(steps, p, axis=0)[s_arr].transpose(0, 2, 1)  # (m, p, bands)
+    out = np.clip(body - bg[:, None, :], *PATCH_CLIP).reshape(s_arr.size, -1)
+    return out, s_arr.astype(int)
 
 
 # --------------------------------------------------------------------------- model
@@ -227,29 +252,47 @@ def _rise(steps: np.ndarray, s: int, b: int, band_w: np.ndarray | None = None) -
     return _weigh(_rise_bands(steps, s, b), band_w)
 
 
-_RISES: dict[tuple[int, int], tuple[np.ndarray, np.ndarray, dict[int, np.ndarray | None]]] = {}
+_RISES: dict[tuple[int, int], tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
 
 
-def _rises_of(steps: np.ndarray, b: int) -> tuple[np.ndarray, dict[int, np.ndarray | None]]:
-    """(step levels, {step: rise per band}) of one snippet, memoised: the rise at a step depends only on
-    the snippet, and ``align`` asks for the same steps in every iteration and in every refit of a
-    held-out evaluation (it was a third of the aggregate)."""
+def _rise_table(steps: np.ndarray, b: int) -> tuple[np.ndarray, np.ndarray]:
+    """(rise per band at every step, may a rise be measured there) of one snippet - ``_rise_bands`` for all
+    steps at once, with the same arithmetic in the same order (tested equal), memoised: the rise at a step
+    depends only on the snippet, and ``align`` asks for the same steps in every iteration and in every
+    refit of a held-out evaluation (it was a third of the aggregate)."""
     key = (id(steps), b)
     hit = _RISES.get(key)
     if hit is not None and hit[0] is steps:
         return hit[1], hit[2]
     if len(_RISES) >= _ROWS_MAX:
         _RISES.clear()
-    levels = step_levels(steps)
-    _RISES[key] = (steps, levels, {})  # keeps ``steps`` alive, so its id cannot be reused while cached
-    return levels, _RISES[key][2]
+    n = steps.shape[0]
+    table = np.zeros((n, steps.shape[1]))
+    valid = np.zeros(n, dtype=bool)
+    x, idx = patches(steps, RISE_STEPS, b, range(1, n))
+    if len(idx):
+        r0, r1, r2 = (steps[idx + k] for k in range(RISE_STEPS))
+        body = (r0 + r1 + r2) / RISE_STEPS  # == steps[s : s + 3].mean(axis=0): rows added in order
+        jump = np.clip(body - steps[idx - 1], 0, None)
+        c = np.clip(x.reshape(len(idx), RISE_STEPS, -1), 0, None)
+        over_bg = (c[:, 0] + c[:, 1] + c[:, 2]) / RISE_STEPS
+        table[idx] = np.minimum(jump, over_bg)
+        valid[idx] = True
+    _RISES[key] = (steps, table, valid)  # keeps ``steps`` alive, so its id cannot be reused while cached
+    return table, valid
 
 
-def _rise_cached(steps: np.ndarray, s: int, b: int, band_w: np.ndarray | None) -> float:
-    levels, memo = _rises_of(steps, b)
-    if s not in memo:
-        memo[s] = _rise_bands(steps, s, b, levels)
-    return _weigh(memo[s], band_w)
+def _rises_weighed(steps: np.ndarray, lo: int, hi: int, b: int, band_w: np.ndarray | None) -> np.ndarray:
+    """``_rise`` of the steps lo..hi (-inf where none can be measured)."""
+    table, valid = _rise_table(steps, b)
+    out = np.full(hi - lo + 1, -np.inf)
+    s = np.arange(lo, hi + 1)
+    ok = (s >= 0) & (s < steps.shape[0])
+    ok[ok] = valid[s[ok]]
+    if ok.any():
+        r = table[s[ok]]
+        out[ok] = (r * band_w).sum(axis=1) if band_w is not None else r.sum(axis=1)
+    return out
 
 
 def align(
@@ -269,8 +312,8 @@ def align(
     for _ in range(iters if len(examples) > 1 else 1):
         onsets = []
         for steps, lo, hi in examples:
-            cand = list(range(lo, hi + 1))
-            onsets.append(max(cand, key=lambda s, st=steps: _rise_cached(st, s, b, band_w)) if cand else lo)
+            # the first of the strongest (as ``max`` over the candidates picked it)
+            onsets.append(lo + int(np.argmax(_rises_weighed(steps, lo, hi, b, band_w))) if hi >= lo else lo)
         prof = [
             np.clip(st[o : o + RISE_STEPS].mean(axis=0) - st[o - 1], 0, None)
             for (st, _lo, _hi), o in zip(examples, onsets, strict=True)
@@ -376,9 +419,33 @@ def _background_rows(st: np.ndarray, p: int, b: int, stride: int) -> np.ndarray:
     return x
 
 
+_TABLES: dict[tuple[int, int, int], tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
+
+
+def _example_patches(steps: np.ndarray, p: int, b: int, starts: Iterable[int]) -> np.ndarray:
+    """``patches(steps, p, b, starts)[0]`` of an example snippet, from a memoised table of all its patches: every
+    held-out refit asks for the same example's patches at the same few onsets (a third of the aggregate's calls)."""
+    key = (id(steps), p, b)
+    hit = _TABLES.get(key)
+    if hit is None or hit[0] is not steps:
+        if len(_TABLES) >= _ROWS_MAX:
+            _TABLES.clear()
+        table, idx = patches(steps, p, b, range(steps.shape[0]))
+        valid = np.full(steps.shape[0], -1, dtype=np.int64)
+        valid[idx] = np.arange(len(idx))
+        hit = _TABLES[key] = (steps, table, valid)  # keeps ``steps`` alive, so its id cannot be reused while cached
+    _st, table, valid = hit
+    s = np.fromiter((int(x) for x in starts), dtype=np.int64)
+    s = s[(s >= 0) & (s < steps.shape[0])]
+    rows = valid[s]
+    rows = rows[rows >= 0]
+    return table[rows] if rows.size else np.zeros((0, p * N_BANDS))
+
+
 def clear_row_cache() -> None:
     _ROWS.clear()
     _RISES.clear()
+    _TABLES.clear()
 
 
 SHRINK_GRID = (0.3, 0.5, 0.8)
@@ -405,12 +472,31 @@ def _lda_from_stats(
 ) -> tuple[np.ndarray, float, float]:
     """Shrinkage LDA with precomputed background statistics (mean, scatter, n): cheap to refit while
     holding out examples. Scores are scaled so the background mean is 0 and the cue mean is 1."""
-    mn, sn, nn = neg
+    return _lda_finish(_lda_base(xp, neg), neg, shrink)
+
+
+def _lda_base(xp: np.ndarray, neg: tuple[np.ndarray, np.ndarray, int]) -> tuple[np.ndarray, np.ndarray]:
+    """The part of ``_lda_from_stats`` that does not depend on the shrinkage: (cue mean, pooled covariance)."""
+    _mn, sn, nn = neg
     mp = xp.mean(axis=0)
     zp = xp - mp
-    d = xp.shape[1]
-    cov = (zp.T @ zp + sn) / max(xp.shape[0] + nn - 2, 1)
-    cov = (1.0 - shrink) * cov + shrink * max(float(np.trace(cov)) / d, 1e-6) * np.eye(d)
+    return mp, (zp.T @ zp + sn) / max(xp.shape[0] + nn - 2, 1)
+
+
+_EYE: dict[int, np.ndarray] = {}
+
+
+def _lda_finish(
+    base: tuple[np.ndarray, np.ndarray], neg: tuple[np.ndarray, np.ndarray, int], shrink: float
+) -> tuple[np.ndarray, float, float]:
+    mp, cov = base
+    mn = neg[0]
+    d = cov.shape[0]
+    eye = _EYE.get(d)
+    if eye is None:
+        eye = _EYE[d] = np.eye(d)
+        eye.setflags(write=False)
+    cov = (1.0 - shrink) * cov + shrink * max(float(np.trace(cov)) / d, 1e-6) * eye
     w = np.linalg.solve(cov, mp - mn)
     lo, hi = float(w @ mn), float(w @ mp)
     return w, lo, max(hi - lo, 1e-9)
@@ -452,7 +538,7 @@ def fit_cue_model(
     positives = [positives[i] for i in accepted]
     onsets = [onsets[i] for i in accepted]
 
-    pos = [patches(pe.steps, p, b, (o - 1, o, o + 1))[0] for pe, o in zip(positives, onsets, strict=True)]
+    pos = [_example_patches(pe.steps, p, b, (o - 1, o, o + 1)) for pe, o in zip(positives, onsets, strict=True)]
     # background rows in NEG_FOLDS folds (by snippet), including the far parts of the positive snippets
     folds: list[list[np.ndarray]] = [[] for _ in range(NEG_FOLDS)]
     for k, st in enumerate(negatives):
@@ -461,7 +547,7 @@ def fit_cue_model(
             folds[k % NEG_FOLDS].append(x)
     for i, pe in enumerate(positives):
         far = [s for s in range(0, pe.steps.shape[0], neg_stride) if abs(s - onsets[i]) > p + 2]
-        x, _ = patches(pe.steps, p, b, far)
+        x = _example_patches(pe.steps, p, b, far)
         if len(x):
             folds[(len(negatives) + i) % NEG_FOLDS].append(x)
     fold_x = [np.vstack(f) for f in folds if f]
@@ -478,37 +564,53 @@ def fit_cue_model(
     # fitted once: without held-out examples every example is scored by the all-rows model, which was
     # refitted per example and per shrinkage (most of the held-out evaluation's time; same numbers).
     fold_rest = [_combine([st for j, st in enumerate(fold_st) if j != k]) for k in range(len(fold_x))] if cross else []
-    near = [patches(pe.steps, p, b, range(max(onsets[i] - 2, 0), onsets[i] + 3))[0] for i, pe in enumerate(positives)]
+    near = [
+        _example_patches(pe.steps, p, b, range(max(onsets[i] - 2, 0), onsets[i] + 3)) for i, pe in enumerate(positives)
+    ]
 
-    def evaluate(sh: float) -> tuple[float, list[float]]:
+    grid = (shrink,) if shrink is not None else SHRINK_GRID
+
+    def evaluate() -> dict[float, tuple[float, list[float]]]:
+        """(background quantile, held-out example scores) per shrinkage. The covariance that does not depend
+        on the shrinkage is built once per model and finished per shrinkage (the same numbers as fitting
+        each shrinkage from scratch: 3x fewer scatter products)."""
+        parts: dict[float, list[np.ndarray]] = {sh: [] for sh in grid}
         if cross:  # every background row scored by a model that never saw its fold
-            parts = []
             for k, x in enumerate(fold_x):
-                wk, lk, ck = _lda_from_stats(xp_all, fold_rest[k], sh)
-                parts.append((x @ wk - lk) / ck)
-            neg_scores = np.concatenate(parts)
+                base = _lda_base(xp_all, fold_rest[k])
+                for sh in grid:
+                    wk, lk, ck = _lda_finish(base, fold_rest[k], sh)
+                    parts[sh].append((x @ wk - lk) / ck)
         else:
-            w0, l0, c0 = _lda_from_stats(xp_all, st_all, sh)
-            neg_scores = (xn_all @ w0 - l0) / c0
-        nq = float(np.quantile(neg_scores, NEG_QUANTILE))
-        scores = []
-        shared: tuple[np.ndarray, float, float] | None = None
+            base = _lda_base(xp_all, st_all)
+            for sh in grid:
+                w0, l0, c0 = _lda_finish(base, st_all, sh)
+                parts[sh].append((xn_all @ w0 - l0) / c0)
+        scores: dict[float, list[float]] = {sh: [] for sh in grid}
+        shared: dict[float, tuple[np.ndarray, float, float]] = {}
         for i in range(len(positives)):
             others = [x for j, x in enumerate(pos) if j != i and len(x)] if held_out else []
             if others:
-                wi, li, ci = _lda_from_stats(np.vstack(others), st_all, sh)
+                base = _lda_base(np.vstack(others), st_all)
+                models = [_lda_finish(base, st_all, sh) for sh in grid]
             else:
-                if shared is None:
-                    shared = _lda_from_stats(xp_all, st_all, sh)
-                wi, li, ci = shared
+                if not shared:
+                    base = _lda_base(xp_all, st_all)
+                    shared.update({sh: _lda_finish(base, st_all, sh) for sh in grid})
+                models = [shared[sh] for sh in grid]
             x = near[i]
-            scores.append(float(np.max((x @ wi - li) / ci)) if len(x) else 0.0)
-        return nq, scores
+            for sh, (wi, li, ci) in zip(grid, models, strict=True):
+                scores[sh].append(float(np.max((x @ wi - li) / ci)) if len(x) else 0.0)
+        out = {}
+        for sh in grid:
+            neg_scores = np.concatenate(parts[sh]) if cross else parts[sh][0]
+            out[sh] = (float(np.quantile(neg_scores, NEG_QUANTILE)), scores[sh])
+        return out
 
-    grid = (shrink,) if shrink is not None else SHRINK_GRID
     best: tuple[float, float, float, list[float]] | None = None
+    per_shrink = evaluate()
     for sh in grid:
-        nq, scores = evaluate(sh)
+        nq, scores = per_shrink[sh]
         sep = float(np.median(scores)) - nq
         if best is None or sep > best[0]:
             best = (sep, sh, nq, scores)

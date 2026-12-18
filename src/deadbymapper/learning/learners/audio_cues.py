@@ -16,7 +16,10 @@ the local knowledge directory - never in the repository.
 
 from __future__ import annotations
 
+import contextlib
+import json
 import logging
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -158,6 +161,14 @@ class AudioCuesLearner:
         bg_s = 0.0
         trials = 0
         trial_s = 0.0
+        wanted: dict[str, list[str]] = {}
+        for e in evidence:
+            if e.get("kind") in ("positive", "negative"):
+                wanted.setdefault(str(e.get("_session", "")), []).append(str(e.get("file", "")))
+        steps_of_session = {
+            sess: SessionSteps.load(Path(ctx.store.evidence_dir(self.name, sess)), files)
+            for sess, files in wanted.items()
+        }
         for e in evidence:
             sess = str(e.get("_session", ""))
             if e.get("kind") == "summary":
@@ -166,13 +177,10 @@ class AudioCuesLearner:
                 continue
             if e.get("kind") not in ("positive", "negative"):
                 continue
-            path = Path(ctx.store.evidence_dir(self.name, sess)) / str(e.get("file", ""))
-            try:
-                y = from_pcm16(np.load(path))
-            except (OSError, ValueError):
-                log.warning("audio_cues: missing sidecar %s", path)
+            got = steps_of_session[sess].get(str(e.get("file", "")))
+            if got is None:
                 continue
-            steps = cuelib.steps_of(y)
+            steps, n_samples = got
             if e["kind"] == "positive":
                 try:
                     cue = TrialCue(e["cue"])
@@ -184,7 +192,9 @@ class AudioCuesLearner:
             else:
                 negs.append(steps)
                 by_sess.setdefault(sess, []).append(steps)
-                bg_s += y.size / 16000
+                bg_s += n_samples / 16000
+        for cache in steps_of_session.values():
+            cache.save()  # only where something was (re)computed
         data = _Data(pos, negs, by_sess, bg_s, trials, trial_s)
         self._cache = (key, data)
         return data
@@ -299,6 +309,83 @@ class AudioCuesLearner:
         cues = knowledge.get("cues", {})  # what TRAINED counts, not what was labelled
         vals = [min(1.0, int(cues.get(c.value, {}).get("examples", 0)) / TARGET_EXAMPLES) for c in cuelib.CUE_SPECS]
         return float(np.mean(vals)) if vals else 0.0
+
+
+# --------------------------------------------------------------------------- per-session feature cache
+STEPS_CACHE = "steps_cache.npz"
+# Bump when ``cuelib.steps_of`` (the 16 kHz -> 100 ms band steps front end) changes: every cache is then rebuilt.
+STEPS_CACHE_VERSION = 1
+
+
+class SessionSteps:
+    """The band steps of one session's snippets, kept beside them (``<evidence>/audio_cues/<session>/steps_cache.npz``).
+
+    Computing the steps of ~3000 snippets (one file open, one FFT pass each) was a third of the aggregate; read from
+    one file per session it is a second. The cache is extracted data like the snippets: it lives in the session's
+    sidecar folder, so a re-extraction or a purge (which delete that folder) takes it along, and it counts against
+    the extracted-data budget (about 10 % of the snippets). Each entry is checked against its snippet's size and
+    modification time on every read; whatever does not match is computed from the snippet again. The file is
+    written whole (temporary file, then replaced): a process that ends at any line leaves the old cache or none,
+    never a wrong one. A cache that cannot be read or written is only slower."""
+
+    def __init__(self, folder: Path, entries: dict[str, tuple[int, int, int, np.ndarray]]) -> None:
+        self.folder = folder
+        self.entries = entries  # file -> (size, mtime_ns, samples, steps)
+        self.dirty = False
+
+    @classmethod
+    def load(cls, folder: Path, files: list[str]) -> SessionSteps:
+        entries: dict[str, tuple[int, int, int, np.ndarray]] = {}
+        try:
+            with np.load(folder / STEPS_CACHE) as z:
+                meta = json.loads(bytes(z["meta"]).decode())
+                if meta.get("version") == STEPS_CACHE_VERSION:
+                    for name, (size, mtime, samples, key) in meta["files"].items():
+                        entries[name] = (int(size), int(mtime), int(samples), z[key])
+        except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):
+            entries = {}  # none yet, or unreadable: computed again
+        me = cls(folder, {})
+        for name in files:
+            me._fill(name, entries.get(name))
+        return me
+
+    def _fill(self, name: str, cached: tuple[int, int, int, np.ndarray] | None) -> None:
+        path = self.folder / name
+        try:
+            st = path.stat()
+        except OSError:
+            log.warning("audio_cues: missing sidecar %s", path)
+            return
+        if cached is not None and (cached[0], cached[1]) == (st.st_size, st.st_mtime_ns):
+            self.entries[name] = cached
+            return
+        try:
+            y = from_pcm16(np.load(path))
+        except (OSError, ValueError):
+            log.warning("audio_cues: missing sidecar %s", path)
+            return
+        self.entries[name] = (st.st_size, st.st_mtime_ns, int(y.size), cuelib.steps_of(y))
+        self.dirty = True
+
+    def get(self, name: str) -> tuple[np.ndarray, int] | None:
+        e = self.entries.get(name)
+        return None if e is None else (e[3], e[2])
+
+    def save(self) -> None:
+        if not self.dirty or not self.entries:
+            return
+        arrays = {f"s{k}": e[3] for k, e in enumerate(self.entries.values())}
+        files = {name: [e[0], e[1], e[2], f"s{k}"] for k, (name, e) in enumerate(self.entries.items())}
+        meta = json.dumps({"version": STEPS_CACHE_VERSION, "files": files}).encode()
+        tmp = self.folder / (STEPS_CACHE + ".tmp.npz")
+        try:
+            np.savez(tmp, meta=np.frombuffer(meta, dtype=np.uint8), **arrays)
+            os.replace(tmp, self.folder / STEPS_CACHE)
+            self.dirty = False
+        except OSError:
+            log.info("audio_cues: could not keep the band steps of %s (only slower next time)", self.folder.name)
+            with contextlib.suppress(OSError):
+                tmp.unlink(missing_ok=True)
 
 
 # --------------------------------------------------------------------------- helpers
