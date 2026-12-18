@@ -173,6 +173,9 @@ FORECAST_STAMP_S = 5.0
 
 
 SETTINGS_SAVE_DELAY_MS = 600  # slider drags write settings.json once, after the hand stops
+# A quit that Qt cancelled (a window refused its close: the owner's freeze of 2026-12-17) is ended anyway this long
+# after it was asked for - leaving the event loop directly, without asking the windows again.
+QUIT_FALLBACK_S = 3.0
 MODE_BY_STATE = {
     MatchState.LOADING: "loading",
     MatchState.IN_MATCH: "match",
@@ -286,6 +289,7 @@ class AppBridge(QObject):
         self._drafts_open: set[str] = set()  # drafts handed to a session this run (on disk until saved / discarded)
         self._quit_ask = 0  # > 0: the dashboard asks "Save N changed routes?"; -1: saving them, then quitting
         self._quit_after_save = False
+        self._quit_fallback: QTimer | None = None  # _end_app: ends a quit that Qt cancelled
         # saves on their way, per route: (saved, origin) of the session before it, and its draft - kept on disk until
         # place_trial has returned (review 13: a failed or refused save lost the work)
         self._saving: dict[str, list[tuple[Any, str, dict[str, Any]]]] = {}
@@ -1220,12 +1224,31 @@ class AppBridge(QObject):
 
     def _end_app(self) -> None:
         """Marks the app as quitting first, so the pane window (which otherwise answers a close by hiding) lets go -
-        a vetoed close would cancel the quit and leave the process running with no window to close it from."""
+        a vetoed close would cancel the quit and leave the process running with no window to close it from.
+        The quit watch starts here (core/hang_watch.py: stacks of every thread if the teardown hangs), and if Qt still
+        cancels the quit, ``_quit_anyway`` leaves the event loop ``QUIT_FALLBACK_S`` later."""
         from PySide6.QtCore import QCoreApplication
 
+        from ..core import hang_watch
+
+        hang_watch.arm("the app was asked to end (the dashboard's X, quit.request or the recorder's hand-over)")
         self._quitting = True
         self.quittingChanged.emit()
         QCoreApplication.quit()
+        if self._quit_fallback is None:
+            self._quit_fallback = QTimer(self)
+            self._quit_fallback.setSingleShot(True)
+            self._quit_fallback.timeout.connect(self._quit_anyway)
+            self._quit_fallback.start(int(QUIT_FALLBACK_S * 1000))
+
+    def _quit_anyway(self) -> None:
+        """Still in the event loop although the app was told to end: a window refused its close and Qt cancelled the
+        quit. Leave the loop directly (``exit`` does not ask the windows again)."""
+        from PySide6.QtCore import QCoreApplication
+
+        log.warning("quit: still running %.0f s after the quit was asked for (a window refused to close) - leaving "
+                    "the event loop anyway", QUIT_FALLBACK_S)  # fmt: skip
+        QCoreApplication.exit(0)
 
     @Slot()
     def dismissPane(self) -> None:
@@ -1782,6 +1805,8 @@ class AppBridge(QObject):
         """Write pending settings now (app shutdown). Also stops a trial playback (its decoder thread
         and open video file)."""
         self._pb_active = False
+        if self._quit_fallback is not None:
+            self._quit_fallback.stop()  # the loop has ended (or a test is done): never an exit() into another loop
         self._trial_player.close()
         self._scan.stop()  # the scan's worker and its memory
         if self._save_timer.isActive():

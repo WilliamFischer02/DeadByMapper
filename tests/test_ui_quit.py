@@ -81,3 +81,49 @@ def test_a_quit_request_while_the_question_is_up_still_ends_the_app(page, qt):  
     assert _exec_until_quit(qt, page.bridge.quitNow) == 0
     assert KEY in read_drafts(user_dir())
     assert page.warnings == []
+
+
+REFUSER_QML = b"""
+import QtQuick
+import QtQuick.Window
+Window {
+    title: "refuses to close"
+    visible: true
+    width: 80; height: 60
+    onClosing: function (close) { close.accepted = false }
+}
+"""
+
+
+@pytest.mark.gui
+def test_a_window_that_refuses_its_close_cannot_keep_the_app_alive(page, qt, monkeypatch, caplog):  # noqa: F811
+    """Whatever window refuses next time: the quit ends anyway, ``QUIT_FALLBACK_S`` later, and says why in the log."""
+    import logging
+
+    from PySide6.QtCore import QUrl
+    from PySide6.QtQml import QQmlComponent
+
+    from deadbymapper.ui import bridge as bmod
+
+    monkeypatch.setattr(bmod, "QUIT_FALLBACK_S", 0.5)
+    comp = QQmlComponent(page.engine)
+    comp.setData(REFUSER_QML, QUrl())
+    refuser = comp.create()
+    assert refuser is not None, comp.errorString()
+    try:
+        with caplog.at_level(logging.WARNING, logger="deadbymapper.ui.bridge"):
+            assert _exec_until_quit(qt, page.bridge.quitNow) == 0
+        assert any("a window refused to close" in r.getMessage() for r in caplog.records)
+    finally:
+        refuser.setProperty("visible", False)
+        refuser.deleteLater()
+
+
+@pytest.mark.gui
+def test_the_quit_starts_the_hang_watch(page, qt, monkeypatch):  # noqa: F811
+    from deadbymapper.core import hang_watch
+
+    armed: list[str] = []
+    monkeypatch.setattr(hang_watch, "arm", lambda why, **k: armed.append(why) or True)
+    assert _exec_until_quit(qt, page.bridge.quitNow) == 0
+    assert len(armed) == 1 and "asked to end" in armed[0]
