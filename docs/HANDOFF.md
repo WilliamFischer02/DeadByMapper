@@ -16,8 +16,16 @@ what's next, what we need from the user. Details go in DECISIONS.md, ROADMAP.md 
 ---
 
 ## 2026-12-18 (night) - M20 + M21 - sound cues go live on the laptop, smaller data, a quit that cannot hang; five research roads closed honestly
-**State:** tests 2268 passed / 2 skipped on `645ff0f` · ruff clean · bench unchanged (nothing in `localization/` moved) · installed on the laptop: `645ff0f` (app and background recorder, 2026-12-18 01:37; settings unchanged).
+**State:** tests 2315 passed / 2 skipped on `4e64f9f` · ruff clean · bench unchanged (nothing in `localization/` moved) · installed on the laptop: **`4e64f9f`** (app and background recorder, 2026-12-18 03:59, the third
+install of the night after `645ff0f` 01:37 and `171e0a5` 03:19; settings unchanged each time).
 **Changed:**
+- **After the first install, measured on the owner's running app** (`ui/views/routes.py`, `ui/bridge.py`, `learn_capture.py`, `learning/digest.py`): (1) the idle app used 12-14 % of a core with the game closed - every 30 s
+  the bridge read and SOLVED every route again whatever had happened (py-spy on a copy of the data: `RoutesJob.run` 276 of 714 on-CPU samples; an empty folder idles at 3 %; the build before was the same). Now the periodic
+  re-read asks `RoutesJob.stamp()` (names, sizes, change times of the knowledge folder, its labels, each evidence folder) and reads only on a change, else every 10 min; a click, an opened page, a finished digest read as
+  before. Real app after: 3.9-4.8 %. (2) The app open with the game closed wrote 32 ticks a second (9.8 MB in 100 min) and its session stayed for good: no frame was ever stored, the timeline was skipped as "media already
+  pruned", nobody could say "nothing was played". Now the event trail thins out when the capture sends no new frame for 15 s (no trial, nobody walking; the PICTURE rule is untouched), and a learn session whose two index
+  files are there and empty is judged by its events alone. On the owner's folder the third start removed the two such sessions of the night (1 MB, 4 MB); nothing else. (3) m21/hud follow-up merged: ONE switch
+  `hud_reader.PORTRAITS_M21_LIVE` (low-level defaults follow it), the shipped v6 reader pinned on 90 drawn scenes (`tests/test_hud_legacy_pin.py`), `PORTRAITS_M21_FROM` must be a full session timestamp.
 - **Sound** (`audio/cue_folds.py` new, `learners/audio_cues.py` v4, `audio/cues.py`, `audio/learned.py`, `audio/pipeline.py`, `audio/heartbeat.py`): every cue is judged per SETUP (resolution, volume, headphones) on whole held-out
   trials. Laptop: **gates powered 32/32 (0.09 false per trial-hour), gate opened 23/31 (0), hook 61 % (2.9) are PUBLISHED**; generator (13 %) and sacrifice (30 %) withheld; the desktop publishes nothing (hook needs about one
   more trial-hour); an unknown setup gets nothing. Live `CueDetector` on 8 held-out sessions: gates 4/4, gate opened 3/4, 0 false; hook 21/49 with 9 false (would not pass alone - its margin is thin: 84.0 % against 80 %).
