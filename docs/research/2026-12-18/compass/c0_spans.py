@@ -73,18 +73,38 @@ def scan(group: str) -> None:
                     st = [tracker.read_slot(box, k, ts).state for k in range(4)]
                     own = common.own_status_at(t["statuses"], ts)
                     others = [st[k] for k in (1, 2, 3) if k != h["slot"]]
-                    ok = (own in common.OWN and st[0] in common.OWN and st[h["slot"]] == "hooked"
-                          and not any(o in ("hooked", "carried", "downed") for o in others))
-                    why = "" if ok else ("own" if (own not in common.OWN or st[0] not in common.OWN) else
-                                          "slot" if st[h["slot"]] != "hooked" else "other")
+                    ok = (
+                        own in common.OWN
+                        and st[0] in common.OWN
+                        and st[h["slot"]] == "hooked"
+                        and not any(o in ("hooked", "carried", "downed") for o in others)
+                    )
+                    why = (
+                        ""
+                        if ok
+                        else (
+                            "own"
+                            if (own not in common.OWN or st[0] not in common.OWN)
+                            else "slot"
+                            if st[h["slot"]] != "hooked"
+                            else "other"
+                        )
+                    )
                     reads.append({"t": round((ts - a) / 1e9, 2), "s": st, "own": own, "ok": ok, "why": why})
                     off = off + 1 if st[h["slot"]] != "hooked" else 0
                     if off >= 2:
                         end_reason = st[h["slot"]]
                         break
                 t1 = reads[-1]["t"] if reads else None
-                spans.append({"slot": h["slot"], "t0": round((h["t_ns"] - a) / 1e9, 2), "t1": t1, "end": end_reason,
-                              "reads": reads})
+                spans.append(
+                    {
+                        "slot": h["slot"],
+                        "t0": round((h["t_ns"] - a) / 1e9, 2),
+                        "t1": t1,
+                        "end": end_reason,
+                        "reads": reads,
+                    }
+                )
         finally:
             sd.close()
         res = {k: t[k] for k in ("session", "trial", "map_id", "start_ns", "end_ns")}
@@ -95,8 +115,16 @@ def scan(group: str) -> None:
         res["spans"] = spans
         common.write_json(dst, res)
         nu = sum(r["ok"] for s in spans for r in s["reads"])
-        print(t["session"], t["trial"], len(spans), "spans", nu * common.READ_S if hasattr(common, "READ_S") else nu * READ_S,
-              "usable s", [s["end"] for s in spans], flush=True)
+        print(
+            t["session"],
+            t["trial"],
+            len(spans),
+            "spans",
+            nu * READ_S,
+            "usable s",
+            [s["end"] for s in spans],
+            flush=True,
+        )
 
 
 def main() -> int:

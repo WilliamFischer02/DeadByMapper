@@ -37,8 +37,14 @@ STARVED = {"2026-11-10_183932", "2026-11-10_224642", "2026-11-10_231840"}  # odo
 
 # The split (written into the note BEFORE any measurement). Keyframed trials: the odometry lane's split (Q4).
 KEYED_DEV = ["2026-12-15_212701", "2026-12-16_103224", "2026-12-16_164926", "2026-12-16_225158", "2026-12-17_112007"]
-KEYED_HELD = ["2026-12-15_221311", "2026-12-16_130138", "2026-12-16_222953", "2026-12-17_104951",
-              "2026-12-17_113232", "2026-12-17_115841"]
+KEYED_HELD = [
+    "2026-12-15_221311",
+    "2026-12-16_130138",
+    "2026-12-16_222953",
+    "2026-12-17_104951",
+    "2026-12-17_113232",
+    "2026-12-17_115841",
+]
 SPLIT_SEED = 20261218
 
 
@@ -108,19 +114,42 @@ def trial_list() -> list[dict]:
                 continue
             a, b = int(tr["start_ns"]), int(tr["end_ns"])
             win = safe_video_windows(items, a, b, samples=None)  # samples=None: after an Esc menu it stays CLOSED
-            st = sorted((int(i["t_ns"]), str(i["status"])) for i in items
-                        if i.get("kind") == "status" and a - int(5e9) <= int(i.get("t_ns", 0)) <= b)
+            st = sorted(
+                (int(i["t_ns"]), str(i["status"]))
+                for i in items
+                if i.get("kind") == "status" and a - int(5e9) <= int(i.get("t_ns", 0)) <= b
+            )
             hooks = []
             for i in items:
                 if i.get("kind") == "cue" and i.get("cue") == "survivor_hooked" and a <= int(i["t_ns"]) <= b:
                     d = str(i.get("detail") or "")
-                    hooks.append({"t_ns": int(i["t_ns"]), "slot": int(d.split()[-1]) if d.startswith("slot") else None,
-                                  "source": i.get("source", "")})
-            inter = [(int(i["t0_ns"]), int(i["t1_ns"]), i.get("what")) for i in items
-                     if i.get("kind") == "interaction" and a <= int(i["t0_ns"]) <= b]
-            out.append({"session": s, "trial": int(tr.get("index", 0)), "map_id": tr.get("map_id"), "start_ns": a,
-                        "end_ns": b, "windows": win, "statuses": st, "hooks": sorted(hooks, key=lambda h: h["t_ns"]),
-                        "inter": inter, "video": has_video(s), "starved": starved(s, int(tr.get("index", 0)))})
+                    hooks.append(
+                        {
+                            "t_ns": int(i["t_ns"]),
+                            "slot": int(d.split()[-1]) if d.startswith("slot") else None,
+                            "source": i.get("source", ""),
+                        }
+                    )
+            inter = [
+                (int(i["t0_ns"]), int(i["t1_ns"]), i.get("what"))
+                for i in items
+                if i.get("kind") == "interaction" and a <= int(i["t0_ns"]) <= b
+            ]
+            out.append(
+                {
+                    "session": s,
+                    "trial": int(tr.get("index", 0)),
+                    "map_id": tr.get("map_id"),
+                    "start_ns": a,
+                    "end_ns": b,
+                    "windows": win,
+                    "statuses": st,
+                    "hooks": sorted(hooks, key=lambda h: h["t_ns"]),
+                    "inter": inter,
+                    "video": has_video(s),
+                    "starved": starved(s, int(tr.get("index", 0))),
+                }
+            )
     return out
 
 
