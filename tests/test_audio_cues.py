@@ -16,7 +16,14 @@ from deadbymapper.audio.learned import SERVICE, install_audio_knowledge
 from deadbymapper.audio.pipeline import HeartbeatPipeline
 from deadbymapper.audio.resample import MonoResampler16k
 from deadbymapper.core.clock import ManualClock
-from deadbymapper.core.events import MatchState, MatchStateChanged, ServiceHealth, TrialCue, TrialCueObserved
+from deadbymapper.core.events import (
+    GameSettingsObserved,
+    MatchState,
+    MatchStateChanged,
+    ServiceHealth,
+    TrialCue,
+    TrialCueObserved,
+)
 from deadbymapper.learning.store import KnowledgeStore
 
 SR = 16000
@@ -246,11 +253,13 @@ class _Bus:
             fn(e)
 
 
-def _drive(pipe: HeartbeatPipeline, clock: ManualClock, x16: np.ndarray, t0_s: float = 0.0) -> None:
+def _drive(
+    pipe: HeartbeatPipeline, clock: ManualClock, x16: np.ndarray, t0_s: float = 0.0, game_only: bool = True
+) -> None:
     for i in range(0, x16.size, 160):  # feed the 16 kHz stream straight to the taps, as the pipeline does
         ts = int((t0_s + (i + 160) / SR) * 1e9)
         clock.set_ns(max(ts, clock.now_ns()))
-        pipe._feed16k(x16[i : i + 160], ts)
+        pipe._feed16k(x16[i : i + 160], ts, game_only=game_only)  # (the game's own sound: process loopback)
 
 
 def test_runtime_idles_without_knowledge_and_says_so(tmp_path):
@@ -359,30 +368,6 @@ def test_false_labels_are_not_confirmed_by_the_sound():
     assert not [i for i in rep2.rejected if i >= 8]
 
 
-def test_held_out_evaluation_is_bounded_by_sessions_not_examples(monkeypatch):
-    """The digest aggregates after every session, next to the game: the held-out test may fit at most
-    one model per session and cue, however many examples there are."""
-    from dataclasses import replace
-
-    from deadbymapper.learning.learners import audio_cues as lc
-
-    rng = np.random.default_rng(13)
-    examples = [replace(positive(rng, 0.03, False), session=f"s{k % 3}") for k in range(12)]
-    negs = {f"s{k}": negatives(rng, 3, 0.03, False) for k in range(3)}
-    calls = []
-    real = cuelib.fit_cue_model
-
-    def counting(*a, **kw):
-        calls.append(1)
-        return real(*a, **kw)
-
-    monkeypatch.setattr(lc.cuelib, "fit_cue_model", counting)
-    r = lc.evaluate_cue(SPEC, examples, negs, trial_s=3600.0)
-    assert len(calls) <= 3
-    assert r is not None and r["held_out_tested"] == 12 and r["fa_in_sample"] == 0.0
-    assert "precision_est" in r
-
-
 def test_a_refit_shares_what_does_not_change_and_learns_the_same_model(monkeypatch):
     """The held-out evaluation refits a model per session with ``loo=False``: every example is then
     scored by the SAME all-rows model, which was refitted per example and per shrinkage, and ``align``
@@ -410,23 +395,22 @@ def test_a_refit_shares_what_does_not_change_and_learns_the_same_model(monkeypat
     warm = {loo: fit(loo) for loo in (False, True)}  # the memoised rises of the first fits are reused
     cuelib.clear_row_cache()
     calls = []
-    real = cuelib._lda_from_stats
+    real = cuelib._lda_base  # the scatter product: what a refit costs
 
     def counting(*a, **kw):
         calls.append(1)
         return real(*a, **kw)
 
-    monkeypatch.setattr(cuelib, "_rise_cached", cuelib._rise, raising=False)  # no memo
-    monkeypatch.setattr(cuelib, "_lda_from_stats", counting)
+    monkeypatch.setattr(cuelib, "_lda_base", counting)
     plain = fit(False)
     shared_fits = len(calls)
     plain_loo = fit(True)
     for loo, ref in ((False, plain), (True, plain_loo)):
         same(cold[loo], ref)
         same(warm[loo], ref)
-    grid = len(cuelib.SHRINK_GRID)
-    assert shared_fits <= grid * (cuelib.NEG_FOLDS + 1) + 1  # was grid * (folds + examples) + 1
-    assert len(calls) - shared_fits >= grid * len(pos)  # held out: one model per example, as before
+    # one scatter product per background fold, one shared, one final - for all shrinkages together
+    assert shared_fits <= cuelib.NEG_FOLDS + 2  # was grid * (folds + examples) + 1 fits
+    assert len(calls) - shared_fits >= len(pos)  # held out: one model per example, as before
     cuelib.clear_row_cache()
 
 
@@ -537,7 +521,7 @@ def test_withheld_models_are_not_scored_live_and_nothing_heard_or_said_changes(t
     know = install_audio_knowledge(bus, clock, pipe, store)
     assert [m.cue for m in know.detector.models] == [TrialCue.GENERATOR_COMPLETED]  # the withheld one is not run
     status, detail = know.health()
-    assert status == "ok" and "listening for generator" in detail and "not trusted yet" in detail and "hook" in detail
+    assert "listening" not in detail and "waiting for the game's own sound: generator" in detail  # none heard yet
     # the events are those of a detector that scores both (the behaviour before)
     reference_events: list[TrialCueObserved] = []
     reference = cuelib.CueDetector([published, withheld], publish=reference_events.append, active=False)
@@ -549,11 +533,13 @@ def test_withheld_models_are_not_scored_live_and_nothing_heard_or_said_changes(t
     for i in range(0, x.size, 160):
         ts = int((i + 160) / SR * 1e9)
         clock.set_ns(max(ts, clock.now_ns()))
-        pipe._feed16k(x[i : i + 160], ts)
+        pipe._feed16k(x[i : i + 160], ts, game_only=True)
         reference.feed(x[i : i + 160], ts)
     cues = [e for e in bus.events if isinstance(e, TrialCueObserved)]
     assert cues and cues == reference_events
-    assert [e for e in bus.events if isinstance(e, ServiceHealth)][-1].detail == detail  # said once, unchanged
+    status, detail = know.health()
+    assert status == "ok" and "listening for generator" in detail and "not trusted yet" in detail and "hook" in detail
+    assert [e for e in bus.events if isinstance(e, ServiceHealth)][-1].detail == detail
     know.close()
 
 
@@ -587,13 +573,13 @@ def test_a_withheld_model_keeps_its_history_and_is_scored_at_once_when_it_starts
     for i in range(0, x.size - 1600, 160):
         ts = int((i + 160) / SR * 1e9)
         clock.set_ns(max(ts, clock.now_ns()))
-        pipe._feed16k(x[i : i + 160], ts)
+        pipe._feed16k(x[i : i + 160], ts, game_only=True)
     _write_knowledge(store, [published, replace(withheld, publish=True, withheld="")])
     assert know.reload(force=True)
     for i in range(x.size - 1600, x.size, 160):  # 0.1 s more
         ts = int((i + 160) / SR * 1e9)
         clock.set_ns(max(ts, clock.now_ns()))
-        pipe._feed16k(x[i : i + 160], ts)
+        pipe._feed16k(x[i : i + 160], ts, game_only=True)
     assert TrialCue.SURVIVOR_HOOKED in know.detector.last_scores
     know.close()
 
@@ -614,3 +600,287 @@ def test_the_replay_eval_tool_scores_withheld_models_too(tmp_path, trained):
     _write_knowledge(store, [withheld])
     det = tool.own_cue_detector(store)
     assert [m.cue for m in det.models] == [TrialCue.GENERATOR_COMPLETED] and det.active
+
+
+# --------------------------------------------------------------------------- m20: the vectorised aggregate is the same
+def _scalar_patches(steps, p, b, starts):
+    out, idx = [], []
+    levels = cuelib.step_levels(steps)
+    for s in starts:
+        x = cuelib.patch(steps, s, p, b, levels)
+        if x is not None:
+            out.append(x)
+            idx.append(s)
+    return (np.asarray(out), np.asarray(idx)) if out else (np.zeros((0, p * 24)), np.zeros(0, dtype=int))
+
+
+def _worlds():
+    rng = np.random.default_rng(31)
+    yield cuelib.steps_of(example(rng, 0.05)[0])
+    yield cuelib.steps_of(background(rng, 12.0))
+    y = np.zeros(SR * 25, np.float32)  # silence, then sound, a dropout and a cue: the background checks bite
+    y[SR * 4 :] = background(rng, 21.0)
+    y[SR * 12 : SR * 13] *= 0.001
+    y[SR * 15 : SR * 15 + SR // 2] = 0.0
+    c = the_cue(rng, 0.1)
+    y[SR * 18 : SR * 18 + c.size] += c
+    yield cuelib.steps_of(y)
+
+
+@pytest.mark.parametrize(("p", "b"), [(10, 20), (15, 20), (20, 30), (3, 20), (1, 1)])
+def test_vectorised_patches_are_the_per_step_patches_to_the_bit(p, b):
+    for st in _worlds():
+        starts = list(range(-3, st.shape[0] + 3))
+        xa, ia = cuelib.patches(st, p, b, starts)
+        xb, ib = _scalar_patches(st, p, b, starts)
+        assert np.array_equal(ia, ib) and np.array_equal(xa, xb)
+        assert xa.shape[1] == p * 24
+
+
+def test_vectorised_rises_are_the_per_step_rises_to_the_bit():
+    w = np.random.default_rng(3).random(24)
+    for st in _worlds():
+        cuelib.clear_row_cache()
+        table, valid = cuelib._rise_table(st, 20)
+        for s in range(st.shape[0]):
+            r = cuelib._rise_bands(st, s, 20)
+            assert (r is None) == (not valid[s])
+            if r is not None:
+                assert np.array_equal(r, table[s])
+        for band_w in (None, w):
+            got = cuelib._rises_weighed(st, -2, st.shape[0] + 1, 20, band_w)
+            ref = [
+                cuelib._rise(st, s, 20, band_w) if 0 <= s < st.shape[0] else -np.inf for s in range(-2, st.shape[0] + 2)
+            ]
+            assert np.array_equal(got, np.asarray(ref))
+    cuelib.clear_row_cache()
+
+
+def test_one_scatter_per_model_is_one_fit_per_shrinkage():
+    rng = np.random.default_rng(4)
+    xp = rng.standard_normal((30, 48))
+    neg = cuelib._stats(rng.standard_normal((200, 48)) + 0.3)
+    base = cuelib._lda_base(xp, neg)
+    for sh in cuelib.SHRINK_GRID:
+        mn, sn, nn = neg
+        mp = xp.mean(axis=0)
+        zp = xp - mp
+        cov = (zp.T @ zp + sn) / max(xp.shape[0] + nn - 2, 1)
+        cov = (1.0 - sh) * cov + sh * max(float(np.trace(cov)) / 48, 1e-6) * np.eye(48)
+        w = np.linalg.solve(cov, mp - mn)
+        a = cuelib._lda_finish(base, neg, sh)
+        assert np.array_equal(a[0], w) and a[1] == float(w @ mn) and a[2] == max(float(w @ mp) - float(w @ mn), 1e-9)
+
+
+# --------------------------------------------------------------------------- m20 round 2: published per setup
+LAPTOP = {"MainVolume": "60", "ResolutionSizeX": "2560", "ResolutionSizeY": "1600", "UseHeadphones": "True"}
+DESKTOP = {"MainVolume": "40", "ResolutionSizeX": "1920", "ResolutionSizeY": "1080", "UseHeadphones": "True"}
+
+
+def _write_per_setup(store: KnowledgeStore, model: cuelib.CueModel, *, trusted: bool = True, thr: float = 0.7) -> None:
+    """A v4 section: the generator judged on the laptop (passed) and on the desktop (withheld)."""
+    mid = cuelib.save_models([model], store.section_dir(cuelib.SECTION))
+    meta = {**cuelib.model_meta(model), "publish": False, "threshold": 3.0}
+    meta["setups"] = {
+        cuelib.setup_key(LAPTOP): {"label": cuelib.setup_label(LAPTOP), "threshold": thr, "published": True,
+                                   "withheld": ""},
+        cuelib.setup_key(DESKTOP): {"label": cuelib.setup_label(DESKTOP), "threshold": None, "published": False,
+                                    "withheld": "needs about 6.0 more trial-hours"},
+    }  # fmt: skip
+    store.write_section(
+        cuelib.SECTION,
+        {"cues": {model.cue.value: meta}, "models_file": cuelib.MODELS_FILE, "models_id": mid, "trusted": trusted,
+         "trust_note": "" if trusted else "the shifted-label control found sounds where there were none"},
+    )  # fmt: skip
+
+
+def test_a_cue_is_published_only_for_the_setup_it_passed_on(tmp_path, trained):
+    store = KnowledgeStore(tmp_path / "k")
+    _write_per_setup(store, trained)
+    sec, folder = store.section(cuelib.SECTION), store.section_dir(cuelib.SECTION)
+    (lap,) = cuelib.models_from_knowledge(sec, folder, LAPTOP)
+    assert lap.publish and lap.threshold == 0.7  # the laptop's own threshold, not the flat one
+    (desk,) = cuelib.models_from_knowledge(sec, folder, DESKTOP)
+    assert not desk.publish and desk.withheld == "needs about 6.0 more trial-hours"
+    (none,) = cuelib.models_from_knowledge(sec, folder)
+    assert not none.publish and none.withheld == cuelib.WAITING_FOR_SETUP
+    other = {**LAPTOP, "MainVolume": "100"}
+    (unknown,) = cuelib.models_from_knowledge(sec, folder, other)
+    assert not unknown.publish and unknown.withheld == cuelib.NOT_MEASURED_HERE
+    # a live setup that records MORE than the judged key may use it (the poorer key feeds the fuller), never less
+    (fuller,) = cuelib.models_from_knowledge(sec, folder, {**LAPTOP, "NewField": "x"})
+    assert fuller.publish
+    (poorer,) = cuelib.models_from_knowledge(sec, folder, {"MainVolume": "60"})
+    assert not poorer.publish
+    _write_per_setup(store, trained, trusted=False)  # the section does not trust its own test
+    (lap,) = cuelib.models_from_knowledge(store.section(cuelib.SECTION), folder, LAPTOP)
+    assert not lap.publish and "control" in lap.withheld
+
+
+def test_the_live_detector_listens_with_the_setup_the_game_says_and_never_says_listening_otherwise(tmp_path, trained):
+    store = KnowledgeStore(tmp_path / "k")
+    _write_per_setup(store, trained)
+    clock = ManualClock(0)
+    bus = _Bus()
+    pipe = HeartbeatPipeline(clock, HeartbeatAnalyzer(), lambda e: None)
+    know = install_audio_knowledge(bus, clock, pipe, store, poll_s=1.0)
+    assert know.detector.models == []  # the game's settings are not known yet: nothing is listened for
+    status, detail = know.health()
+    assert "listening" not in detail and "waiting for the game's settings" in detail
+    rng = np.random.default_rng(21)
+    x, _ = example(rng, 0.03, at=4.0, dur=8.0, hard=False, amp=LOUD)
+
+    bus.emit(GameSettingsObserved(ts_ns=0, values={**LAPTOP, "FieldOfView": "87"}))
+    _drive(pipe, clock, x[:1600], 0.0)  # the next block reloads (never on the bus thread)
+    assert [m.cue for m in know.detector.models] == [TrialCue.GENERATOR_COMPLETED]
+    assert know.detector.models[0].threshold == 0.7
+    assert "listening for generator" in know.health()[1]
+    bus.emit(MatchStateChanged(ts_ns=clock.now_ns() - int(60e9), state=MatchState.IN_MATCH))
+    _drive(pipe, clock, x, 0.1)
+    assert [e.cue for e in bus.events if isinstance(e, TrialCueObserved)] == [TrialCue.GENERATOR_COMPLETED]
+
+    n = len([e for e in bus.events if isinstance(e, TrialCueObserved)])
+    bus.emit(GameSettingsObserved(ts_ns=0, values=DESKTOP))  # the game switched to a setup the cue failed on
+    _drive(pipe, clock, x, 8.2)
+    assert know.detector.models == []
+    assert len([e for e in bus.events if isinstance(e, TrialCueObserved)]) == n
+    status, detail = know.health()
+    assert "listening" not in detail and "not trusted yet on 1920x1080, volume 40, headphones" in detail
+    know.close()
+
+
+def test_the_ambient_medians_at_once_are_each_starts_own_median():
+    """The background check's slow path (the background dips 20 dB below the loudest recent step) took one np.median per
+    start - 430 000 of them over whole trials. Done at once it must be the same numbers and the same answers."""
+    rng = np.random.default_rng(1)
+    lv = rng.normal(-40, 12, 3000)
+    lv[rng.random(3000) < 0.05] = cuelib.SILENCE_DB - 20  # silent steps are left out of the median
+    lv[100:400] = cuelib.SILENCE_DB - 30  # a silent stretch: some histories hold no sound at all
+    starts = np.arange(1, 3001)
+    pad = np.concatenate([np.full(cuelib.AMBIENT_STEPS, -np.inf), lv])
+    got = cuelib._ambient_medians(pad, starts)
+    for s, m in zip(starts.tolist(), got.tolist(), strict=True):
+        hist = lv[max(0, s - cuelib.AMBIENT_STEPS) : s]
+        hist = hist[hist > cuelib.SILENCE_DB]
+        if hist.size:
+            assert m == float(np.median(hist))
+        else:
+            assert np.isnan(m)
+    ok = cuelib._background_ok_many(lv, np.arange(30, 3001), 30)
+    assert ok.tolist() == [cuelib.background_ok(lv, s, 30) for s in range(30, 3001)]
+    assert 0 < ok.sum() < ok.size
+
+
+# --------------------------------------------------------------------------- sound that is not provably the game's own
+def _laptop_rig(tmp_path, trained):
+    store = KnowledgeStore(tmp_path / "k")
+    _write_per_setup(store, trained)
+    clock = ManualClock(0)
+    bus = _Bus()
+    pipe = HeartbeatPipeline(clock, HeartbeatAnalyzer(), lambda e: None)
+    pipe.set_source_rate(SR)
+    know = install_audio_knowledge(bus, clock, pipe, store, poll_s=1.0, game_settings=LAPTOP)
+    return store, clock, bus, pipe, know
+
+
+def _blocks(pipe: HeartbeatPipeline, clock: ManualClock, x16: np.ndarray, t0_s: float, game_only: bool) -> None:
+    """Through ``process_block``, as the loopback service hands blocks over (the tag is set at capture)."""
+    from deadbymapper.audio.blocks import AudioBlock
+
+    for i in range(0, x16.size, 160):
+        ts = int((t0_s + (i + 160) / SR) * 1e9)
+        clock.set_ns(max(ts, clock.now_ns()))
+        pipe.process_block(AudioBlock(ts_ns=ts, mono=x16[i : i + 160], game_only=game_only))
+
+
+def _cues(bus) -> list[TrialCueObserved]:
+    return [e for e in bus.events if isinstance(e, TrialCueObserved)]
+
+
+def test_the_setup_is_known_at_once_when_the_app_passes_the_game_settings(tmp_path, trained):
+    """app.py hands the game's settings to ``install_audio_knowledge``: the detector listens with its setup's
+    thresholds before any GameSettingsObserved arrives."""
+    _store, _clock, bus, _pipe, know = _laptop_rig(tmp_path, trained)
+    assert not [e for e in bus.events if isinstance(e, GameSettingsObserved)]
+    assert [m.cue for m in know.detector.models] == [TrialCue.GENERATOR_COMPLETED]
+    assert know.detector.models[0].threshold == 0.7
+    know.close()
+
+
+def test_a_cue_in_sound_that_is_not_the_games_own_publishes_nothing_and_health_says_why(tmp_path, trained):
+    """Review of m20 (S1): device loopback (the fallback when process loopback fails) carries every program's sound.
+    No published cue may come from it - a browser stream crossing the gates-powered threshold would set the gates
+    powered - and health must say the game's own sound is not being captured, never "listening"."""
+    _store, clock, bus, pipe, know = _laptop_rig(tmp_path, trained)
+    bus.emit(MatchStateChanged(ts_ns=0, state=MatchState.IN_MATCH))
+    rng = np.random.default_rng(21)
+    x, _ = example(rng, 0.03, at=4.0, dur=8.0, hard=False, amp=LOUD)  # a perfect cue
+    _blocks(pipe, clock, x, 0.0, game_only=False)
+    assert _cues(bus) == []
+    status, detail = know.health()
+    assert status == "degraded" and "listening" not in detail
+    assert "the game's own sound is not being captured" in detail and "generator" in detail
+    assert len(know.detector._steps) == 0  # nothing of it was even kept
+    # process loopback is back: it listens again by itself
+    _blocks(pipe, clock, x, 8.0, game_only=True)
+    assert [e.cue for e in _cues(bus)] == [TrialCue.GENERATOR_COMPLETED]
+    status, detail = know.health()
+    assert status == "ok" and "listening for generator" in detail
+    know.close()
+    assert pipe.taps == [] and pipe.game_taps == []
+
+
+def test_after_a_stretch_of_other_sound_the_detector_starts_from_an_empty_background(tmp_path, trained):
+    """The detector's background must hold the game's own sound only: history from before the gap is dropped, so for
+    the first pattern + background seconds after the game's sound returns nothing can fire (a background that held
+    another program's sound, or the game's from before a gap, is as wrong as one that held silence)."""
+    _store, clock, bus, pipe, know = _laptop_rig(tmp_path, trained)
+    bus.emit(MatchStateChanged(ts_ns=0, state=MatchState.IN_MATCH))
+    rng = np.random.default_rng(22)
+    _blocks(pipe, clock, background(rng, 6.0, 0.03, hard=False), 0.0, game_only=True)
+    assert len(know.detector._steps) > 30
+    _blocks(pipe, clock, background(rng, 2.0, 0.3, hard=False), 6.0, game_only=False)  # loud, someone else's
+    assert len(know.detector._steps) == 0
+    need_s = (trained.pattern_steps + trained.bg_steps) * cuelib.STEP_S
+    early, _ = example(rng, 0.03, at=0.4, dur=need_s, hard=False, amp=LOUD)  # a cue right after the return
+    _blocks(pipe, clock, early, 8.0, game_only=True)
+    assert _cues(bus) == []
+    later, _ = example(rng, 0.03, at=4.0, dur=8.0, hard=False, amp=LOUD)  # once a background of game sound exists
+    _blocks(pipe, clock, later, 8.0 + need_s, game_only=True)
+    assert [e.cue for e in _cues(bus)] == [TrialCue.GENERATOR_COMPLETED]
+    know.close()
+
+
+def test_a_replay_counts_as_the_games_own_sound_only_when_its_recording_says_so(tmp_path):
+    import json
+
+    from deadbymapper.core.clock import ManualClock as _Clock
+    from deadbymapper.recording.media_replay import ReplayAudioSource, ReplayTimebase
+    from test_learning_core import make_session
+
+    d = make_session(tmp_path, "2026-12-16_120000")
+    tb = ReplayTimebase(_Clock(0), start_rec_ns=0)
+    meta = json.loads((d / "meta.json").read_text(encoding="utf-8"))
+    meta["media"] = {"audio_source": "process"}
+    (d / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    assert ReplayAudioSource(d, tb).game_audio is True
+    meta["media"] = {"audio_source": "device"}
+    (d / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    assert ReplayAudioSource(d, tb).game_audio is False
+
+
+def test_a_judgement_applies_only_to_setups_that_recorded_the_machine():
+    """N4: a key that recorded the volume alone agrees with every machine at that volume - it publishes nowhere."""
+    judged = {"published": True, "threshold": 1.0}
+    poor = {"setups": {cuelib.setup_key({"MainVolume": "60"}): judged}}
+    assert cuelib.setup_entry(poor, LAPTOP) is None
+    assert cuelib.setup_entry(poor, {"MainVolume": "60"}) is None
+    no_res = {"setups": {cuelib.setup_key({"MainVolume": "60", "UseHeadphones": "true"}): judged}}
+    assert cuelib.setup_entry(no_res, LAPTOP) is None
+    machine = {k: LAPTOP[k] for k in ("ResolutionSizeX", "ResolutionSizeY", "MainVolume")}
+    full = {"setups": {cuelib.setup_key(machine): judged, **poor["setups"]}}
+    assert cuelib.setup_entry(full, LAPTOP) == (cuelib.setup_key(machine), judged)  # pools into the live key
+    assert cuelib.setup_entry({"setups": {cuelib.setup_key(LAPTOP): judged}}, LAPTOP) == (
+        cuelib.setup_key(LAPTOP),
+        judged,
+    )

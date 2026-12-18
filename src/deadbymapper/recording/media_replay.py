@@ -137,6 +137,16 @@ class ReplayFrameSource(Service):
                 cap.release()
 
 
+def _recorded_game_audio(session_dir: Path) -> bool:
+    try:
+        from ..learning.session import SessionData
+
+        return bool(SessionData(session_dir).audio_game_only)
+    except Exception:
+        log.warning("could not read whether %s recorded the game's own sound", session_dir, exc_info=True)
+        return False
+
+
 class ReplayAudioSource:
     """Feeds the recorded game audio to the heartbeat/cue pipeline at the recorded pace."""
 
@@ -145,6 +155,9 @@ class ReplayAudioSource:
     def __init__(self, session_dir: Path, timebase: ReplayTimebase) -> None:
         self.dir = session_dir
         self.timebase = timebase
+        # the recording's own word that its sound is the game's (process loopback); the loopback service tags
+        # the blocks game-only only then, and learned cues are published from game sound only (review of m20, S1)
+        self.game_audio = _recorded_game_audio(session_dir)
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._done = False

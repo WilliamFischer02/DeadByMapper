@@ -28,8 +28,10 @@ knowledge/ledger.json, metrics.json                                 provenance +
   raw media is pruned once every learner has seen them and the total exceeds `settings.learn.keep_media_gb`
   (default 10 GB, about 20 trials at ~0.5 GB each). Events and evidence stay.
 - **Rejecting a recording** (Routes page, `learning/rejected.py`, `knowledge/rejected.json`): `store.evidence` leaves the trial
-  out of everything learned; its map is re-learned at once, the other sections in the background (`rejected.owed`; the one
-  that takes minutes, the sound cues, with the next match). Nothing is deleted, "Use again" takes it back -
+  out of everything learned; its map is re-learned at once, the other sections in the background (`rejected.owed`; a section
+  whose last rebuild took more than a minute, `rejected.LAZY_S`, with the next match - the sound cues took 5 min at `audio_cues` v3,
+  35-38 s at v4; since the review of m20 bounded: only the newest 15 trial-hours per setup are judged, one trial in memory at a time -
+  about 2.5 s per judged trial-hour, so above a minute only when two setups have more than about 22 h together, 75 s at most for two). Nothing is deleted, "Use again" takes it back -
   but its video and pictures are the first to go when space runs out (the video never before the media learners have seen it).
   Where it stops: items about a whole session (turn rate, heartbeat) go only when all its trials are rejected; what OTHER
   sessions were extracted with (learned spots, the turn rate of the day) is not extracted anew; a section whose rebuild fails
@@ -99,7 +101,11 @@ knowledge/ledger.json, metrics.json                                 provenance +
 - A session started with `--record` carries `explicit_record` in its meta. Learn mode may add picture
   and sound to it, but never thins its events, trims its menu trail or tidies it away.
 - **Evidence** is the durable form of what a session taught us: timestamps, numbers, short labels,
-  2-3 s audio snippets around a labelled cue, small pictures of the player's own trial (`trial_pictures`). Never names.
+  2-3 s audio snippets around a labelled cue, the game's sound of each whole trial as 24 band levels per 100 ms
+  (`audio_cues` v4: numbers, no waveform - speech is not usefully recoverable from band levels -, ~0.6 MB per 10 minutes, so the
+  learner can count false alarms on whole held-out trials; NOTHING thins these `trial_*.npy` files: about 3.5 MB per trial-hour,
+  counted in the extracted-data budget below, `digest.kept_bytes`), small pictures of the player's own trial (`trial_pictures`).
+  Never names.
 - **Knowledge** is rebuilt from all evidence every time. So an improved algorithm re-learns from
   every trial ever played (`tools/learn.py rebuild`), a learner version bump re-extracts the sessions
   whose media still exists, and deleting a session's evidence removes its influence completely.
@@ -129,7 +135,9 @@ The app starts the digest as a child process: the same executable with `--digest
   the ledger (`aggregate_pending`) and rebuilt by the next digest, or on their own when the app is idle.
 - **Heavy sections wait for the end of a queue.** While more sessions are queued, a section whose last
   aggregate took more than `HEAVY_AGGREGATE_S` (10 s; time held by a trial not counted; today only
-  `audio_cues`, 1-2 min on the owner's 52 sessions) stays owed in `aggregate_pending`, together with whatever is built on it, and is
+  `audio_cues`: 35-38 s at v4 on 79 sessions / 13 trial-hours, measured on a copy on the laptop, about 3 s more per
+  trial-hour; since the review of m20 the newest 15 trial-hours per setup only (`cue_folds.MAX_TRIAL_H_PER_SETUP`), streamed: 32 s / 438 MB today, 75 s /
+  824 MB with two setups full (docs/research/2026-12-17/audio.md); the v4 re-extraction of those 79 sessions took 6.7 min) stays owed in `aggregate_pending`, together with whatever is built on it, and is
   rebuilt once, after the last session (an app closed in between keeps the debt in the ledger). Never
   deferred: a purge of sound that is not provably the game's (`purge_pending` in the ledger, also after an
   ended digest) and learners with `never_defer` (`mouse_yaw`, `gate_appearance`: other learners or the live
@@ -186,7 +194,7 @@ The sensors label each other. One sensor that is certain about a moment labels t
 
 | Certain signal (label) | Labels | Learner | Improves |
 |---|---|---|---|
-| HUD generator counter drops (vision) | the sound at that instant | `audio_cues` | hearing a completed generator / powered gates ~instantly, even with the HUD unread |
+| HUD generator counter drops (vision) | the sound at that instant | `audio_cues` | hearing a completed generator / powered gates ~instantly, even with the HUD unread - a cue is published only for the setup (volume, headphones, resolution) whose own held-out whole trials pass the bar |
 | Visual Terror Radius heart on the character (vision) | heartbeat audio present / rate | `heartbeat` | the killer-distance band from sound alone |
 | Intro title OCR matched to a known map | per-map title reads, alias spellings | `trial_timeline` | map identification speed and robustness |
 | Optical flow of the picture vs. mouse counts | degrees per mouse count | `mouse_yaw` | the breadcrumb's shape (no calibration wizard) |

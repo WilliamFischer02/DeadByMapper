@@ -59,6 +59,10 @@ class HeartbeatPipeline:
         self.gap_fill_ns = s_to_ns(gap_fill_s)
         self.publisher = TierPublisher(keepalive_s)
         self.taps: list[Callable[[np.ndarray, int], None]] = []  # (16 kHz block, ts_ns) observers
+        # (16 kHz block, ts_ns, game_only) observers: anything LEARNED from the game's own sound listens here and must
+        # ignore blocks whose ``game_only`` is False (device loopback carries every program's sound; review of m20)
+        self.game_taps: list[Callable[[np.ndarray, int, bool], None]] = []
+        self._game_only = False  # the tag of the latest block fed (gap fills inherit it)
         # (mono block at the SOURCE rate, sample rate, ts_ns) observers - learn-mode recording. Called on
         # the analysis thread; an observer must copy what it keeps and return quickly.
         self.raw_taps: list[Callable[[np.ndarray, int, int], None]] = []
@@ -98,16 +102,20 @@ class HeartbeatPipeline:
                 for raw_tap in self.raw_taps:
                     raw_tap(x, self._sr or OUT_SR, block.ts_ns)
             y = self._resampler.process(x)
-            self._feed16k(y, block.ts_ns)
+            self._feed16k(y, block.ts_ns, game_only=block.game_only)
             self._fed_until_ns = block.ts_ns
 
-    def _feed16k(self, y: np.ndarray, ts_ns: int) -> None:
+    def _feed16k(self, y: np.ndarray, ts_ns: int, game_only: bool = False) -> None:
+        """``game_only``: the block is provably the game's own sound (process loopback). Default False: fail closed."""
         if y.size == 0:
             return
-        self.analyzer.feed(y)
+        self._game_only = game_only
+        self.analyzer.feed(y, game_only=game_only)
         self._in_sq.append((float(np.dot(y, y)), int(y.size)))
         for tap in self.taps:
             tap(y, ts_ns)
+        for gtap in self.game_taps:
+            gtap(y, ts_ns, game_only)
 
     def fill_gap(self, now_ns: int) -> bool:
         """Feed silence for the time no audio arrived (beyond ``gap_fill_s``). Returns True if it did."""
@@ -120,7 +128,7 @@ class HeartbeatPipeline:
                 return False
             n = min(int(gap * OUT_SR // 1_000_000_000), int(self.analyzer.window_s * OUT_SR))
             if n > 0:
-                self._feed16k(np.zeros(n, dtype=np.float32), now_ns)
+                self._feed16k(np.zeros(n, dtype=np.float32), now_ns, game_only=self._game_only)
                 self._gap_fills += 1
             self._fed_until_ns = now_ns
             return n > 0

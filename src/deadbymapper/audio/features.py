@@ -60,7 +60,11 @@ def band_power(frames: np.ndarray) -> np.ndarray:
 
 def log_bands(y: np.ndarray) -> np.ndarray:
     """Batch: 16 kHz mono -> (n_frames, N_BANDS) dB, frame k covering samples [k*HOP, k*HOP+FRAME)."""
-    y = np.asarray(y, dtype=np.float64)
+    y = np.asarray(y)
+    if y.dtype not in (np.float32, np.float64):
+        y = y.astype(np.float64)
+    # float32 stays float32 here: each block is widened when windowed (``frames * _WIN`` is float64, and float32 ->
+    # float64 is exact), so the numbers are the same as from a float64 copy of a whole trial (154 MB per 20 minutes)
     if y.size < FRAME:
         return np.zeros((0, N_BANDS))
     n = 1 + (y.size - FRAME) // HOP

@@ -15,6 +15,8 @@ moments of S (generator counter, hook/sacrifice portraits, manual labels; ``audi
     --extract     first re-extract ``audio_cues`` evidence for every session that still has media
                   (recordings folder) into <scratch>/evidence with the CURRENT learner, and learn from that
     --sessions-from   extra session ids to extract/learn from without benching them
+    --recordings  the recordings folder to READ (default: the app's own; give it when DBM_USER_DIR points at a scratch
+                  copy without recordings - every bench run sets DBM_USER_DIR to a scratch folder)
 
 Clock: every time printed is seconds since the trial's IN_MATCH (the session clock is in the JSON as
 ``*_session_s``: seconds since the session's first event).
@@ -111,8 +113,12 @@ def replay(session: SessionData, models: list[cuelib.CueModel], spans: list[tupl
     return published
 
 
+def _recordings(args: argparse.Namespace) -> Path:
+    return Path(args.recordings) if getattr(args, "recordings", None) else recordings_dir()
+
+
 def bench_session(sid: str, args: argparse.Namespace, know: KnowledgeStore, ev_root: Path) -> dict[str, Any]:
-    session = SessionData(recordings_dir() / sid)
+    session = SessionData(_recordings(args) / sid)
     t_first = session.events[0].ts_ns
     timeline = _timeline(know, sid)
     spans = trial_spans(session, timeline)
@@ -127,7 +133,9 @@ def bench_session(sid: str, args: argparse.Namespace, know: KnowledgeStore, ev_r
     t0 = time.monotonic()
     section = learner.aggregate(_evidence(ev_root, sid), ctx)
     fit_s = time.monotonic() - t0
-    models = cuelib.models_from_knowledge(section, store.section_dir(cuelib.SECTION))
+    # what the app would publish: the cues judged good enough on THIS session's setup (volume, headphones, resolution)
+    setup = cuelib.setup_of(session.game_settings)
+    models = cuelib.models_from_knowledge(section, store.section_dir(cuelib.SECTION), setup)
     verdict = {
         m.cue.value: ("publish" if m.publish else f"withheld: {m.withheld or 'too few examples'}") for m in models
     }
@@ -182,12 +190,12 @@ def bench_session(sid: str, args: argparse.Namespace, know: KnowledgeStore, ev_r
     }
 
 
-def extract_all(sids: list[str], know: KnowledgeStore, scratch: Path) -> Path:
+def extract_all(sids: list[str], know: KnowledgeStore, scratch: Path, recordings: Path) -> Path:
     ev_root = scratch / "evidence"
     ev_root.mkdir(parents=True, exist_ok=True)
     learner = AudioCuesLearner()
     for sid in sids:
-        sdir = recordings_dir() / sid
+        sdir = recordings / sid
         if not (sdir / "audio.idx").exists():
             continue
         session = SessionData(sdir)
@@ -212,6 +220,7 @@ def main() -> int:
     ap.add_argument("--scratch", required=True)
     ap.add_argument("--extract", action="store_true")
     ap.add_argument("--sessions-from", nargs="*", default=[])
+    ap.add_argument("--recordings", help="recordings folder to read (default: the app's own)")
     ap.add_argument("--out", default="bench.json")
     ap.add_argument(
         "--no-quality",
@@ -232,7 +241,7 @@ def main() -> int:
         ap.error(f"--scratch must be outside the repository ({ROOT})")
     know = KnowledgeStore(Path(args.knowledge))  # after the check: opening a store creates its folder
     if args.extract:
-        ev_root = extract_all(sorted(set(args.sessions) | set(args.sessions_from)), know, scratch)
+        ev_root = extract_all(sorted(set(args.sessions) | set(args.sessions_from)), know, scratch, _recordings(args))
     else:
         ev_root = Path(args.evidence) if args.evidence else Path(args.knowledge) / "evidence" / "audio_cues"
     results = []

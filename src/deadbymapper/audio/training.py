@@ -152,13 +152,14 @@ def audio16k(session: Any, start_ns: int, end_ns: int) -> tuple[np.ndarray, int]
     rs = MonoResampler16k(sr)
     block = max(1, int(RESAMPLE_BLOCK_S * sr))
     parts = [rs.process(x[i : i + block]) for i in range(0, x.size, block)]
+    del x  # (a whole trial at the source rate is the largest array here: gone before the parts are joined)
     y = np.concatenate(parts) if parts else np.zeros(0, np.float32)
     del parts
     # ``audio`` starts at the first sample of the first overlapping block: trim to the request
     skip = max(0, int((start_ns - first) * 16000 // 1_000_000_000))
     first += int(skip * 1e9 / 16000)
     y = y[skip : skip + int((end_ns - start_ns) * 16000 // 1_000_000_000)]
-    return y.astype(np.float32), first
+    return np.asarray(y, dtype=np.float32), first
 
 
 def to_pcm16(y: np.ndarray) -> np.ndarray:
