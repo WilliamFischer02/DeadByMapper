@@ -67,6 +67,70 @@ the same-map pairs lose their own best frames with them (AUC moves 0.825 -> 0.85
 can be cut out; it is most of what two trials of one map have in common.
 
 ## 3. Step 2 - recognising the unique thing directly
+Stop rule (written before, the brief's step 3 bar): ship nothing unless a sighting is found in at least half of the held-out trials at no
+more than 1 false trial in 30 same-realm controls; and no landmark may come from a realm with one recorded map, nor survive shuffled labels.
+
+Descriptors (MEASURED): MegaLoc of every kept picture, 25 422 in 854 s on the GPU (30 pictures/s incl. WebP decode), three versions of the
+aggregation (the backbone always sees the whole picture; masked tokens get no weight, so no input is blacked out): `masked` (HUD, own
+character, perks, heart: m18's rectangles), `bands` (masked + the top 30 % and the bottom 20 %: the sky / fog / floor control), and a
+colour-only descriptor (HSV histogram + means + brightness per band: the light control).
+
+Method A - a per-realm classifier (PCA 128 + logistic regression, every trial weighted alike), split by TRIAL, nested: for a held-out
+trial X nothing is fit on X; landmark candidates are pictures of M's other trials that an inner model WITHOUT that trial (and without X)
+gives to M with p >= th; a landmark picture is a candidate that has a candidate of ANOTHER trial of M within cosine >= s. A sighting of
+M in X: k pictures within 20 s whose best cosine to M's landmark pictures is >= s2 and whose outer probability of M is >= th2.
+Folds by REALM: A = Crotus Prenn, Coldwind, Dvarka, Forsaken Boneyard; B = Autohaven, Backwater, MacMillan, Withered Isle, Ormond, Raccoon
+City, Yamaoka. Eligible held-out trials (map with >= 2 other trials, realm with >= 2 maps): A 10 (Disturbed Ward 6, Father Campbell's 4),
+B 12 (Blood Lodge, Pale Rose, Suffocation Pit, Freddy Fazbear's, 3 each). Controls: every (trial, other map of its realm) pair, and every
+trial of another realm against each table built from all of a realm's trials. Grid: th 0.7-0.98, s 0.5-0.8, s2 0.5-0.9, th2 0-0.95, k 1-3.
+
+How well the realm classifier tells the maps apart on held-out trials (MEASURED, `diag.py`, only trials whose map has another trial):
+
+| realm | maps | trials | picture accuracy (chance) | trial accuracy | pictures with p(own) >= 0.9 / p(wrong) >= 0.9 |
+|---|---|---|---|---|---|
+| Autohaven | 5 | 5 | 0.36 (0.20) | 3/5 | 0.000 / 0.000 |
+| Backwater | 2 | 3 | 0.97 (0.50) | 3/3 | 0.057 / 0.000 |
+| Coldwind | 3 | 2 | 0.54 (0.33) | 2/2 | 0.002 / 0.002 |
+| Crotus Prenn | 2 | 10 | 0.63 (0.50) | 6/10 | 0.028 / 0.005 |
+| Dvarka | 2 | 4 | 0.95 (0.50) | 4/4 | 0.373 / 0.000 |
+| Forsaken Boneyard | 2 | 2 | 0.54 (0.50) | 2/2 | 0 / 0 |
+| MacMillan | 3 | 5 | 0.40 (0.33) | 2/5 | 0.000 / 0.005 |
+| Ormond | 2 | 2 | 1.00 (0.50) | 2/2 | 0.036 / 0 |
+| Raccoon City | 2 | 2 | 0.74 (0.50) | 2/2 | 0 / 0 |
+| Withered Isle | 4 | 7 | 0.38 (0.25) | 4/7 | 0.003 / 0.002 |
+
+Most pictures of a map are not told from its realm siblings at all (picture accuracy near chance in Autohaven, MacMillan, Withered Isle,
+Crotus Prenn). Where the classifier is sure, EYE (contact sheets `sheets/conf_masked_*.jpg`, the 12 most confident held-out pictures per
+map): Disturbed Ward = tall grass, fog and generators anywhere outdoors; Toba Landing (Dvarka, 37 % of pictures confident) = the red alien
+vegetation that covers the map; Pale Rose / Ormond Lake Mine likewise the map's ground cover and light. Freddy Fazbear's is the exception
+by eye: its confident pictures are the pizzeria's inside (checkered floor, party tables, balloons) - the main building, but a whole
+building's inside, not a spot. So the classifier mostly learns a map's BIOME and LIGHT (the trap the brief named), not a building.
+
+The light control says the same in numbers (MEASURED, same classifier on other inputs): colour statistics alone (137 numbers per picture,
+no structure at all) name the right map for 27 of 42 held-out trials, `bands` (MegaLoc without sky and floor tokens) 27 of 42, `masked`
+30 of 42. Colour alone is SURER than MegaLoc: 22 % of pictures at p >= 0.9 (Dvarka 93 %, Ormond 54 %, Withered Isle 35 %) against 6 %.
+What tells the maps of a realm apart is mostly their light and ground cover; the structure adds 3 trials of 42.
+
+Method B - no classifier, distinctiveness from the free negatives (`step2_knn.py`): a landmark picture of M comes back in ANOTHER trial of
+M within cosine >= s and is at least `margin` closer to that return than to any kept picture of any other map of the realm; a sighting is
+k pictures of X within 20 s at cosine >= s2 to a landmark picture.
+
+Cosines first (MEASURED, `dbg.py`): the best MegaLoc cosine of a held-out picture to ANY picture of another trial of its map is 0.35-0.38
+in the median, 0.52-0.63 at the 99th percentile, 0.54-0.68 at most. m18 measured the strongest SAME-REALM false pair at 0.727. True
+cross-trial returns live below the realm's shared assets; the first grid (s, s2 >= 0.5) was above almost everything and was widened down to
+0.3 before any score of the second fold was read for the widened grid (the first grid's held-out result: 0 of 22 for both methods).
+
+Held-out score at 0 false (thresholds chosen on one fold, scored once on the other; MEASURED, `step2_eval.py` / `step2_knn.py`):
+
+| method | tune A -> test B (12 eligible) | tune B -> test A (10 eligible) | in-sample best at 0 false (A / B) |
+|---|---|---|---|
+| A, classifier + clusters | 1/12 (Pale Rose, first sighting 30 s); 0/33 same-realm, 0/78 cross-realm false | 2/10 (Disturbed Ward, 24 s and 31 s); 0/16, 0/78 false | 3/10 / 1/12 |
+| B, distinctiveness kNN | 0/12; 0/38, 0/78 false | 0/10; 0/14, 0/78 false | 1/10 / 0/12 |
+
+Hits against false trials over the whole grid (in-sample per fold, method A, `frontier.py`): fold A 3 hits at 0 false, 4 at 2, 6 at 3,
+10 of 10 only at 17 false (8 of 16 same-realm pairs); fold B 1 at 0, 3 at 1, 5 at 5, 9 at 14 false. Method B: fold A 1 / 2 / 4 / 6 at
+0 / 1 / 3 / 5 false, fold B 0 / 2 / 4 / 5 at 0 / 1 / 3 / 4 false. There is no threshold region where sightings are common and
+same-realm sightings rare: every second hit costs about one false same-realm trial.
 ## 4. Step 3 - held-out score
 ## 5. Step 4 - what a sighting is worth in metres
 ## 6. Step 5 - the learner
