@@ -200,6 +200,12 @@ session) + 0.48 MB of the new steps cache. 79 of 99 sessions still have their fu
 
 ## Round 2 (2026-12-17 night): the learner measures it itself - `audio_cues` v4
 
+**The round-1 scripts in `docs/research/2026-12-17/audio/` are a RECORD of the v3 learner**: they ran at commit 0769dcb and are
+kept unchanged (`git checkout 0769dcb` to run them). Under v4: `measure1.py` no longer runs (it calls `audio_cues._crossings` and
+`_neg_stride`, removed with the v3 snippet test); `bench2.py` runs but no longer measures "fit only" (`held_out_quality` is gone,
+setting it does nothing, so its aggregate runs the whole v4 judgement); `agg_run.py` / `eqcheck.py` compare sections that v4 changes
+on purpose. The v4 measurements of round 2 come from `tools/audio_cue_bench.py` and the learner itself.
+
 The lead's decisions: the bench above is not the app's test; the learner keeps whole trials and judges itself on them (proposal 3); the
 wider hook window is a TRAINING window; folds by session with per-session statistics; "both machines" becomes PER SETUP.
 
@@ -291,10 +297,33 @@ examples; models fitted without two folds of ten are weaker, and 19 trials had n
   stays below it (~40 s) and so is rebuilt right after a rejection, but the aggregate grows with the trial-hours (~3 s per trial-hour
   here), so it will cross 60 s again at ~20 trial-hours (~40 more laptop trials). Nothing to edit.
 
-### Not yet run (the owner started the game at 22:20; resumes when it is closed)
-- The final aggregate time and peak after the last two exact speed-ups (leave-one-out medians, alignment tables) and the reworded reasons.
-- Peak private bytes of the v4 extraction on the longest session with the float32 changes.
-- The live check (C): the real streaming `CueDetector` with the learned section on >= 6 whole held-out laptop trials
-  (`tools/audio_cue_bench.py`, which aggregates without each session) - hits / false alarms / lag against the HUD.
-- My test files after the last edits (they passed before the leave-one-out / alignment / wording changes; the equality tests of the
-  vectorised parts passed after them).
+### Final measurements (after the game closed at 23:45; every run gated on the game, DBM_USER_DIR = the scratch copy)
+- Tests: `tests/test_audio_cue_folds.py`, `test_audio_cues.py`, `test_audio_learners.py`, `test_digest_worker.py`: 112 passed, rc 0
+  (before and after merging `main` at 466e298); `ruff check .` rc 0.
+- Aggregate, final code: 37.6 s and 34.6 s (two runs), peak private 705 MB; the section's numbers are identical to the one above
+  (only the reasons' wording changed).
+- Extraction of the longest session (2026-12-14_164517, two trials, 22.7 min of trial): 10.9 s, peak private 672 MB (float32 path).
+
+### Live check (C): the real streaming `CueDetector` on whole held-out laptop trials (MEASURED)
+`tools/audio_cue_bench.py` (now with `--recordings`, read-only), 8 laptop sessions picked by crc32 of their id (not by length), 1.53
+trial-hours. For each: the learner aggregates WITHOUT that session (37.8-51.6 s), the cues published for the session's setup are loaded
+as the app loads them, and the trial's sound is streamed in 10 ms blocks through the app's resampler and the live detector (muted before
+IN_MATCH, told the trial start). Matched against the HUD moments as before.
+| cue | verdict on all 8 | labels | hits | false | FA per trial-h | median lag vs HUD | the learner's own held-out score on the SAME 8 sessions |
+|---|---|---|---|---|---|---|---|
+| gates powered | published | 4 | 4 | 0 | 0 | +1.0 s | 4 / 4, 0 false |
+| gate opened | published | 4 | 3 | 0 | 0 | +0.8 s | 4 / 4, 0 false |
+| hook | published | 49 | 21 (43 %) | 9 | 5.9 | +0.5 s | 25 / 49 (51 %), 10 false |
+| generator | withheld (8 of 8) | 30 | 0 | 0 | 0 | - | (7 of 12 on its thresholded folds) |
+| sacrifice | withheld (8 of 8) | 14 | 0 | 0 | 0 | - | (5 of 6 on its thresholded folds) |
+- A withheld cue never published anything (0 events over all 8 sessions: the detector scores a withheld model but cannot publish it).
+- No false alarm in the first 10 s of any trial.
+- The hook: on these 8 sessions it would NOT pass the bar (21 / (21 + 9 + 3) = 64 %), and the learner's own held-out score on the
+  same sessions says the same (51 %, 10 false). So the streaming path agrees with the learner and this sample is harder than the
+  average (all 67 laptop trials: 61 %, 2.9 per h). 1.53 trial-hours is too small to judge the hook on its own; it is published on
+  the learner's 11 trial-hours. The lead should know the spread: per-session false alarms 0-3 per 10-15 minute trial (at 69, 175, 220,
+  304, 478, 492, 498, 506, 552 s into trials).
+- The withheld reasons the bench saw per session, e.g. generator: "held-out detection 2% < 50%; in 62 of 66 trials no threshold
+  reached 50% detection at 85% estimated precision on the fold's training trials, so their moments count as missed"; sacrifice:
+  18-30 of 66 trials without a threshold. (The phrase "more trials alone will not fix it" is now left out when trials had no
+  threshold: more trials could let the folds find one.)
