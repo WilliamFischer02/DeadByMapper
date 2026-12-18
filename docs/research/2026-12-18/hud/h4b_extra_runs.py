@@ -60,8 +60,14 @@ def main() -> int:
     have = {}
     for k in keys:
         have.setdefault((k["trial"], k["slot"]), []).append((k["t0"], k["t1"]))
-    trials = sorted({k["trial"] for k in keys} | {p.stem for p in (common.OUT / f"replay_{variant}").glob("*.json")
-                     if p.stem.rsplit("_t", 1)[0] in set(common.read_json(common.OUT / "split.json")[half])})
+    trials = sorted(
+        {k["trial"] for k in keys}
+        | {
+            p.stem
+            for p in (common.OUT / f"replay_{variant}").glob("*.json")
+            if p.stem.rsplit("_t", 1)[0] in set(common.read_json(common.OUT / "split.json")[half])
+        }
+    )
     new = []
     for n in trials:
         r = common.read_json(common.OUT / f"replay_{variant}" / f"{n}.json")
@@ -87,9 +93,17 @@ def main() -> int:
         tiles = [sheet.tile(crops[k["slot"]][before], 56)] + [sheet.tile(crops[k["slot"]][i], 56) for i in pick]
         tiles += [sheet.tile(crops[k["slot"]][after], 56)]
         sep = np.full((56, 4, 3), (0, 200, 255), np.uint8)
-        rows.append(sheet.label(np.hstack([tiles[0], sep, *tiles[1:-1], sep, tiles[-1]]), f"#{k['id']}  {(k['t1'] - k['t0']) / 1e9:.0f}s"))
+        rows.append(
+            sheet.label(
+                np.hstack([tiles[0], sep, *tiles[1:-1], sep, tiles[-1]]),
+                f"#{k['id']}  {(k['t1'] - k['t0']) / 1e9:.0f}s",
+            )
+        )
     for j in range(0, len(rows), 22):
-        cv2.imwrite(str(common.SCRATCH / "sheets" / f"runs_{half}_x{variant}_{j // 22:02d}.png"), sheet.grid(rows[j : j + 22], 1, pad=6))
+        cv2.imwrite(
+            str(common.SCRATCH / "sheets" / f"runs_{half}_x{variant}_{j // 22:02d}.png"),
+            sheet.grid(rows[j : j + 22], 1, pad=6),
+        )
     print(half, variant, "extra runs", len(new), "ids", base, "-", base + len(new) - 1)
     return 0
 

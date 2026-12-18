@@ -83,6 +83,11 @@ NO_ACT_STATES = frozenset(s.value for s in OWNED_STATES)
 ACTS_END_STATES = frozenset({PlayerStatus.DEAD.value, PlayerStatus.ESCAPED.value})
 STALE_PRESS_NS = 2_000_000_000
 PRESS_QUEUE_MAX = 64  # presses waiting for the next analysed frame (bounded: a stuck key cannot grow it)
+# The portrait column's m21 reader (hud_reader, docs/research/2026-12-18/hud.md) in the live app and --replay. OFF: on
+# the held-out half it removed 15 of 15 false and 14 of 15 missed teammate hooks and all 10 missed own hooks, but one
+# pre-registered criterion read strictly (per-read recall of a teammate's "carried" read, 17/17 -> 16/17, n = 17) and
+# two teammate deaths it misses (34 of 36) keep it off until the lead decides. True: the m21 reader.
+PORTRAITS_M21_LIVE = False
 
 
 def place_event(a: PlayerAct) -> PlaceObserved:
@@ -135,9 +140,12 @@ class PerceptionPipeline:
         hfov_deg: float = HFOV_DEG,
         gate_models: list[GateModel] | None = None,
         store_factory: StoreFactory | None = None,
-        portraits_legacy: bool = False,
+        portraits_legacy: bool | None = None,
     ) -> None:
-        """``portraits_legacy``: read the portrait column as trial_timeline v6 did (hud_reader.PortraitTracker)."""
+        """``portraits_legacy``: read the portrait column as trial_timeline v6 did (hud_reader.PortraitTracker);
+        None: as ``PORTRAITS_M21_LIVE`` says (default: the v6 reader)."""
+        if portraits_legacy is None:
+            portraits_legacy = not PORTRAITS_M21_LIVE
         base = regions or load_regions()
         regs = {k: v.scaled(hud_scale) for k, v in base.items()}
         self.regions = regs

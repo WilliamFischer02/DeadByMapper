@@ -60,7 +60,9 @@ def replay(name: str, variant: str) -> dict:
 
     def read_slot(image, slot, t):
         r = orig_read(image, slot, t)
-        raw = (mod.classify_slot(image[slot], legacy=True) if variant == "legacy" else mod.classify_slot(image[slot])).state
+        raw = (
+            mod.classify_slot(image[slot], legacy=True) if variant == "legacy" else mod.classify_slot(image[slot])
+        ).state
         ref = tr.refs[slot]
         face = None
         if ref is not None:
@@ -119,7 +121,9 @@ def check(res: dict, meta: dict) -> tuple[int, int, int]:
         for j, f in enumerate(rp):
             if j in used:
                 continue
-            if (f["kind"], f["value"], f["slot"]) == (e["kind"], e["value"], e["slot"]) and abs(f["t"] - e["t"]) <= 1.5e9:
+            if (f["kind"], f["value"], f["slot"]) == (e["kind"], e["value"], e["slot"]) and abs(
+                f["t"] - e["t"]
+            ) <= 1.5e9:
                 used.add(j)
                 m += 1
                 break

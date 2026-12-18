@@ -23,8 +23,19 @@ import numpy as np
 
 import common
 
-CODE = {"h": "healthy", "i": "injured", "d": "downed", "c": "carried", "k": "hooked", "x": "dead", "e": "escaped",
-        "n": "disconn", "p": "power", "?": "unsure", "-": "none"}
+CODE = {
+    "h": "healthy",
+    "i": "injured",
+    "d": "downed",
+    "c": "carried",
+    "k": "hooked",
+    "x": "dead",
+    "e": "escaped",
+    "n": "disconn",
+    "p": "power",
+    "?": "unsure",
+    "-": "none",
+}
 STATES = ["healthy", "injured", "downed", "carried", "hooked", "dead", "escaped", "disconn", "power"]
 READER = ["healthy", "injured", "downed", "carried", "hooked", "dead", "escaped", "unknown", "none"]
 
@@ -75,8 +86,10 @@ def confusion(half: str, variants: list[str]) -> None:
             n_true[(CODE[c], "own" if s == 0 else "mate", mach)] += 1
     print("truth slot-labels per state (own / teammates) x (laptop / desktop):")
     for st in STATES + ["unsure", "none"]:
-        print(f"  {st:9s} own {n_true[(st,'own','laptop')]:3d}/{n_true[(st,'own','desktop')]:3d}"
-              f"   mates {n_true[(st,'mate','laptop')]:3d}/{n_true[(st,'mate','desktop')]:3d}")
+        print(
+            f"  {st:9s} own {n_true[(st, 'own', 'laptop')]:3d}/{n_true[(st, 'own', 'desktop')]:3d}"
+            f"   mates {n_true[(st, 'mate', 'laptop')]:3d}/{n_true[(st, 'mate', 'desktop')]:3d}"
+        )
     for v in variants:
         for which in ("state", "read"):
             for grp in ("own", "mate"):
@@ -182,7 +195,11 @@ def score_runs(half: str, variants: list[str]) -> None:
                 used = set()
                 for r in rr:
                     h = r["true"]
-                    inside = [j for j, (t, s) in enumerate(ee) if s == r["slot"] and r["t0"] - 2e9 <= t <= r["t1"] + 2e9 and j not in used]
+                    inside = [
+                        j
+                        for j, (t, s) in enumerate(ee)
+                        if s == r["slot"] and r["t0"] - 2e9 <= t <= r["t1"] + 2e9 and j not in used
+                    ]
                     used.update(inside)
                     c[f"{grp}_true"] += h
                     c[f"{grp}_false"] += max(0, len(inside) - h)
@@ -191,14 +208,18 @@ def score_runs(half: str, variants: list[str]) -> None:
                 c[f"{grp}_events"] += len(ee)
             tot += c
             rows.append((n, c))
-        print(f"  {label:28s} mates: true {tot['mate_true']:3d} events {tot['mate_events']:3d} FALSE {tot['mate_false']:3d} "
-              f"MISSED {tot['mate_missed']:3d} | own: true {tot['own_true']:3d} events {tot['own_events']:3d} "
-              f"FALSE {tot['own_false']:3d} MISSED {tot['own_missed']:3d}")
+        print(
+            f"  {label:28s} mates: true {tot['mate_true']:3d} events {tot['mate_events']:3d} FALSE {tot['mate_false']:3d} "
+            f"MISSED {tot['mate_missed']:3d} | own: true {tot['own_true']:3d} events {tot['own_events']:3d} "
+            f"FALSE {tot['own_false']:3d} MISSED {tot['own_missed']:3d}"
+        )
         if per_trial:
             for n, c in rows:
                 if c["mate_false"] or c["mate_missed"] or c["own_false"] or c["own_missed"]:
-                    print(f"     {n} {common.machine(n.rsplit('_t',1)[0]):7s} mates true {c['mate_true']} ev {c['mate_events']} "
-                          f"F {c['mate_false']} M {c['mate_missed']} | own true {c['own_true']} ev {c['own_events']} F {c['own_false']} M {c['own_missed']}")
+                    print(
+                        f"     {n} {common.machine(n.rsplit('_t', 1)[0]):7s} mates true {c['mate_true']} ev {c['mate_events']} "
+                        f"F {c['mate_false']} M {c['mate_missed']} | own true {c['own_true']} ev {c['own_events']} F {c['own_false']} M {c['own_missed']}"
+                    )
         return tot
 
     for v in variants:
@@ -227,6 +248,7 @@ def score_runs(half: str, variants: list[str]) -> None:
     agg = Counter()
     reps = 20
     for _ in range(reps):
+
         def ctrl(n):
             meta = common.read_json(common.OUT / "crops" / f"{n}.json")
             ev = hook_events(variants[0], n)
@@ -241,12 +263,15 @@ def score_runs(half: str, variants: list[str]) -> None:
                     u -= l
                 out.append((int(a + u), 0 if s == 0 else rng.choice((1, 2, 3))))
             return out
+
         import io, contextlib
 
         with contextlib.redirect_stdout(io.StringIO()):
             agg += score(ctrl, "control")
     print(f"\n[control: {variants[0]}'s event counts at random times, mean of {reps}]")
-    print(f"  mates: FALSE {agg['mate_false']/reps:.1f} MISSED {agg['mate_missed']/reps:.1f} | own: FALSE {agg['own_false']/reps:.1f} MISSED {agg['own_missed']/reps:.1f}")
+    print(
+        f"  mates: FALSE {agg['mate_false'] / reps:.1f} MISSED {agg['mate_missed'] / reps:.1f} | own: FALSE {agg['own_false'] / reps:.1f} MISSED {agg['own_missed'] / reps:.1f}"
+    )
 
 
 def score_deaths(half: str, variants: list[str]) -> None:
@@ -279,7 +304,9 @@ def score_deaths(half: str, variants: list[str]) -> None:
                     c["MISSED"] += 0 if got else 1
                     c["FALSE"] += max(0, len(got) - 1)
                     c["EARLY"] += sum(1 for t in got[:1] if t < t_true - 2_000_000_000)
-        print(f"  [{v}] events {c['events']} FALSE {c['FALSE']} (of which before any skull run: {c['EARLY']}) MISSED {c['MISSED']}")
+        print(
+            f"  [{v}] events {c['events']} FALSE {c['FALSE']} (of which before any skull run: {c['EARLY']}) MISSED {c['MISSED']}"
+        )
 
 
 def main() -> int:

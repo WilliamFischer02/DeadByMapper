@@ -248,16 +248,22 @@ def test_skin_colour_that_is_not_the_slots_face_is_unknown():
 
 
 # ------------------------------------------------------------------ wiring
-def test_the_live_pipeline_reads_with_the_m21_reader_and_old_digests_with_v6(monkeypatch):
+def test_the_m21_reader_is_off_by_default_and_one_switch_turns_it_on(monkeypatch):
     from deadbymapper.learning.learners import trial_timeline as tt
-    from deadbymapper.perception.pipeline import PerceptionPipeline
+    from deadbymapper.perception import pipeline as pl
     from deadbymapper.world.map_registry import MapRegistry
 
     reg = MapRegistry.load()
-    assert PerceptionPipeline(reg, None, flow_enabled=False, heart_enabled=False).portraits.legacy is False
-    assert PerceptionPipeline(
-        reg, None, flow_enabled=False, heart_enabled=False, portraits_legacy=True
-    ).portraits.legacy
+
+    def build(**kw):
+        return pl.PerceptionPipeline(reg, None, flow_enabled=False, heart_enabled=False, **kw)
+
+    assert pl.PORTRAITS_M21_LIVE is False  # the held-out stop rule was not met in its strict reading (hud.md)
+    assert build().portraits.legacy is True
+    assert build(portraits_legacy=False).portraits.legacy is False
+    monkeypatch.setattr(pl, "PORTRAITS_M21_LIVE", True)
+    assert build().portraits.legacy is False
+    assert build(portraits_legacy=True).portraits.legacy is True
     monkeypatch.setattr(tt, "PORTRAITS_M21_FROM", None)
     assert tt.portraits_legacy("2030-01-01_000000")
     monkeypatch.setattr(tt, "PORTRAITS_M21_FROM", "2026-12-19")

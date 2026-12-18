@@ -22,7 +22,7 @@ import numpy as np
 import common
 import sheet
 
-QUOTA = {"U": 48, "S": 10, "C": 40, "F": 10, "X": 10}
+QUOTA = {"U": 48, "S": 10, "C": 40, "F": 10, "X": 10, "N": 40}
 SEED = {"dev": 1, "held": 2}
 GLYPHS = ("downed", "carried", "hooked", "dead")
 
@@ -32,9 +32,7 @@ def main() -> int:
     rng = random.Random(SEED[half])
     sp = common.read_json(common.OUT / "split.json")
     want = set(sp[half])
-    trials = sorted(
-        p.stem for p in (common.OUT / "replay_v6").glob("*.json") if p.stem.rsplit("_t", 1)[0] in want
-    )
+    trials = sorted(p.stem for p in (common.OUT / "replay_v6").glob("*.json") if p.stem.rsplit("_t", 1)[0] in want)
     allreads, strata, changes, forces, own_x = [], {}, [], [], []
     for n in trials:
         r = common.read_json(common.OUT / "replay_v6" / f"{n}.json")
@@ -55,14 +53,28 @@ def main() -> int:
         for t, st, c in meta["statuses"]:
             if abs(c - 0.85) < 1e-6 and common.in_windows(meta["windows"], t):
                 forces.append((n, t))
+    new_changes = []  # N: the NEW reader's debounced state changes (added for the held half, before its labels)
+    if (common.OUT / "replay_new").exists() and half == "held":
+        for n in trials:
+            p = common.OUT / "replay_new" / f"{n}.json"
+            if not p.exists():
+                continue
+            prev = None
+            for rd in common.read_json(p)["reads"]:
+                if prev is not None and rd["state"] != prev:
+                    new_changes.append((n, rd["t"]))
+                prev = rd["state"]
     picks: list[tuple[str, int, str]] = []
     picks += [(n, t, "U") for n, t in rng.sample(allreads, min(QUOTA["U"], len(allreads)))]
     for key in sorted(strata):
         pool = strata[key]
-        picks += [(n, t, f"S:{key[0]}:{'own' if key[1] else 'mate'}") for n, t in rng.sample(pool, min(QUOTA["S"], len(pool)))]
+        picks += [
+            (n, t, f"S:{key[0]}:{'own' if key[1] else 'mate'}") for n, t in rng.sample(pool, min(QUOTA["S"], len(pool)))
+        ]
     picks += [(n, t, "C") for n, t in rng.sample(changes, min(QUOTA["C"], len(changes)))]
     picks += [(n, t, "F") for n, t in rng.sample(forces, min(QUOTA["F"], len(forces)))]
     picks += [(n, t, "X") for n, t in rng.sample(own_x, min(QUOTA["X"], len(own_x)))]
+    picks += [(n, t, "N") for n, t in rng.sample(new_changes, min(QUOTA["N"], len(new_changes)))]
     kept: list[tuple[str, int, str]] = []
     for n, t, src in picks:
         if any(n == m and abs(t - u) < 2e9 for m, u, _s in kept):
