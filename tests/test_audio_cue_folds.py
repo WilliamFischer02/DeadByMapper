@@ -307,5 +307,11 @@ def test_what_the_verdict_says_when_folds_chose_no_threshold():
     assert why.startswith("too few of this setup's moments (3 in 11 trials)")
     ok, why = cf.unthresholded_reason(False, "held-out detection 13% < 50%", 67, 51, 250)
     assert not ok and why.startswith("held-out detection 13% < 50%; in 51 of 67 trials no threshold reached")
+    _ok, why = cf.unthresholded_reason(
+        False, "held-out detection 13% < 50% (more trials alone will not fix it)", 67, 51, 250
+    )
+    assert why.startswith(
+        "held-out detection 13% < 50%; in 51 of 67"
+    )  # with folds lacking a threshold, more trials might
     assert cf.unthresholded_reason(True, "", 67, 2, 250) == (True, "")  # passed although two folds found none
     assert cf.unthresholded_reason(False, "y", 67, 0, 250) == (False, "y")

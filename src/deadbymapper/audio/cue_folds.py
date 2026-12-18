@@ -645,6 +645,7 @@ def unthresholded_reason(ok: bool, why: str, trials: int, unthresholded: int, la
             f" setup's training trials in any fold ({labels} moments in {trials} trials)"
         )
     if not ok and unthresholded:
+        why = why.replace(" (more trials alone will not fix it)", "")  # here they might: more folds could find one
         return False, (
             f"{why}; in {unthresholded} of {trials} trials no threshold reached {PUBLISH_MIN_DETECTION:.0%} detection"
             f" at {TARGET:.0%} estimated precision on the fold's training trials, so their moments count as missed"
