@@ -95,8 +95,12 @@ CUE_SPECS: dict[TrialCue, CueSpec] = {
     TrialCue.GENERATOR_COMPLETED: CueSpec(TrialCue.GENERATOR_COMPLETED, 1.0, 2.0, (-4.0, 3.0), 3.0, earliest_s=30.0),
     TrialCue.EXIT_GATES_POWERED: CueSpec(TrialCue.EXIT_GATES_POWERED, 1.5, 2.0, (-4.0, 3.0), 20.0, earliest_s=120.0),
     TrialCue.EXIT_GATE_OPENED: CueSpec(TrialCue.EXIT_GATE_OPENED, 1.0, 2.0, (-4.0, 3.0), 10.0, earliest_s=120.0),
+    # Hook: -1.4 .. +0.8 s (was -0.8 .. +0.2): 23 % of the aligned onsets sat on an edge of the old window (the hook is
+    # a hard cut ~1.3 s before the HUD says hooked); on 78 whole held-out trials detection 65 -> 74 %, false alarms
+    # 4.1 -> 3.5 per trial-hour, on both machines and across them (docs/research/2026-12-17/audio.md, (e)).
+    # Snippets extracted for the old window hold the new one (the fit clamps to the snippet).
     TrialCue.SURVIVOR_HOOKED: CueSpec(
-        TrialCue.SURVIVOR_HOOKED, 2.0, 2.0, (-0.8, 0.2), 8.0, measured=True, earliest_s=20.0
+        TrialCue.SURVIVOR_HOOKED, 2.0, 2.0, (-1.4, 0.8), 8.0, measured=True, earliest_s=20.0
     ),
     TrialCue.SURVIVOR_SACRIFICED: CueSpec(
         TrialCue.SURVIVOR_SACRIFICED, 2.0, 3.0, (-14.0, -7.0), 20.0, measured=True, earliest_s=60.0
