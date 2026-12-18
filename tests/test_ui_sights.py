@@ -164,5 +164,31 @@ def test_a_trial_without_kept_pictures_or_rejected_asks_nothing(qt, live):  # no
         assert pics.picture(f"{pics.seq}/0") is not None
         assert pics.picture(f"{pics.seq}/99") is None and pics.picture(f"{pics.seq - 1}/0") is None
         assert pics.picture("../0") is None
+        # another trial is asked for: while its pictures are picked, nothing of this one is served or answerable
+        # (picture names repeat from trial to trial - review of M20)
+        name = bridge.sights["items"][0]["picture"]
+        bridge.openSights("2026-12-02_090000", 0)
+        assert bridge.sights["state"] == "loading" and pics.picture(f"{pics.seq}/0") is None
+        bridge.answerSight(name, "shack")
+        assert _wait(qt, bridge, lambda: bridge.sights.get("state") == "none", 10.0)
+        assert sights.trial_answers(live.knowledge, SID, 0) == {}
+        assert sights.trial_answers(live.knowledge, "2026-12-02_090000", 0) == {}
+        # rejected on the page: its pictures are gone at once, before the rejection is even written, and stay gone
+        bridge.openSights(SID, 0)
+        assert _wait(qt, bridge, lambda: bridge.sights.get("state") == "ready", 10.0)
+        name = bridge.sights["items"][0]["picture"]
+        bridge.rejectRoute(SID, 0, True)
+        assert bridge.sights["state"] == "none" and pics.picture(f"{pics.seq}/0") is None
+        bridge.answerSight(name, "shack")
+        bridge.openSights(SID, 0)
+        assert bridge.sights["state"] == "none"
+        assert _wait(qt, bridge, lambda: rejected.whole(live.knowledge, SID) and not bridge.routes.get("busy"), 10.0)
+        assert sights.trial_answers(live.knowledge, SID, 0) == {}
+        bridge.rejectRoute(SID, 0, False)
+        assert _wait(
+            qt, bridge, lambda: not rejected.whole(live.knowledge, SID) and not bridge.routes.get("busy"), 10.0
+        )
+        bridge.openSights(SID, 0)
+        assert _wait(qt, bridge, lambda: bridge.sights.get("state") == "ready", 10.0)
     finally:
         bridge.flush()

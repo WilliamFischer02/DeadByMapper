@@ -47,6 +47,11 @@ def qml_dir() -> Path:
 
 def user_dir() -> Path:
     override = os.environ.get("DBM_USER_DIR")
+    if not override and os.environ.get("PYTEST_CURRENT_TEST"):
+        # A test file run from OUTSIDE tests/ has no conftest: one such run started a live app in the player's real
+        # folder next to their running one and wrote a drawn "Test Arena" session into their recordings and knowledge
+        # (2026-12-17). A test never gets the real folder, wherever its file lies.
+        raise RuntimeError("a test must set DBM_USER_DIR (tests/conftest.py does): never the player's own folder")
     path = Path(override) if override else Path(user_data_dir(APP_NAME, appauthor=False, roaming=False))
     path.mkdir(parents=True, exist_ok=True)
     return path

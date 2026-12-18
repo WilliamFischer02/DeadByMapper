@@ -135,6 +135,15 @@ def test_it_yields_to_a_trial(tmp_path, monkeypatch):
         osl.ObjectSightingsLearner().extract(SimpleNamespace(id="s1"), _ctx(store, [pics], should_stop=stop))
 
 
+def test_a_person_is_never_a_class_whatever_the_card_ships():
+    """Review of M20: the class list came from the model's card alone. Only fixed things of the map are ever emitted."""
+    classes = [*CLASSES, "killer", "survivor"]
+    det = osl.Detector(FakeNet(_card(classes=classes, ship=classes, thresholds={"killer": 0.01})))
+    assert det.ships_anything
+    assert [t <= 1.0 for t in det.thresholds] == [True] * len(CLASSES) + [False, False]
+    assert osl.Detector(FakeNet(_card(classes=["killer"], ship=["killer"]))).ships_anything is False
+
+
 def test_a_model_that_ships_nothing_is_no_model():
     det = osl.Detector(FakeNet(_card(ship=[])))
     assert not det.ships_anything

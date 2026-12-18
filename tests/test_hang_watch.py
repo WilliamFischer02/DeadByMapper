@@ -21,9 +21,19 @@ def waiting_thread():
 threading.Thread(target=waiting_thread, name="stuck-helper", daemon=True).start()
 if mode != "disabled":
     hw.enable()
-hw.arm("test quit", dump_after_s=0.4, hard_exit_s=1.5, folder=folder, name="fh.log")
+hw.arm("test quit", dump_after_s=0.4, hard_exit_s=1.5, net_after_s=2.0, folder=folder, name="fh.log")
 if mode == "clean":
     hw.disarm()
+if mode == "loglock":  # a log handler another thread holds for ever (a locked or full log file)
+    import logging
+    h = logging.StreamHandler()
+    logging.getLogger().addHandler(h)
+    logging.getLogger().setLevel(logging.DEBUG)
+    threading.Thread(target=h.acquire, daemon=True).start()
+if mode == "held":  # stuck in native code WITH the interpreter lock, after the first dump: no Python thread runs
+    import ctypes
+    time.sleep(1.1)
+    ctypes.PyDLL("kernel32.dll").Sleep(20000)
 time.sleep(4.0)
 print("survived", flush=True)
 """
@@ -50,6 +60,27 @@ def test_a_quit_that_hangs_leaves_every_threads_stack_and_then_ends(tmp_path):
     assert "still running 2 s after the quit began: ending the process" in out
     assert "quit finished" not in out
     assert took < 15.0
+
+
+def test_the_last_bound_waits_for_no_log_handler(tmp_path):
+    """Review of M20: the exit path logged first - with a handler's lock held elsewhere the process never ended."""
+    from deadbymapper.core.hang_watch import HARD_EXIT_CODE
+
+    rc, out, took = _run(tmp_path, "loglock")
+    assert rc == HARD_EXIT_CODE and "survived" not in out and took < 15.0
+    assert "ending the process" in out
+
+
+@pytest.mark.windows_only
+def test_a_quit_stuck_with_the_interpreter_lock_is_ended_by_the_timer_under_the_last_bound(tmp_path):
+    """The last bound is a Python thread; a main thread stuck in native code that holds the interpreter lock never lets
+    it run. faulthandler's C timer, set again after the first dump, dumps once more and ends the process."""
+    if sys.platform != "win32":
+        pytest.skip("holds the interpreter lock through kernel32")
+    rc, out, took = _run(tmp_path, "held")
+    assert rc == 1 and "survived" not in out and took < 15.0
+    assert out.count("Timeout (0:00:0") == 2  # the dump after 0.4 s, and the net's
+    assert "ending the process" not in out  # (the Python thread never got to say so)
 
 
 def test_a_clean_quit_leaves_no_dump_and_no_exit(tmp_path):

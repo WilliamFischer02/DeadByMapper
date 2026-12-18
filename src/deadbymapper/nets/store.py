@@ -6,6 +6,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -19,6 +20,12 @@ CARD = "card.json"
 # What may be loaded (and so shipped to a user). GPL / AGPL / non-commercial terms are studied, never run by the app.
 ALLOWED_LICENCES = frozenset({"MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC"})
 _hashed: dict[tuple[str, int, int], str] = {}
+# A model's name is a FOLDER name under the user's models folder and nothing else: "..", a path or a drive would make
+# ``install`` clear a folder that is not a model's (review of M20: a card named ".." = the whole user folder).
+_NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
+# An ONNX file that keeps its weights in a second file names it under the key "location" (TensorProto.external_data):
+# that second file is in no card and no hash, so such a model is refused.
+_EXTERNAL_DATA = b"\x0a\x08location"
 
 
 def nets_dir() -> Path:
@@ -71,6 +78,8 @@ def _card(folder: Path) -> tuple[NetCard | None, str]:
         return None, "not installed"
     except (OSError, ValueError, KeyError, TypeError) as e:
         return None, f"its card cannot be read ({type(e).__name__})"
+    if _NAME.fullmatch(card.name) is None:
+        return None, "its name is not a plain model name"
     if card.name != folder.name or Path(card.file).name != card.file or not card.file.endswith(".onnx"):
         return None, "its card does not fit its folder"
     if card.licence not in ALLOWED_LICENCES:
@@ -124,7 +133,17 @@ def open_net(name: str, *, threads: int = 2, gpu: bool = False, root: Path | Non
         if gpu and "DmlExecutionProvider" in ort.get_available_providers():
             opts.enable_mem_pattern = False  # DirectML's own rule
             providers.insert(0, "DmlExecutionProvider")
-        session = ort.InferenceSession(str((root or nets_dir()) / name / card.file), opts, providers=providers)
+        # The bytes that were checked are the bytes that run: read once, hashed, handed over (a path would be opened a
+        # second time). This guards against a damaged or swapped file, not against someone who rewrites file AND card.
+        data = ((root or nets_dir()) / name / card.file).read_bytes()
+        if hashlib.sha256(data).hexdigest() != card.sha256:
+            log.warning("model %s is not used: the file is not the one its card describes", name)
+            return None
+        if _EXTERNAL_DATA in data:
+            log.warning("model %s is not used: it keeps weights in a second file, which no card describes", name)
+            return None
+        session = ort.InferenceSession(data, opts, providers=providers)
+        del data
         return Net(card, session, str(session.get_providers()[0]))
     except Exception:  # a model that will not load must never take the worker down
         log.warning("model %s could not be loaded", name, exc_info=True)
@@ -161,6 +180,8 @@ def install(source: Path, root: Path | None = None) -> NetCard:
         raise ValueError("the file is not the one its card describes")
     base = root or nets_dir()
     fresh, final = base / (card.name + ".new"), base / card.name
+    if final.resolve().parent != base.resolve() or fresh.resolve().parent != base.resolve():
+        raise ValueError("its name is not a plain model name")  # (nothing outside the models folder is ever cleared)
     shutil.rmtree(fresh, ignore_errors=True)
     fresh.mkdir(parents=True)
     shutil.copy2(source / card.file, fresh / card.file)

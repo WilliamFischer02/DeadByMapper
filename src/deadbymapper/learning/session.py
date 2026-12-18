@@ -189,8 +189,8 @@ class SessionData:
             # a short skip forward (a thinned read, the next frame pair): decode through it - a seek costs about 8 ms
             # and decodes from the key frame anyway. The same frames: seeking is frame-exact on these files (checked on
             # 547 frames of two sessions, docs/research/2026-12-17/core.md)
-            for _ in range(i - nxt):
-                cap.grab()
+            if not all(cap.grab() for _ in range(i - nxt)):
+                cap.set(cv2.CAP_PROP_POS_FRAMES, i)  # a frame that would not decode: never an earlier one under ``i``
         elif nxt != i:
             cap.set(cv2.CAP_PROP_POS_FRAMES, i)  # sequential reads skip the (slow) seek
         ok, img = cap.read()

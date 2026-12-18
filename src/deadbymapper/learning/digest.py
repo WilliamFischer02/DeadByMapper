@@ -176,7 +176,12 @@ class PassView:
 
     @classmethod
     def read(cls, store: KnowledgeStore, learners: list[Learner]) -> PassView:
-        return cls(store.ledger(), rejected.keys(store), cls.read_evidence(store, learners))
+        # THE ORDER IS THE SAFETY: the ledger first, the evidence listing after it. A digest adds evidence to the disk
+        # before the ledger says so and takes the ledger's word back before the disk's, so a view read in this order
+        # can only make a session look MORE pending than it is - never digested when it is not (review of M20).
+        ledger = store.ledger()
+        gone = rejected.keys(store)
+        return cls(ledger, gone, cls.read_evidence(store, learners))
 
     @staticmethod
     def read_evidence(store: KnowledgeStore, learners: list[Learner]) -> dict[str, frozenset[str]]:

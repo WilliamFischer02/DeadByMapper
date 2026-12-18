@@ -330,6 +330,7 @@ class AppBridge(QObject):
         self._sights_rows: list[dict[str, Any]] = []  # the trial's picked pictures, with how they were picked
         self._sights_map = ""
         self._sights_seq = 0  # which "open" request is the newest
+        self._sights_off: set[str] = set()  # trials rejected on the page just now (written in the background)
         self._sights_aspect = 0.5625
         self._sights_detail = ""
         self._s: dict[str, Any] = {
@@ -1385,6 +1386,16 @@ class AppBridge(QObject):
             return
         knowledge = self._app.knowledge
         digest = getattr(self._app, "digest", None)
+        key = f"{session}#{int(trial)}"
+        if not on:
+            self._sights_off.discard(key)
+        else:
+            # its pictures leave the page with it, served and answerable no longer (asked again when it is used again)
+            self._sights_off.add(key)
+            if self._s["sights"]["key"] == key:
+                self._sights_seq += 1  # (a pick still running is not shown)
+                self._drop_sights()
+                self._show_sights(key, "none", [])
 
         def reject() -> None:
             from ..learning import placement
@@ -1406,6 +1417,9 @@ class AppBridge(QObject):
             return
         self._sights_want = (session, int(trial))
         key = f"{session}#{int(trial)}"
+        if key in self._sights_off:
+            self._show_sights(key, "none", [])
+            return
         if key == self._s["sights"]["key"] and self._s["sights"]["state"] in ("loading", "ready"):
             return  # the page re-selects its trial whenever the list is read again: the questions hold still
         if not self._play_allowed:
@@ -1413,6 +1427,7 @@ class AppBridge(QObject):
             return
         self._sights_seq += 1
         self._sights_detail = ""
+        self._drop_sights()  # picture names repeat from trial to trial: nothing of the last one is answerable now
         self._show_sights(key, "loading", [])
         self._sights_job.submit(kind="open", key=key, session=session, trial=int(trial), seq=self._sights_seq)
 
@@ -1423,7 +1438,7 @@ class AppBridge(QObject):
         from ..learning.sights import WHATS
 
         row = self._sight_row(picture)
-        if row is None or what not in WHATS or not self._play_allowed or self._sights_want is None:
+        if row is None or what not in WHATS or not self._play_allowed or not self._sights_ready():
             return
         session, trial = self._sights_want
         before = row.get("what", "")
@@ -1440,7 +1455,7 @@ class AppBridge(QObject):
     def takeBackSight(self, picture: str) -> None:
         """Forget the answer for one picture: it is asked again."""
         row = self._sight_row(picture)
-        if row is None or not row.get("what") or not self._play_allowed or self._sights_want is None:
+        if row is None or not row.get("what") or not self._play_allowed or not self._sights_ready():
             return
         session, trial = self._sights_want
         before = row["what"]
@@ -1449,6 +1464,17 @@ class AppBridge(QObject):
         self._show_sights(self._s["sights"]["key"], "ready", self._sights_rows)
         self._sights_job.submit(kind="take_back", key=f"{session}#{trial}", session=session, trial=trial,
                                 picture=picture, before=before)  # fmt: skip
+
+    def _sights_ready(self) -> bool:
+        """The pictures on the page are the ones of the trial that was asked for (not the last trial's while the next
+        one's are picked)."""
+        want, shown = self._sights_want, self._s["sights"]
+        return want is not None and shown["state"] == "ready" and shown["key"] == f"{want[0]}#{want[1]}"
+
+    def _drop_sights(self) -> None:
+        """Nothing is offered any more: no picture is served and no answer taken."""
+        self._sights_rows = []
+        self.sight_pictures.clear()
 
     def _sight_row(self, picture: str) -> dict[str, Any] | None:
         return next((r for r in self._sights_rows if r.get("picture") == picture), None)

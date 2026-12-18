@@ -144,6 +144,12 @@ def suppress_overlaps(found: list[tuple[int, float, list[float]]]) -> list[tuple
     return kept
 
 
+# What a sighting may ever be: fixed things of the map. A model with a class for a survivor or the killer would turn
+# this learner into a record of where people were seen (hard rule 1 of the lane, FAIR_PLAY): such a class is never
+# emitted, however the model's card is written (review of M20).
+STATIC_CLASSES = frozenset({"generator", "hook", "pallet", "window", "locker", "exit_gate", "chest", "totem"})
+
+
 class Detector:
     """A loaded detector and what its card says about it."""
 
@@ -155,7 +161,10 @@ class Detector:
         ship = set(inp.get("ship", []))
         thr = inp.get("thresholds", {})
         default = float(inp.get("threshold", 0.5))
-        self.thresholds = [float(thr.get(c, default)) if c in ship else 2.0 for c in self.classes]
+        # a class is stored only if the card ships it AND it is a thing of the map: never a person, whatever a card says
+        self.thresholds = [
+            float(thr.get(c, default)) if c in ship and c in STATIC_CLASSES else 2.0 for c in self.classes
+        ]
         self.size = list(inp.get("size", [384, 384]))
         self.mean = list(inp.get("mean", [0.485, 0.456, 0.406]))
         self.std = list(inp.get("std", [0.229, 0.224, 0.225]))

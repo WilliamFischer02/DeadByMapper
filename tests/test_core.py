@@ -219,3 +219,15 @@ def test_replay_skips_and_counts_records_this_build_cannot_read(tmp_path):
     got = list(read_events(tmp_path, skip_types=(), skipped=skipped))
     assert got == good
     assert skipped == {"unknown_value": 1, "unknown_type": 1}
+
+
+def test_a_test_never_gets_the_players_real_folder(monkeypatch):
+    """A debugging test run from a scratch folder (no conftest) wrote a session into the owner's recordings and
+    knowledge (2026-12-17): under pytest ``user_dir`` refuses to fall back to the real folder."""
+    from deadbymapper.config import paths
+
+    monkeypatch.delenv("DBM_USER_DIR")
+    with pytest.raises(RuntimeError, match="DBM_USER_DIR"):
+        paths.user_dir()
+    with pytest.raises(RuntimeError, match="DBM_USER_DIR"):
+        paths.recordings_dir()
