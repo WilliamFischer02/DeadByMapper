@@ -209,6 +209,11 @@ class LearnService(Service):
         report = self._digest(session_dir, label, defer_heavy=len(pending) > 1)
         if report is None:
             return False  # the app is closing
+        if report.skipped.get("*") == dg.BUSY:
+            # a forget (or a digest started by hand) holds the knowledge folder: nothing was done, nothing failed -
+            # the next poll tries again (never counted toward any give-up)
+            self._refresh("waiting", "Waiting: the knowledge folder is in use")
+            return False
         if report.errors:
             if name:
                 self._failed.add(name)

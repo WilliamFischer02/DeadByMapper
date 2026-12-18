@@ -45,8 +45,11 @@ PLACED_REV = "placed_rev.json"
 PLACED_READERS = ("map_layout",)  # sections built from the player's placements
 
 
-def placed_rev(store: KnowledgeStore) -> int:
-    doc = read_json(store.root / PLACED_REV, {})
+def placed_rev(store: KnowledgeStore, *, strict: bool = False) -> int:
+    """``strict``: a counter file that stays locked raises (OSError) instead of reading as 0."""
+    from .store import _read_json
+
+    doc = _read_json(store.root / PLACED_REV, {}, strict=strict)
     rev = doc.get("rev") if isinstance(doc, dict) else None
     return int(rev) if isinstance(rev, int) else 0
 
