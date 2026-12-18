@@ -213,6 +213,10 @@ quit, tell me the folder name." Recordings land in `%LOCALAPPDATA%\DeadByMapper\
   "trial over" either - the offline timeline still has its own segmentation.
 - The optical-flow yaw is NOT armed for the turn scale (`app.FLOW_TURN_SCALE_ENABLED`): its gain is
   circular with the learned turn rate. Do not switch it on without the bench row in docs/LOCALIZATION.md.
+- A quit can be vetoed: Qt 6 asks every window before `quit()` and cancels it if one refuses. The dashboard refused its close while "Saving..." was
+  up, so Save and Discard at the closing question both left the app running for good (the owner's PC, 2026-12-17; builds up to `aac8740`). Once
+  `bridge.quitting` is true no window may refuse; a test of the quit path runs the real `_end_app` inside `exec()` (`tests/test_ui_quit.py`) - every
+  earlier test replaced `_end_app` and saw nothing. A quit that hangs now leaves every thread's stack in `logs/faulthandler*.log` (`core/hang_watch.py`).
 - Quit only through `bridge.requestQuit()`: the minimap window answers a close by hiding, and Qt
   cancels `QGuiApplication.quit()` when a visible window vetoes its close - the app would live on
   with no window. The dashboard's X, `--screenshot` and the exit-request file all use that path.

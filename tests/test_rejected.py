@@ -264,11 +264,12 @@ def test_rejecting_on_the_page_and_taking_it_back(qt, live, monkeypatch):  # noq
         assert _wait(qt, bridge, lambda: settled(False), 15.0)
         assert rejected.keys(live.knowledge) == frozenset()
         pb = dict(bridge.playback)
-        pb["hidden"] = [{"t0": 20.0, "t1": 50.0, "why": "private"}]
+        line = "Picture hidden until 0:50: a menu was on screen"
+        pb["hidden"] = [{"t0": 20.0, "t1": 50.0, "why": "private", "line": line}]
         part("trialPlayback").setProperty("pb", pb)
         bridge.seekPlayback(30.0)
         assert _wait(qt, bridge, lambda: part("playbackFrame").property("visible") is False)
-        assert part("playbackNoPicture").property("text").startswith("Picture hidden until 0:50")
+        assert _wait(qt, bridge, lambda: part("playbackNoPicture").property("text") == line)
         bridge.seekPlayback(51.0)
         assert _wait(qt, bridge, lambda: part("playbackFrame").property("visible") is True)
         assert warnings == []
