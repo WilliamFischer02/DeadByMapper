@@ -615,13 +615,27 @@ class App:
             self.bus.publish(dataclasses.replace(e, ts_ns=tb.live(e.ts_ns)))
 
     def stop(self) -> None:
-        if self.mode == "replay" and hasattr(self, "_replay_stop"):
-            self._replay_stop.set()
-        self.learning.stop()  # first: its files close while the sensors are still alive
-        self.services.stop_all()
-        self.bus.stop()
-        if self.recorder:
-            self.recorder.close()
+        """Every step that waits has its own timeout; one that takes longer than its bound is named in the log
+        (core/hang_watch.py), and the quit watch leaves every thread's stack if the whole teardown hangs."""
+        from .core import hang_watch
+
+        # The app armed the watch when its quit began; the background recorder stops a pipeline per hold and lives on,
+        # so what is armed HERE is disarmed here.
+        mine = hang_watch.arm(f"stopping the {self.mode} pipeline")
+        try:
+            if self.mode == "replay" and hasattr(self, "_replay_stop"):
+                self._replay_stop.set()
+            with hang_watch.step("closing the learn session (video, sound, events)", 6.0):
+                self.learning.stop()  # first: its files close while the sensors are still alive
+            self.services.stop_all()
+            with hang_watch.step("stopping the event bus", 2.5):
+                self.bus.stop()
+            if self.recorder:
+                with hang_watch.step("closing the event recording", 2.0):
+                    self.recorder.close()
+        finally:
+            if mine:
+                hang_watch.disarm()
 
     # ------------------------------------------------------------------ learn mode (learn_capture.py)
     @property

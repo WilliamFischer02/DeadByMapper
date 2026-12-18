@@ -483,6 +483,13 @@ an indicator of the player's position along the route based on the timecode of t
     deleted only after its save has been WRITTEN (`place_trial` returned); a save that fails leaves the route unsaved
     with "Could not save that placement", and Save in the quit question during a trial saves nothing (no re-learning
     in a trial) - all of it stays a draft. Nothing is editable while a trial runs ("Placing waits until the trial is over").
+    While the saves are written the bar says so with the count ("Saving 1 route… DeadByMapper closes when it is
+    written"), the app ends when they are written or `QUIT_SAVE_WAIT_S` (30 s) later at the most (the drafts are on
+    disk first). Once the app is ending, NO window may refuse its close: Qt asks every window before it quits and
+    cancels a vetoed quit - the dashboard's `onClosing` refused while "Saving…" and the app sat there until Windows
+    ended it (2026-12-17, `tests/test_ui_quit.py`). A quit Qt cancels anyway is left `QUIT_FALLBACK_S` (3 s) later,
+    the windows are hidden the moment the event loop ends, and `core/hang_watch.py` leaves every thread's stack in
+    `logs/faulthandler.log` if the teardown takes over 20 s (ends the process at 120 s).
   - **Generators and gates**: one marker per object (`route_objects.group`) with "visited N times" (an F9 / F10 press
     counts as a visit), click jumps to the visit. Drop one generator on another to join them (one undo step); split a
     visit off. A grouping below `route_objects.APPLY_SURE` is a QUESTION: its visits drawn apart, joined by a dashed

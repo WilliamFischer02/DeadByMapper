@@ -159,6 +159,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--version", action="version", version=f"DeadByMapper {__version__}")
     args = ap.parse_args(argv)
 
+    if args.recorder or not args.headless:
+        from .core import hang_watch
+
+        hang_watch.enable()  # a quit that hangs leaves its stacks in logs/faulthandler*.log and ends (hang_watch.py)
     if args.recorder:
         from .background_recorder import recorder_main
 
@@ -234,6 +238,9 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         app.stop()
         lock.release()  # last: the next copy may only start once this one has let go of its files
+        from .core import hang_watch
+
+        hang_watch.disarm()  # a clean exit: no dump, no hard bound
 
 
 if __name__ == "__main__":
