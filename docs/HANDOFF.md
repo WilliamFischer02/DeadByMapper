@@ -32,6 +32,9 @@ hand-over 3 of 3; the packaged app rebuilt five sections without a rejected tria
 **Seen at the install:** the OLD app (`11f7c8d`) froze when the owner closed it: a route was saved on the way out (label and map written 17:46:41-42), then
 "stopped interacting with Windows and was closed" at 17:48:49 (event log, AppHangB1). Data intact (14 knowledge files readable, no temporary file left).
 Cause NOT known, not reproduced: next, save-then-quit on the built exe with a throw-away folder.
+**Models (branch `m18/matchers`, merged as a note; nothing wired):** LoMa-B NO, MegaLoc only as a ranking. No matcher tells a map from another map of its
+realm (shared shack); the M17 curve "chance to see a known place" had no same-realm controls and overstates. Next there: a shared-asset filter from same-realm
+false matches (stop under 6 of 31 held out), then recognising the fixed building itself. The lane left an empty file `tmp_patch.py` at the Git Bash root.
 **Open:** the two trials keep the pictures of their first minutes only (old evidence is not made again for it). Died after a menu while hurt: hidden to the end,
 said in words (2026-12-17_133534 55 s, 2026-11-11_174648 52 s).
 
