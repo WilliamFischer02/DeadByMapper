@@ -34,7 +34,7 @@ Window {
     // pane has no close button of its own in overlay mode and must never keep the app alive unseen).
     // With unsaved routes the app asks first, in its own style (the bar below), never with a system dialog.
     // Once the app is ending (bridge.quitting) the close is ALWAYS accepted: Qt asks every window before it quits and
-    // cancels the quit if one refuses - refusing here while "Saving..." (quitAsk -1) or with the question still up left
+    // cancels the quit if one refuses - refusing here while "Saving..." (quitAsk < 0) or with the question still up left
     // the app running with no way out (the owner's PC, 2026-12-17; tests/test_ui_quit.py).
     onClosing: function (close) {
         if (bridge.quitting) {
@@ -313,7 +313,8 @@ Window {
             Text {
                 height: 32
                 verticalAlignment: Text.AlignVCenter
-                text: bridge.quitAsk < 0 ? "Saving\u2026 the app closes when it is written."
+                text: bridge.quitAsk === -1 ? "Saving 1 route\u2026 DeadByMapper closes when it is written."
+                    : bridge.quitAsk < 0 ? "Saving " + (-bridge.quitAsk) + " routes\u2026 DeadByMapper closes when they are written."
                     : bridge.quitAsk === 1 ? "Save 1 changed route?" : "Save " + bridge.quitAsk + " changed routes?"
                 color: theme.text
                 font.family: theme.font

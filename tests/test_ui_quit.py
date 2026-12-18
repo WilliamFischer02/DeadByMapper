@@ -127,3 +127,64 @@ def test_the_quit_starts_the_hang_watch(page, qt, monkeypatch):  # noqa: F811
     monkeypatch.setattr(hang_watch, "arm", lambda why, **k: armed.append(why) or True)
     assert _exec_until_quit(qt, page.bridge.quitNow) == 0
     assert len(armed) == 1 and "asked to end" in armed[0]
+
+
+def _blocking_place(monkeypatch):
+    """place_trial that waits until released (a save that is slow - or never reports)."""
+    import threading
+
+    from deadbymapper.learning import placement
+
+    release = threading.Event()
+    real = placement.place_trial
+
+    def slow(*a, **k):
+        release.wait(30.0)
+        return real(*a, **k)
+
+    monkeypatch.setattr(placement, "place_trial", slow)
+    return release
+
+
+@pytest.mark.gui
+def test_while_it_saves_the_window_says_what_it_is_doing(page, qt, monkeypatch):  # noqa: F811
+    release = _blocking_place(monkeypatch)
+    ended: list[int] = []
+    page.bridge._end_app = lambda: ended.append(1)
+    try:
+        _nudged(page)
+        page.bridge.requestQuit()
+        page.bridge.answerQuit("save")
+        assert page.bridge.quitAsk == -1
+        bar = page.find("quitQuestion")
+        assert page.wait(lambda: bar.property("visible") is True)
+        texts = [it.property("text") for it in bar.childItems()[0].childItems() if it.property("visible")]
+        assert texts == ["Saving 1 route\u2026 DeadByMapper closes when it is written."]
+        assert not ended
+    finally:
+        release.set()
+    assert page.wait(lambda: ended == [1], 10.0)
+    assert page.warnings == []
+
+
+@pytest.mark.gui
+def test_a_save_that_never_reports_back_does_not_keep_the_app_open(page, qt, monkeypatch, caplog):  # noqa: F811
+    """Hypothesis (b) of the freeze, as a bound: the quit waits for the saves at most ``QUIT_SAVE_WAIT_S``; the change
+    is then still a draft on disk and is offered at the next start."""
+    import logging
+
+    from deadbymapper.config.paths import user_dir
+    from deadbymapper.ui import bridge as bmod
+    from deadbymapper.ui.route_editor import read_drafts
+
+    monkeypatch.setattr(bmod, "QUIT_SAVE_WAIT_S", 0.5)
+    release = _blocking_place(monkeypatch)
+    try:
+        _nudged(page)
+        page.bridge.requestQuit()
+        with caplog.at_level(logging.WARNING, logger="deadbymapper.ui.bridge"):
+            assert _exec_until_quit(qt, lambda: page.bridge.answerQuit("save")) == 0
+        assert KEY in read_drafts(user_dir())
+        assert any("not written after" in r.getMessage() for r in caplog.records)
+    finally:
+        release.set()
