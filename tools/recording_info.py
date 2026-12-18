@@ -24,6 +24,7 @@ from deadbymapper.core.events import (  # noqa: E402
     UserMapOverride,
     UserMark,
 )
+from deadbymapper.recording.events_file import has_events  # noqa: E402
 from deadbymapper.recording.replayer import read_events  # noqa: E402
 
 
@@ -32,8 +33,8 @@ def main() -> int:
     ap.add_argument("session", type=Path)
     ap.add_argument("--marks", action="store_true", help="list every UserMark")
     args = ap.parse_args()
-    if not (args.session / "events.jsonl").exists():
-        print(f"no events.jsonl in {args.session}", file=sys.stderr)
+    if not has_events(args.session):
+        print(f"no events in {args.session}", file=sys.stderr)
         return 2
     meta_path = args.session / "meta.json"
     meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.exists() else {}

@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from ..config.paths import recordings_dir
+from ..recording.events_file import has_events, open_events
 from . import rejected
 from .labels import manual_labels
 from .learner import DigestInterrupted, Learner, LearnerContext, ordered, pausing
@@ -56,6 +57,7 @@ class DigestReport:
     gains: list[str] = field(default_factory=list)  # player-facing lines
     metrics: dict[str, dict[str, float]] = field(default_factory=dict)
     seconds: float = 0.0
+    failed_aggregates: dict[str, str] = field(default_factory=dict)  # section -> error (stays owed: _note_aggregates)
 
     @property
     def ok(self) -> bool:
@@ -161,10 +163,49 @@ def _record(ln: Learner, items: int, stamp: str | None) -> dict[str, Any]:
     return rec
 
 
-def needs_digest(session_dir: Path, store: KnowledgeStore, learners: list[Learner], *, stamps: bool = True) -> bool:
+@dataclass
+class PassView:
+    """What one pass over the recordings folder reads ONCE instead of once per session: the ledger, the rejected trials,
+    and which sessions each learner has an evidence document for (``needs_digest`` used to read the ledger and
+    ``rejected.json`` for every session at every poll of the app: 81 + 79 reads, about 0.2 s holding the interpreter,
+    twice every 5 s - measured on the owner's 80 sessions, docs/research/2026-12-17/core.md)."""
+
+    ledger: dict[str, Any]
+    gone: frozenset[str]
+    evidence: dict[str, frozenset[str]]
+
+    @classmethod
+    def read(cls, store: KnowledgeStore, learners: list[Learner]) -> PassView:
+        return cls(store.ledger(), rejected.keys(store), cls.read_evidence(store, learners))
+
+    @staticmethod
+    def read_evidence(store: KnowledgeStore, learners: list[Learner]) -> dict[str, frozenset[str]]:
+        evidence = {}
+        for ln in learners:
+            try:
+                names = os.listdir(store.root / "evidence" / ln.name)
+            except OSError:
+                names = []
+            evidence[ln.name] = frozenset(n[:-5] for n in names if n.endswith(".json"))
+        return evidence
+
+    def has_evidence(self, store: KnowledgeStore, learner: str, sid: str) -> bool:
+        names = self.evidence.get(learner)
+        return sid in names if names is not None else store.has_evidence(learner, sid)
+
+
+def needs_digest(
+    session_dir: Path,
+    store: KnowledgeStore,
+    learners: list[Learner],
+    *,
+    stamps: bool = True,
+    view: PassView | None = None,
+) -> bool:
     """``stamps=False``: leave learners with an input stamp out (the service asks after a digest whether a
-    learner can NEVER run on the session; a changed stamp means the player changed something meanwhile)."""
-    entry = store.ledger()["sessions"].get(session_dir.name)
+    learner can NEVER run on the session; a changed stamp means the player changed something meanwhile).
+    ``view``: the ledger, the rejections and the evidence listing as read once for a whole pass (``PassView``)."""
+    entry = (view.ledger if view is not None else store.ledger())["sessions"].get(session_dir.name)
     if entry is None:
         return True
     done = entry.get("learners", {})
@@ -173,17 +214,25 @@ def needs_digest(session_dir: Path, store: KnowledgeStore, learners: list[Learne
         return True  # digested before sound was vetted: one more (cheap) pass purges what must go
     # The player rejected it: nothing new is learned from it - but what can only be taken from the video is still taken
     # before that goes (it goes first), or "use again" would come back without it.
-    unwanted = rejected.whole(store, session_dir.name)
+    unwanted = rejected.whole(store, session_dir.name, view.gone if view is not None else None)
+
+    def has(learner: str) -> bool:
+        return (
+            view.has_evidence(store, learner, session_dir.name)
+            if view is not None
+            else store.has_evidence(learner, session_dir.name)
+        )
+
     for ln in learners:
         if unwanted and not ln.needs_media:
             continue
         stamp = input_stamp(ln, store, session_dir.name)
-        if stamp is not None and (not stamps or _nothing_to_do(ln, stamp, done.get(ln.name), store, session_dir.name)):
-            continue
+        if stamp is not None and (not stamps or (stamp == "" and done.get(ln.name) is None and not has(ln.name))):
+            continue  # (``_nothing_to_do``)
         # On record as done but with no evidence on disk is NOT done: a build before review 6 could leave
         # that behind when its worker was ended inside a re-extraction. The digest redoes such a learner
         # (``stored is None``); this makes the session pending so that it gets the chance.
-        if not _is_current(done.get(ln.name), ln, stamp) or not store.has_evidence(ln.name, session_dir.name):
+        if not _is_current(done.get(ln.name), ln, stamp) or not has(ln.name):
             if ln.needs_media and not media:
                 continue  # cannot improve on what we have
             return True
@@ -198,12 +247,13 @@ def pending_sessions(
     learners = learners if learners is not None else default_learners()
     root = root or recordings_dir()
     out = []
+    view = PassView.read(store, learners)
     for d in sorted(p for p in root.iterdir() if p.is_dir()):
-        if not (d / "events.jsonl").exists():
+        if not has_events(d):
             continue
-        if needs_digest(d, store, learners) and not being_written(d):
+        if needs_digest(d, store, learners, view=view) and not being_written(d):
             out.append(d)
-    known = store.ledger()["sessions"] if out else {}
+    known = view.ledger["sessions"]
     return sorted(out, key=lambda d: (d.name in known, d.name))
 
 
@@ -374,11 +424,18 @@ def digest_session(
     # until the queue empties (review 18; docs/FAIR_PLAY.md) - nor one an ended digest left owing.
     purges = set(ledger.get("purge_pending", []))
     later = deferred_sections(store, learners, due, rebuild_now=purges) if defer_heavy else set()
-    report.gains, report.metrics, left = _aggregate(
-        store, [ln for ln in due if ln.name not in later], should_stop=should_stop, wait=wait
+    now = [ln for ln in due if ln.name not in later]
+    report.gains, report.metrics, left, report.failed_aggregates = _aggregate(
+        store, now, should_stop=should_stop, wait=wait
     )
     # still owed: what a stop left, and what waits for the end of the queue (in the ledger all along)
-    _note_aggregates(store, [ln.name for ln in due if ln.name in later or ln.name in left])
+    _note_aggregates(
+        store,
+        [ln.name for ln in due if ln.name in later or ln.name in left],
+        failed=report.failed_aggregates,
+        rebuilt=[ln.name for ln in now if ln.name not in left and ln.name not in report.failed_aggregates],
+        fresh=[ln.name for ln in touched],
+    )
     if left:
         report.skipped["aggregate"] = "interrupted"
     elif later:
@@ -397,12 +454,16 @@ def _aggregate(
     *,
     should_stop: Callable[[], bool] | None = None,
     wait: Callable[[], None] | None = None,
-) -> tuple[list[str], dict[str, dict[str, float]], list[str]]:
+) -> tuple[list[str], dict[str, dict[str, float]], list[str], dict[str, str]]:
     """Rebuild these sections from all their evidence. Returns (gains, metrics, names NOT rebuilt because
-    the digest was stopped). Between two learners - and wherever a learner calls ``breathe()`` - the
-    work pauses while a trial runs."""
+    the digest was stopped, sections whose aggregate RAISED -> the error). Between two learners - and wherever a
+    learner calls ``breathe()`` - the work pauses while a trial runs.
+
+    A section carries the rejections it was built without (``_meta.rejected``): one document says what it holds, so a
+    rebuild of one map by the app (``layout_learning.relearn_map``) can say so too without a second file to race on."""
     gains: list[str] = []
     metrics: dict[str, dict[str, float]] = {}
+    failed: dict[str, str] = {}
     held = [0.0]  # seconds spent waiting for a trial inside the current aggregate (not its cost)
 
     def timed_wait() -> None:
@@ -417,7 +478,7 @@ def _aggregate(
         if wait is not None:
             wait()
         if should_stop is not None and should_stop():
-            return gains, metrics, [x.name for x in learners[i:]]
+            return gains, metrics, [x.name for x in learners[i:]], failed
         ctx = LearnerContext(store)
         gone = rejected.keys(store)  # before the evidence: one rejected meanwhile leaves the section owed
         evidence = store.evidence(ln.name, gone=gone)
@@ -435,17 +496,19 @@ def _aggregate(
                     "built_unix": time.time(),
                     # what this aggregate cost (time held by a trial excluded): decides deferral next time
                     "aggregate_s": round(max(0.0, time.perf_counter() - t0 - held[0]), 2),
+                    "rejected": sorted(gone),
                 }
                 store.write_section(ln.name, knowledge)
                 metrics[ln.name] = ln.evaluate(evidence, knowledge)
-        except Exception:
+        except Exception as exc:
+            # NOT noted as built: the section is as old as before and stays owed (``_note_aggregates`` bounds the tries)
             log.exception("learner %s failed to aggregate", ln.name)
-            rejected.note_applied(store, ln.name, gone)  # (not tried again every few seconds: the next digest does)
+            failed[ln.name] = f"{type(exc).__name__}: {exc}"[:300]
             continue
-        rejected.note_applied(store, ln.name, gone)
+        rejected.note_applied(store, ln.name, gone)  # (for an older build sharing the folder: it reads only the note)
         after = ln.describe(knowledge)
         gains.extend(line for line in after if line not in before)
-    return gains, metrics, []
+    return gains, metrics, [], failed
 
 
 HEAVY_AGGREGATE_S = 10.0  # a section whose last aggregate took longer waits for the end of a queue of sessions
@@ -502,22 +565,66 @@ def _owe(ledger: dict[str, Any], learners: list[Learner], touched: list[Learner]
     return owed
 
 
+MAX_AGGREGATE_TRIES = 3  # an aggregate that raises is tried again with the next digests, this often in all
+
+
+def aggregate_failures(store: KnowledgeStore, ledger: dict[str, Any] | None = None) -> dict[str, dict[str, Any]]:
+    """Sections whose last rebuild RAISED: ``{name: {"tries", "error", "unix"}}`` (the Learning status says so)."""
+    doc = (ledger if ledger is not None else store.ledger()).get("aggregate_failed")
+    return {str(k): v for k, v in doc.items() if isinstance(v, dict)} if isinstance(doc, dict) else {}
+
+
 def aggregates_owed(store: KnowledgeStore) -> list[str]:
-    """Sections whose evidence changed in a digest that was stopped before it could rebuild them, and those that
-    still hold a trial the player rejected (or miss one they took back)."""
-    owed = store.ledger().get("aggregate_pending", [])
+    """Sections whose evidence changed in a digest that was stopped before it could rebuild them (or whose rebuild
+    raised, fewer than ``MAX_AGGREGATE_TRIES`` times), and those that still hold a trial the player rejected (or miss
+    one they took back) - but not one whose rebuild has failed as often as it may: it waits for new evidence."""
+    ledger = store.ledger()
+    owed = ledger.get("aggregate_pending", [])
     names = [str(n) for n in owed] if isinstance(owed, list) else []
-    return names + [n for n in rejected.owed(store) if n not in names]
+    fails = aggregate_failures(store, ledger)
+    given_up = {n for n, f in fails.items() if int(f.get("tries", 0)) >= MAX_AGGREGATE_TRIES}
+    return names + [n for n in rejected.owed(store) if n not in names and n not in given_up]
 
 
-def _note_aggregates(store: KnowledgeStore, names: list[str]) -> None:
+def _note_aggregates(
+    store: KnowledgeStore,
+    names: list[str],
+    *,
+    failed: dict[str, str] | None = None,
+    rebuilt: list[str] | tuple[str, ...] = (),
+    fresh: list[str] | tuple[str, ...] = (),
+) -> None:
     """``names`` are still owed (after their sections were written: to ADD, the disk first). A purge whose
-    section was rebuilt is no longer pending."""
+    section was rebuilt is no longer pending.
+
+    ``failed``: aggregates that RAISED. Such a section is as old as before: it stays owed - and is tried again by the
+    next digest - until it has failed ``MAX_AGGREGATE_TRIES`` times; then it waits for new evidence (``fresh``:
+    learners that extracted something in this digest start counting again). It used to be noted as done, and the
+    section stayed wrong until a new session touched the learner. ``rebuilt`` ends a failure record."""
     ledger = store.ledger()
     changed = False
-    if names:
-        ledger["aggregate_pending"] = names
+    fails = aggregate_failures(store, ledger)
+    before = dict(fails)
+    for name in (*rebuilt, *fresh):
+        fails.pop(name, None)
+    names = list(names)
+    for name, error in (failed or {}).items():
+        tries = int(before.get(name, {}).get("tries", 0)) + 1 if name not in fresh else 1
+        fails[name] = {"tries": tries, "error": error, "unix": round(time.time(), 1)}
+        if tries < MAX_AGGREGATE_TRIES and name not in names:
+            names.append(name)
+        elif tries >= MAX_AGGREGATE_TRIES:
+            log.warning("the %s section failed to rebuild %d times: it waits for new evidence", name, tries)
+    if fails != before:
+        if fails:
+            ledger["aggregate_failed"] = fails
+        else:
+            del ledger["aggregate_failed"]
         changed = True
+    if names:
+        if ledger.get("aggregate_pending") != names:
+            ledger["aggregate_pending"] = names
+            changed = True
     elif "aggregate_pending" in ledger:
         del ledger["aggregate_pending"]
         changed = True
@@ -546,11 +653,17 @@ def finish_aggregates(
     learners = ordered(learners if learners is not None else default_learners())
     owed = set(aggregates_owed(store))
     report = DigestReport(session="")
-    report.gains, report.metrics, left = _aggregate(
-        store, [ln for ln in learners if ln.name in owed], should_stop=should_stop, wait=wait
+    now = [ln for ln in learners if ln.name in owed]
+    report.gains, report.metrics, left, report.failed_aggregates = _aggregate(
+        store, now, should_stop=should_stop, wait=wait
     )
     # a section nobody provides any more (a learner was removed) is not owed for ever
-    _note_aggregates(store, left)
+    _note_aggregates(
+        store,
+        left,
+        failed=report.failed_aggregates,
+        rebuilt=[ln.name for ln in now if ln.name not in left and ln.name not in report.failed_aggregates],
+    )
     if left:
         report.skipped["aggregate"] = "interrupted"
     if report.metrics:
@@ -562,8 +675,9 @@ def finish_aggregates(
 def rebuild(store: KnowledgeStore | None = None, learners: list[Learner] | None = None) -> dict[str, dict[str, float]]:
     """Re-aggregate every knowledge section from stored evidence (after an algorithm change)."""
     store = store or KnowledgeStore()
-    _gains, metrics, _left = _aggregate(store, ordered(learners if learners is not None else default_learners()))
-    _note_aggregates(store, [])
+    every = ordered(learners if learners is not None else default_learners())
+    _gains, metrics, _left, failed = _aggregate(store, every)
+    _note_aggregates(store, [], failed=failed, rebuilt=[ln.name for ln in every if ln.name not in failed])
     if metrics:
         store.append_metrics({"session": "", "rebuild": True, "metrics": metrics})
     return metrics
@@ -740,6 +854,7 @@ def prune_media(
     if total <= budget:
         return pruned
     ledger = store.ledger()
+    view = PassView(ledger, rejected.keys(store), PassView.read_evidence(store, learners))
 
     def drop(d: Path) -> int:
         """Delete a session's media - ALL of it or none. A file somebody holds open (the Routes page
@@ -781,7 +896,12 @@ def prune_media(
         for d in order:
             if total <= budget:
                 break
-            if d.name in protect or not _has_media(d) or needs_digest(d, store, learners) or being_written(d):
+            if (
+                d.name in protect
+                or not _has_media(d)
+                or needs_digest(d, store, learners, view=view)
+                or being_written(d)
+            ):
                 continue  # never delete media a learner has not seen yet
             total -= drop(d)
         # A zero budget means "keep no digested media", not "delete what was never learned from".
@@ -797,6 +917,56 @@ def prune_media(
         if pruned:  # whatever went IS gone, also when a later session raised
             store.write_ledger(ledger)
     return pruned
+
+
+COMPRESS_BUDGET_S = 5.0  # one pass compresses for at most this long (0.2-0.6 s a session); the rest at the next one
+
+
+def compress_pruned_events(
+    store: KnowledgeStore,
+    learners: list[Learner] | None = None,
+    root: Path | None = None,
+    *,
+    protect: tuple[str, ...] = (),
+    should_stop: Callable[[], bool] | None = None,
+    budget_s: float = COMPRESS_BUDGET_S,
+) -> tuple[list[str], bool]:
+    """Compress the events file of every FINISHED learn session (``recording/events_file.py``): its video and sound are
+    gone (pruned), nothing is left to digest, nobody writes it, it is not kept (``keep``) and not recorded on purpose
+    (``--record``). Leftovers of a pass that was ended are tidied in every session. Returns (sessions compressed now,
+    whether some are left for the next pass: the time budget ran out, or a file was in use)."""
+    from ..recording import events_file as ev
+
+    learners = learners if learners is not None else default_learners()
+    root = root or recordings_dir()
+    t0 = time.perf_counter()
+    done: list[str] = []
+    more = False
+    view: PassView | None = None
+    for d in sorted(p for p in root.iterdir() if p.is_dir()):
+        if (d / ev.TEMP).exists() or ((d / ev.PLAIN).exists() and (d / ev.COMPRESSED).exists()):
+            more |= ev.tidy(d) == "busy"  # an ended pass (only ever a finished session's files)
+        if not (d / ev.PLAIN).exists() or d.name in protect or _kept(d):
+            continue
+        if _has_media(d) or any(d.glob("*" + PRUNING_SUFFIX)):
+            continue  # (cheap tests first: most sessions still have their video)
+        if view is None:
+            view = PassView.read(store, learners)
+        entry = view.ledger["sessions"].get(d.name)
+        if entry is None or not entry.get("learn") or _explicit_record(d):
+            continue
+        if being_written(d) or needs_digest(d, store, learners, view=view):
+            continue
+        if (should_stop is not None and should_stop()) or time.perf_counter() - t0 > budget_s:
+            more = True
+            break
+        res = ev.compress_events(d)
+        if res.done:
+            done.append(d.name)
+            log.info("events of %s compressed: %.1f -> %.1f MB", d.name, res.before / 1e6, res.after / 1e6)
+        else:
+            more |= res.why == "busy"
+    return done, more
 
 
 @dataclass(frozen=True, slots=True)
@@ -826,7 +996,7 @@ def _played(session_dir: Path, store: KnowledgeStore) -> bool | None:
         return True  # a person labelled it
     keys = 0
     try:
-        with (session_dir / "events.jsonl").open("rb") as f:
+        with open_events(session_dir, "b") as f:
             for line in f:
                 if b'"type":"User' in line or b'"type": "User' in line:
                     return True  # a mark, a manual Start, a placed fix: the player did something
@@ -853,7 +1023,8 @@ def empty_sessions(
     ``learn`` flag, or ``explicit_record`` in the meta), or holding a ``keep`` file never qualify."""
     learners = learners if learners is not None else default_learners()
     root = root or recordings_dir()
-    ledger = store.ledger()["sessions"]
+    view = PassView.read(store, learners)
+    ledger = view.ledger["sessions"]
     out: list[EmptySession] = []
     for d in sorted(p for p in root.iterdir() if p.is_dir()):
         entry = ledger.get(d.name)
@@ -861,7 +1032,7 @@ def empty_sessions(
             continue
         if _explicit_record(d):
             continue  # --record with learn mode on: still recorded on purpose
-        if not (d / "events.jsonl").exists() or needs_digest(d, store, learners) or being_written(d):
+        if not has_events(d) or needs_digest(d, store, learners, view=view) or being_written(d):
             continue
         if _played(d, store) is not False:
             continue

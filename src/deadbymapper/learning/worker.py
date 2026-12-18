@@ -37,6 +37,8 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
+from ..recording.events_file import has_events
+
 WORKER_FLAG = "--digest-worker"
 PAUSE_FLAG = "digest.pause"
 STOP_FLAG = "digest.stop"
@@ -267,7 +269,7 @@ def worker_main(argv: list[str]) -> int:
     log.info("digest worker %d: %s", os.getpid(), name)
     try:
         if args.session:
-            if not (args.session / "events.jsonl").exists():
+            if not has_events(args.session):
                 raise FileNotFoundError(f"not a recorded session: {args.session}")
             report = dg.digest_session(
                 args.session, store, should_stop=gate.stop, wait=gate.wait, defer_heavy=args.defer_heavy

@@ -29,7 +29,14 @@ class SessionsLearner:
         ]
         # The timeline re-derives trials from the recorded picture; the recorded match states are only
         # what the app believed live (older builds believed nothing without a manual Start).
-        seen = [t for t in ctx.evidence_of("trial_timeline") if t.get("kind") == "trial" and "start_ns" in t]
+        # Numbered like every other learner numbers them (trial_tracks, the rejected trials: ``rejected.Sieve`` matches
+        # items by number): the timeline item's own index, else its place in the timeline - never a count of its own,
+        # which shifted after a merged pair (checked on the owner's evidence 2026-12-17: 78 of 78 sessions agreed).
+        seen = [
+            {**t, "index": int(t.get("index", pos))}
+            for pos, t in enumerate(ctx.evidence_of("trial_timeline"))
+            if t.get("kind") == "trial" and "start_ns" in t
+        ]
         if seen:
             trials: list[dict[str, Any]] = []
             for t in sorted(seen, key=lambda t: int(t["start_ns"])):
@@ -39,11 +46,11 @@ class SessionsLearner:
                         trials[-1] = {**trials[-1], "map_id": t["map_id"]}
                     continue
                 trials.append(t)
-            for i, t in enumerate(trials):
+            for t in trials:
                 items.append(
                     {
                         "kind": "trial",
-                        "index": i,
+                        "index": t["index"],
                         "duration_s": round((int(t.get("end_ns", t["start_ns"])) - int(t["start_ns"])) / 1e9, 1),
                         "map_id": t.get("map_id"),
                         "outcome": t.get("outcome", ""),

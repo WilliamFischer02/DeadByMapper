@@ -12,6 +12,7 @@ from deadbymapper.learning import rejected
 from deadbymapper.learning.learners import trial_pictures as tp
 from deadbymapper.learning.placement import place_trial, reject_trial, trial_routes
 from deadbymapper.learning.store import KnowledgeStore
+from deadbymapper.recording.events_file import has_events
 from deadbymapper.world.map_registry import MapRegistry
 from test_learning_core import CountingLearner, make_session
 from test_positioning2 import DPC, _track_item, run_gen_scenario
@@ -70,7 +71,7 @@ def test_sections_are_rebuilt_without_it_once_and_again_when_it_is_taken_back(tm
     assert store.section("bright")["bright"] == full and "bright" not in dg.aggregates_owed(store)
 
 
-def test_a_section_that_takes_minutes_waits_for_the_next_match_and_a_failing_one_is_not_retried_for_ever(tmp_path):
+def test_a_section_that_takes_minutes_waits_for_the_next_match(tmp_path):
     store, root, ln = KnowledgeStore(tmp_path / "know"), tmp_path / "rec", CountingLearner()
     dg.digest_session(make_session(root, "a"), store, [ln])
     _trials(store, "a", [(0, 100)])
@@ -81,12 +82,163 @@ def test_a_section_that_takes_minutes_waits_for_the_next_match_and_a_failing_one
     store.write_section("bright", section)
     assert "bright" in dg.aggregates_owed(store)
 
+
+def test_a_failing_aggregate_stays_owed_a_bounded_number_of_times_and_never_counts_as_built(tmp_path):
+    """Review of M19: an aggregate that RAISED was noted as built, and its section stayed wrong until a new session
+    touched the learner. Now it stays owed and is tried by the next digests, ``MAX_AGGREGATE_TRIES`` times; then it
+    waits for new evidence (no loop for ever), and the ledger says why."""
+    store, root, ln = KnowledgeStore(tmp_path / "know"), tmp_path / "rec", CountingLearner()
+    dg.digest_session(make_session(root, "a"), store, [ln])
+    _trials(store, "a", [(0, 100)])
+    full = store.section("bright")["bright"]
+    rejected.set_rejected(store, "a", 0, True)
+    real = ln.aggregate
+
     def broken(*_a: Any) -> dict[str, Any]:
         raise ValueError("no")
 
     ln.aggregate = broken  # type: ignore[method-assign]
-    dg.finish_aggregates(store, [ln])
-    assert "bright" not in dg.aggregates_owed(store)
+    for tries in range(1, dg.MAX_AGGREGATE_TRIES + 1):
+        assert "bright" in dg.aggregates_owed(store)
+        rep = dg.finish_aggregates(store, [ln])
+        assert rep.failed_aggregates == {"bright": "ValueError: no"}
+        assert dg.aggregate_failures(store)["bright"]["tries"] == tries
+        assert store.section("bright")["bright"] == full  # as old as before - and not on record as rebuilt
+    assert "bright" not in dg.aggregates_owed(store)  # given up: it waits for new evidence
+    # new evidence of the learner starts again (and the session's other trials still count)
+    dg.digest_session(make_session(root, "b"), store, [ln])
+    assert dg.aggregate_failures(store)["bright"]["tries"] == 1 and "bright" in dg.aggregates_owed(store)
+    ln.aggregate = real  # type: ignore[method-assign]
+    assert dg.finish_aggregates(store, [ln]).failed_aggregates == {}
+    assert store.section("bright")["bright"] == full  # "a" rejected, "b" counts: the same frames
+    assert "bright" not in dg.aggregates_owed(store) and dg.aggregate_failures(store) == {}
+
+
+def test_the_learning_card_says_which_section_failed_and_owed_only_passes_do_not_retry_it(tmp_path):
+    """The service: the health line names the section and its tries; a pass with no new session does not run the
+    failing section again every few seconds (only a session's digest retries it)."""
+    from deadbymapper.core.bus import EventBus
+    from deadbymapper.core.clock import ManualClock
+    from deadbymapper.learning.service import LearnService
+
+    store, root, ln = KnowledgeStore(tmp_path / "know"), tmp_path / "rec", CountingLearner()
+    ln.aggregate = lambda *_a: (_ for _ in ()).throw(ValueError("no"))  # type: ignore[method-assign]
+    make_session(root, "2026-01-01_000000")
+    svc = LearnService(EventBus(synchronous=True), ManualClock(), store=store, learners=[ln], root=root)
+    assert svc.step() is True
+    assert svc.health == "degraded"
+    assert svc._section_trouble(dg.DigestReport(session="", failed_aggregates={"bright": "x"})) == (
+        f"bright could not be rebuilt (1 of {dg.MAX_AGGREGATE_TRIES} tries, tried again after the next trial)"
+    )
+    assert "bright" in dg.aggregates_owed(store) and svc._owed() == []  # owed, but not retried without a session
+    assert svc.step() is False and dg.aggregate_failures(store)["bright"]["tries"] == 1
+    make_session(root, "2026-01-02_000000")
+    # a new session tries it again; its new evidence restarts the count (the section may be fixable now)
+    assert svc.step() is True and dg.aggregate_failures(store)["bright"]["tries"] == 1 and svc.health == "degraded"
+
+
+@pytest.mark.parametrize("how", ["stopped", "ended"])
+def test_a_digest_stopped_or_ended_after_a_failing_aggregate_is_finished_by_the_next_one(tmp_path, how):
+    """The new branch (a failed aggregate stays owed): stopped after it, or ended in the next aggregate. A clean digest
+    afterwards leaves every learner's evidence, a finished session and both sections rebuilt."""
+    from test_digest_worker import Killed, _evidence_is_whole
+
+    store, a = KnowledgeStore(tmp_path / "know"), make_session(tmp_path / "rec", "a")
+    one, two = CountingLearner(), CountingLearner()
+    one.name, two.name = "one", "two"
+    learners = [one, two]
+    real_one, real_two = one.aggregate, two.aggregate
+    one.aggregate = lambda *_a: (_ for _ in ()).throw(ValueError("no"))  # type: ignore[method-assign]
+    stop = [False]
+    if how == "stopped":
+        one.aggregate = lambda *_a: stop.__setitem__(0, True) or (_ for _ in ()).throw(ValueError("no"))  # type: ignore[method-assign]
+        rep = dg.digest_session(a, store, learners, should_stop=lambda: stop[0])
+        assert rep.failed_aggregates == {"one": "ValueError: no"} and rep.skipped["aggregate"] == "interrupted"
+    else:
+        two.aggregate = lambda *_a: (_ for _ in ()).throw(Killed())  # type: ignore[method-assign]
+        with pytest.raises(Killed):
+            dg.digest_session(a, store, learners)
+    assert set(dg.aggregates_owed(store)) == {"one", "two"}
+    one.aggregate, two.aggregate = real_one, real_two  # type: ignore[method-assign]
+    assert dg.digest_session(a, store, learners).ok
+    _evidence_is_whole(store, a, learners)
+    assert store.section("one")["bright"] == 9 and store.section("two")["bright"] == 9
+    assert dg.aggregates_owed(store) == [] and dg.aggregate_failures(store) == {}
+
+
+def test_the_apps_rebuild_of_the_map_counts_and_never_claims_what_the_section_does_not_hold(tmp_path):
+    """Review of M19: rejecting a trial rebuilt its map in the app, but nothing said so, and the worker rebuilt all of
+    map_layout after every click (about 11 s). The section now says what it was built without (``_meta.rejected``)."""
+    arena = MapRegistry.load().get("test_realm.test_arena")
+    store = KnowledgeStore(tmp_path / "kb")
+    sids = []
+    for n, seed in enumerate((7100, 7101)):
+        res = run_gen_scenario(arena, n_visits=3, seed=seed, deg_per_count_true=DPC)
+        sid = f"2026-11-09_1{n}0000"
+        store.write_evidence("trial_tracks", sid, 2, [_track_item(res, 0, arena.id)])
+        store.write_evidence("map_layout", sid, 1, [])  # the learner has evidence of the session: it is concerned
+        place_trial(store, sid, 0, 40.0 + n, 50.0, 0.0)
+        sids.append(sid)
+    assert "map_layout" not in rejected.owed(store)
+    reject_trial(store, sids[1], 0)
+    section = store.section("map_layout")
+    assert section["_meta"]["rejected"] == [f"{sids[1]}#0"] and section["by_map"][arena.id]["trials"] == 1
+    owed = rejected.owed(store)
+    assert "map_layout" not in owed and "trial_tracks" in owed  # the map is done; the others follow in the background
+    reject_trial(store, sids[1], 0, False)
+    assert store.section("map_layout")["_meta"]["rejected"] == [] and "map_layout" not in rejected.owed(store)
+    # a section built with other rejections than the app knew of before the click: not claimed, rebuilt by the worker
+    section = store.section("map_layout")
+    store.write_section("map_layout", {**section, "_meta": {**section["_meta"], "rejected": ["elsewhere#3"]}})
+    reject_trial(store, sids[0], 0)
+    assert store.section("map_layout")["_meta"]["rejected"] == ["elsewhere#3"] and "map_layout" in rejected.owed(store)
+    # a worker's section written after the app's carries its own reading: owed again, never wrongly "done"
+    reject_trial(store, sids[0], 0, False)
+    store.write_section("map_layout", {**store.section("map_layout"), "_meta": {"rejected": []}})
+    rejected.set_rejected(store, sids[0], 0, True)  # (as if the app's write had been overtaken)
+    assert "map_layout" in rejected.owed(store)
+
+
+def test_a_map_kept_after_a_failed_rebuild_does_not_count_a_rejected_trial(tmp_path, monkeypatch):
+    from deadbymapper.learning.learners import map_layout as ml
+
+    arena = MapRegistry.load().get("test_realm.test_arena")
+    store = KnowledgeStore(tmp_path / "kb")
+    for n, seed in enumerate((7100, 7101)):
+        res = run_gen_scenario(arena, n_visits=3, seed=seed, deg_per_count_true=DPC)
+        store.write_evidence("trial_tracks", f"2026-11-09_1{n}0000", 2, [_track_item(res, 0, arena.id)])
+        place_trial(store, f"2026-11-09_1{n}0000", 0, 40.0 + n, 50.0, 0.0)
+    assert store.section("map_layout")["by_map"][arena.id]["trials"] == 2
+    rejected.set_rejected(store, "2026-11-09_110000", 0, True)
+    monkeypatch.setattr(ml, "layout_entry", lambda *_a: (_ for _ in ()).throw(RuntimeError("odd trial")))
+    learner = ml.MapLayoutLearner() if hasattr(ml, "MapLayoutLearner") else ml.LEARNERS[0]
+    from deadbymapper.learning.learner import LearnerContext
+
+    entry = learner.aggregate([], LearnerContext(store))["by_map"][arena.id]
+    assert entry["stale"] and entry["trials"] == 1 and "2026-11-09_110000#0" not in entry["alignments"]
+
+
+def test_the_sessions_learner_numbers_trials_like_the_timeline(tmp_path):
+    """The sieve matches a session's trial items by number; the sessions learner counted on its own (0, 1, ...) where
+    the timeline's numbers have gaps (a fragment, a killer trial) or a manual label overlaps a detected trial."""
+    from deadbymapper.learning.learner import LearnerContext
+    from deadbymapper.learning.learners.sessions import SessionsLearner
+    from deadbymapper.learning.session import SessionData
+
+    store, d = KnowledgeStore(tmp_path / "know"), make_session(tmp_path / "rec", "s", media=False)
+    timeline = [
+        {"kind": "state", "state": "menu", "t_ns": 0},
+        {"kind": "trial", "index": 0, "start_ns": 0, "end_ns": 100 * S, "map_id": "m.a"},
+        {"kind": "trial", "start_ns": 50 * S, "end_ns": 120 * S, "map_id": "m.a"},  # a manual label over trial 0
+        {"kind": "trial", "index": 3, "start_ns": 300 * S, "end_ns": 400 * S, "map_id": "m.b"},
+    ]
+    store.write_evidence("trial_timeline", "s", 1, timeline)
+    items = SessionsLearner().extract(SessionData(d), LearnerContext(store, {"trial_timeline": timeline}))
+    assert [(i["index"], i["map_id"]) for i in items if i["kind"] == "trial"] == [(0, "m.a"), (3, "m.b")]
+    store.write_evidence("sessions", "s", 2, items)
+    rejected.set_rejected(store, "s", 3, True)
+    kept = [(e["index"], e["map_id"]) for e in store.evidence("sessions") if e["kind"] == "trial"]
+    assert kept == [(0, "m.a")]
 
 
 def test_a_rejected_recordings_video_goes_first_but_not_before_the_media_learners_saw_it(tmp_path):
@@ -107,7 +259,7 @@ def test_a_rejected_recordings_video_goes_first_but_not_before_the_media_learner
     for d in dirs:
         dg.digest_session(d, store, [ln])
     assert dg.prune_media(store, dg.media_bytes(root) * 0.8 / 1e9, [ln], root) == ["c"]
-    assert (root / "c" / "events.jsonl").exists() and store.has_evidence("bright", "c")  # only the video
+    assert has_events(root / "c") and store.has_evidence("bright", "c")  # only the video
 
 
 def test_a_locked_file_never_costs_the_other_rejections_and_one_reading_decides_a_section(tmp_path, monkeypatch):
@@ -149,12 +301,18 @@ def test_a_locked_file_never_costs_the_other_rejections_and_one_reading_decides_
         m.setattr(rejected, "keys", flaky)
         dg._aggregate(store, [ln])
     assert store.section("bright")["bright"] == 0 and "bright" not in dg.aggregates_owed(store)
-    # a note that cannot be written costs one more rebuild, never the digest
+    # a note that cannot be written costs nothing, never the digest: the section says itself what it was built without
     rejected.set_rejected(store, "a", 0, False)
     with monkeypatch.context() as m:
         m.setattr(rejected, "write_json", lambda *_a: (_ for _ in ()).throw(PermissionError("in use")))
         dg._aggregate(store, [ln])
-    assert store.section("bright")["bright"] == 1 and "bright" in dg.aggregates_owed(store)
+    assert store.section("bright")["bright"] == 1 and "bright" not in dg.aggregates_owed(store)
+    assert store.section("bright")["_meta"]["rejected"] == ["b#0"]
+    # ... and an older section (no reading of its own) still goes by the note
+    section = store.section("bright")
+    del section["_meta"]["rejected"]
+    store.write_section("bright", section)
+    assert "bright" in dg.aggregates_owed(store)
 
 
 def test_pictures_of_a_rejected_trial_are_thinned_first(tmp_path):

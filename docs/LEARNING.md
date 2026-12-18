@@ -33,7 +33,12 @@ knowledge/ledger.json, metrics.json                                 provenance +
   but its video and pictures are the first to go when space runs out (the video never before the media learners have seen it).
   Where it stops: items about a whole session (turn rate, heartbeat) go only when all its trials are rejected; what OTHER
   sessions were extracted with (learned spots, the turn rate of the day) is not extracted anew; a section whose rebuild fails
-  waits for the next match.
+  waits for the next match. Every section says which rejections it was built without (`_meta.rejected`, in the same
+  document; older sections: `rejected_applied.json`, still written for an older build). The app's rebuild of the
+  rejected trial's map says so in `map_layout.json` itself (compare-and-set on the rejections before the click,
+  `layout_learning.relearn_map(rejected=...)`), so the worker does not rebuild all of `map_layout` (~11 s) after every
+  click; the other sections follow in the background. The session learner numbers trials like the timeline (the sieve
+  matches items by number).
 - **Which video goes first** (`digest.prune_order`): rejected sessions, then sessions with nothing left for the player to do (route placed, or no
   trial), then the ones still waiting to be placed, the 10 newest last; oldest first within each. That
   budget is for video and sound ALONE (the owner, 2026-12-17: 50 GB of video, 15 GB of extracted data, 5 GB for training).
@@ -51,6 +56,15 @@ knowledge/ledger.json, metrics.json                                 provenance +
   out). `sights.summary` gives per map the counts and, for answers on trials the player placed, where the player stood and
   which way they looked (a guess or an area gives no place). Nothing learns from it yet: it is the labelled set the
   research note `docs/research/2026-12-17/landmarks.md` found missing.
+- **A finished session's events are compressed** (`recording/events_file.py`, `digest.compress_pruned_events`, run by the app
+  after each prune and once at its start, at most 5 s per pass, never in a trial): once its video and sound are gone, nothing
+  is left to digest, nobody writes it, and it is neither kept (`keep`) nor recorded on purpose (`--record`), `events.jsonl`
+  becomes `events.jsonl.gz` (gzip level 6; measured on 9 of the owner's sessions: 189 MB -> 20.7 MB, 0.2-0.6 s a session;
+  docs/research/2026-12-17/core.md). Every reader (replay, playback, `SessionData`, the digest, the worker, tools) opens
+  it through `open_events` / `has_events`, plain first. Order of writes: a temporary `.gz.tmp`, flushed and read back
+  (same SHA-256 and line count), put in place, only then the plain file removed; a reader that holds the plain file open
+  keeps it (both stay, read once) until the next pass. A leftover (temporary file, or both files) is cleaned at the next
+  pass: both files are compared once more before the plain one goes. `kept_bytes` counts the compressed size.
 - **Motion seen by the camera stays too** (`learners/camera_motion.py`): turn, speed signs and picture quality for every
   stored frame pair, about 15 a second. It needs the full-rate video, so it cannot be made from the small pictures later.
 - **Small pictures of every trial stay for good** (`learners/trial_pictures.py`): about one 640 px WebP a second of the
@@ -103,6 +117,11 @@ The app starts the digest as a child process: the same executable with `--digest
   five seconds. No process is opened or queried for this (`tests/test_input_privacy.py` forbids
   `OpenProcess` in shipped code). What each learner finished is in the ledger at once (written after
   every learner), so the next digest continues with the next learner.
+- **An aggregate that raises stays owed** (`digest._note_aggregates`, ledger `aggregate_failed`): it is not noted as
+  built, the next digests try it again, `MAX_AGGREGATE_TRIES` (3) in all, then it waits for new evidence of that learner
+  (which starts the count again). The service never runs an owed-only worker again for it in the same run of the app
+  (`_sections_failed`) and says "X could not be rebuilt (n of 3 tries ...)" in its health line. It used to be noted as
+  built, and the section stayed wrong until a new session touched the learner.
 - **A stopped digest owes, it does not aggregate.** The sections whose evidence changed are listed in
   the ledger (`aggregate_pending`) and rebuilt by the next digest, or on their own when the app is idle.
 - **Heavy sections wait for the end of a queue.** While more sessions are queued, a section whose last
@@ -118,9 +137,13 @@ The app starts the digest as a child process: the same executable with `--digest
   replace, with a short retry for the instant the other side has it open) - sections, evidence, the
   ledger, the manual labels (`store.read_json` / `write_json`) and the gate model file. A ledger that
   stays locked raises instead of reading as empty: an empty ledger written back would wipe the record
-  of every digested session. Known gap: the Routes page's `relearn_map` reads, changes and writes
-  `map_layout.json` in the app while the worker may be rebuilding it - one of the two updates can be
-  lost (it is rebuilt from evidence by the next digest).
+  of every digested session. Known gap (narrowed 2026-12-17): the Routes page's `relearn_map` (placing a route,
+  rejecting a trial) changes one map of `map_layout.json` in the app while the worker may be rebuilding the whole
+  section. The map is now computed first and the section read (strictly: never as "empty") just before it is
+  written, so the worker's other maps can be lost only within that instant; but a worker aggregate that read the
+  labels BEFORE a placement and writes AFTER the app still overwrites the placed map with the old one until the
+  next digest that rebuilds `map_layout` (a rejection is safe: the section's `_meta.rejected` then disagrees and it
+  is owed).
 - **A digest can be ENDED anywhere** (the app closes: three seconds, then the worker is ended; the app
   is gone: five) and STOPPED between any two learners. The ledger therefore never claims more than
   the disk holds:
