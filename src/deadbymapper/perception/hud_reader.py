@@ -232,6 +232,13 @@ MAX_HOOKS = 3  # a survivor is sacrificed on the third hook at the latest
 # reported 134 s late), so a "dead" read needs a much closer match before the portrait overrules it.
 FACE_NCC = 0.43
 DEAD_FACE_NCC = 0.6
+# THE switch for the portrait column's m21 reader (glyphs by shape, the own hook; docs/research/2026-12-18/hud.md).
+# OFF: on the held-out half it removed 15 of 15 false and 14 of 15 missed teammate hooks and all 10 missed own
+# hooks, but one pre-registered criterion read strictly (per-read recall of a teammate's "carried" read, 17/17 ->
+# 16/17, n = 17) fails and it misses 2 of 36 teammate deaths. Every caller that does not choose (``legacy=None``:
+# the live app, --replay, tools/hud_probe.py) follows it; pipeline.py re-exports the name. trial_timeline digests
+# follow ``PORTRAITS_M21_FROM`` instead (old sessions keep the v6 reader under version 6).
+PORTRAITS_M21_LIVE = False
 REF_WINDOW_S = 45.0  # the reference is taken in the first seconds of the trial only
 REF_READS = 6  # consecutive reads that must agree with their median (3 s at the pipeline's 2 Hz)
 REF_STABLE = 0.8
@@ -373,10 +380,17 @@ def match_glyph(shape: GlyphShape, red: float) -> str | None:
     return None
 
 
-def classify_slot(crop_bgr: np.ndarray, *, legacy: bool = False) -> SlotReading:
-    """``legacy``: the v6 reader (trial_timeline v6 digests); otherwise the m21 reader: a glyph only
-    when the shape fits it, a colour face only when no glyph fits, "unknown" for anything else light."""
-    if not legacy:
+def portraits_legacy(legacy: bool | None = None) -> bool:
+    """Which portrait reader a caller gets: ``legacy`` when it chooses, otherwise what ``PORTRAITS_M21_LIVE`` says
+    (read at call time). True: the v6 reader."""
+    return (not PORTRAITS_M21_LIVE) if legacy is None else bool(legacy)
+
+
+def classify_slot(crop_bgr: np.ndarray, *, legacy: bool | None = None) -> SlotReading:
+    """``legacy`` True: the v6 reader (trial_timeline v6 digests); False: the m21 reader - a glyph only when the
+    shape fits it, a colour face only when no glyph fits, "unknown" for anything else light; None: the switch
+    (``PORTRAITS_M21_LIVE``)."""
+    if not portraits_legacy(legacy):
         return _classify_v7(crop_bgr)
     import cv2
 
@@ -472,11 +486,17 @@ class PortraitTracker:
     """Debounced per-slot states -> PlayerStatusObserved (slot 0) and TrialCueObserved (teammates)."""
 
     def __init__(
-        self, *, agree: int = 3, hud_scale: float | HudLayout = 1.0, learn_refs: bool = True, legacy: bool = False
+        self,
+        *,
+        agree: int = 3,
+        hud_scale: float | HudLayout = 1.0,
+        learn_refs: bool = True,
+        legacy: bool | None = None,
     ) -> None:
-        """``legacy``: the v6 reader, bit for bit (what trial_timeline v6 digests were made with)."""
+        """``legacy`` True: the v6 reader, bit for bit (what trial_timeline v6 digests were made with); False: the
+        m21 reader; None: the switch (``PORTRAITS_M21_LIVE``), decided once for the tracker's life."""
         self.agree = agree
-        self.legacy = legacy
+        self.legacy = portraits_legacy(legacy)
         self.layout = as_layout(hud_scale)
         self.reset(learn_refs=learn_refs)
 
@@ -544,7 +564,7 @@ class PortraitTracker:
 
     def read_slot(self, image_bgr: np.ndarray, slot: int, ts_ns: int) -> SlotReading:
         crop = slot_crop(image_bgr, slot, self.layout)
-        r = classify_slot(crop, legacy=True) if self.legacy else classify_slot(crop)  # tests replace classify_slot
+        r = classify_slot(crop, legacy=self.legacy)  # tests replace classify_slot
         face = self._face_score(slot, crop, ts_ns, r.state)
         need = DEAD_FACE_NCC if r.state == "dead" else FACE_NCC
         if face is not None and face >= need and r.state not in ("healthy", "injured"):

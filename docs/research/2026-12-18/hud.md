@@ -9,7 +9,7 @@ left of the name column, and every strip looked at has the name column blacked o
 
 STATUS: stop rules and split written (ef20c1b) before the first measurement; the fix frozen in cb9a83e; the held-out
 half scored ONCE (Results below). Verdict: the m21 reader is much better on hooks, but one criterion read strictly fails
-by one read and it misses two teammate deaths - it is OFF in the live app (`pipeline.PORTRAITS_M21_LIVE = False`) and
+by one read and it misses two teammate deaths - it is OFF in the live app (`hud_reader.PORTRAITS_M21_LIVE = False`, re-exported by `pipeline`) and
 in every digest (`trial_timeline.PORTRAITS_M21_FROM = None`); one line each turns it on. The lead decides.
 
 ## Leads (from docs/research/2026-12-18/compass.md, EYE, one rater, development sessions)
@@ -203,13 +203,14 @@ read 17/37 -> 16/16, of "hooked" own 25/26 -> 43/43, teammates 43/45 -> 47/48.
 The rules said "per-read recall" without saying which of the two tables; choosing the reading after the score is what
 the rules exist to prevent, so the strict one counts. Together with the two missed teammate deaths (not covered by a
 rule, but a loss the MatchModel would feel: the HUD is its authority for lost survivors), the m21 reader stays OFF:
-`PerceptionPipeline(portraits_legacy=None)` follows `pipeline.PORTRAITS_M21_LIVE = False`, the learner follows
+`PerceptionPipeline(portraits_legacy=None)` and every low-level caller that does not choose (`classify_slot`,
+`PortraitTracker`, `tools/hud_probe.py`: `legacy=None`) follow `hud_reader.PORTRAITS_M21_LIVE = False`, the learner follows
 `trial_timeline.PORTRAITS_M21_FROM = None`. No threshold was changed after the score.
 
 ### The bill (MEASURED)
 
 trial_timeline stays at version 6. With the reader OFF nothing that is digested changes. If the lead switches it on
-for new sessions (`PORTRAITS_M21_FROM = "<date>"`), old sessions keep the v6 reader: a re-run of trial_timeline (`h6_rerun.py`) on
+for new sessions (`PORTRAITS_M21_FROM = "<full session timestamp>"`, see C1 below), old sessions keep the v6 reader: a re-run of trial_timeline (`h6_rerun.py`) on
 copies of three sessions (2026-12-15_222445, 2026-12-14_225434, 2026-12-17_182201) with the merge base 9212a62 and with
 this branch writes the same items (all but the `eval` item's timing fields), 46-52 s per session on the laptop
 (decoding included, 4350-5090 analysed frames each). Both re-runs differ from the STORED evidence in the same way
@@ -228,3 +229,41 @@ direction), `trial_pictures`' lasting windows and `playback`'s SPAN_STATUSES (fa
 The live app (only recordings replayed); the killer HUD; HUD scales other than 100 and languages other than English;
 what the killer-power starburst icon means (labelled "p", 2 slot-labels and some runs); the live 13-hook storm (not in
 any recording); own-status flicker on the live HUD; one rater for every label; desktop numbers rest on 6 trials.
+
+The truth labels are GONE: the (session, time, slot, state) tables of both halves, the run labels and every strip were
+deleted with the lane's scratch folder at the end, as the brief asked. A future score needs new labels. What they cost
+(READ from the lane's tool-call timestamps, one AI rater): the held-out half took 72 contact sheets (two blind passes
+and an enlarged pass of the 220 truth moments, 460 runs, 18 dense strips of the long runs), viewed in about 17 minutes
+of wall-clock time; the development half 45 sheets in about 28 minutes, with the reader work in between. A human rater
+would take longer (GUESS). Next time, keep the label table of a held-out set OUTSIDE git, in the owner's knowledge
+folder, and only if the owner agrees: it holds times and slots of their matches (no pixels, no names).
+
+## Before it is switched on
+
+The reader is merged OFF (2026-12-18). What must hold before `hud_reader.PORTRAITS_M21_LIVE = True` and
+`trial_timeline.PORTRAITS_M21_FROM = "<stamp>"`:
+
+- **C1, the cut for digests is a full timestamp.** A cut by DATE (`session_id[:10] < FROM`, the first version) gives
+  the old output on re-extraction only for sessions recorded before that day; a session recorded on the day of the cut
+  but already digested under v6 would be re-extracted with the new reader under the same version. So FROM is a full
+  session timestamp (`YYYY-MM-DD_hhmmss`) later than the newest session digested under v6. Built now and inert while
+  FROM is None (tests/test_hud_portraits_m21.py): `trial_timeline.portraits_legacy` accepts only a full timestamp as
+  the cut (anything else: v6 for everyone); a session whose id does not begin with a timestamp never gets the new
+  reader; and the eval item of a session read by the m21 reader says `portraits: m21` (a v6 extraction writes no mark,
+  so its output stays what it was).
+- **C2, the two lost teammate deaths.** In 2 of 36 held-out deaths the `survivor_sacrificed` cue never comes: the
+  lost-survivor count stays one low for the rest of that trial and the sacrifice sound loses its label. Seen (after the
+  score, not tuned): the skull showed for 4 reads and the slot then went EMPTY, so `DEAD_AGREE` (5) was never reached;
+  and a skull in the last read of the trial window. Design, not on the used-up held-out half: "a skull for k reads and
+  then an empty slot = dead", with the result screen (SACRIFICED / DEAD under MATCH RESULT) as the last word for a slot
+  that never got its cue. k is chosen on development data and the rule is scored ONCE on matches recorded after
+  2026-12-18. Pinned today as a known loss in `tests/test_perception_portraits.py`
+  (`test_m21_a_teammate_skull_needs_dead_agree_reads`), so that the fix changes that test knowingly.
+- **C4, what nobody has seen.** The reader has never run on the owner's screen live: the live 13-hook storm on one slot
+  and the own-status flicker are in no recording, so only a live session can show them (`--learn`, the dashboard open,
+  compare the HUD with the app's log). The one failed criterion (per-read recall of a teammate "carried" read, 16 of 17)
+  needs a second rater or a fresh held-out set before it can be called noise. HUD scales other than 100, languages
+  other than English, the killer HUD and the TAB overlay are unseen.
+- **The shipped reader is pinned.** `tests/test_hud_legacy_pin.py` holds the v6 reader's states and tracker events on
+  drawn scenes (tests/hud_icons_v6.py: the old drawings of 9212a62 and the m21 icons), with values taken by running
+  the code of 9212a62 itself; a SHA-256 over every value catches any drift of the bit-identical path.

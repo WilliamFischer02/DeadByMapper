@@ -62,7 +62,13 @@ def _group(name: str, region) -> str:
 def read_under(img: np.ndarray, layout, regs: dict, spotter, strings, registry, ocr) -> list[str]:
     """What each reader reads through this layout's boxes (privacy-safe strings only)."""
     from deadbymapper.perception.digits import GlyphDigitReader
-    from deadbymapper.perception.hud_reader import classify_slot, collapse_bar_score, light_fraction, slot_crop
+    from deadbymapper.perception.hud_reader import (
+        classify_slot,
+        collapse_bar_score,
+        light_fraction,
+        portraits_legacy,
+        slot_crop,
+    )
     from deadbymapper.perception.map_title import split_title
     from deadbymapper.perception.prompt_reader import progress_bar_score
     from deadbymapper.perception.screen_features import (
@@ -83,8 +89,9 @@ def read_under(img: np.ndarray, layout, regs: dict, spotter, strings, registry, 
     gt = light_fraction(regs["gates_icon"].crop(img))
     digit = d.value if d.value is not None else "-"
     out.append(f"gen counter digit {digit} ({d.source}); icons gen {gi:.2f} gates {gt:.2f}")
-    states = [classify_slot(slot_crop(img, k, layout)).state for k in range(4)]
-    out.append("portraits " + " / ".join(states))
+    legacy = portraits_legacy()  # the switch (hud_reader.PORTRAITS_M21_LIVE): the reader the app ships
+    states = [classify_slot(slot_crop(img, k, layout), legacy=legacy).state for k in range(4)]
+    out.append(f"portraits ({'v6' if legacy else 'm21'} reader) " + " / ".join(states))
     bar, collapse = progress_bar_score(img, layout), collapse_bar_score(regs["collapse_bar"].crop(img))
     out.append(f"progress bar {bar:.2f}; collapse bar {collapse:.2f}")
     if spotter.available:

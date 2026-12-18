@@ -24,6 +24,7 @@ comparison is kept as one ``eval`` item so ``evaluate`` can report detector accu
 
 from __future__ import annotations
 
+import re
 from collections import Counter, defaultdict
 from typing import Any
 
@@ -35,14 +36,21 @@ MATCH_NS = 3_000_000_000
 ANALYSIS_FPS = 15.0  # every recorded frame: the heart beat needs the full rate
 MIN_VIDEO_WIDTH = 640  # below this the HUD text and digits are not readable (verified at 1280)
 # The portrait column's m21 reader (perception/hud_reader.py, docs/research/2026-12-18/hud.md) for sessions recorded
-# from this date on (session id "YYYY-MM-DD_hhmmss"); every older session is read as v6 did, so re-digesting it under
+# from this moment on: a FULL session timestamp "YYYY-MM-DD_hhmmss", later than the newest session already digested
+# under version 6 (a bare date would re-read that day's digested sessions with the new reader under the same version).
+# Every older session, and every session whose id is not a timestamp, is read as v6 did, so re-digesting it under
 # version 6 writes what it wrote. None: v6 for every session (the lead decides; a version bump would be the other way).
 PORTRAITS_M21_FROM: str | None = None
+_STAMP = re.compile(r"(\d{4}-\d{2}-\d{2}_\d{6})(?!\d)")
 
 
 def portraits_legacy(session_id: str) -> bool:
     """True: read this session's portraits with the v6 reader (its digest must not change under version 6)."""
-    return PORTRAITS_M21_FROM is None or session_id[:10] < PORTRAITS_M21_FROM
+    cut = PORTRAITS_M21_FROM
+    if cut is None or not _STAMP.fullmatch(cut):
+        return True  # off, or a cut that is not a full timestamp: fail closed
+    m = _STAMP.match(session_id)
+    return m is None or m.group(1) < cut
 
 
 def _span(item: dict[str, Any]) -> tuple[int, int]:
@@ -194,6 +202,8 @@ class TrialTimelineLearner:
                 "hud_scale": hud,
             }
         )
+        if not pipeline.portraits.legacy:  # which portrait reader made the items; no mark = v6 (output unchanged)
+            stats["portraits"] = "m21"
         arb = pipeline.classifier.arbiter
         if arb is not None and not arb.reference:  # another aspect ratio than 16:9: which HUD layout
             stats["hud_layout"] = pipeline.layout_status
