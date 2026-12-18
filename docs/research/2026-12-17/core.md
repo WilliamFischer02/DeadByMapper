@@ -149,7 +149,16 @@ cProfile of single extracts on 2026-12-15_192747 (`profile_one.py`; cProfile inf
   gate_appearance (`scripts/one_items.py`). CPU: trial_timeline 96.9 -> 69.1 s, mouse_yaw 48.5 -> 42.8 s,
   camera_motion 33.6 -> 33.0 s (the last reads every frame: no seeks to save). Wall changed less (machine shared with
   the owner's running app).
-- Whole digest of the three sessions on a fresh copy: see the run B row below.
+- Whole digest of the three sessions, run B (READ_THROUGH, PassView and the `_meta.rejected` of section 3) on a fresh
+  copy of the knowledge folder against run A (before both): every evidence file of the three sessions (JSON without
+  the timing fields, npz arrays, zip members) identical (164 files compared); every section identical apart from the
+  new `_meta.rejected` (here `[]`); the section sidecars `audio_cues/models.npz` and `gate_appearance/gate_model.npz`
+  identical array for array; labels identical (`scripts/compare_outputs.py` + two one-off checks).
+- Whole-run TIMES of A vs B are not a valid speed comparison: the machine was shared (the owner's app and its worker,
+  my test runs during B). The unchanged learner camera_motion as a control moved by -28 %, +16 % and +58 % CPU between
+  the runs. B per session (wall / CPU): 466 / 545, 446 / 519, 924 / 976 s. The speed claim rests on the paired,
+  same-minute single-learner runs above: trial_timeline -29 % CPU, mouse_yaw -12 % CPU, about 35 s CPU per laptop
+  session (GUESS from one session).
 - Test: `test_thinned_and_skipping_reads_give_the_same_frames_as_reading_every_frame` (both settings, thinned at two
   rates, backwards / forwards / long jumps).
 
