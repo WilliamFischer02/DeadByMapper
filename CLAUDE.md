@@ -490,8 +490,12 @@ quit, tell me the folder name." Recordings land in `%LOCALAPPDATA%\DeadByMapper\
 - A UI test that writes a session and its evidence by hand must HOLD the digest (`live` fixture: `app.digest.busy = lambda: True`): the learning service is alive
   in every `App("live")`, a real worker digests the drawn session and writes an empty route over the test's. Whether it came in time was a race that a faster
   service lost (1-5 of 20 route-editor tests, a different set each run, after m20/core). A test that passes or fails with the machine's speed has a second writer.
-- The game's ini FOV is not the picture's: the laptop draws 96 deg at an ini value of 87 (the desktop 95 at 95). Pixels -> degrees needs the field of view MEASURED on
-  that setup (opening swing, `docs/research/2026-12-17/scripted.md`); an essential-matrix angle cannot calibrate it (it scales with the FOV you assume).
+- The game's ini FOV is not the picture's: the laptop draws clearly more than its ini value of 87 (1 of 50 trials reads below 90 deg; the desktop about 95 at 95).
+  HOW much is known to about +-4 deg only: "96.1 +- 0.6" was a formal sigma - the value moves from 93.4 to 98.5 deg with one gate of the method, because a scene at one
+  middle distance moves like a turn at another focal length (a wall 10 m away reads 102.6 deg at a true 96 and passes the rotation check). Learner `picture_fov` is
+  UNREGISTERED; nothing is wired to a measured value. An essential-matrix angle cannot calibrate it either (it scales with the FOV you assume).
+- A sigma from the spread of one method's outputs says nothing about a choice inside the method: vary every free threshold before quoting an uncertainty (the field of
+  view above; the turn rate before it).
 - A detector that is right about WHAT it sees says little about WHERE: generator boxes were 9 of 10 right and their rays hit the player's pins no more often than
   another trial's rays on the same route. A sighting's worth on the map is measured against that control (and a turned heading) before anything draws it.
 - A point made from bearings needs a shuffle control per trial: bearings shuffled in time also met in a "point" in 13-20 of 20 runs (exit-gate auras).
