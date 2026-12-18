@@ -266,7 +266,7 @@ def test_a_map_without_a_drawn_box_gets_no_near_box_pictures(store, registry):
 
 
 def test_an_answered_picture_is_never_asked_again_and_the_list_holds_still(store, registry):
-    write_pictures(store, SID)
+    names = write_pictures(store, SID)
     place(store, SID, 42.0, 90.0, 0.0)
     first = sights.pick(store, registry, SID, 0)
     one = first[2]
@@ -275,13 +275,99 @@ def test_an_answered_picture_is_never_asked_again_and_the_list_holds_still(store
     assert [r["picture"] for r in again] == [r["picture"] for r in first]  # the same eight, while answers come in
     assert [r["what"] for r in again].count("neither") == 1 and again[2]["what"] == "neither"
     # an answer from another day (another list) still counts against the eight, and is shown to be changed
-    other = "00057000.webp"
-    assert other not in {r["picture"] for r in first}
-    sights.set_answer(store, SID, 0, other, t_ns=START_NS + 57 * S, what="shack", picked="random")
+    other = next(n for n in reversed(names) if n not in {r["picture"] for r in first})
+    t_other = START_NS + int(other.split(".")[0]) * 1_000_000
+    sights.set_answer(store, SID, 0, other, t_ns=t_other, what="shack", picked="random")
     rows = sights.pick(store, registry, SID, 0)
     assert len(rows) == 8 and {r["picture"] for r in rows if r["what"]} == {one["picture"], other}
     asked = [r for r in rows if not r["what"]]
     assert len(asked) == 6 and not {r["picture"] for r in asked} & {one["picture"], other}
+
+
+def _timeline(store: KnowledgeStore, items: list[dict[str, Any]]) -> None:
+    store.write_evidence("trial_timeline", SID, 3, [{"kind": "trial", "index": 0, "start_ns": START_NS}, *items])
+
+
+def _act(t0: float, t1: float | None, what: str = "generator") -> dict[str, Any]:
+    t1_ns = None if t1 is None else START_NS + int(t1 * S)
+    return {"kind": "interaction", "t0_ns": START_NS + int(t0 * S), "t1_ns": t1_ns, "what": what, "conf": 0.85}
+
+
+def _status(t: float, status: str) -> dict[str, Any]:
+    return {"kind": "status", "t_ns": START_NS + int(t * S), "status": status, "conf": 0.8}
+
+
+def test_no_picture_is_asked_inside_an_action_or_while_the_camera_is_not_the_players(store, registry):
+    """A repair / heal close-up can only be answered "neither": an action span (+- 1 s) is never asked, by any of the
+    three kinds, nor a moment while downed / carried / hooked (the route's own statuses or the timeline's)."""
+    write_pictures(store, SID, skip=(0.0, 0.0))  # pictures also while carried (40-45 s)
+    place(store, SID, 42.0, 90.0, 0.0)
+    _timeline(store, [_act(5.0, 20.0), _act(30.0, None, "heal"), _status(47.0, "hooked"), _status(50.0, "healthy")])
+    rows = sights.pick(store, registry, SID, 0)
+    assert len(rows) == 8 and {r["picked"] for r in rows} >= {"spread", "random"}
+    for r in rows:
+        t = r["t"]
+        assert not 4.0 <= t <= 21.0 and not 29.0 <= t <= 33.0, r  # generator 5-20, heal 30-? (2 s), 1 s margin
+        assert not 40.0 <= t < 45.0 and not 47.0 <= t < 50.0, r  # carried (route), hooked (timeline)
+    # the same blocking for the near-box kind: the placed route passes the main building inside the repair
+    blocked = sights.blocked_times(store, SID, START_NS)
+    assert not blocked.allows(12.0) and not blocked.allows(48.0) and blocked.allows(25.0)
+
+
+def test_a_status_from_before_the_trial_blocks_nothing(store, registry):
+    write_pictures(store, SID)
+    _timeline(store, [_status(-30.0, "dead")])  # the end of the trial before (same session)
+    assert sights.blocked_times(store, SID, START_NS).allows(10.0)
+    assert len(sights.pick(store, registry, SID, 0)) == 8
+
+
+def test_with_fewer_than_eight_allowed_pictures_fewer_are_asked_never_filled_up(store, registry):
+    write_pictures(store, SID)
+    _timeline(store, [_act(0.0, 25.0), _act(27.0, 39.0), _act(46.0, 58.0)])  # allowed: 26 s, and none while carried
+    rows = sights.pick(store, registry, SID, 0)
+    assert [r["t"] for r in rows] == [] or all(25.0 < r["t"] < 27.0 or 39.0 < r["t"] < 46.0 for r in rows)
+    assert len(rows) == 0  # 26 s is within a second of both actions; 40-45 carried: nothing left to ask
+    _timeline(store, [_act(0.0, 34.0), _act(50.0, 58.0)])  # allowed: 36-39 s and 46-48 s - seven pictures
+    rows = sights.pick(store, registry, SID, 0)
+    assert len(rows) == 7 and all(35.0 < r["t"] < 49.0 for r in rows), rows
+
+
+def test_choose_prefers_pictures_taken_while_moving_and_a_sharp_one_only_breaks_ties():
+    t = [float(i) for i in range(40)]
+    moving = [i % 2 == 0 for i in range(40)]  # walking on even seconds
+    got = sights.choose(t, moving=moving, seed=1, limit=8)
+    spread = [i for i, how in got if how == "spread"]
+    assert len(spread) == 6 and all(moving[i] for i in spread)
+    # random is the control: among the allowed ones, whatever they were doing
+    allowed = [not 10 <= i < 30 for i in range(40)]
+    for seed in range(30):
+        got = sights.choose(t, moving=moving, allowed=allowed, seed=seed, limit=8)
+        assert len(got) == 8 and all(allowed[i] for i, _how in got)
+    rnd = {
+        i
+        for seed in range(30)
+        for i, how in sights.choose(t, moving=moving, allowed=allowed, seed=seed)
+        if how == "random"
+    }
+    assert any(not moving[i] for i in rnd)
+    # blur: between two equally far pictures the sharp one wins; a blurred one far away beats a sharp one close by
+    t2, turn = [0.0, 50.0, 51.0, 52.0], [0.0, 200.0, 0.0, 200.0]
+    ties = sights.choose(t2, turn=turn, seed=0, limit=4)
+    assert [i for i, how in ties if how == "spread"] == [
+        0,
+        2,
+    ]  # 0 s next to the middle as much as 50 s; 51 s as far as 52
+    t3, turn = [0.0, 1.0, 20.0, 21.0, 60.0], [0.0, 0.0, 0.0, 0.0, 200.0]
+    far = sights.choose(t3, turn=turn, seed=0, limit=4)
+    assert [i for i, how in far if how == "spread"] == [2, 4]  # 60 s is blurred, but 20 s farther than anything sharp
+
+
+def test_never_more_than_the_allowed_pictures_even_when_answers_and_boxes_ask_for_more():
+    t = [float(i) for i in range(20)]
+    allowed = [i in (3, 11) for i in range(20)]
+    near = [(1.0, 0, i) for i in range(20)]
+    got = sights.choose(t, near=near, allowed=allowed, seed=0, limit=8)
+    assert sorted(i for i, _how in got) == [3, 11]
 
 
 # ---------------------------------------------------------------------------------------- what they tell

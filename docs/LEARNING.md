@@ -50,10 +50,13 @@ knowledge/ledger.json, metrics.json                                 provenance +
   shack, neither, can't tell. Written by the APP only, read strictly before every write (a locked file raises, nothing is
   lost), replaced whole; one entry per picture (`picture`, `t_ns`, `what`, `picked`, `map_id`, `answered_unix`), changed
   or taken back at will. No picture bytes are copied: an answer stays when its picture is thinned. Which pictures are
-  asked (`sights.pick`, no model): up to 3 `near_box` (on a route the PLAYER placed, close to a drawn main building /
-  shack box with the heading pointing at it), the rest `spread` over the route's pieces (slow camera first, different
-  places), at least 2 `random`; never one already answered, never on a rejected trial (`sights.answers` leaves those
-  out). `sights.summary` gives per map the counts and, for answers on trials the player placed, where the player stood and
+  asked (`sights.pick`, no model): never one taken inside an action span (repair, heal, ... from `trial_timeline`, +- 1 s:
+  a close-up only "neither" can answer) or while downed / carried / hooked / in a locker (`sights.blocked_times`) - with
+  fewer such pictures than 8, fewer are asked, never filled up. Among the rest: up to 3 `near_box` (on a route the PLAYER
+  placed, close to a drawn main building / shack box with the heading pointing at it), the rest `spread` over the
+  route's pieces (taken while a movement key is held first, then far apart in time and place, a sharp picture only as
+  the tie-break), at least 2 `random` (the control: random among the allowed ones); never one already answered, never
+  on a rejected trial (`sights.answers` leaves those out). `sights.summary` gives per map the counts and, for answers on trials the player placed, where the player stood and
   which way they looked (a guess or an area gives no place). Nothing learns from it yet: it is the labelled set the
   research note `docs/research/2026-12-17/landmarks.md` found missing.
 - **A finished session's events are compressed** (`recording/events_file.py`, `digest.compress_pruned_events`, run by the app

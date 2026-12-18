@@ -62,8 +62,17 @@ RANDOM_MIN = 2  # (c) at least this many at random: the "neither" examples and t
 NEAR_M = 30.0  # "close to the box": metres from its outline (0 inside)
 HALF_FOV_DEG = 45.0  # when the picture does not say its field of view
 NEAR_GAP_S = 8.0  # two near-box pictures at least this far apart in time
-SLOW_DEG_S = 40.0  # a camera turning slower than this gives a picture worth asking about
+SLOW_DEG_S = 40.0  # a camera turning slower than this: a sharp picture (only a tie-break among equals, against blur)
 TURN_HALF_S = 0.07  # the camera's speed at a picture: heading over +- this (as trial_pictures picks its frames)
+# Never asked: a picture taken while an action label shows (repair, heal, ...: a close-up of the generator / the person
+# that only "neither" can answer), with this margin either side, or while the camera is not the player's own view of
+# the map (downed, carried, hooked, in a locker, dead, escaped). Fewer than ``MAX_PER_TRIAL`` left: fewer are asked.
+ACTION_MARGIN_S = 1.0
+ACTION_OPEN_S = 2.0  # an action whose end was not read: this long after its start
+NOT_A_VIEW = frozenset({"downed", "carried", "hooked", "in_locker", "dead", "escaped"})
+MOVE_HALF_S = 0.5  # "moving" at a picture: a movement key held for most of +- this (the route's own key samples)
+TIME_M_PER_S = 1.0  # spread: one second apart counts like one metre apart (route frame, within a piece)
+SPREAD_STEP_M = 5.0  # spread distances closer than this are equal - then a sharp picture wins
 
 
 # ===================================================================================================== storage
@@ -316,6 +325,17 @@ class TrialPath:
     cam: np.ndarray  # (N,) counted camera heading, degrees (route frame)
     piece: np.ndarray  # (N,) piece number, -1 inside a gap (carried, hooked)
     statuses: list[tuple[float, str]]
+    keys: np.ndarray | None = None  # (N,) key bitmask (``track.K_*``), None when the samples do not line up
+
+    def moving(self, t: float) -> bool | None:
+        """A movement key held for most of ``t`` +- ``MOVE_HALF_S`` (None: the keys are not known)."""
+        if self.keys is None:
+            return None
+        from ..localization.track import K_BACK, K_FWD, K_LEFT, K_RIGHT
+
+        a, b = np.searchsorted(self.t, [t - MOVE_HALF_S, t + MOVE_HALF_S])
+        held = self.keys[a:b] & (K_FWD | K_BACK | K_LEFT | K_RIGHT)
+        return bool(len(held)) and float(np.mean(held != 0)) >= 0.5
 
     def index(self, t: float) -> int:
         return int(np.clip(np.searchsorted(self.t, t, side="right") - 1, 0, len(self.t) - 1))
@@ -374,6 +394,7 @@ def trial_path(store: KnowledgeStore, session: str, trial: int) -> tuple[TrialPa
     cam = np.asarray(td.samples.yaw, np.float64) * dpc
     if len(cam) != len(t):
         cam = np.zeros(len(t))
+    keys = np.asarray(td.samples.keys, np.int64)
     path = TrialPath(
         t=t,
         x=np.asarray(inp.x, np.float64),
@@ -381,6 +402,7 @@ def trial_path(store: KnowledgeStore, session: str, trial: int) -> tuple[TrialPa
         cam=cam,
         piece=piece,
         statuses=sorted((float(a), str(b)) for a, b in td.statuses),
+        keys=keys if len(keys) == len(t) else None,
     )
     return path, (td, dpc, r, inp)
 
@@ -478,6 +500,47 @@ def near_box_scores(
     return out
 
 
+@dataclass
+class Blocked:
+    """When a kept picture is NOT asked about (trial seconds): action spans (with ``ACTION_MARGIN_S``) and the statuses
+    in which the camera is not the player's own view of the map (``NOT_A_VIEW``)."""
+
+    spans: list[tuple[float, float]]
+    statuses: list[tuple[float, str]]
+
+    def allows(self, t: float) -> bool:
+        if any(a <= t <= b for a, b in self.spans):
+            return False
+        now = ""
+        for ts, status in self.statuses:
+            if ts > t:
+                break
+            now = status
+        return now not in NOT_A_VIEW
+
+
+def blocked_times(store: KnowledgeStore, session: str, start_ns: int, path: TrialPath | None = None) -> Blocked:
+    """The trial's action spans and statuses from the ``trial_timeline`` evidence (manual labels merged in), and the
+    statuses of its stored route. Only what happened from the trial's start on counts: the last status of an earlier
+    trial ("dead") must not block this one."""
+    doc = store.evidence_doc("trial_timeline", session) or {}
+    spans: list[tuple[float, float]] = []
+    statuses: list[tuple[float, str]] = list(path.statuses) if path is not None else []
+    for it in doc.get("items", []):
+        if not isinstance(it, dict):
+            continue
+        try:
+            if it.get("kind") == "interaction" and it.get("t0_ns") is not None:
+                t0 = (int(it["t0_ns"]) - start_ns) / 1e9
+                t1 = (int(it["t1_ns"]) - start_ns) / 1e9 if it.get("t1_ns") is not None else t0 + ACTION_OPEN_S
+                spans.append((t0 - ACTION_MARGIN_S, max(t0, t1) + ACTION_MARGIN_S))
+            elif it.get("kind") == "status" and it.get("t_ns") is not None and it.get("status"):
+                statuses.append(((int(it["t_ns"]) - start_ns) / 1e9, str(it["status"])))
+        except (TypeError, ValueError):
+            continue
+    return Blocked(sorted(spans), sorted(s for s in statuses if s[0] >= 0.0))
+
+
 def choose(
     t_s: Sequence[float],
     *,
@@ -485,45 +548,58 @@ def choose(
     xy: Sequence[tuple[float, float]] | None = None,
     piece: Sequence[int] | None = None,
     turn: Sequence[float] | None = None,
+    allowed: Sequence[bool] | None = None,
+    moving: Sequence[bool | None] | None = None,
     seed: int = 0,
     limit: int = MAX_PER_TRIAL,
 ) -> list[tuple[int, str]]:
     """(picture index, how it was picked) of at most ``limit`` pictures, in the order picked. Deterministic for a seed.
 
-    (a) ``near``: up to ``NEAR_MAX`` pictures where the placed route is close to a drawn box and looks at it, best
-        first, taking turns between the boxes, ``NEAR_GAP_S`` apart;
-    (b) spread over the trial's pieces (in proportion to their pictures), a slow camera first, then as far from the
-        pictures already picked as there is (``xy``: the route frame, within a piece; without it, in time);
-    (c) at least ``RANDOM_MIN`` at random among the rest (all the rest, when (b) runs out)."""
+    Only ``allowed`` pictures are ever picked (not inside an action span, the camera the player's own): with fewer
+    allowed than ``limit``, fewer are picked - never filled up with close-ups.
+    (a) ``near``: up to ``NEAR_MAX`` pictures where the placed route is close to a drawn box and looks at it, taken
+        while ``moving`` first, then best first, taking turns between the boxes, ``NEAR_GAP_S`` apart;
+    (b) spread over the trial's pieces (in proportion to their allowed pictures): taken while moving first, then as
+        far from the pictures already picked as there is in time and place (``xy``: the route frame, within a piece;
+        one second counts like ``TIME_M_PER_S`` metres), a sharp picture (``turn`` <= ``SLOW_DEG_S``) only as the
+        tie-break between equally far ones;
+    (c) at least ``RANDOM_MIN`` at random among the rest of the allowed ones (the control: no other preference)."""
     n = len(t_s)
-    if n == 0 or limit <= 0:
+    ok = [i for i in range(n) if allowed is None or allowed[i]]
+    limit = min(limit, len(ok))
+    if limit <= 0:
         return []
+    okset = set(ok)
+
+    def walking(i: int) -> bool:
+        return moving is not None and bool(moving[i])
+
     picked: list[tuple[int, str]] = []
     used: set[int] = set()
     # ---- (a) near a drawn box
     if near is not None:
-        by_box: dict[int, list[tuple[float, int]]] = {}
+        by_box: dict[int, list[tuple[bool, float, int]]] = {}
         for got in near:
-            if got is not None:
-                by_box.setdefault(got[1], []).append((got[0], got[2]))
+            if got is not None and got[2] in okset:
+                by_box.setdefault(got[1], []).append((not walking(got[2]), got[0], got[2]))
         queues = [sorted(v) for _b, v in sorted(by_box.items())]
         cap = min(NEAR_MAX, limit)
         while queues and len(picked) < cap:
             for q in list(queues):
-                while q and any(abs(t_s[q[0][1]] - t_s[j]) < NEAR_GAP_S for j in used):
+                while q and any(abs(t_s[q[0][2]] - t_s[j]) < NEAR_GAP_S for j in used):
                     q.pop(0)
                 if not q:
                     queues.remove(q)
                     continue
-                i = q.pop(0)[1]
+                i = q.pop(0)[2]
                 picked.append((i, "near_box"))
                 used.add(i)
                 if len(picked) >= cap:
                     break
     # ---- (b) spread over the pieces
-    room = max(0, min(limit, n) - len(picked) - RANDOM_MIN)
+    room = max(0, limit - len(picked) - RANDOM_MIN)
     pieces = [int(p) for p in piece] if piece is not None else [0] * n
-    rest = [i for i in range(n) if i not in used and pieces[i] >= 0]
+    rest = [i for i in ok if i not in used and pieces[i] >= 0]
     if room and rest:
         groups: dict[int, list[int]] = {}
         for i in rest:
@@ -538,8 +614,14 @@ def choose(
             if quota[k] < len(groups[k]):
                 quota[k] += 1
 
-        def coord(i: int) -> np.ndarray:
-            return np.asarray(xy[i], np.float64) if xy is not None else np.array([float(t_s[i]), 0.0])
+        def apart(i: int, j: int) -> float:
+            place = 0.0
+            if xy is not None and pieces[i] == pieces[j]:  # (route frames of two pieces are not one frame)
+                place = float(np.hypot(xy[i][0] - xy[j][0], xy[i][1] - xy[j][1]))
+            return float(np.hypot(place, TIME_M_PER_S * (t_s[i] - t_s[j])))
+
+        def sharp(i: int) -> bool:
+            return turn is None or turn[i] <= SLOW_DEG_S
 
         for k in sorted(groups):
             members = groups[k]
@@ -547,17 +629,19 @@ def choose(
                 free = [i for i in members if i not in used]
                 if not free:
                     break
-                pool = [i for i in free if turn is None or turn[i] <= SLOW_DEG_S] or free  # a slow camera first
-                mine = [j for j in used if pieces[j] == k]
-                if not mine:  # the first of a piece: the one nearest its middle in time
+                pool = [i for i in free if walking(i)] or free  # taken while moving first
+                if not used:  # the very first: the one nearest its piece's middle in time
                     mid = 0.5 * (t_s[members[0]] + t_s[members[-1]])
-                    i = min(pool, key=lambda i: (abs(t_s[i] - mid), i))
+                    i = min(pool, key=lambda i: (round(abs(t_s[i] - mid) / SPREAD_STEP_M), not sharp(i), i))
                 else:
-                    i = max(pool, key=lambda i: (min(float(np.linalg.norm(coord(i) - coord(j))) for j in mine), -i))
+                    i = max(
+                        pool,
+                        key=lambda i: (round(min(apart(i, j) for j in used) / SPREAD_STEP_M), sharp(i), -i),
+                    )
                 picked.append((i, "spread"))
                 used.add(i)
     # ---- (c) at random among the rest
-    left = [i for i in range(n) if i not in used]
+    left = [i for i in ok if i not in used]
     want = min(len(left), max(0, limit - len(picked)))
     for i in sorted(random.Random(seed).sample(left, want)):
         picked.append((i, "random"))
@@ -579,7 +663,8 @@ def pick(
     answered: dict[str, dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """What the Routes page asks about one trial, in time order: ``{"picture", "t_ns", "t", "picked", "what", "kept"}``
-    (``what`` = the player's answer, "" while unanswered). At most ``limit`` pictures, answered ones included and
+    (``what`` = the player's answer, "" while unanswered). At most ``limit`` pictures (fewer when fewer are allowed:
+    ``blocked_times``), answered ones included and
     never asked again; the choice is made without looking at the answers (so it stays the same while they come in). A
     trial without kept pictures gives []."""
     kept = kept_pictures(store, session, trial)
@@ -598,13 +683,16 @@ def pick(
         placed = placed_track(store, session, trial, got) if boxes else None
         if placed is not None:
             near = near_box_scores(kept, placed, boxes)
-    xy = piece = turn = None
+    xy = piece = turn = moving = None
     if path is not None:
         xy = [path.at(t) for t in kept.t_s]
         piece = [int(path.piece[path.index(t)]) for t in kept.t_s]
         turn = [path.turn_speed(t) for t in kept.t_s]
+        moving = [path.moving(t) for t in kept.t_s]
+    blocked = blocked_times(store, session, kept.start_ns, path)
+    allowed = [blocked.allows(t) for t in kept.t_s]
     chosen = choose(
-        kept.t_s, near=near, xy=xy, piece=piece, turn=turn,
+        kept.t_s, near=near, xy=xy, piece=piece, turn=turn, allowed=allowed, moving=moving,
         seed=trial_seed(session, trial) if seed is None else seed, limit=limit,
     )  # fmt: skip
     index = {name: i for i, name in enumerate(kept.names)}

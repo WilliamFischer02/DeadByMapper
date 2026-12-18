@@ -543,7 +543,8 @@ an indicator of the player's position along the route based on the timecode of t
   "Watching back waits until the trial is over" and nothing decodes. The page hidden: nothing decodes.
 - Never shown in the pane, never blocks, a missing backend reads "Nothing to place yet".
 - **"Help it learn this map"** (`SightsCard.qml`, `ui/views/sights.py`, `learning/sights.py`): for the selected trial, a
-  collapsed strip above the playback, "Help it learn this map: 8 pictures" + Open - only when the trial has KEPT pictures
+  collapsed strip above the playback, "Help it learn this map: N pictures" (at most 8; none taken inside an action or
+  while downed / carried / hooked) + Open - only when the trial has KEPT pictures
   (`trial_pictures`; the video is never read for it), is not rejected, no placement question is open and no trial runs.
   It never opens by itself. Open, it takes the playback's place (playback paused; the map stays): "Tells DeadByMapper what
   this map's fixed buildings look like.", the kept picture as stored (never upscaled in DEVICE pixels, whole pixels,
