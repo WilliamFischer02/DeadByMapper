@@ -54,3 +54,66 @@ Proposals (NOT done - `core/events.py` and the recorder's contract are the lead'
   (delta-coded times in a side column) would need a new record shape: a contract change. Not proposed now; gzip already
   takes it from 58 to 6.7 MB.
 - MouseDelta (12 %) is the turn-rate learner's raw input: keep as is.
+
+### Built (commit `52f4bfd`)
+`recording/events_file.py` (`open_events`, `has_events`, `compress_events`, `tidy`), `digest.compress_pruned_events`
+(called by `LearnService` after every prune and once at its start; 5 s per pass, stops for a trial), every reader moved to
+it (replayer, `SessionData`, digest `_played` / `pending_sessions` / `empty_sessions`, worker, playback x2,
+`tools/learn.py`, `tools/recording_info.py`). Tests: `tests/test_events_file.py` (18; ended at each of the 5 steps, a
+half-written temporary file, differing pair, a reader holding the plain file, which sessions qualify, the time budget,
+a session being written, `kept_bytes`, the service). Not run on the owner's real folder (nothing of theirs is pruned yet:
+all 81 sessions still have video under the 50 GB budget, MEASURED by listing).
+
+## 2. Where the digest's time goes (MEASURED, copies, thread caps of the shipped worker)
+Three sessions with video picked by DATE, one per day: 2026-11-11_172957 (desktop, 1920x1080), 2026-12-15_192747 and
+2026-12-17_103423 (laptop, 2560x1600). `digest_session(force=True)` on a copy of the whole knowledge folder (101 ledger
+entries, `aggregate_pending` = all ten sections, as the owner's ledger had it), below-normal priority,
+OMP/OPENBLAS/MKL = 2, `cv2.setNumThreads(1)`. Script `scratchpad/m20/core/scripts/profile_digest.py`. Wall / CPU seconds.
+The owner's app and its worker ran at the same time (wall times include that).
+
+| extract | 2026-11-11_172957 | 2026-12-15_192747 | 2026-12-17_103423 |
+|---|---|---|---|
+| trial_timeline | 126.4 / 402.0 | 83.0 / 130.3 | 119.4 / 268.2 |
+| mouse_yaw | 80.8 / 123.0 | 40.1 / 69.1 | 66.6 / 99.9 |
+| camera_motion | 77.8 / 102.4 | 28.2 / 40.5 | 57.8 / 80.0 |
+| trial_pictures | 18.4 / 36.6 | 6.7 / 15.8 | 11.3 / 28.9 |
+| map_layout | 0.1 / 0.0 | 9.7 / 9.5 | 0.1 / 0.1 |
+| heartbeat | 3.4 / 3.3 | 1.5 / 1.4 | 3.2 / 3.1 |
+| audio_cues | 1.0 / 0.8 | 1.1 / 1.0 | 1.1 / 0.9 |
+| trial_tracks, gate_appearance, sessions | < 0.3 | < 0.2 | < 0.3 |
+| **whole digest_session (incl. aggregates)** | **606 / 943** | **381 / 511** | **447 / 696** |
+
+| aggregate (all evidence, 101 sessions) | after session 1 | 2 | 3 |
+|---|---|---|---|
+| audio_cues | 269.4 / 256.5 | 190.9 / 225.8 | 167.2 / 196.3 |
+| map_layout | 9.7 / 8.4 | 8.6 / 8.1 | 9.3 / 9.0 |
+| heartbeat | 5.6 / 5.3 | 4.0 / 4.5 | 4.7 / 5.2 |
+| gate_appearance | 2.5 / 2.1 | 2.4 / 2.3 | 2.2 / 2.2 |
+| mouse_yaw | 2.3 / 0.3 | 0.3 / 0.2 | 0.3 / 0.2 |
+| the other five | < 0.05 | | |
+| every `evaluate` | < 0.05 | | |
+
+So a session costs 6-10 minutes, and **the sound cues' aggregate is 40-45 % of it** whenever it is not deferred (it is
+deferred only while more than one session is queued; a single new match after play pays it in full).
+
+cProfile of single extracts on 2026-12-15_192747 (`profile_one.py`; cProfile inflates pure-Python parts):
+- trial_timeline, 5425 frames, 77 s: `cv2.resize` 15.1 s (10.0 of it one call per frame in
+  `screen_features.analysis_gray`, INTER_AREA to `ANALYSIS_H`, + 3.8 s `cvtColor` there; 4.0 s in `heart_sample`), video
+  decode 11.8 s + **442 seeks 3.7 s**, WinRT OCR 7.5 s (2629 calls), Farneback flow 6.6 s, `diamond_profile_score`
+  5.3 s, `from_record` (parsing the events) 3.6 s.
+- mouse_yaw, 43 s: decode 13.4 s + **114 seeks 2.1 s**, `phaseCorrelate` 12.2 s (58 934 calls), parsing events 4.1 s.
+- camera_motion, 26 s: decode 9.1 s, Farneback 7.2 s, `cvtColor` 2.2 s, resize 1.2 s.
+- Decoding the same video: trial_timeline, mouse_yaw, camera_motion and trial_pictures each decode the trial on their
+  own, about 2-2.6 ms a frame: 25-35 % of each video learner.
+
+### Speed-ups shipped (outputs bit-identical, see the comparison below)
+1. **Decode through a short forward skip instead of seeking** (`SessionData.read_frame`, `READ_THROUGH` = 12 frames).
+   A thinned read (`iter_frames(every_s=...)`: frames come at ~15 fps with jitter, so every few frames one is skipped)
+   used to seek for the next one: 8-9 ms a seek, and a seek decodes from the key frame anyway. Seeking is frame-exact on
+   these files (MEASURED: 547 sampled frames of 12 segments of two sessions, sought vs decoded in order: 0 differ), so
+   decoding through gives the same pixels.
+2. **One reading per pass** (`digest.PassView`): `needs_digest` read the ledger (95 KB) and `rejected.json` for every
+   session at every poll of the app, twice per 5 s (`step` + `_refresh`), in the APP's interpreter. MEASURED on the
+   owner's 80 session names (a mirror folder of empty files) + a copy of their knowledge: `pending_sessions` 180-250 ms
+   with 81 ledger + 79 `rejected.json` reads -> 50-65 ms with 1 + 1 (the rest: `leg_review`'s input stamp reads two label
+   files per session, and ~1000 `stat` calls). `prune_media`, `compress_pruned_events` and `empty_sessions` use it too.
