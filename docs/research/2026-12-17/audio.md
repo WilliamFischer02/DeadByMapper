@@ -133,3 +133,22 @@ shown on held-out sessions; the terciles remain an intensity ordering.
 | training control: positives at label + U(20,60) s | 3 % / 11.1 | 2 % / 9.7 | 4 % / 8.2 | 1 % / 12.6 | 3 % / 6.4 | falls to chance, as it must |
 (c) note: the gate-opened rule removed all 4 desktop false alarms and lost 2 laptop hits where the HUD had not shown "0 generators"
 15 s before - exactly where the sound would be worth most (HUD unread). A prior that needs the HUD silences the sound's best use.
+| (e) hook search window -1.4 .. +0.8 s instead of -0.8 .. +0.2 s (decided from the alignment BEFORE running: 56 of 247 confirmed hook onsets (23 %) sat on an edge of today's window - the hook itself is a hard cut ~1.3 s before the HUD says hooked; no stop rule was written down for it, measured once; today's snippets already hold that window, matching kept at today's windows) | unchanged | **74 % / 3.5 / 85 %** (laptop 74 / 3.8 / 83, desktop 73 / 2.0 / 86) | unchanged | unchanged | unchanged | hook **passes on both machines** in folds; shifted-label control 3-4 % |
+
+## 5. How sound is stored (MEASURED sizes; proposals, nothing changed)
+Per trial today: 2.85 MB of positive snippets + 5.11 MB of background snippets (16 kHz mono int16; 6 s each, one per 12 s, at most 30 per
+session) + 0.48 MB of the new steps cache. 79 of 99 sessions still have their full sound next to the video; 20 have only snippets.
+1. **The background snippets limit what the app can conclude, not the detector.** Only 6 - pattern - background seconds of a 6 s
+   snippet can be scored (17-50 %), so the learner's own held-out test sees 0.6-1.8 h of background per cue and its rule-of-three bound
+   holds every cue under 80 % (section 1), while whole trials show three to four cues above the bar on the laptop. Proposal: store the
+   WHOLE trial as band steps (24 bands x 10 per s, float32: 0.58 MB per 10-minute trial; float16 0.29 MB) and let `evaluate_cue` count
+   false alarms on whole held-out trials, exactly as `bench2.py` does. Then the background snippets could shrink (say 10 per session,
+   1.7 MB per trial, kept raw for a future learned feature), saving ~3.4 MB per trial net. Bill: a version bump of `audio_cues`;
+   re-extraction only for the 79 sessions with sound (MEASURED ~20 s each in the bench's caching pass, ~26 min of worker time); the 20
+   older sessions keep v3 evidence (the learner must take both). Aggregate: + about 470 000 steps scored per cue (GUESS +10-20 s).
+2. **Hook snippets are a little short.** Today's 6.2 s hook snippet allows a search down to -1.4 s and no further; (e) shows the
+   window matters. If the lead takes (e), widen the snippet to the new window's need (-4.0 .. +3.4 s: +1.2 s, +19 % of the hook
+   positives, ~+0.2 MB per trial). Old snippets stay valid for (e) as they are (the fit clamps to the snippet).
+3. Sample rate / mono: no evidence that either limits anything - every cue's band lies under 7 kHz (features stop at 7 kHz) and the
+   cues are trial-wide (no direction to keep). Lead / lag: generator, gates and sacrifice onsets sit inside their windows (2 %, 0 %, 2 %
+   on an edge).
