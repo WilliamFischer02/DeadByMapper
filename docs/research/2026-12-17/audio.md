@@ -1,0 +1,59 @@
+# Lane m20/audio: sound cues and the terror radius on two machines (2026-12-17 evening)
+
+Labels: MEASURED (a script on recordings), READ (a document), GUESS. Every measurement ran on a COPY of the owner's knowledge folder
+(`scratchpad\m20\audio\user\knowledge`, 99 sessions with `audio_cues` evidence, copied 19:35) and read the owner's recordings without writing
+to them. Machine = session date: 2026-11 = desktop (1920x1080, MainVolume 40), 2026-12 = laptop (2560x1600, MainVolume 60) - checked
+in two `meta.json` files. Scripts: `scratchpad\m20\audio\scripts\` (measure1.py, bench2.py, hb_measure.py, agg_run.py, eqcheck.py).
+
+## 1. Then and now (MEASURED)
+
+### Data
+| | then (HANDOFF) | now: desktop | now: laptop | now: all |
+|---|---|---|---|---|
+| clean sessions with evidence | 9 | 22 (14 still with sound; 4 of them starved) | 77 (65 with sound) | 99 |
+| trials / trial-hours | - | 15 / 2.78 h | 67 / 11.03 h | 82 / 13.81 h |
+| generator labels / confirmed | 14-34 | 38 / 38 | 250 / 250 | 288 / 288 |
+| hook | ~65 / 34 | 62 / 45 | 301 / 202 | 363 / 247 |
+| sacrifice | few | 14 / 11 | 63 / 46 | 77 / 57 |
+| gates powered | few | 4 / 3 | 32 / 25 | 36 / 28 |
+| gate opened | few | 4 / 3 | 31 / 26 | 35 / 29 |
+| background snippets (6 s) | - | 298 | 1885 | 2183 |
+
+### Snippet test: leave one session out, today's detector unchanged (threshold chosen inside the training folds)
+Detection on confirmed held-out examples; false alarms on held-out background snippets; precision estimated as the learner does
+(`evaluate_cue`: rule-of-three upper bound on the false alarms).
+| cue | then: det / prec | now all: det, FA in bg-h, prec | test desktop | test laptop | train desktop -> laptop | train laptop -> desktop |
+|---|---|---|---|---|---|---|
+| generator | 53 % / 24 % | 64 % (185/288), 6 in 1.82 h, **73 %** | 58 %, 2 in 0.25 h, 28 % | 65 %, 4 in 1.57 h, 77 % | 51 %, 3 FA, 75 % | 58 %, 2 FA, 28 % |
+| hook | 47 % / 11 % | 76 % (187/247), 3 in 1.21 h, **73 %** | 71 %, 0 in 0.17 h, 39 % | 77 %, 3 in 1.05 h, 71 % | 72 %, 12 FA, 48 % | 64 %, 0 FA, 37 % |
+| sacrifice | 67 % / 6 % | 82 % (47/57), 0 in 0.61 h, **41 %** | 64 %, 0 in 0.08 h, 7 % | 87 %, 0 in 0.52 h, 39 % | 85 %, 0 FA, 38 % | 64 %, 0 FA, 7 % |
+| gates powered | 33-50 % / 3-5 % | 96 % (27/28), 0 in 1.52 h, **50 %** | 3/3, 0 FA, 7 % | 96 %, 0 FA, 49 % | 84 %, 0 FA, 45 % | 3/3, 0 FA, 7 % |
+| gate opened | 33-50 % / 3-5 % | 86 % (25/29), 0 in 1.82 h, **52 %** | 3/3, 0 FA, 8 % | 85 %, 0 FA, 51 % | 65 %, 0 FA, 45 % | 3/3, 1 FA, 6 % |
+
+What limits the snippet test is not the detector: it is the BACKGROUND. A 6 s background snippet has only 6 - pattern - background seconds
+that can be scored (3 s for the generator, 1 s for the sacrifice: 17 %), so 2183 snippets (3.6 h of sound) give 0.6-1.8 h of scorable
+background per cue. With 0 false alarms the rule of three still allows 3 / 1.5 h = 2/h, against 2.6 gate events per trial-hour: the
+gates cannot reach 80 % on snippets whatever the detector does. Whole held-out trials are the honest test (section 1b).
+
+### 1b. Whole held-out trials
+(filled below when the bench finishes)
+
+## 2. The aggregate: same section, faster (MEASURED)
+Section JSON (the learner's output + its metrics, `json.dumps(sort_keys=True)`) on the 99-session copy: byte-equal before / after (`cmp`).
+| | before (HEAD 71d225e) | after |
+|---|---|---|
+| full aggregate, first run (writes the steps caches) | 288 s (with profiler) | 198 s |
+| full aggregate, caches present | - | **128 s** |
+| reading the evidence (`_load`) | 90 s (2982 file opens + FFT) | 5 s (99 cache files) |
+What changed: patches and rises vectorised (bit-identical to the per-step code: tested on synthetic worlds with silence / dropouts and on
+400 real snippets), one scatter product per model shared by the three shrinkages, memoised example patch tables, and a per-session
+band-steps cache (`<evidence>/audio_cues/<session>/steps_cache.npz`, 39.5 MB for all 99 sessions = 0.48 MB per trial, checked against each
+snippet's size and mtime, written whole, deleted with the session's sidecars by a re-extraction or a purge).
+
+**Under 30 s with identical output is not possible** (MEASURED floor): the held-out test fits one model per session and cue (390 fits),
+and each fit builds the background scatter of ~20 000 rows x 240-480 features from scratch because the background folds are assigned by the
+snippet's GLOBAL index (`k % 5`): removing one session reshuffles every fold. That is ~2.2 TFLOP of scatter products (25 s) + 9 342
+solves (21 s) + fold combinations (12 s), all of which change in the last bits if computed in any other order. A design that reaches the
+goal (GUESS, about 15-25 s; not built): folds by session (`hash(session) % 5`), per-session scatter statistics computed once per aggregate,
+every held-out fit = total minus its session (O(d^2)). The numbers then change (other folds, other summation order) - the lead decides
+whether a section that is not byte-equal is acceptable. Until then `rejected.LAZY_S` is still needed (128 s > 60 s).
