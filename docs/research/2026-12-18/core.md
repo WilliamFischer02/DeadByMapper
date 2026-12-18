@@ -1,0 +1,92 @@
+# Core lane, round m21 (2026-12-17/18 night)
+
+Numbers are labelled MEASURED (run here, on copies), READ (from files), GUESS. Every run: copies in the lane's scratch
+folder, `DBM_USER_DIR` set to it, OMP/OPENBLAS/MKL = 2, `cv2.setNumThreads(1)`, below-normal priority, the game check
+as a gate before each run.
+
+## 1. Decode once? Measured first - NOT built (stop rule)
+Script `scratchpad/m20/core/m21/decode_share.py`: wraps `cv2.VideoCapture` (read / grab / set timed, the decoded frame
+positions recorded) and runs each media learner's `extract` alone on a copied session, with the other learners'
+evidence of that session from a copy of the owner's knowledge folder. Three sessions that still have video: one long
+(2026-12-17_103423, laptop, 10 223 frames), one short (2026-12-15_192747, laptop, 5 866), one desktop
+(2026-11-11_172957, 1920x1080 desktop, 14 149). Load: the machine was SHARED - the owner's app and its worker were
+running (one DeadByMapper process had 10 083 CPU-seconds), two other lanes ran (audio, vision on video decoding);
+CPU load 71 % when sampled at the end. Wall times are therefore upper bounds; the desktop session ran last and its
+decode wall is twice its decode CPU (contention).
+
+MEASURED, wall seconds (extract / of it in VideoCapture / frames decoded):
+
+| learner | 12-15 short (laptop) | 12-17 long (laptop) | 11-11 desktop |
+|---|---|---|---|
+| trial_timeline | 61.6 / 14.6 / 5 865 | 106.5 / 23.6 / 10 218 | 125.9 / 33.7 / 14 144 |
+| mouse_yaw | 29.1 / 10.7 / 4 790 | 66.1 / 26.9 / 9 008 | 123.4 / 63.8 / 12 979 |
+| camera_motion | 25.3 / 9.8 / 4 755 | 48.7 / 18.6 / 8 971 | 111.2 / 53.3 / 12 822 |
+| trial_pictures | 6.2 / 1.4 / 4 300 | 11.1 / 3.0 / 8 351 | 35.0 / 17.3 / 12 307 |
+| gate_appearance, leg_footage | 0 (nothing to do on these sessions) | 0 | 0 |
+| all media learners | 122 / 37 | 232 / 72 | 396 / 168 |
+
+- Every frame of the video is decoded by trial_timeline (the whole session, also menus); the three others decode
+  84-92 % of all frames each (the trial spans). The union of the three dependents is 4 904 / 9 260 / 13 218 frames.
+- A `read` is `grab` (the decode, about 0.3-0.4 ms a frame here) + `retrieve` (YUV -> BGR conversion and copy, about
+  1.7-2.5 ms): trial_pictures grabs 4 084 frames and reads 217 in 1.4 s, camera_motion reads 4 755 in 9.8 s
+  (laptop, MEASURED). The cost is the conversion, not the decode.
+- **What a shared pass can save.** trial_timeline cannot join it: the others need its evidence (trial spans, statuses)
+  to know which frames to read, and holding a whole trial's frames until its end is unbounded memory (2.7 MB a frame,
+  ~6 000 frames a trial). So the pass would serve mouse_yaw, camera_motion and trial_pictures after trial_timeline:
+  saving = sum of their decode times - the largest one = **11.2 s (9 % of the media extracts) short, 21.6 s (9 %)
+  long, 70.6 s (18 %) desktop**, under contention. Against a whole digest_session (the sound cues' aggregate adds
+  170-270 s, m20 note) it is 3-11 %. Even the impossible pass that includes trial_timeline would save 18 / 19 / 26 %
+  of the extracts only.
+- **Verdict: under the 25 % stop rule on every session -> written up, not built.** The complexity it needs (learners
+  as callbacks on one frame stream, or threads in lockstep with a bounded window; checkpoints and "ended at any line"
+  across several learners at once) is not worth 10-20 s per match.
+
+What would pay more (all for the lead; none built):
+- Gray straight from the decoder: mouse_yaw, camera_motion and much of trial_timeline turn the BGR frame into gray at
+  once. `CAP_PROP_CONVERT_RGB = 0` gives the raw YUV, whose Y plane is a gray image without the conversion - but its
+  values differ from `cvtColor(BGR2GRAY)` of the converted frame (limited range, rounding): OUTPUT-CHANGING, a version
+  bump of three learners = the re-digest bill (trial_timeline alone 5-10 min per session). GUESS: 60-70 % of the
+  decode time of those learners (the conversion share above), 25-50 s per long session.
+- The sound cues' aggregate (167-269 s per match when it is not deferred, m20 note) is still the biggest single cost;
+  the audio lane's band cache (identical output) is the cheapest step there.
+
+## 2. `forget_session` + `tools/learn.py forget`
+`digest.forget_session(store, session, root, *, learners, control, apply=True)`: one session out completely.
+Order (to REMOVE: the ledger first, then the disk):
+0. a note `knowledge/forget/<session>.json` holding the sections it fed (from the ledger entry and the evidence on
+   disk). While it exists `needs_digest` says no and `digest_session` refuses (`skipped {"*": "forgotten"}`).
+1. ledger: the entry gone, every section it fed owed (`aggregate_pending`), one write;
+2. evidence documents and sidecar folders of every learner (also unregistered ones), its labels;
+3. ledger again: owed again (an aggregate that ran between 1 and 2 rebuilt the sections WITH its evidence);
+4. its rejections (`rejected.drop_session`; after the evidence - until then they kept its trials out);
+5. the recording folder;
+6. the note goes.
+Refuses while the session is being written (`being_written`) and while a digest worker runs: the worker now holds
+`run/digest.running` LOCKED for the whole digest (`worker.holding_running`; `msvcrt.locking` / `flock`), released by
+the system with the process - an ended worker leaves no stale "running". The note is written BEFORE the worker is asked,
+so a worker that starts in between sees the note. Dry run by default in the tool (`--apply` to do it).
+Tests `tests/test_forget.py` (12): complete forget + dry run + idempotent; ended at each of the six steps, then nothing
+digests it, then the next call finishes and the result is the same; an aggregate between ledger and evidence is owed
+again; refuses while a digest runs (and a lock file left behind is no "running"); refuses a session being written;
+a session known only to the ledger / only on disk; the tool's list-then-apply.
+Not covered: an in-process digest (`tools/learn.py digest`, tests) takes no lock - forget only knows of the worker.
+
+## 3. PassView tests (review of M20)
+`tests/test_pass_view.py`: `needs_digest(d, view=PassView.read(...))` == `needs_digest(d)` (also `stamps=False`) for a
+new session, digested, input stamp changed, version bump, evidence missing, rejected whole (a non-media bump teaches
+nothing, a media bump still does), no media. And a real digest (fresh, and a version-bump re-extraction) recorded at
+every write: for every view whose ledger is read at one write and listing at the same or a later one, "not pending"
+implies done from the listing's moment on.
+
+## 4. The placement race (proposal of m20/core) - fixed, failing test first
+`tests/test_placement_race.py` failed before the change (`'map_layout' in []`: the race was not seen) and passes
+after it. A counter `knowledge/placed_rev.json`: a placement bumps it AFTER its label is written
+(`labels.bump_placed_rev`); a section built from placements (`labels.PLACED_READERS` = map_layout) carries the number
+read BEFORE its labels (`_meta.placed_rev`, written by the digest's aggregate); `aggregates_owed` includes sections
+whose number is not today's (`labels.placed_owed`). The app's `relearn_map` moves the section's number only if it
+was the one before the bump (it rebuilds one map, it cannot vouch for a section that missed another placement).
+Older sections and folders without the counter read 0 = 0: nothing becomes owed by the upgrade. Only a section whose
+learner has evidence at all can be owed (a test of the leg_review lane, without a map_layout learner, caught the first
+version owing a section the app had created alone). A placement whose map could not be relearned by the app (no track)
+leaves map_layout owed: the worker rebuilds it (~10 s), which is right - the labels changed and nobody rebuilt.
+`layout_learning.py` (localization lane) changed in two places: `apply_placement` bumps, `relearn_map(placed=...)`.

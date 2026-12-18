@@ -125,6 +125,15 @@ The app starts the digest as a child process: the same executable with `--digest
   (which starts the count again). The service never runs an owed-only worker again for it in the same run of the app
   (`_sections_failed`) and says "X could not be rebuilt (n of 3 tries ...)" in its health line. It used to be noted as
   built, and the section stayed wrong until a new session touched the learner.
+- **A placement the worker did not see is owed** (`labels.placed_rev`, `knowledge/placed_rev.json`): every placement
+  bumps a counter after its label is written; map_layout's section carries the number read before its labels
+  (`_meta.placed_rev`); a section whose number is not today's is rebuilt (`aggregates_owed`). The app's rebuild of one
+  map moves the number only if the section was current before the placement.
+- **One session can be taken out completely** (`digest.forget_session`, `tools/learn.py forget <session> [--apply]`):
+  a note `knowledge/forget/<session>.json` first (nothing digests the session while it exists), then the ledger (entry
+  gone, sections owed), evidence + sidecars + labels, the ledger again, its rejections, the recording folder, the note.
+  Ended at any line, the next call finishes it. It refuses while the session is being written or a digest worker
+  runs (the worker holds `run/digest.running` locked while it digests; the lock dies with the process).
 - **A stopped digest owes, it does not aggregate.** The sections whose evidence changed are listed in
   the ledger (`aggregate_pending`) and rebuilt by the next digest, or on their own when the app is idle.
 - **Heavy sections wait for the end of a queue.** While more sessions are queued, a section whose last
@@ -316,6 +325,7 @@ uv run python tools/learn.py digest [<session>]  # digest now (the app does this
 uv run python tools/learn.py rebuild             # re-aggregate from stored evidence
 uv run python tools/learn.py prune --keep-gb 5
 uv run python tools/learn.py tidy [--apply]      # sessions in which nothing was played: list / delete
+uv run python tools/learn.py forget <session> [--apply]   # take one session out completely (list / do it)
 uv run python tools/session_media.py <session> --frames 30 --out <dir>   # look inside a session
 ```
 

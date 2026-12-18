@@ -1465,8 +1465,11 @@ def apply_placement(
             }
         )
     write_manual_labels(store, session, items, owner=REVIEW_OWNER)
+    from ..learning.labels import bump_placed_rev
+
+    placed = bump_placed_rev(store)  # AFTER the label: a section that read the labels before it stays owed
     if map_id is not None:
-        relearn_map(store, map_id)
+        relearn_map(store, map_id, placed=placed)
 
 
 def floors_entry(n_trials: int) -> dict[str, Any]:
@@ -1476,7 +1479,11 @@ def floors_entry(n_trials: int) -> dict[str, Any]:
 
 
 def relearn_map(
-    store: KnowledgeStore, map_id: str, *, rejected: tuple[frozenset[str], frozenset[str]] | None = None
+    store: KnowledgeStore,
+    map_id: str,
+    *,
+    rejected: tuple[frozenset[str], frozenset[str]] | None = None,
+    placed: tuple[int, int] | None = None,
 ) -> bool:
     """Re-aggregate the ``map_layout`` knowledge of one map now (other maps untouched).
 
@@ -1488,7 +1495,11 @@ def relearn_map(
     The map is computed first and the section read just before it is written: a rebuild by the digest worker in between
     (another process) is lost only within that instant, not during the seconds the map takes (it is rebuilt from the
     evidence by the next digest that touches ``map_layout``). The rejection claim can never be wrong: a worker's section
-    written after this one carries its own ``_meta.rejected``."""
+    written after this one carries its own ``_meta.rejected``.
+
+    ``placed`` = (before, after): the placement counter around the player's placement (``labels.bump_placed_rev``). The
+    section's ``_meta.placed_rev`` moves to ``after`` only if it was ``before``: this rebuilds one map and cannot vouch
+    for a section that already missed another placement (the worker rebuilds that one)."""
     from ..learning.rejected import applied_notes, built_without
     from ..world.map_registry import MapRegistry
 
@@ -1516,6 +1527,11 @@ def relearn_map(
         if built_without({"_meta": meta}, applied_notes(store), "map_layout") == sorted(before):
             meta["rejected"] = sorted(after)
             claimed = True
+    if placed is not None:
+        from ..learning.labels import section_placed_rev
+
+        if section_placed_rev({"_meta": meta}) == placed[0]:
+            meta["placed_rev"] = placed[1]
     section["_meta"] = meta
     store.write_section("map_layout", section)
     return claimed

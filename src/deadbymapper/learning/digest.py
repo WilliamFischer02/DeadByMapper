@@ -28,6 +28,7 @@ from typing import Any
 
 from ..config.paths import recordings_dir
 from ..recording.events_file import has_events, open_events
+from . import labels as labels_mod
 from . import rejected
 from .labels import manual_labels
 from .learner import DigestInterrupted, Learner, LearnerContext, ordered, pausing
@@ -491,6 +492,7 @@ def _aggregate(
             return gains, metrics, [x.name for x in learners[i:]], failed
         ctx = LearnerContext(store)
         gone = rejected.keys(store)  # before the evidence: one rejected meanwhile leaves the section owed
+        placed = labels_mod.placed_rev(store) if ln.name in labels_mod.PLACED_READERS else None  # (and placements)
         evidence = store.evidence(ln.name, gone=gone)
         before = ln.describe(store.section(ln.name))
         try:
@@ -507,6 +509,7 @@ def _aggregate(
                     # what this aggregate cost (time held by a trial excluded): decides deferral next time
                     "aggregate_s": round(max(0.0, time.perf_counter() - t0 - held[0]), 2),
                     "rejected": sorted(gone),
+                    **({"placed_rev": placed} if placed is not None else {}),
                 }
                 store.write_section(ln.name, knowledge)
                 metrics[ln.name] = ln.evaluate(evidence, knowledge)
@@ -586,14 +589,16 @@ def aggregate_failures(store: KnowledgeStore, ledger: dict[str, Any] | None = No
 
 def aggregates_owed(store: KnowledgeStore) -> list[str]:
     """Sections whose evidence changed in a digest that was stopped before it could rebuild them (or whose rebuild
-    raised, fewer than ``MAX_AGGREGATE_TRIES`` times), and those that still hold a trial the player rejected (or miss
-    one they took back) - but not one whose rebuild has failed as often as it may: it waits for new evidence."""
+    raised, fewer than ``MAX_AGGREGATE_TRIES`` times), those that still hold a trial the player rejected (or miss
+    one they took back), and those that miss a placement (``labels.placed_owed``) - but not one whose rebuild has
+    failed as often as it may: it waits for new evidence."""
     ledger = store.ledger()
     owed = ledger.get("aggregate_pending", [])
     names = [str(n) for n in owed] if isinstance(owed, list) else []
     fails = aggregate_failures(store, ledger)
     given_up = {n for n, f in fails.items() if int(f.get("tries", 0)) >= MAX_AGGREGATE_TRIES}
-    return names + [n for n in rejected.owed(store) if n not in names and n not in given_up]
+    out = names + [n for n in rejected.owed(store) if n not in names and n not in given_up]
+    return out + [n for n in labels_mod.placed_owed(store) if n not in out and n not in given_up]
 
 
 def _note_aggregates(
