@@ -487,3 +487,11 @@ quit, tell me the folder name." Recordings land in `%LOCALAPPDATA%\DeadByMapper\
   saved the program's own guess as the player's (`EditSession.is_guess`).
 - What is kept for good needs a stricter rule than what is only shown, and it fails closed: the sacrifice is read as "injured", a status that ends a ban must be backed by
   something only the player can do (walking). Check such a rule on EVERY recording, at the edges of what it keeps (M18, the BLOCK).
+- A UI test that writes a session and its evidence by hand must HOLD the digest (`live` fixture: `app.digest.busy = lambda: True`): the learning service is alive
+  in every `App("live")`, a real worker digests the drawn session and writes an empty route over the test's. Whether it came in time was a race that a faster
+  service lost (1-5 of 20 route-editor tests, a different set each run, after m20/core). A test that passes or fails with the machine's speed has a second writer.
+- The game's ini FOV is not the picture's: the laptop draws 96 deg at an ini value of 87 (the desktop 95 at 95). Pixels -> degrees needs the field of view MEASURED on
+  that setup (opening swing, `docs/research/2026-12-17/scripted.md`); an essential-matrix angle cannot calibrate it (it scales with the FOV you assume).
+- A detector that is right about WHAT it sees says little about WHERE: generator boxes were 9 of 10 right and their rays hit the player's pins no more often than
+  another trial's rays on the same route. A sighting's worth on the map is measured against that control (and a turned heading) before anything draws it.
+- A point made from bearings needs a shuffle control per trial: bearings shuffled in time also met in a "point" in 13-20 of 20 runs (exit-gate auras).

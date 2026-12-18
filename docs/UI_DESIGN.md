@@ -542,6 +542,21 @@ an indicator of the player's position along the route based on the timecode of t
   budget.") - the timeline still moves "you" along the route from the events. A trial running:
   "Watching back waits until the trial is over" and nothing decodes. The page hidden: nothing decodes.
 - Never shown in the pane, never blocks, a missing backend reads "Nothing to place yet".
+- **"Help it learn this map"** (`SightsCard.qml`, `ui/views/sights.py`, `learning/sights.py`): for the selected trial, a
+  collapsed strip above the playback, "Help it learn this map: N pictures" (at most 8; none taken inside an action or
+  while downed / carried / hooked) + Open - only when the trial has KEPT pictures
+  (`trial_pictures`; the video is never read for it), is not rejected, no placement question is open and no trial runs.
+  It never opens by itself. Open, it takes the playback's place (playback paused; the map stays): "Tells DeadByMapper what
+  this map's fixed buildings look like.", the kept picture as stored (never upscaled in DEVICE pixels, whole pixels,
+  centred), "What does this picture show?", 1 Main building / 2 Shack / 3 Neither / 4 Can't tell, a pager "3 of 8".
+  An answer moves on to the next unanswered picture; an answered one says "You said: Shack. Change it?" with the answer
+  checked and Take back. Keys inside the dashboard only (plain Qt keys while the card has focus): 1-4, Left / Right, Esc
+  closes; the game's observed key set is unchanged. The header button is Open / Skip the rest / Change / Done; closed
+  after some answers the strip says "2 of 8 answered". No progress promise anywhere. How a picture was chosen
+  (`picked`) never reaches QML. A trial starting closes it and empties the image provider (`image://sights/<seq>/<i>`, a
+  plain `SightPictures` object, never the bridge); it comes back closed after the trial. Answers are written off the Qt
+  thread (`SightsJob`), shown at once and reverted with "Could not save that answer. Try again." if the write fails.
+  Fits 1024x697 (map 40 % beside it), 1280x720, 1366x768; stacked below `bpRoutesRoomy` at its natural height.
 
 ### What the app is doing (every page, top right)
 `ActivityPill.qml` on `bridge.activity` (`activity_view`, owner's wish 2026-12-15): a glyph, a title and one line. In a
@@ -556,7 +571,8 @@ that two trials agree on steers the live map.
 
 ### Learning
 The Learning card at full height beside "How it learns" (what it keeps, when it learns, what gets
-better, the optional Routes step). Under it, FOOTAGE KEPT: 10 / 20 / 30 / 50 GB
+better, the optional Routes step, and BUILDINGS YOU NAMED - one line, `bridge.sightsLine`: "You confirmed 3 pictures of
+a main building or shack, on 2 maps." / "None yet. ..."; rejected trials do not count). Under it, FOOTAGE KEPT: 10 / 20 / 30 / 50 GB
 (`settings.learn.keep_media_gb` through `bridge.setKeepMediaGb`, saved by the app, handed to the
 running learn service's pruner), for video and sound alone, with the honest line "Video only: 6.2 GB of
 20 GB used. Above this, video is deleted after your next trial: placed trials first, oldest first, then

@@ -122,3 +122,37 @@ def test_installing_checks_before_it_replaces_and_the_list_says_why(tmp_path):
     assert (
         rows["old"]["ok"] is False and "may not be run" in rows["old"]["why"] and nets.installed(tmp_path / "no") == []
     )
+
+
+def test_a_models_name_is_a_plain_folder_name_and_installing_clears_nothing_else(tmp_path):
+    """Review of M20: a card named ".." reached ``rmtree(<models folder>/..)`` - the whole user folder."""
+    user = tmp_path / "user"
+    root = user / "models"
+    root.mkdir(parents=True)
+    (user / "settings.json").write_text("{}", encoding="utf-8")
+    for i, bad in enumerate(("..", ".", "a/b", "a\\b", "C:", "", "Spots", "x" * 65)):
+        folder = _model(tmp_path / f"n{i}", "evil", over={"name": bad})
+        assert nets.find("evil", tmp_path / f"n{i}") == (None, "its name is not a plain model name")
+        for source in (folder, folder / "sub" / ".."):
+            with pytest.raises(ValueError):
+                nets.install(source, root)
+    assert (user / "settings.json").exists() and list(root.iterdir()) == []
+
+
+def test_the_bytes_that_were_checked_are_the_bytes_that_run(tmp_path, monkeypatch):
+    import os
+
+    folder = _model(tmp_path)
+    made = _fake_runtime(monkeypatch, ["CPUExecutionProvider"])
+    assert nets.open_net("spots", root=tmp_path) is not None
+    assert made[0].path == b"onnx-bytes"  # the model itself, not a path that is opened a second time
+    # swapped in place, same size and date (the hash cache of ``find`` still says yes): not run
+    st = (folder / "m.onnx").stat()
+    (folder / "m.onnx").write_bytes(b"ONNX-BYTES")
+    os.utime(folder / "m.onnx", ns=(st.st_atime_ns, st.st_mtime_ns))
+    assert nets.find("spots", tmp_path)[0] is not None
+    assert nets.open_net("spots", root=tmp_path) is None and len(made) == 1
+    # weights in a second file that no card describes: refused
+    _model(tmp_path / "ext", data=b"graph" + b"\x0a\x08location" + b"\x12\x09weights.bin")
+    assert nets.find("spots", tmp_path / "ext")[0] is not None
+    assert nets.open_net("spots", root=tmp_path / "ext") is None and len(made) == 1

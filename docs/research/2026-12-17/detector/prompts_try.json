@@ -1,0 +1,8 @@
+{"generator": ["generator", "engine machine", "machine with pistons and lights"],
+ "hook": ["meat hook", "a large metal hook hanging from a pole", "butcher hook"],
+ "pallet": ["wooden pallet", "wooden plank board standing upright"],
+ "window": ["window", "window frame in a wall", "open window"],
+ "locker": ["locker", "metal locker", "row of lockers"],
+ "exit_gate": ["large metal gate", "exit gate", "garage door"],
+ "chest": ["wooden chest", "treasure chest", "chest"],
+ "totem": ["bone totem with skulls", "pile of bones and skulls with candles", "totem"]}

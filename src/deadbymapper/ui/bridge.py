@@ -128,6 +128,7 @@ from .views.pane import (
     pane_visible,
 )
 from .views.routes import RoutesJob, route_view, when_label
+from .views.sights import SightPictures, SightsJob, make_sight_provider, sights_view
 
 # What other modules and the tests import from here. The view builders live in ui/views/ (one module per topic);
 # the names below stay importable from ui.bridge so that no importer has to change with the split.
@@ -232,6 +233,7 @@ class AppBridge(QObject):
     playFrameChanged = Signal()
     playCursorChanged = Signal()
     keepMediaChanged = Signal()
+    sightsChanged = Signal()  # "What is this?" on the Routes page (learning/sights.py) and the Learning page's line
     qualityChanged = Signal()
     aroundChanged = Signal()
     aroundAtChanged = Signal()
@@ -321,6 +323,16 @@ class AppBridge(QObject):
         self._check_geo: dict[str, Any] = {}
         self._keep_media = _f(app.settings.learn.keep_media_gb, 10.0)
         self._scan = ScanControl(app)  # live scan: gating + its worker (plain objects)
+        # "What is this?" (Routes page): plain objects only - the job's thread and the image provider never hold this
+        self._sights_job = SightsJob(app.knowledge, app.registry)
+        self.sight_pictures = SightPictures()
+        self._sights_want: tuple[str, int] | None = None  # the trial the page shows (asked again after a trial)
+        self._sights_rows: list[dict[str, Any]] = []  # the trial's picked pictures, with how they were picked
+        self._sights_map = ""
+        self._sights_seq = 0  # which "open" request is the newest
+        self._sights_off: set[str] = set()  # trials rejected on the page just now (written in the background)
+        self._sights_aspect = 0.5625
+        self._sights_detail = ""
         self._s: dict[str, Any] = {
             "mode": "idle",
             "link": {},
@@ -366,6 +378,8 @@ class AppBridge(QObject):
             "routes": {"state": "idle", "items": [], "waiting": 0, "detail": ""},
             "playback": {"state": "none", "key": ""},
             "playCursor": {},
+            "sights": sights_view("", "none", [], 0),
+            "sightsLine": "",
         }
         self._click_through = app.mode != "demo" and app.settings.ui.click_through
         self._ct = False  # effective click-through (see _update_click_through)
@@ -393,6 +407,7 @@ class AppBridge(QObject):
         self.refresh()
         if app.mode != "demo":
             self.refreshRoutes()  # the Routes page and its rail badge (file I/O: off the Qt thread)
+            self._sights_job.submit(kind="totals")  # the Learning page's line
 
     # ------------------------------------------------------------------ refresh
     def _set(self, key: str, value: Any, signal: Signal) -> None:  # type: ignore[valid-type]
@@ -459,6 +474,7 @@ class AppBridge(QObject):
             self._check_geo.clear()  # the placement check reads the routes' stops
             self._set("routes", routes, self.routesChanged)
         self._poll_playback(mode)
+        self._poll_sights()
         self._poll_proposals()
         self._refresh_after_digest(snap.learn.digest_state)
         self._set("link", link_view(snap), self.linkChanged)
@@ -910,6 +926,8 @@ class AppBridge(QObject):
     noted = Property("QVariantMap", lambda self: self._s["noted"], notify=notedChanged)
     routes = Property("QVariantMap", lambda self: self._s["routes"], notify=routesChanged)
     playback = Property("QVariantMap", lambda self: self._s["playback"], notify=playbackChanged)
+    sights = Property("QVariantMap", lambda self: self._s["sights"], notify=sightsChanged)
+    sightsLine = Property(str, lambda self: self._s["sightsLine"], notify=sightsChanged)
     playPos = Property(float, lambda self: self._play_pos, notify=playPosChanged)
     playing = Property(bool, lambda self: self._playing, notify=playStateChanged)
     playSpeed = Property(float, lambda self: self._play_speed, notify=playStateChanged)
@@ -1368,6 +1386,16 @@ class AppBridge(QObject):
             return
         knowledge = self._app.knowledge
         digest = getattr(self._app, "digest", None)
+        key = f"{session}#{int(trial)}"
+        if not on:
+            self._sights_off.discard(key)
+        else:
+            # its pictures leave the page with it, served and answerable no longer (asked again when it is used again)
+            self._sights_off.add(key)
+            if self._s["sights"]["key"] == key:
+                self._sights_seq += 1  # (a pick still running is not shown)
+                self._drop_sights()
+                self._show_sights(key, "none", [])
 
         def reject() -> None:
             from ..learning import placement
@@ -1377,6 +1405,115 @@ class AppBridge(QObject):
                 digest.request()  # the sections it was in are rebuilt in the background
 
         self._routes_job(reject, failed="Could not save that. Try again.")
+
+    # ---- "What is this?" (Routes page, learning/sights.py): picking and writing off the Qt thread, never in a trial
+    @Slot(str, int)
+    def openSights(self, session: str, trial: int) -> None:
+        """Pick the pictures to ask about for the page's trial. Nothing while a trial is loading or running (asked
+        again when it is over); a rejected trial is never asked."""
+        if not session:
+            self._sights_want = None
+            self._show_sights("", "none", [])
+            return
+        self._sights_want = (session, int(trial))
+        key = f"{session}#{int(trial)}"
+        if key in self._sights_off:
+            self._show_sights(key, "none", [])
+            return
+        if key == self._s["sights"]["key"] and self._s["sights"]["state"] in ("loading", "ready"):
+            return  # the page re-selects its trial whenever the list is read again: the questions hold still
+        if not self._play_allowed:
+            self._show_sights(key, "waiting", [])
+            return
+        self._sights_seq += 1
+        self._sights_detail = ""
+        self._drop_sights()  # picture names repeat from trial to trial: nothing of the last one is answerable now
+        self._show_sights(key, "loading", [])
+        self._sights_job.submit(kind="open", key=key, session=session, trial=int(trial), seq=self._sights_seq)
+
+    @Slot(str, str)
+    def answerSight(self, picture: str, what: str) -> None:
+        """The player's answer for one picture of the trial shown ("main_building" | "shack" | "neither" | "unsure").
+        Shown at once, written in the background; a write that fails puts the old answer back and says so."""
+        from ..learning.sights import WHATS
+
+        row = self._sight_row(picture)
+        if row is None or what not in WHATS or not self._play_allowed or not self._sights_ready():
+            return
+        session, trial = self._sights_want
+        before = row.get("what", "")
+        row["what"] = what
+        self._sights_detail = ""
+        self._show_sights(self._s["sights"]["key"], "ready", self._sights_rows)
+        self._sights_job.submit(
+            kind="answer", key=f"{session}#{trial}", session=session, trial=trial, picture=picture,
+            t_ns=int(row["t_ns"]), what=what, picked=str(row.get("picked") or "random"), map_id=self._sights_map,
+            before=before,
+        )  # fmt: skip
+
+    @Slot(str)
+    def takeBackSight(self, picture: str) -> None:
+        """Forget the answer for one picture: it is asked again."""
+        row = self._sight_row(picture)
+        if row is None or not row.get("what") or not self._play_allowed or not self._sights_ready():
+            return
+        session, trial = self._sights_want
+        before = row["what"]
+        row["what"] = ""
+        self._sights_detail = ""
+        self._show_sights(self._s["sights"]["key"], "ready", self._sights_rows)
+        self._sights_job.submit(kind="take_back", key=f"{session}#{trial}", session=session, trial=trial,
+                                picture=picture, before=before)  # fmt: skip
+
+    def _sights_ready(self) -> bool:
+        """The pictures on the page are the ones of the trial that was asked for (not the last trial's while the next
+        one's are picked)."""
+        want, shown = self._sights_want, self._s["sights"]
+        return want is not None and shown["state"] == "ready" and shown["key"] == f"{want[0]}#{want[1]}"
+
+    def _drop_sights(self) -> None:
+        """Nothing is offered any more: no picture is served and no answer taken."""
+        self._sights_rows = []
+        self.sight_pictures.clear()
+
+    def _sight_row(self, picture: str) -> dict[str, Any] | None:
+        return next((r for r in self._sights_rows if r.get("picture") == picture), None)
+
+    def _show_sights(self, key: str, state: str, rows: list[dict[str, Any]]) -> None:
+        view = sights_view(key, state, rows, self.sight_pictures.seq, detail=self._sights_detail,
+                           aspect=self._sights_aspect)  # fmt: skip
+        self._set("sights", view, self.sightsChanged)
+
+    def _poll_sights(self) -> None:
+        from ..learning.sights import totals_line
+
+        key = self._s["sights"]["key"]
+        if not self._play_allowed and self._s["sights"]["state"] != "waiting" and key:
+            # a trial began: nothing is asked (or shown) until it is over
+            self.sight_pictures.clear()
+            self._show_sights(key, "waiting", [])
+        elif self._play_allowed and self._s["sights"]["state"] == "waiting" and self._sights_want is not None:
+            self.openSights(*self._sights_want)
+        for res in self._sights_job.take():
+            if isinstance(res.get("totals"), dict):
+                self._set("sightsLine", totals_line(res["totals"]), self.sightsChanged)
+            kind = res.get("kind")
+            if kind == "open" and res.get("seq") == self._sights_seq and res.get("key") == key:
+                if not self._play_allowed:
+                    continue  # (it is asked again after the trial)
+                self._sights_rows = [dict(r) for r in res.get("rows") or []] if res.get("ok") else []
+                self._sights_map = str(res.get("map_id") or "")
+                self._sights_aspect = float(res.get("aspect") or 0.5625)
+                self.sight_pictures.offer(str(res.get("zip") or ""), [r["picture"] for r in self._sights_rows])
+                state = "ready" if self._sights_rows else "none"
+                self._sights_detail = "" if res.get("ok") else "Could not read this trial's pictures."
+                self._show_sights(key, state, self._sights_rows)
+            elif kind in ("answer", "take_back") and not res.get("ok") and res.get("key") == key:
+                row = self._sight_row(str(res.get("picture")))
+                if row is not None:
+                    row["what"] = res.get("before", "")
+                self._sights_detail = "Could not save that answer. Try again."
+                self._show_sights(key, "ready", self._sights_rows)
 
     # ---- the route editor (Routes page): one slot takes the edit, returns what to draw (docs/UI_DESIGN.md "Routes")
     @Slot(str, str, "QVariantMap", result="QVariantMap")
@@ -1587,6 +1724,8 @@ class AppBridge(QObject):
         # provider while the QML engine (torn down before the bridge) still uses it
         self._scan_provider = make_scan_provider(self._scan)
         engine.addImageProvider("scan", self._scan_provider)  # image://scan/<seq>
+        self._sight_provider = make_sight_provider(self.sight_pictures)  # the plain SightPictures, never the bridge
+        engine.addImageProvider("sights", self._sight_provider)  # image://sights/<seq>/<i>
         self._frame_provider = True
         self.playFrameChanged.emit()
 
@@ -1821,6 +1960,7 @@ class AppBridge(QObject):
             self._quit_fallback.stop()  # the loop has ended (or a test is done): never an exit() into another loop
         self._trial_player.close()
         self._scan.stop()  # the scan's worker and its memory
+        self._sights_job.stop()
         if self._save_timer.isActive():
             self._save_timer.stop()
             self._save_settings()

@@ -245,6 +245,12 @@
     "access": "Public",
     "kind": "Signal",
     "returns": "void",
+    "sig": "sightsChanged()"
+   },
+   {
+    "access": "Public",
+    "kind": "Signal",
+    "returns": "void",
     "sig": "qualityChanged()"
    },
    {
@@ -528,6 +534,24 @@
     "kind": "Slot",
     "returns": "void",
     "sig": "rejectRoute(QString,int,bool)"
+   },
+   {
+    "access": "Public",
+    "kind": "Slot",
+    "returns": "void",
+    "sig": "openSights(QString,int)"
+   },
+   {
+    "access": "Public",
+    "kind": "Slot",
+    "returns": "void",
+    "sig": "answerSight(QString,QString)"
+   },
+   {
+    "access": "Public",
+    "kind": "Slot",
+    "returns": "void",
+    "sig": "takeBackSight(QString)"
    },
    {
     "access": "Public",
@@ -1083,6 +1107,18 @@
     "type": "bool",
     "writable": false
    },
+   "sights": {
+    "constant": false,
+    "notify": "sightsChanged()",
+    "type": "QVariantMap",
+    "writable": false
+   },
+   "sightsLine": {
+    "constant": false,
+    "notify": "sightsChanged()",
+    "type": "QString",
+    "writable": false
+   },
    "terror": {
     "constant": false,
     "notify": "terrorChanged()",
@@ -1179,6 +1215,8 @@
    "scanSwitch": "990c23868b965814",
    "scanView": "7b2b5c2fbe7cb165",
    "showDashboardInMatch": "b5bea41b6c623f7c",
+   "sights": "073e1e130337120e",
+   "sightsLine": "3f8917e79dfdbddf",
    "terror": "7410be1a1dec3ea0",
    "trail": "4f53cda18c2baa0c",
    "underlay": "44136fa355b3678a"
@@ -1258,6 +1296,8 @@
    "scanSwitch": "990c23868b965814",
    "scanView": "7b2b5c2fbe7cb165",
    "showDashboardInMatch": "b5bea41b6c623f7c",
+   "sights": "073e1e130337120e",
+   "sightsLine": "3f8917e79dfdbddf",
    "terror": "7410be1a1dec3ea0",
    "trail": "4f53cda18c2baa0c",
    "underlay": "44136fa355b3678a"
@@ -1337,6 +1377,8 @@
    "scanSwitch": "990c23868b965814",
    "scanView": "7b2b5c2fbe7cb165",
    "showDashboardInMatch": "b5bea41b6c623f7c",
+   "sights": "073e1e130337120e",
+   "sightsLine": "3f8917e79dfdbddf",
    "terror": "2512cd5577c10e74",
    "trail": "e1a49f8bf7e02b35",
    "underlay": "44136fa355b3678a"
@@ -1416,6 +1458,8 @@
    "scanSwitch": "990c23868b965814",
    "scanView": "7b2b5c2fbe7cb165",
    "showDashboardInMatch": "b5bea41b6c623f7c",
+   "sights": "073e1e130337120e",
+   "sightsLine": "3f8917e79dfdbddf",
    "terror": "510a2cddf95bed2f",
    "trail": "3faa8b732eeda962",
    "underlay": "44136fa355b3678a"
@@ -1495,6 +1539,8 @@
    "scanSwitch": "990c23868b965814",
    "scanView": "7b2b5c2fbe7cb165",
    "showDashboardInMatch": "b5bea41b6c623f7c",
+   "sights": "073e1e130337120e",
+   "sightsLine": "3f8917e79dfdbddf",
    "terror": "7410be1a1dec3ea0",
    "trail": "4f53cda18c2baa0c",
    "underlay": "44136fa355b3678a"
@@ -1574,6 +1620,8 @@
    "scanSwitch": "990c23868b965814",
    "scanView": "7b2b5c2fbe7cb165",
    "showDashboardInMatch": "b5bea41b6c623f7c",
+   "sights": "073e1e130337120e",
+   "sightsLine": "3f8917e79dfdbddf",
    "terror": "7410be1a1dec3ea0",
    "trail": "9a74fe3b8a62dfe0",
    "underlay": "44136fa355b3678a"

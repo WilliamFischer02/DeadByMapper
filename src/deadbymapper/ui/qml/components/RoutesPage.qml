@@ -61,17 +61,30 @@ Item {
     readonly property bool dirty: ev.ok === true && ev.dirty === true
     readonly property var dirtyKeys: bridge.editDirty || []
 
+    // ---- "What is this?" (learning/sights.py, SightsCard): a few kept pictures of this trial to name, in their own
+    // collapsed card that only the player opens; never during a trial, never for a rejected trial, never while a
+    // question of "Help me place it" is open. Open, it takes the picture's place (the wide column), the map stays.
+    property bool sightsOpen: false
+    readonly property var sv: bridge.sights || ({})
+    readonly property bool sightsOffered: sel !== null && !rejected && !blind && gd.on !== true && bridge.playAllowed
+                                          && sv.key === sel.key && sv.state === "ready" && (sv.count || 0) > 0
+    readonly property bool sightsShown: sightsOffered && sightsOpen
+    onSightsShownChanged: if (sightsShown && bridge.playing) bridge.togglePlaying()
+    onSightsOfferedChanged: if (!sightsOffered) sightsOpen = false  // a trial, a rejection, a question: closed after it
+
     function open() {
-        if (!sel) { ev = ({}); evKey = ""; return }
+        if (!sel) { ev = ({}); evKey = ""; sightsOpen = false; bridge.openSights("", 0); return }
         if (sel.key !== evKey) {
             view = bridge.routeMap(sel.mapId)
             placer.sel = ""
             placer.guidePick = null
             placer.fit()
+            sightsOpen = false  // another trial: its pictures are offered, not opened
         }
         evKey = sel.key
         ev = bridge.routeEdit(sel.key, "open", sel)
         bridge.openPlayback(sel.session, sel.trial)
+        bridge.openSights(sel.session, sel.trial)
     }
     onSelChanged: open()
     function edit(op, args, isLater) {
@@ -415,30 +428,35 @@ Item {
             // what the wide column holds (docs/UI_DESIGN.md "Routes"): the MAP while a route is edited (it is the work;
             // a small picture is enough to recognise a place), the picture when asked ("Large picture", a click on
             // it), both alike while a question is open (the picture to recognise, the map to click)
-            readonly property string mode: page.blind || page.gd.on === true ? "guide" : page.bigPicture ? "picture" : "map"
+            readonly property string mode: page.blind || page.gd.on === true ? "guide" : page.sightsShown ? "sights"
+                                         : page.bigPicture ? "picture" : "map"
             readonly property int captionH: 16 + 6
             readonly property int leftMin: 340
             readonly property int mapW: !wide ? width
                 : mode === "guide" ? Math.floor((width - gap) / 2)
-                : mode === "picture" ? Math.max(260, Math.floor((width - gap) * 0.4))
+                : mode === "picture" || mode === "sights" ? Math.max(260, Math.floor((width - gap) * 0.4))
                 : Math.max(260, Math.min(width - gap - leftMin, mainH - captionH))
             readonly property int leftW: wide ? width - gap - mapW : width
             // the left column, top to bottom: guesses and page actions, the picture with its timeline (and the
             // moments while there is room), the selection's controls or the question, one line of words, save
             readonly property int topH: topRow.visible ? topRow.height + 8 : 0
+            // the pictures' card: a strip while closed (the playback keeps the rest), the picture's place while open
+            readonly property int sightsH: page.sightsOffered && !page.sightsShown ? sightsCard.headH + 8 : 0
             readonly property int panelH: panel.height > 0 ? panel.height + 8 : 0
             readonly property int bottomH: summary.height + 8 + actionsRow.height
             // stacked (a narrow window, the page scrolls): picture, map, controls - every height from the width
             readonly property int stackVideoH: Math.round(width * playback.aspect) + 32 + 8 + 44 + 10
             // from the width only (the card's height follows from it; the rows' own heights would make a loop): the
             // guesses (two lines), the picture, the map, room for the controls, the words and Save
-            readonly property int stackNeed: 72 + stackVideoH + 12 + width + captionH + 8 + 230
+            readonly property int stackNeed: 72 + (page.sightsShown ? sightsCard.naturalOpenH : stackVideoH + sightsH)
+                                             + 12 + width + captionH + 8 + 230
 
             // ---------------------------------------------------------- guesses and the page's own actions
             Flow {
                 id: topRow
                 objectName: "proposals"
                 visible: page.sel !== null && !page.rejected && !page.blind && page.ev.ok === true && page.ev.timed === true
+                         && !page.sightsShown
                 width: body.leftW
                 spacing: 4
                 // on a trial nobody placed, the main way in: two good points per piece bring a guess from ~40 m
@@ -528,16 +546,36 @@ Item {
                 }
             }
 
+            SightsCard {
+                id: sightsCard
+                visible: page.sightsOffered
+                y: body.topH
+                width: body.leftW
+                // open beside the map: its own height, at most what the column has (the picture shrinks first)
+                height: !page.sightsShown ? headH
+                    : body.wide ? Math.min(naturalOpenH, Math.max(headH + 160, body.mainH - y - body.bottomH - 8))
+                    : naturalOpenH
+                sv: page.sv
+                open: page.sightsShown
+                enabledLook: !page.busy
+                onToggled: {
+                    page.sightsOpen = !page.sightsOpen
+                    if (!page.sightsOpen) playback.forceActiveFocus()
+                }
+                onAnswered: (picture, what) => bridge.answerSight(picture, what)
+                onTookBack: (picture) => bridge.takeBackSight(picture)
+            }
+
             TrialPlayback {
                 id: playback
                 objectName: "trialPlayback"
-                visible: page.sel !== null
-                y: body.topH
+                visible: page.sel !== null && !page.sightsShown
+                y: body.topH + body.sightsH
                 width: body.leftW
                 // with the moments: all the height there is; without: the picture and its timeline, the question
                 // right under it (the guided mode), Save in the corner
                 readonly property int natural: Math.round(width * playback.aspect) + 32 + 8 + 44 + 10
-                readonly property int room: Math.max(184, body.mainH - body.topH - body.panelH - body.bottomH)
+                readonly property int room: Math.max(184, body.mainH - body.topH - body.sightsH - body.panelH - body.bottomH)
                 height: !body.wide ? body.stackVideoH : showList ? room : Math.min(room, natural)
                 pb: page.pbSel
                 showList: body.wide && body.mode === "map" && inspector.what === ""
@@ -559,7 +597,7 @@ Item {
                 id: mapCol
                 visible: page.sel !== null
                 x: body.wide ? body.leftW + body.gap : 0
-                y: body.wide ? 0 : playback.y + playback.height + 12
+                y: body.wide ? 0 : (page.sightsShown ? sightsCard.y + sightsCard.height : playback.y + playback.height) + 12
                 width: body.mapW
                 height: body.wide ? body.mainH : body.width + body.captionH
 
@@ -670,11 +708,12 @@ Item {
             // ---------------------------------------------------------- the selection's controls, or the question
             Item {
                 id: panel
-                visible: page.sel !== null
+                visible: page.sel !== null && !page.sightsShown
                 x: 0
                 y: body.wide ? playback.y + playback.height + 8 : mapCol.y + mapCol.height + 8
                 width: body.leftW
-                height: page.sel === null ? 0 : page.gd.on === true ? guide.implicitHeight : inspector.implicitHeight
+                height: page.sel === null || page.sightsShown ? 0
+                    : page.gd.on === true ? guide.implicitHeight : inspector.implicitHeight
                 RouteInspector {
                     id: inspector
                     objectName: "routeInspector"
@@ -715,7 +754,7 @@ Item {
                 id: summary
                 objectName: "placementSummary"
                 visible: page.sel !== null
-                y: panel.y + body.panelH
+                y: page.sightsShown && body.wide ? sightsCard.y + sightsCard.height + 8 : panel.y + body.panelH
                 width: body.leftW
                 height: Math.max(17, Math.min(implicitHeight, 52))
                 verticalAlignment: Text.AlignVCenter

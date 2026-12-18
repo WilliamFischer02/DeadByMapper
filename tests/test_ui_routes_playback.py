@@ -539,6 +539,12 @@ def live(monkeypatch):
 
     monkeypatch.setattr(app_mod.App, "_build_live", lambda self: None)
     app = app_mod.App("live", Settings())
+    # The digest is HELD, as by a trial: these tests write a session and its evidence BY HAND. A real digest of that
+    # drawn session (a worker process, started as soon as the service sees the folder) replaces the route with what it
+    # extracts from no video - nothing - under the page being tested; whether it came in time was a race (3-5 of 20
+    # route-editor tests, a different set each run, 2026-12-17). Held, the service still counts what is pending and
+    # says "waiting": the pages read that. A test that needs the digest's result writes it (``_review_like_...``).
+    app.digest.busy = lambda: True
     app.start()
     yield app
     app.stop()

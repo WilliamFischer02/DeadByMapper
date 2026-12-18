@@ -102,7 +102,7 @@ def test_a_generator_is_dragged_the_path_follows_and_it_is_saved(qt, live):  # n
         assert page.wait(lambda: save.property("enabledLook") is False)
         # ... and once the digest has looked at the stretch between the two, the page says what it found
         assert page.bridge.routes["items"][0]["reviewPending"] is True
-        assert page.js("page.reviewLine").startswith("Looking for why")
+        assert page.wait(lambda: page.js("page.reviewLine").startswith("Looking for why"))  # (the service was asked)
         _review_like_the_digest_does(live.knowledge, recordings_dir() / SID)
         page.bridge.refreshRoutes()
         assert page.wait(lambda: len(page.bridge.routes["items"][0]["reviews"]) == 1)

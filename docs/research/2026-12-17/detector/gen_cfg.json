@@ -1,0 +1,2 @@
+{"classes": ["generator"], "hi": {"generator": 0.20}, "lo": {"generator": 0.10},
+ "splits": {"train": "../train_ids.txt", "valid": "../val_ids.txt"}}

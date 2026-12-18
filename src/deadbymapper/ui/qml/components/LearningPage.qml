@@ -61,6 +61,26 @@ Item {
                 }
             }
 
+            // ---- what the player said kept pictures show (Routes, "Help it learn this map"; learning/sights.py):
+            // a count, never a promise of what it will do
+            Column {
+                objectName: "sightsLearned"
+                width: parent.width
+                spacing: 4
+                visible: (bridge.sightsLine || "") !== ""
+                Text { height: 16; verticalAlignment: Text.AlignVCenter; text: "BUILDINGS YOU NAMED"; color: theme.textMute; font.family: theme.font; font.pixelSize: 11; font.letterSpacing: 1.3; font.weight: Font.DemiBold }
+                Text {
+                    objectName: "sightsLine"
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                    text: bridge.sightsLine || ""
+                    color: theme.textDim
+                    font.family: theme.font
+                    font.pixelSize: 13
+                    lineHeight: 1.2
+                }
+            }
+
             // ---- footage budget: settings.learn.keep_media_gb, saved by the app
             Column {
                 objectName: "footageBudget"

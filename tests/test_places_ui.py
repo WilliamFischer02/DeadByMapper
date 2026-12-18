@@ -287,6 +287,8 @@ def live(monkeypatch):
 
     monkeypatch.setattr(app_mod.App, "_build_live", lambda self: None)
     app = app_mod.App("live", Settings())
+    # held: the session and its evidence are written by hand (test_ui_routes_playback.live)
+    app.digest.busy = lambda: True
     app.start()
     yield app
     app.stop()
