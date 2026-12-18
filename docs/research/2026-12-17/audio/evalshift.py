@@ -1,9 +1,7 @@
 # ruff: noqa
 """Evaluation control: the REAL detector's published cues matched against labels moved by U(20,60) s (random sign)."""
 
-import json
-import random
-import sys
+import json, random, sys
 from pathlib import Path
 
 SPECS = {

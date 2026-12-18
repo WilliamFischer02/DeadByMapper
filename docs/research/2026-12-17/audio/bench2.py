@@ -16,14 +16,8 @@ import os
 
 for _v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
     os.environ[_v] = "2"
-import argparse
-import ctypes
-import json
-import subprocess
-import sys
-import time
+import argparse, ctypes, json, subprocess, sys, time
 from pathlib import Path
-
 import numpy as np
 
 ap = argparse.ArgumentParser()
@@ -52,16 +46,16 @@ args = ap.parse_args()
 sys.path.insert(0, str(Path(args.repo) / "src"))
 ctypes.windll.kernel32.SetPriorityClass(ctypes.windll.kernel32.GetCurrentProcess(), 0x4000)
 os.environ["DBM_USER_DIR"] = str(Path(args.knowledge).parent)
-import dataclasses
-
 from deadbymapper.audio import cues as cuelib
-from deadbymapper.audio.training import audio16k, cue_moments, trial_spans
+from deadbymapper.audio.training import audio16k, cue_moments, trial_spans, timeline_of
 from deadbymapper.core.events import MatchState, MatchStateChanged, TrialCue
 from deadbymapper.learning.labels import manual_labels
 from deadbymapper.learning.learner import LearnerContext
 from deadbymapper.learning.learners.audio_cues import AudioCuesLearner, _Data
 from deadbymapper.learning.session import SessionData
 from deadbymapper.learning.store import KnowledgeStore
+
+import dataclasses
 
 MATCH_SPECS = dict(cuelib.CUE_SPECS)  # matching always uses today's windows
 if os.environ.get("HOOK_SEARCH"):
@@ -315,7 +309,7 @@ class _Store(KnowledgeStore):
 def train(train_sessions, shifted=None):
     guard()
     data = subset(train_sessions, shifted)
-    store = KnowledgeStore(SCR / "store")
+    store = KnowledgeStore(SCR / f"store_{os.getpid()}")
     ln = AudioCuesLearner()
     ln.held_out_quality = False
     ln._load = lambda ev, ctx, data=data: data  # the training subset, already loaded

@@ -3,10 +3,8 @@ import os
 
 for _v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
     os.environ[_v] = "2"
-import glob
-import importlib.util
-import sys
-
+import sys, glob, importlib.util
+from pathlib import Path
 import numpy as np
 
 repo, S = sys.argv[1], sys.argv[2]

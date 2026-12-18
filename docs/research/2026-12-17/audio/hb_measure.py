@@ -5,10 +5,8 @@ import os
 
 for _v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
     os.environ[_v] = "2"
-import json
-import sys
+import json, sys
 from pathlib import Path
-
 import numpy as np
 
 repo, kdir, out = sys.argv[1], sys.argv[2], sys.argv[3]

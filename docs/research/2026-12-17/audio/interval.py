@@ -2,8 +2,7 @@
 """Re-score generator / gates-powered cues against the HUD's BRACKET: a counter drop seen at reading t_l happened between the previous
 reading t_p (higher count) and t_l. A cue inside [t_p + search0 - 0.5, t_l + search1 + pattern + 1.5] matches that drop."""
 
-import json
-import sys
+import json, sys
 from pathlib import Path
 
 bench, kdir = sys.argv[1], sys.argv[2]

@@ -1,8 +1,7 @@
 # ruff: noqa
 """Post-hoc game-rule priors on the whole-trial bench output (causal: only HUD readings before the sound)."""
 
-import json
-import sys
+import json, sys
 from pathlib import Path
 
 bench, kdir, trials_dir = sys.argv[1], sys.argv[2], sys.argv[3]

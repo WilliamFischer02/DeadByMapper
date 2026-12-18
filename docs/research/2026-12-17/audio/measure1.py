@@ -10,14 +10,8 @@ import os
 
 for _v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
     os.environ[_v] = "2"
-import argparse
-import ctypes
-import json
-import subprocess
-import sys
-import time
+import argparse, ctypes, json, sys, time, subprocess
 from pathlib import Path
-
 import numpy as np
 
 ap = argparse.ArgumentParser()
@@ -34,6 +28,13 @@ from deadbymapper.core.events import TrialCue
 from deadbymapper.learning.learner import LearnerContext
 from deadbymapper.learning.learners import audio_cues as ac
 from deadbymapper.learning.store import KnowledgeStore
+import dataclasses
+
+if os.environ.get("HOOK_SEARCH"):
+    lo_, hi_ = (float(v) for v in os.environ["HOOK_SEARCH"].split(","))
+    cuelib.CUE_SPECS[TrialCue.SURVIVOR_HOOKED] = dataclasses.replace(
+        cuelib.CUE_SPECS[TrialCue.SURVIVOR_HOOKED], search=(lo_, hi_)
+    )
 
 
 def game_running() -> bool:

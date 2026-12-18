@@ -1,8 +1,7 @@
 # ruff: noqa
 """Whole-trial results against the publishing bar: det >= 50 %, precision >= 80 % with the rule-of-three upper FA bound."""
 
-import json
-import sys
+import json, sys
 
 CUES = ["generator_completed", "exit_gates_powered", "exit_gate_opened", "survivor_hooked", "survivor_sacrificed"]
 res = json.load(open(sys.argv[1]))

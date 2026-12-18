@@ -5,13 +5,7 @@ import os
 
 for _v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
     os.environ[_v] = "2"
-import argparse
-import cProfile
-import ctypes
-import json
-import pstats
-import sys
-import time
+import argparse, cProfile, json, pstats, sys, time, ctypes
 from pathlib import Path
 
 ap = argparse.ArgumentParser()
@@ -24,9 +18,9 @@ args = ap.parse_args()
 sys.path.insert(0, str(Path(args.repo) / "src"))
 k = ctypes.windll.kernel32
 k.SetPriorityClass(k.GetCurrentProcess(), 0x4000)
+from deadbymapper.learning.store import KnowledgeStore
 from deadbymapper.learning.learner import LearnerContext
 from deadbymapper.learning.learners.audio_cues import AudioCuesLearner
-from deadbymapper.learning.store import KnowledgeStore
 
 store = KnowledgeStore(Path(args.knowledge))
 ev = [e for e in store.evidence("audio_cues") if e["_session"] not in set(args.exclude)]
@@ -51,6 +45,35 @@ print(
             "items": len(ev),
             "sessions": len({e["_session"] for e in ev}),
         }
+    )
+)
+
+
+class PMC(ctypes.Structure):
+    _fields_ = [("cb", ctypes.c_ulong), ("PageFaultCount", ctypes.c_ulong)] + [
+        (n, ctypes.c_size_t)
+        for n in (
+            "PeakWorkingSetSize",
+            "WorkingSetSize",
+            "QuotaPeakPagedPoolUsage",
+            "QuotaPagedPoolUsage",
+            "QuotaPeakNonPagedPoolUsage",
+            "QuotaNonPagedPoolUsage",
+            "PagefileUsage",
+            "PeakPagefileUsage",
+        )
+    ]
+
+
+pmc = PMC()
+pmc.cb = ctypes.sizeof(PMC)
+_k = ctypes.windll.kernel32
+_k.GetCurrentProcess.restype = ctypes.c_void_p
+_k.K32GetProcessMemoryInfo.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ulong]
+_k.K32GetProcessMemoryInfo(_k.GetCurrentProcess(), ctypes.byref(pmc), pmc.cb)
+print(
+    json.dumps(
+        {"peak_private_mb": round(pmc.PeakPagefileUsage / 1e6), "peak_ws_mb": round(pmc.PeakWorkingSetSize / 1e6)}
     )
 )
 Path(args.out).write_text(json.dumps({"section": sec, "metrics": met}, sort_keys=True, indent=1))
