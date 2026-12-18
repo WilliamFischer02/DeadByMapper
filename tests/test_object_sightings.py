@@ -191,3 +191,28 @@ def test_the_section_counts_what_was_seen():
     assert k["sightings_by_class"] == {"generator": 2, "hook": 1} and k["maps"] == 2 and k["trials"] == 1
     assert ln.describe(k) == ["Objects seen in 1 trial: 2 generator, 1 hook"]
     assert ln.describe({}) == []
+
+
+def test_one_box_per_generator():
+    """The detector boxes a generator and its row of pistons; a second generator beside it stays."""
+    whole = (0, 0.9, [100.0, 100.0, 300.0, 300.0])
+    pistons = (0, 0.6, [120.0, 110.0, 280.0, 170.0])  # inside the whole one
+    twin = (0, 0.5, [105.0, 102.0, 298.0, 305.0])  # the same box again
+    other = (0, 0.4, [400.0, 100.0, 560.0, 300.0])
+    hook = (1, 0.7, [120.0, 110.0, 280.0, 170.0])  # another class may overlap
+    got = osl.suppress_overlaps([pistons, whole, twin, other, hook])
+    assert got == [whole, hook, other]
+
+
+def test_columns_past_the_classes_are_never_a_class(tmp_path, monkeypatch):
+    class Spare(FakeNet):
+        def run(self, x):
+            boxes, logits = super().run(x)
+            spare = np.full((1, 3, 2), 9.0, np.float32)  # "ignore" and the spare column: always high
+            return [boxes, np.concatenate([logits, spare], -1)]
+
+    store = KnowledgeStore(tmp_path / "k")
+    pics = _pictures(store, "s1", 2)
+    monkeypatch.setattr(osl, "load_detector", lambda root=None: osl.Detector(Spare(_card())))
+    items = osl.ObjectSightingsLearner().extract(SimpleNamespace(id="s1"), _ctx(store, [pics]))
+    assert [i["cls"] for i in items if i["kind"] == "sighting"] == ["generator", "generator"]

@@ -49,6 +49,7 @@ HUD = (
     (0.00, 0.00, 0.30, 0.12),  # objective, generator counter
 )
 INSIDE = 0.7
+SAME_IOU, NESTED = 0.5, 0.8
 
 
 def content_box(w: int, h: int) -> tuple[float, float, float, float]:
@@ -110,6 +111,31 @@ def decode(
     return out
 
 
+def _overlap(a: Sequence[float], b: Sequence[float]) -> tuple[float, float]:
+    """(IoU, intersection / the smaller box's area) of two pixel boxes."""
+    ix = max(0.0, min(a[2], b[2]) - max(a[0], b[0]))
+    iy = max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+    inter = ix * iy
+    aa, ab = (a[2] - a[0]) * (a[3] - a[1]), (b[2] - b[0]) * (b[3] - b[1])
+    return inter / max(1e-9, aa + ab - inter), inter / max(1e-9, min(aa, ab))
+
+
+def _distinct(a: Sequence[float], b: Sequence[float]) -> bool:
+    iou, nested = _overlap(a, b)
+    return iou <= SAME_IOU and nested <= NESTED
+
+
+def suppress_overlaps(found: list[tuple[int, float, list[float]]]) -> list[tuple[int, float, list[float]]]:
+    """One box per object: a box of the same class that overlaps a better one (IoU > ``SAME_IOU``) or lies inside it /
+    holds it (``NESTED`` of the smaller one) goes. The detector boxes a generator AND its row of pistons: on the
+    held-out maps 615 of 1 142 boxes were such second boxes."""
+    kept: list[tuple[int, float, list[float]]] = []
+    for c, s, b in sorted(found, key=lambda f: -f[1]):
+        if all(k[0] != c or _distinct(k[2], b) for k in kept):
+            kept.append((c, s, b))
+    return kept
+
+
 class Detector:
     """A loaded detector and what its card says about it."""
 
@@ -133,8 +159,10 @@ class Detector:
     def detect(self, img_bgr: np.ndarray) -> list[tuple[str, float, list[float]]]:
         h, w = img_bgr.shape[:2]
         boxes, logits = self.net.run(preprocess(img_bgr, self.size, self.mean, self.std))[:2]
-        found = decode(boxes[0], logits[0], w, h, self.thresholds)
-        return [(self.classes[c], s, b) for c, s, b in found if not screen_furniture(b, w, h)][:MAX_PER_PICTURE]
+        # (columns past the card's classes - the training's "ignore" and the model's spare - are never a class)
+        found = decode(boxes[0], np.asarray(logits[0])[:, : len(self.classes)], w, h, self.thresholds)
+        found = suppress_overlaps([f for f in found if not screen_furniture(f[2], w, h)])
+        return [(self.classes[c], s, b) for c, s, b in found][:MAX_PER_PICTURE]
 
 
 def load_detector(root: Path | None = None) -> Detector | None:
