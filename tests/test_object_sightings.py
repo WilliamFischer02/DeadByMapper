@@ -107,7 +107,7 @@ def test_one_item_per_sighting_and_one_per_trial(tmp_path, monkeypatch):
     store = KnowledgeStore(tmp_path / "k")
     pics = _pictures(store, "s1", 20)
     net = FakeNet(_card())
-    monkeypatch.setattr(osl, "load_detector", lambda root=None: osl.Detector(net))
+    monkeypatch.setattr(osl, "load_detector", lambda root=None, gpu=False: osl.Detector(net))
     checks: list[int] = []
     ctx = _ctx(store, [pics], wait=lambda: checks.append(1))
     items = osl.ObjectSightingsLearner().extract(SimpleNamespace(id="s1"), ctx)
@@ -124,7 +124,7 @@ def test_one_item_per_sighting_and_one_per_trial(tmp_path, monkeypatch):
 def test_it_yields_to_a_trial(tmp_path, monkeypatch):
     store = KnowledgeStore(tmp_path / "k")
     pics = _pictures(store, "s1", 20)
-    monkeypatch.setattr(osl, "load_detector", lambda root=None: osl.Detector(FakeNet(_card())))
+    monkeypatch.setattr(osl, "load_detector", lambda root=None, gpu=False: osl.Detector(FakeNet(_card())))
     calls = {"n": 0}
 
     def stop() -> bool:
@@ -213,6 +213,72 @@ def test_columns_past_the_classes_are_never_a_class(tmp_path, monkeypatch):
 
     store = KnowledgeStore(tmp_path / "k")
     pics = _pictures(store, "s1", 2)
-    monkeypatch.setattr(osl, "load_detector", lambda root=None: osl.Detector(Spare(_card())))
+    monkeypatch.setattr(osl, "load_detector", lambda root=None, gpu=False: osl.Detector(Spare(_card())))
     items = osl.ObjectSightingsLearner().extract(SimpleNamespace(id="s1"), _ctx(store, [pics]))
     assert [i["cls"] for i in items if i["kind"] == "sighting"] == ["generator", "generator"]
+
+
+# --------------------------------------------------------------------------- the graphics card and the pause
+def test_a_short_wait_keeps_the_model_and_a_long_one_lets_go_of_it(tmp_path, monkeypatch):
+    """The worker pauses while a trial loads or runs: the model (its video memory) must not be held through that."""
+    import gc
+    import time
+    import weakref
+
+    store = KnowledgeStore(tmp_path / "k")
+    pics = _pictures(store, "s1", 24)
+    loaded: list[weakref.ref] = []
+
+    def load(root=None, gpu=False):
+        det = osl.Detector(FakeNet(_card()))
+        loaded.append(weakref.ref(det))
+        return det
+
+    monkeypatch.setattr(osl, "load_detector", load)
+    alive_in_pause: list[bool] = []
+    calls = {"n": 0}
+
+    def wait() -> None:
+        calls["n"] += 1
+        if calls["n"] == 3:  # the game needs the machine: a long pause
+            time.sleep(osl.PAUSE_GRACE_S + 0.4)
+            gc.collect()
+            alive_in_pause.append(loaded[0]() is not None)
+
+    items = osl.ObjectSightingsLearner().extract(SimpleNamespace(id="s1"), _ctx(store, [pics], wait=wait))
+    (scan,) = [i for i in items if i["kind"] == "scan"]
+    assert scan["pictures"] == 24 and scan["sightings"] == 24
+    assert alive_in_pause == [False]  # let go before the pause ended
+    assert len(loaded) == 2  # opened again afterwards, once
+    gc.collect()
+    assert all(r() is None for r in loaded)  # and nothing is held after the session
+
+
+def test_without_a_pause_the_model_is_opened_once(tmp_path, monkeypatch):
+    store = KnowledgeStore(tmp_path / "k")
+    pics = _pictures(store, "s1", 24)
+    opened: list[bool] = []
+
+    def load(root=None, gpu=False):
+        opened.append(gpu)
+        return osl.Detector(FakeNet(_card()))
+
+    monkeypatch.setattr(osl, "load_detector", load)
+    osl.ObjectSightingsLearner().extract(SimpleNamespace(id="s1"), _ctx(store, [pics]))
+    assert opened == [True]  # it asks for the graphics card
+
+
+def test_the_cpu_is_the_fallback(monkeypatch):
+    from deadbymapper import nets
+
+    asked: list[bool] = []
+
+    def open_net(name, *, threads=2, gpu=False, root=None):
+        asked.append(gpu)
+        return None if gpu else SimpleNamespace(card=_card(), provider="CPUExecutionProvider")
+
+    monkeypatch.setattr(nets, "open_net", open_net)
+    det = osl.load_detector(None, gpu=True)
+    assert det is not None and asked == [True, False] and det.net.provider == "CPUExecutionProvider"
+    asked.clear()
+    assert osl.load_detector(None) is not None and asked == [False]

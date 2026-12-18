@@ -11,6 +11,11 @@ the killer, another survivor and the player's own character are not classes, and
 model says. A class is emitted only if the model's card lists it under ``ship`` (the lane's held-out bar: precision
 >= 80 % at recall >= 50 % on maps the model never saw).
 
+The model runs on the graphics card when DirectML can load it (about 16 ms a picture against 550 ms on two cores),
+otherwise on two CPU cores. The worker PAUSES while a trial loads or runs, and a paused session must not sit on video
+memory: the model is opened per session, and whenever a checkpoint waits longer than ``PAUSE_GRACE_S`` (the game needs
+the machine) it is let go before the wait and opened again after it (``_GpuHold``).
+
 No model installed (or not allowed, or no ``onnxruntime``): nothing to do. ``input_stamp`` is the installed model's
 name, version and hash, so installing a model (or a better one) makes exactly this learner due again, for the sessions
 whose pictures are still there; without one no session is pending for it.
@@ -21,7 +26,9 @@ in the owner's digest), pinned by a test. Nothing reads these items yet; nothing
 
 from __future__ import annotations
 
+import gc
 import logging
+import threading
 import time
 from collections.abc import Sequence
 from pathlib import Path
@@ -29,7 +36,7 @@ from typing import Any
 
 import numpy as np
 
-from ..learner import LearnerContext
+from ..learner import DigestInterrupted, LearnerContext
 from ..session import SessionData
 from ..store import KnowledgeStore
 
@@ -49,6 +56,7 @@ HUD = (
     (0.00, 0.00, 0.30, 0.12),  # objective, generator counter
 )
 INSIDE = 0.7
+PAUSE_GRACE_S = 0.25  # a checkpoint that waits longer than this lets go of the model (and of the video memory)
 SAME_IOU, NESTED = 0.5, 0.8
 
 
@@ -165,23 +173,77 @@ class Detector:
         return [(self.classes[c], s, b) for c, s, b in found][:MAX_PER_PICTURE]
 
 
-def load_detector(root: Path | None = None) -> Detector | None:
+def load_detector(root: Path | None = None, gpu: bool = False) -> Detector | None:
+    """The installed detector, or None. ``gpu`` asks for DirectML; a model DirectML will not load runs on the CPU."""
     from ...nets import open_net
 
-    net = open_net(MODEL, threads=2, root=root)
+    net = open_net(MODEL, threads=2, gpu=True, root=root) if gpu else None
+    if net is None:
+        net = open_net(MODEL, threads=2, root=root)
     if net is None:
         return None
     det = Detector(net)
     return det if det.classes and det.ships_anything else None
 
 
+class _GpuHold:
+    """The detector of one session, held only while work goes on.
+
+    ``checkpoint`` runs the context's wait on a helper thread: a wait that returns within ``PAUSE_GRACE_S`` changes
+    nothing; a longer one means the game needs the machine, and the model is dropped BEFORE the wait goes on (the
+    pause can last a whole trial), then opened again when work resumes. ``close`` drops it for good."""
+
+    def __init__(self, root: Path | None, gpu: bool) -> None:
+        self.root, self.gpu = root, gpu
+        self.det: Detector | None = None  # the only reference: nothing else may keep the model alive over a pause
+        self.releases = 0
+        self.provider = self.tag = ""
+
+    def ready(self) -> bool:
+        if self.det is None:
+            self.det = load_detector(self.root, self.gpu)
+            if self.det is not None:
+                self.provider = str(getattr(self.det.net, "provider", ""))
+                self.tag = self.det.tag
+        return self.det is not None
+
+    def detect(self, img_bgr: np.ndarray) -> list[tuple[str, float, list[float]]]:
+        if not self.ready():  # it loaded before a pause and will not now: the session stays pending
+            raise DigestInterrupted
+        assert self.det is not None
+        return self.det.detect(img_bgr)
+
+    def close(self) -> None:
+        if self.det is not None:
+            self.det = None
+            gc.collect()  # the session's device memory goes with its last reference
+
+    def checkpoint(self, ctx: LearnerContext) -> None:
+        if self.det is not None:
+            done = threading.Event()
+
+            def waiting() -> None:
+                try:
+                    ctx.wait()
+                finally:
+                    done.set()
+
+            threading.Thread(target=waiting, name="sightings-wait", daemon=True).start()
+            if not done.wait(PAUSE_GRACE_S):
+                self.close()
+                self.releases += 1
+                done.wait()
+        ctx.checkpoint()  # (waits again only if the pause came back; raises when the digest must stop)
+
+
 class ObjectSightingsLearner:
     name = NAME
     title = "Objects seen"
-    version = 1
+    version = 2  # 2: the graphics card when it can; ``provider`` in the scan item
     requires: tuple[str, ...] = ("trial_pictures",)
     needs_media = False  # it reads the kept pictures, not the video
     models_root: Path | None = None  # tests point it elsewhere; None = the user's folder
+    use_gpu = True  # DirectML when it loads the model, else two CPU cores
 
     def input_stamp(self, store: KnowledgeStore, session_id: str) -> str:
         from ...nets import find
@@ -191,13 +253,23 @@ class ObjectSightingsLearner:
 
     def extract(self, session: SessionData, ctx: LearnerContext) -> list[dict[str, Any]]:
         from .trial_pictures import NAME as PICTURES
-        from .trial_pictures import iter_pictures
 
         kept = [e for e in ctx.evidence_of(PICTURES) if e.get("kind") == "pictures" and e.get("n") and e.get("file")]
         if not kept:
             return []
-        det = load_detector(self.models_root)
-        if det is None:
+        hold = _GpuHold(self.models_root, self.use_gpu)
+        try:
+            return self._scan(session, ctx, kept, hold)
+        finally:
+            hold.close()
+
+    def _scan(
+        self, session: SessionData, ctx: LearnerContext, kept: list[dict[str, Any]], hold: _GpuHold
+    ) -> list[dict[str, Any]]:
+        from .trial_pictures import NAME as PICTURES
+        from .trial_pictures import iter_pictures
+
+        if not hold.ready():
             log.info("object sightings: no usable detector, nothing done for %s", session.id)
             return []
         folder = ctx.store.evidence_dir(PICTURES, session.id)
@@ -208,10 +280,10 @@ class ObjectSightingsLearner:
                 continue
             trial, map_id = int(e.get("trial", 0)), str(e.get("map_id") or "")
             n, found, spent = 0, 0, 0.0
-            ctx.checkpoint()
+            hold.checkpoint(ctx)
             for t_s, img in iter_pictures(path):
                 t0 = time.perf_counter()
-                hits = det.detect(img)
+                hits = hold.detect(img)
                 spent += time.perf_counter() - t0
                 h, w = img.shape[:2]
                 for cls, score, (x0, y0, x1, y1) in hits:
@@ -224,13 +296,13 @@ class ObjectSightingsLearner:
                             "cls": cls,
                             "box": [round(x0 / w, 4), round(y0 / h, 4), round(x1 / w, 4), round(y1 / h, 4)],
                             "score": round(score, 3),
-                            "model": det.tag,
+                            "model": hold.tag,
                         }
                     )
                 found += len(hits)
                 n += 1
                 if n % CHECK_EVERY == 0:
-                    ctx.checkpoint()
+                    hold.checkpoint(ctx)
             items.append(
                 {
                     "kind": "scan",
@@ -238,7 +310,8 @@ class ObjectSightingsLearner:
                     "map_id": map_id,
                     "pictures": n,
                     "sightings": found,
-                    "model": det.tag,
+                    "model": hold.tag,
+                    "provider": hold.provider,
                     "ms_per_picture": round(1000.0 * spent / max(1, n), 1),
                 }
             )
