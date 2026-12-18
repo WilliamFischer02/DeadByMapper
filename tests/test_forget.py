@@ -516,7 +516,9 @@ def test_the_service_waits_while_the_folder_is_held_and_never_counts_it(tmp_path
     know, control, root = tmp_path / "know", tmp_path / "run", tmp_path / "rec"
     a = make_session(root, "2026-01-01_000000", media=False)
     store = KnowledgeStore(know)
-    svc = LearnService(EventBus(synchronous=True), ManualClock(), store=store, root=root, isolate=True, control=control)
+    svc = LearnService(
+        EventBus(synchronous=True), ManualClock(), store=store, root=root, isolate=True, control=control, poll_s=0.01
+    )
     with knowledge_lock(control) as got:  # a forget runs
         assert got
         for _ in range(4):  # more than MAX_WORKER_TRIES
@@ -524,5 +526,163 @@ def test_the_service_waits_while_the_folder_is_held_and_never_counts_it(tmp_path
             assert svc.view().state == "waiting"
         assert not svc._failed and not svc._gave_up and not svc._owed_failed
         assert a.name not in store.ledger()["sessions"]
+    svc._held_until = 0.0  # (past the back-off)
     assert svc.step() is True
     assert a.name in store.ledger()["sessions"]
+
+
+# ---- review of m21, second pass: S-A (the app's housekeeping), N-a, N-c
+
+MENU, PLAYED = "2026-01-01_000000", "2026-01-02_000000"
+
+
+def _menu_and_played(tmp_path: Path) -> tuple[KnowledgeStore, Path, list[Any], Path, Path]:
+    from test_learning_core import SessionsLearner, TimelineStub
+
+    store, root = KnowledgeStore(tmp_path / "know"), tmp_path / "rec"
+    learners: list[Any] = [TimelineStub(), SessionsLearner()]
+    menu, played = make_session(root, MENU, trial=False), make_session(root, PLAYED)
+    for d in (menu, played):
+        assert dg.digest_session(d, store, learners).ok
+    assert [s.session for s in dg.empty_sessions(store, learners, root)] == [MENU]
+    return store, root, learners, menu, played
+
+
+@pytest.mark.parametrize("who", ["another session", "the discarded session itself"])
+def test_a_forget_between_discards_read_and_its_write_stays_forgotten(tmp_path, monkeypatch, who):
+    """The tidy pass read the ledger, deleted folders for seconds and wrote back the copy it read: a forget in between
+    came back (its entry, the old ``aggregate_pending``) - or, for the session it was deleting, a KeyError ("Learning
+    paused"). It now writes only its own keys, into the ledger as it is then, and never makes an entry."""
+    store, root, learners, menu, played = _menu_and_played(tmp_path)
+    target = played if who == "another session" else menu
+    forgot: list[dg.Forgotten] = []
+    real = dg.shutil.rmtree
+
+    def rmtree(path: Any, *a: Any, **k: Any) -> None:
+        real(path, *a, **k)
+        if Path(path) == menu and not forgot:  # between the read (empty_sessions) and the write
+            forgot.append(dg.forget_session(store, target.name, root, learners=learners))
+
+    with monkeypatch.context() as mp:
+        mp.setattr(dg.shutil, "rmtree", rmtree)
+        gone = dg.discard_empty_sessions(store, learners, root)  # no KeyError
+    assert [s.session for s in gone] == [MENU] and forgot and forgot[0].done and forgot[0].owed
+    led = store.ledger()
+    assert target.name not in led["sessions"]  # not put back
+    assert set(forgot[0].owed) <= set(dg.aggregates_owed(store))  # what it fed is still owed
+    if who == "another session":
+        assert led["sessions"][MENU]["discarded"] == "nothing was played" and led["sessions"][MENU]["media"] is False
+
+
+def test_a_forget_between_prunes_read_and_its_write_stays_forgotten(tmp_path, monkeypatch):
+    store, root, ln, a, b = _two(tmp_path, reject_a=False)
+    forgot: list[dg.Forgotten] = []
+    real = dg.prune_order
+
+    def order(sessions: list[Path], st: KnowledgeStore) -> list[Path]:
+        out = real(sessions, st)  # (the ledger was read just before)
+        forgot.append(dg.forget_session(store, a.name, root, learners=[ln]))
+        return out
+
+    with monkeypatch.context() as mp:
+        mp.setattr(dg, "prune_order", order)
+        assert dg.prune_media(store, 0.0, [ln], root) == [b.name]
+    assert forgot[0].done
+    led = store.ledger()
+    assert a.name not in led["sessions"] and led["sessions"][b.name]["media"] is False
+    assert "bright" in dg.aggregates_owed(store)
+
+
+def _service(store: KnowledgeStore, root: Path, learners: list[Any], control: Path, **kw: Any) -> Any:
+    from deadbymapper.core.bus import EventBus
+    from deadbymapper.core.clock import ManualClock
+    from deadbymapper.learning.service import LearnService
+
+    bus = EventBus(synchronous=True)
+    return LearnService(bus, ManualClock(), store=store, learners=learners, root=root, control=control, **kw), bus
+
+
+def test_the_services_housekeeping_holds_the_lock_and_waits_while_another_holds_it(tmp_path):
+    """Housekeeping after a digest finds the lock held (a forget that just started): nothing pruned, nothing tidied,
+    nothing counted; "waiting"; done at the next poll once the folder is free."""
+    import contextlib
+
+    from deadbymapper.learning.service import HELD
+
+    store, root, learners, menu, played = _menu_and_played(tmp_path)
+    control = tmp_path / "run"
+    c = make_session(root, "2026-01-03_000000")
+    svc, _bus = _service(store, root, learners, control, keep_media_gb=0.0, poll_s=0.01)
+    held = contextlib.ExitStack()
+    grabbed: list[bool] = []
+    real = type(learners[1]).aggregate
+
+    def grab(self: Any, evidence: list[dict[str, Any]], ctx: Any) -> dict[str, Any]:
+        if not grabbed:  # a forget takes the folder while this digest finishes
+            grabbed.append(held.enter_context(knowledge_lock(control)))
+            assert grabbed[0]
+        return real(self, evidence, ctx)
+
+    learners[1].aggregate = grab.__get__(learners[1])
+    assert svc.step() is True  # the digest itself is done ...
+    assert c.name in store.ledger()["sessions"]
+    assert menu.exists() and list(c.glob("*.mp4"))  # ... its housekeeping is not: nothing tidied, nothing pruned
+    assert svc._housekeeping_due and svc.view().state == "waiting" and svc.view().detail == HELD
+    assert not svc._failed and not svc._gave_up and not svc._owed_failed
+    assert svc.step() is False and menu.exists()  # still held: waits, counts nothing
+    held.close()
+    time.sleep(0.1)  # (past the back-off)
+    assert svc.step() is False  # nothing pending: the housekeeping that was due
+    assert not menu.exists() and not list(c.glob("*.mp4")) and not svc._housekeeping_due
+    assert svc.view().state == "idle"
+
+
+def test_the_service_probes_before_it_starts_a_worker_and_backs_off(tmp_path):
+    """A stale holder (a long rebuild by hand, a frozen console) must not cost a worker exe every five seconds: no
+    worker while it is held, the look-again interval doubles up to a minute, the health line says why once."""
+    from deadbymapper.core.events import ServiceHealth
+    from deadbymapper.learning import service as svc_mod
+
+    know, control, root = tmp_path / "know", tmp_path / "run", tmp_path / "rec"
+    make_session(root, "2026-01-01_000000", media=False)
+    svc, bus = _service(KnowledgeStore(know), root, dg.default_learners(), control, isolate=True, poll_s=0.01)
+    spawned: list[list[str]] = []
+    svc._spawn = lambda args: spawned.append(args) or (_ for _ in ()).throw(AssertionError("no worker while held"))
+    said: list[str] = []
+    bus.subscribe(ServiceHealth, lambda e: said.append(e.detail) if e.detail == svc_mod.HELD else None)
+    backoffs = []
+    with knowledge_lock(control) as got:
+        assert got
+        for _ in range(16):
+            svc._held_until = 0.0  # (as if each back-off had run out)
+            assert svc.step() is False
+            backoffs.append(svc._held_backoff)
+        assert svc.view().state == "waiting" and svc.view().detail == svc_mod.HELD
+    assert spawned == [] and said == [svc_mod.HELD]  # said once
+    assert backoffs[:3] == [0.01, 0.02, 0.04] and backoffs[-1] == svc_mod.HELD_BACKOFF_MAX_S
+    assert svc.step() is False  # inside the back-off: not even probed
+    svc._held_until = 0.0
+    svc._spawn = lambda args: spawned.append(args) or _spawn_worker_args(args)
+    assert svc.step() is True and len(spawned) == 1 and svc._held_backoff == 0.0
+
+
+def _spawn_worker_args(args: list[str]) -> Any:
+    from deadbymapper.learning import worker as wk
+
+    return wk.spawn(args)
+
+
+def test_a_file_named_like_the_session_is_not_deleted(tmp_path):
+    """N-a: step 5 deleted what ``exists()`` - a FILE of that name too, which the dry run did not list."""
+    store, root, ln, a, b = _two(tmp_path, reject_a=False)
+    stray = root / "2026-01-05_000000"
+    stray.write_text("not a session", encoding="utf-8")
+    res = dg.forget_session(store, stray.name, root, learners=[ln])
+    assert res.why == "unknown" and stray.is_file()
+    led = store.ledger()
+    led["sessions"][stray.name] = {"learn": True}  # the ledger knows the id, a file sits where its folder was
+    store.write_ledger(led)
+    dry = dg.forget_session(store, stray.name, root, learners=[ln], apply=False)
+    assert str(stray) not in dry.removed
+    assert dg.forget_session(store, stray.name, root, learners=[ln]).done
+    assert stray.is_file() and stray.read_text(encoding="utf-8") == "not a session"

@@ -850,6 +850,22 @@ def _finish_prune(d: Path) -> None:
             log.info("left-over %s is still in use", p.name)
 
 
+def _mark_sessions(store: KnowledgeStore, marks: dict[str, dict[str, Any]]) -> list[str]:
+    """Write only these keys of these sessions' ledger entries, into a ledger read NOW (not the copy read seconds
+    earlier). An entry that vanished meanwhile (``forget_session`` took the session out) is skipped, never made again:
+    nothing here inserts a session key. Returns the sessions marked. (Review of m21, S-A: a housekeeping pass that
+    wrote back its old copy put a forgotten session and the old ``aggregate_pending`` back.)"""
+    if not marks:
+        return []
+    led = store.ledger()
+    done = [sid for sid in marks if isinstance(led["sessions"].get(sid), dict)]
+    for sid in done:
+        led["sessions"][sid].update(marks[sid])
+    if done:
+        store.write_ledger(led)
+    return done
+
+
 def prune_media(
     store: KnowledgeStore,
     keep_gb: float,
@@ -912,8 +928,6 @@ def prune_media(
             except OSError:  # (it carries the prune suffix: no learner takes it for media; swept next time)
                 log.info("could not delete %s yet", aside.name)
         pruned.append(d.name)
-        if d.name in ledger["sessions"]:
-            ledger["sessions"][d.name]["media"] = False  # informational: readers ask the disk (_has_media)
         return freed
 
     order = prune_order([d for d in sessions if _has_media(d)], store)
@@ -938,9 +952,8 @@ def prune_media(
                 continue
             log.warning("raw media over the hard ceiling: dropping undigested session %s", d.name)
             total -= drop(d)
-    finally:
-        if pruned:  # whatever went IS gone, also when a later session raised
-            store.write_ledger(ledger)
+    finally:  # whatever went IS gone, also when a later session raised; informational (readers ask the disk)
+        _mark_sessions(store, {sid: {"media": False} for sid in pruned})
     return pruned
 
 
@@ -1079,7 +1092,6 @@ def discard_empty_sessions(
     found = empty_sessions(store, learners, root, protect=protect)
     if not found:
         return found
-    ledger = store.ledger()
     gone: list[EmptySession] = []
     for s in found:
         try:
@@ -1087,7 +1099,6 @@ def discard_empty_sessions(
         except OSError:
             log.warning("could not remove the empty session %s", s.session, exc_info=True)
             continue
-        ledger["sessions"][s.session].update({"media": False, "discarded": "nothing was played"})
         gone.append(s)
         log.info(
             "removed session %s: nothing was played in it (%.0f MB, %.0f min)",
@@ -1095,8 +1106,8 @@ def discard_empty_sessions(
             s.bytes / 1e6,
             s.duration_s / 60,
         )
-    if gone:
-        store.write_ledger(ledger)
+    # only the keys changed, into the ledger as it is NOW: a session forgotten meanwhile stays forgotten
+    _mark_sessions(store, {s.session: {"media": False, "discarded": "nothing was played"} for s in gone})
     return gone
 
 
@@ -1228,9 +1239,9 @@ def forget_session(
         return dry  # (a typo or a prefix of a real id: not even the lock file is touched)
     if control is None:
         return _forget(store, session, root, learners, apply=True, step=_step)
-    from .lock import knowledge_lock
+    from .lock import LOCK_WAIT_S, knowledge_lock
 
-    with knowledge_lock(control) as got:
+    with knowledge_lock(control, wait_s=LOCK_WAIT_S) as got:  # (a probe holds it for an instant)
         if not got:
             return Forgotten(session, False, why="a digest runs")
         return _forget(store, session, root, learners, apply=True, step=_step)
@@ -1303,7 +1314,7 @@ def _forget(
             rejected.drop_session(store, session)
         step("rejections")
         # 5. the recording folder
-        if folder.exists():
+        if folder.is_dir():  # (as listed: a FILE of that name is no session and is not deleted)
             _remove(folder, root, session)
         step("folder")
         # 6. done: the note goes last

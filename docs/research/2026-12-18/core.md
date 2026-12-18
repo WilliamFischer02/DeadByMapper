@@ -122,3 +122,16 @@ of the counter; a counter held open this instant stamps nothing.
 Also: the middle of step 2 is a step of its own in the "ended at any step" test; a real open handle on an evidence file
 and on a file in the recording folder (Windows) gives "busy", the session stays out of every digest, `status` lists
 it, and the next call finishes it.
+
+## 6. Re-check of m21 (APPROVE WITH NITS): S-A, N-a, N-c, N-b
+**S-A** The app's housekeeping wrote the ledger without the lock, read-then-write over seconds: a forget in between
+was undone (its entry and the old `aggregate_pending` put back) or raised a KeyError. Now `LearnService._housekeep`
+runs prune / tidy / compress / thin under `knowledge_lock(control, 0)`; held -> nothing done, `_housekeeping_due`,
+"waiting", the next poll. AND `prune_media` / `discard_empty_sessions` write through `_mark_sessions`: re-read the
+ledger right before the write, update only the keys they changed, only in entries that still exist - nothing inserts
+a session key, so no entry can come back (chosen over a per-session merge of the old copy: the old copy is never
+written at all). `compress_pruned_events` and `thin_pictures` never write the ledger. The worker cannot start during
+housekeeping (the same service starts it afterwards); `tools/learn.py digest` meanwhile waits a second, then exit 1.
+**N-a** step 5 deletes only a folder (`is_dir()`, as the dry run lists). **N-c** the service probes the lock before it
+starts a worker and backs off (poll interval doubling to 60 s; the health line says HELD once, the view "waiting").
+Forget now also waits a second for the lock (the probe holds it for an instant). **N-b** in docs/LEARNING.md.

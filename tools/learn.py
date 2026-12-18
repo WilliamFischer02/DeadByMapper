@@ -93,7 +93,8 @@ def _forget_name(arg: str) -> str | None:
 
 
 def _locked(what: str) -> Any:
-    """``digest`` / ``rebuild`` hold the same lock as the digest worker and ``forget`` (``learning/lock.py``)."""
+    """``digest`` / ``rebuild`` / ``prune`` / ``tidy --apply`` hold the same lock as the digest worker, the app's
+    housekeeping and ``forget`` (``learning/lock.py``)."""
     from deadbymapper.learning.lock import LOCK_WAIT_S, knowledge_lock
     from deadbymapper.learning.worker import control_dir
 
@@ -154,11 +155,22 @@ def main() -> int:
                 print(f"{name}: " + ", ".join(f"{k}={v:g}" for k, v in m.items()))
         return 0
     if args.cmd == "prune":
-        pruned = dg.prune_media(store, args.keep_gb, learners)
+        with _locked("prune") as got:
+            if not got:
+                print(BUSY_TEXT, file=sys.stderr)
+                return 1
+            pruned = dg.prune_media(store, args.keep_gb, learners)
         print(f"pruned {len(pruned)} session(s); {dg.media_bytes() / 1e9:.2f} GB raw media left")
         return 0
     if args.cmd == "tidy":
-        found = (dg.discard_empty_sessions if args.apply else dg.empty_sessions)(store, learners)
+        if args.apply:
+            with _locked("tidy") as got:
+                if not got:
+                    print(BUSY_TEXT, file=sys.stderr)
+                    return 1
+                found = dg.discard_empty_sessions(store, learners)
+        else:
+            found = dg.empty_sessions(store, learners)
         for s in found:
             verb = "removed" if args.apply else "nothing was played in"
             print(f"{verb} {s.session}: {s.bytes / 1e6:.0f} MB, {s.duration_s / 60:.0f} min")
