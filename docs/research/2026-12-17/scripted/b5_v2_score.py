@@ -1,7 +1,7 @@
 """B, second round: score the FROZEN reader v2 (MEASURED). Research only. Stop rule: scripted.md "Second round".
 
     uv run python b5_v2_score.py heldout <recs copy dir> <out json> <session ...>   # sessions v1 never read
-    uv run python b5_v2_score.py relook <out json>                                   # v1's held-out trials, a SECOND look
+    uv run python b5_v2_score.py relook <out json>                       # v1's held-out trials, a SECOND look
 
 Per trial: frames only from the HUD's "gates powered" to +15 s while the own status is healthy / injured (none known =
 no frame), own trials only (begun on screen after loading / lobby), ColorBlindMode 0 only. The no-power control: the
