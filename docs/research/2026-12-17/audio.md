@@ -5,6 +5,22 @@ Labels: MEASURED (a script on recordings), READ (a document), GUESS. Every measu
 to them. Machine = session date: 2026-11 = desktop (1920x1080, MainVolume 40), 2026-12 = laptop (2560x1600, MainVolume 60) - checked
 in two `meta.json` files. Scripts: `scratchpad\m20\audio\scripts\` (measure1.py, bench2.py, hb_measure.py, agg_run.py, eqcheck.py).
 
+## Verdict
+- Re-measurement (goal 1): DONE. 99 sessions now (22 desktop, 77 laptop) against 9 then. On WHOLE held-out trials (78 trials, 13 h,
+  10 folds by session) today's unchanged detector passes the bar on the laptop for gates powered (97 % / 91 %), gate opened (74 % / 82 %)
+  and sacrifice (63 % / 82 %); generator and hook miss by a point (79 %). Nothing passes on the desktop: its 2.0 trial-hours cannot
+  (rule of three). The learner's own snippet test says 41-73 % for every cue because its background snippets are too short - it is the
+  test, not the detector, that withholds.
+- Aggregate (goal 2): PARTLY. Byte-equal section, 288 s -> 128 s (first run 198 s). Under 30 s is impossible with identical output
+  (measured floor); a design that gets there changes the numbers - lead's call. `rejected.LAZY_S` is still needed.
+- Better detector (goal 3): dense negatives NO-GO, game-rule priors NO-GO (by the written rules), embedding not triggered. A wider hook
+  search window (e) makes the hook pass on BOTH machines and across them (85 % / 74 %); committed separately as a PROPOSAL.
+- Terror radius (goal 4): GO to keep lighting the meter as today - 77-80 % balanced accuracy within and across machines, control 49 %.
+  Tiers stay uncalibrated.
+- Storage (goal 5): proposal with numbers - whole-trial band steps (0.58 MB per trial) so the learner can measure what the bench
+  measures; widen hook snippets by 1.2 s if (e) is taken. Nothing changed, no version bump.
+- No cue may be published on this lane's word: candidates for the lead / fair-play reviewer are listed in "Proposals" at the end.
+
 ## 1. Then and now (MEASURED)
 
 ### Data
