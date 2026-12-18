@@ -34,6 +34,15 @@ from ..session import SessionData
 MATCH_NS = 3_000_000_000
 ANALYSIS_FPS = 15.0  # every recorded frame: the heart beat needs the full rate
 MIN_VIDEO_WIDTH = 640  # below this the HUD text and digits are not readable (verified at 1280)
+# The portrait column's m21 reader (perception/hud_reader.py, docs/research/2026-12-18/hud.md) for sessions recorded
+# from this date on (session id "YYYY-MM-DD_hhmmss"); every older session is read as v6 did, so re-digesting it under
+# version 6 writes what it wrote. None: v6 for every session (the lead decides; a version bump would be the other way).
+PORTRAITS_M21_FROM: str | None = None
+
+
+def portraits_legacy(session_id: str) -> bool:
+    """True: read this session's portraits with the v6 reader (its digest must not change under version 6)."""
+    return PORTRAITS_M21_FROM is None or session_id[:10] < PORTRAITS_M21_FROM
 
 
 def _span(item: dict[str, Any]) -> tuple[int, int]:
@@ -156,7 +165,12 @@ class TrialTimelineLearner:
         ocr = self.ocr_factory() if self.ocr_factory else best_backend("en-US" if lang.startswith("en") else None)
         fov = field_of_view(gs) or 95.0  # horizontal (measured by the localization lane)
         pipeline = PerceptionPipeline(
-            MapRegistry.load(), ocr, hud_scale=hud, hfov_deg=fov, store_factory=_recorded_calibration(gs, hud)
+            MapRegistry.load(),
+            ocr,
+            hud_scale=hud,
+            hfov_deg=fov,
+            store_factory=_recorded_calibration(gs, hud),
+            portraits_legacy=portraits_legacy(session.id),
         )
         # Video decoding + OCR take minutes per trial: yield to a starting trial (DigestInterrupted).
         ctx.checkpoint()

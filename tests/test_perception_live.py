@@ -13,6 +13,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+import hud_icons  # tests/hud_icons.py (pytest puts tests/ on the path)
 from deadbymapper.capture.base import FrameMailbox
 from deadbymapper.capture.frame import Frame
 from deadbymapper.capture.regions import load_regions
@@ -129,17 +130,8 @@ def _portrait(img: np.ndarray, slot: int, state: str) -> None:
         if state == "injured":
             for d in (-6, 0, 6):
                 cv2.line(img, (cx - 12 + d, cy + 12), (cx + 8 + d, cy - 12), (0, 0, 230), 2)
-    elif state == "downed":
-        cv2.rectangle(img, (cx - 14, cy - 3), (cx + 14, cy + 4), (230, 230, 230), -1)
-    elif state == "hooked":
-        cv2.line(img, (cx, cy - 14), (cx, cy + 9), (230, 230, 230), 2)
-        cv2.ellipse(img, (cx - 5, cy + 9), (5, 4), 0, 0, 180, (230, 230, 230), 1)
-    elif state == "carried":
-        cv2.circle(img, (cx, cy), 8, (230, 230, 230), -1)
-    elif state == "dead":
-        cv2.circle(img, (cx, cy), 9, (230, 230, 230), -1)
-        cv2.circle(img, (cx - 3, cy - 2), 2, (20, 20, 20), -1)
-        cv2.circle(img, (cx + 3, cy - 2), 2, (20, 20, 20), -1)
+    else:
+        hud_icons.ICONS[state](img, cx, cy)  # tests/hud_icons.py
 
 
 def _gen_digit(img: np.ndarray, digit: int) -> None:
@@ -434,7 +426,7 @@ def test_portrait_slot_states(state):
 
 def test_portrait_tracker_follows_own_status_and_teammate_deaths():
     pt = PortraitTracker(agree=3)
-    seq = ["healthy"] * 3 + ["downed"] * 3 + ["carried"] * 3 + ["hooked"] * 3 + ["injured"] * 3
+    seq = ["healthy"] * 3 + ["downed"] * 3 + ["carried"] * 3 + ["hooked"] * 3 + ["injured"] * 5  # a skull: 5 reads
     out = []
     for i, st in enumerate(seq):
         img = _noise(5)
