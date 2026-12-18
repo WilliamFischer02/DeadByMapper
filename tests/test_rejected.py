@@ -3,6 +3,7 @@ taken back. And a trial whose picture may not be shown says so instead of leavin
 
 from __future__ import annotations
 
+import time
 from typing import Any
 
 import pytest
@@ -473,3 +474,48 @@ def test_rejecting_on_the_page_and_taking_it_back(qt, live, monkeypatch):  # noq
     finally:
         bridge.flush()
         del engine
+
+
+def test_an_idle_app_reads_the_routes_again_only_when_the_knowledge_changed(tmp_path, monkeypatch):
+    """Measured on the owner's data (2026-12-18): the idle app read and SOLVED every route again each 30 s whatever had
+    happened - 9 % of a core next to 3 % for everything else. The periodic re-read asks first whether anything the list
+    is read from has changed; a click, an opened page and a finished digest always read."""
+    from deadbymapper.learning import placement
+    from deadbymapper.ui.views import routes as rv
+
+    store = KnowledgeStore(tmp_path / "know")
+    job, reads = rv.RoutesJob(store, None), []
+    monkeypatch.setattr(placement, "trial_routes", lambda *_a, **_kw: reads.append(1) or [])
+    monkeypatch.setattr(rv, "map_progress", lambda _section: [])
+
+    def tick(**kw: Any) -> int:
+        assert job.begin(is_action=False)  # (a skipped re-read must leave the job free for the next one)
+        job.run(None, **kw)
+        return len(reads)
+
+    assert not job.unchanged()  # nothing read yet
+    assert tick(if_changed=True) == 1  # the first one reads
+    assert tick(if_changed=True) == 1 and job.unchanged()  # nothing changed: not read again
+    assert tick() == 2  # asked for (a click, the page opened): always
+    assert tick(if_changed=True) == 2
+
+    store.write_section("map_layout", {"by_map": {}})  # a section replaced by the digest
+    assert not job.unchanged()
+    assert tick(if_changed=True) == 3 and tick(if_changed=True) == 3
+    ev = store.root / "evidence" / "trial_tracks"
+    ev.mkdir(parents=True)
+    (ev / "2026-12-18_010203.json").write_text("{}", encoding="utf-8")  # a new session's evidence
+    assert tick(if_changed=True) == 4
+    (ev / "2026-12-18_010203.json").write_text('{"items": []}', encoding="utf-8")  # ... replaced
+    assert tick(if_changed=True) == 5
+    (store.root / "labels").mkdir(exist_ok=True)
+    (store.root / "labels" / "2026-12-18_010203.review.json").write_text("{}", encoding="utf-8")  # the player's word
+    assert tick(if_changed=True) == 6 and tick(if_changed=True) == 6
+
+    # ... and without any change at most every ROUTES_REREAD_S ("today" becomes "yesterday"; what the stamp cannot see)
+    assert not job.unchanged(now=time.monotonic() + rv.ROUTES_REREAD_S + 1)
+    job._read_at -= rv.ROUTES_REREAD_S + 1
+    assert tick(if_changed=True) == 7
+    # a folder that cannot be listed says nothing: then the list is read
+    monkeypatch.setattr(rv.RoutesJob, "stamp", lambda self: None)
+    assert tick(if_changed=True) == 8 and tick(if_changed=True) == 9

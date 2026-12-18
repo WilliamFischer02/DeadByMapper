@@ -5,7 +5,10 @@ from __future__ import annotations
 
 import logging
 import math
+import os
 import threading
+import time
+from pathlib import Path
 from typing import Any
 
 from ...learning.view import map_progress
@@ -21,6 +24,11 @@ STATE_LABEL = {
     "waiting": "Waiting",
     "rejected": "Rejected",
 }
+# The list is read again by itself while the app idles in the menus - but only when something it is read from has
+# changed (``RoutesJob.stamp``), and without that at most this often (the "today / yesterday" words, and anything the
+# stamp does not see). Reading it costs seconds of CPU (every route is solved again): done every 30 s whatever
+# happened, it was three quarters of the idle app's load (9 % of a core next to 3 %, measured 2026-12-18).
+ROUTES_REREAD_S = 600.0
 ROUTES_LIMIT = 60  # every trial so far (24 on 2026-12-15, 1.4 s on a worker); 20 hid the oldest ones
 
 
@@ -66,6 +74,43 @@ class RoutesJob:
         self._written: dict[str, int] = {}  # ... and the newest written per route: an older one never lands after it
         self._reads = 0  # every reading of the list takes a number ...
         self._shown = 0  # ... and an older reading never replaces a newer one (see ``run``)
+        self._stamp: Any = None  # what the knowledge folder looked like when the list was last read ...
+        self._read_at = 0.0  # ... and when (monotonic seconds)
+
+    def stamp(self) -> Any:
+        """A cheap fingerprint of everything the list is read from: names, sizes and change times of what lies directly
+        in the knowledge folder, in its labels and in each learner's evidence folder (documents are replaced whole, so
+        every change shows). None = it cannot be told (no folder, a listing failed): then the list is read."""
+        root = getattr(self.knowledge, "root", None)
+        if root is None:
+            return None
+        root = Path(root)
+        seen: list[tuple[str, str, int, int]] = []
+        try:
+            folders = [root, root / "labels"]
+            if (root / "evidence").is_dir():  # (a fresh folder has none yet: that is "nothing there", not "unknown")
+                with os.scandir(root / "evidence") as it:
+                    folders += [Path(e.path) for e in it if e.is_dir()]
+            for folder in folders:
+                if not folder.is_dir():
+                    continue
+                with os.scandir(folder) as it:
+                    for e in it:
+                        st = e.stat()
+                        seen.append((folder.name, e.name, st.st_mtime_ns, st.st_size))
+        except OSError:
+            return None
+        return hash(tuple(sorted(seen)))
+
+    def unchanged(self, *, now: float | None = None) -> bool:
+        """True when a plain re-read would show the same list: nothing it is read from has changed since the last
+        reading began, and that reading is not older than ``ROUTES_REREAD_S``."""
+        now = time.monotonic() if now is None else now
+        with self._lock:
+            last, at = self._stamp, self._read_at
+        if last is None or now - at >= ROUTES_REREAD_S:
+            return False
+        return self.stamp() == last
 
     def next_seq(self) -> int:
         self._seq += 1
@@ -119,7 +164,13 @@ class RoutesJob:
             log.exception("could not read why %s#%s was off", r.session, r.trial)
         return out
 
-    def run(self, action: Any, key: str = "", seq: int = 0, failed: str = "") -> None:
+    def run(self, action: Any, key: str = "", seq: int = 0, failed: str = "", *, if_changed: bool = False) -> None:
+        """``if_changed``: the periodic re-read of an idle app - it ends at once when nothing has changed (a click,
+        an opened page and a finished digest always read)."""
+        if if_changed and action is None and self.unchanged():
+            with self._lock:
+                self._busy = False
+            return
         detail, written = "", False
         if action is not None:
             try:
@@ -140,9 +191,11 @@ class RoutesJob:
         # A plain refresh that began BEFORE an action wrote can finish AFTER the action's own reading: it would put the
         # old list back ("Reject" clicked, saved, and the page says it is not rejected). Readings are numbered when
         # they begin - after this job's own write - and only a newer one is handed to the page.
+        stamp = self.stamp()  # BEFORE the reading: what changes while it reads is read again next time
         with self._lock:
             self._reads += 1
             reading = self._reads
+            self._stamp, self._read_at = stamp, time.monotonic()
         try:
             from ...learning import placement
 

@@ -552,7 +552,9 @@ class AppBridge(QObject):
         if self._tick % 30 == 1:
             self._set("library", self._library(snap), self.libraryChanged)
         if self._tick % 900 == 0 and mode == "idle" and self._app.mode != "demo":
-            self.refreshRoutes()  # the digest finishes in the background: new routes appear by themselves
+            # the digest finishes in the background: new routes appear by themselves - read only when the knowledge
+            # folder has changed (the check itself runs on the job's thread)
+            self._routes_job(None, if_changed=True)
 
     def _route_view(self) -> list[dict[str, float]]:
         """Post-match: the whole route of the trial (downsampled), not just the last 40 s."""
@@ -1928,7 +1930,7 @@ class AppBridge(QObject):
         self.request_save()  # written from the app's settings in memory, never by editing the file
         self.keepMediaChanged.emit()
 
-    def _routes_job(self, action: Any, key: str = "", failed: str = "") -> None:
+    def _routes_job(self, action: Any, key: str = "", failed: str = "", *, if_changed: bool = False) -> None:
         if not self._routes.begin(is_action=action is not None):
             return  # a refresh is already on its way
         if action is not None:
@@ -1937,11 +1939,11 @@ class AppBridge(QObject):
             self._set("routes", cur, self.routesChanged)
         seq = self._routes.next_seq() if action is not None else 0
         # the job object, not a bound bridge method
-        self._run(self._routes.run, action, key, seq, failed, name="ui.routes")
+        self._run(self._routes.run, action, key, seq, failed, name="ui.routes", if_changed=if_changed)
 
     @staticmethod
-    def _run(fn: Any, *args: Any, name: str) -> None:
-        threading.Thread(target=fn, args=args, name=name, daemon=True).start()
+    def _run(fn: Any, *args: Any, name: str, **kwargs: Any) -> None:
+        threading.Thread(target=fn, args=args, kwargs=kwargs, name=name, daemon=True).start()
 
     @Slot()
     def _save_settings(self) -> None:
