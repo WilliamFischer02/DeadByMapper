@@ -131,6 +131,31 @@ The app starts the digest as a child process: the same executable with `--digest
   (which starts the count again). The service never runs an owed-only worker again for it in the same run of the app
   (`_sections_failed`) and says "X could not be rebuilt (n of 3 tries ...)" in its health line. It used to be noted as
   built, and the section stayed wrong until a new session touched the learner.
+- **A placement the worker did not see is owed** (`labels.placed_rev`, `knowledge/placed_rev.json`): every placement
+  bumps a counter after its label is written; map_layout's section carries the number read before its labels
+  (`_meta.placed_rev`); a section whose number is not today's is rebuilt (`aggregates_owed`). The app's rebuild of one
+  map moves the number only if the section was current before the placement.
+- **One session can be taken out completely** (`digest.forget_session`, `tools/learn.py forget <session> [--apply]`):
+  a note `knowledge/forget/<session>.json` first (nothing digests the session while it exists), then the ledger (entry
+  gone, sections owed), evidence + sidecars + labels, the ledger again, its rejections, the recording folder, the note.
+  Ended at any line, the next call finishes it. Only a plain session id (`digest.valid_session_id`: letters, digits,
+  `_`, `-`; no dot, separator or space, no device name) is accepted, before anything is read or written; an id nothing
+  is known of is "unknown" and writes nothing; every delete is checked right before it happens (directly in its
+  folder, named for the session). The tool takes a name or the full path of a folder DIRECTLY in the recordings
+  folder; its dry run says how many of the player's own label / placement files and rejections go (for good).
+  It refuses a session being written. **One lock** (`learning/lock.py`, `run/digest.running`, the lock dies with the
+  process): the digest worker, the app's housekeeping (prune, tidy, compress, thin - `LearnService._housekeep`),
+  `tools/learn.py digest` / `rebuild` / `prune` / `tidy --apply` and forget each HOLD it for their whole run.
+  A worker that finds it held waits about a second and reports `busy` (no digest, nothing noted, exit 0). The app's
+  service looks before it starts a worker (`digest_running`): while another tool holds the folder it starts none,
+  says "Waiting: the knowledge folder is in use by another DeadByMapper tool" and looks again after a back-off that
+  doubles up to a minute; housekeeping that finds it held is due again at the next poll. Nothing of this counts as a
+  failure. A forget that finds it held (after a second) refuses ("a digest runs"). Housekeeping writes only the keys
+  it changed, into the ledger as it is then (`digest._mark_sessions`): it never makes an entry again.
+  Part-way out of a forget (ended, or a file held open: "busy"), a session is listed by `tools/learn.py status` with
+  "run forget again". **Close the app's Routes page for that session, or the app, first:** the player's own writers
+  (placing a route, rejecting a trial, answering a picture question) take no lock, and one made during the forget can
+  leave a stray `labels/<id>.*` file or a rejection key - harmless to learning, listed by nothing.
 - **A stopped digest owes, it does not aggregate.** The sections whose evidence changed are listed in
   the ledger (`aggregate_pending`) and rebuilt by the next digest, or on their own when the app is idle.
 - **Heavy sections wait for the end of a queue.** While more sessions are queued, a section whose last
@@ -324,6 +349,7 @@ uv run python tools/learn.py digest [<session>]  # digest now (the app does this
 uv run python tools/learn.py rebuild             # re-aggregate from stored evidence
 uv run python tools/learn.py prune --keep-gb 5
 uv run python tools/learn.py tidy [--apply]      # sessions in which nothing was played: list / delete
+uv run python tools/learn.py forget <session> [--apply]   # take one session out completely (list / do it)
 uv run python tools/session_media.py <session> --frames 30 --out <dir>   # look inside a session
 ```
 

@@ -7,6 +7,8 @@
     uv run python tools/learn.py prune --keep-gb 5   # drop raw media of digested sessions down to 5 GB
     uv run python tools/learn.py tidy                # list sessions in which nothing was played (menus only)
     uv run python tools/learn.py tidy --apply        # ... and delete them (the app does this by itself)
+    uv run python tools/learn.py forget <session>    # what taking ONE session out completely would remove
+    uv run python tools/learn.py forget <session> --apply   # ... and do it (ledger, evidence, labels, recording)
 
 Sessions are folders in %LOCALAPPDATA%\\DeadByMapper\\recordings (a name or a full path works).
 An empty file named ``keep`` in a session folder protects it from prune and tidy.
@@ -18,6 +20,7 @@ import argparse
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
@@ -69,7 +72,36 @@ def cmd_status(store: KnowledgeStore) -> int:
             print(f"  {stamp}  {h.get('session') or 'rebuild':<20} {flat}")
     for d in pending:
         print(f"pending    {d.name}")
+    for name in dg.forgetting_sessions(store):
+        print(f"half-forgotten {name}: part-way out of a forget - run `forget {name} --apply` again")
     return 0
+
+
+def _forget_name(arg: str) -> str | None:
+    """A plain session id, or a full path that lies DIRECTLY in the recordings folder; anything else is refused."""
+    if dg.valid_session_id(arg):
+        return arg
+    p = Path(arg)
+    if not p.is_absolute():
+        return None
+    try:
+        if p.resolve().parent != recordings_dir().resolve():
+            return None
+    except OSError:
+        return None
+    return p.name if dg.valid_session_id(p.name) and p.name == p.resolve().name else None
+
+
+def _locked(what: str) -> Any:
+    """``digest`` / ``rebuild`` / ``prune`` / ``tidy --apply`` hold the same lock as the digest worker, the app's
+    housekeeping and ``forget`` (``learning/lock.py``)."""
+    from deadbymapper.learning.lock import LOCK_WAIT_S, knowledge_lock
+    from deadbymapper.learning.worker import control_dir
+
+    return knowledge_lock(control_dir(), wait_s=LOCK_WAIT_S)
+
+
+BUSY_TEXT = "the knowledge folder is in use (the app's digest or a forget): try again in a moment"
 
 
 def main() -> int:
@@ -84,6 +116,12 @@ def main() -> int:
     pr.add_argument("--keep-gb", type=float, required=True)
     td = sub.add_parser("tidy")
     td.add_argument("--apply", action="store_true", help="delete the listed sessions (default: only list them)")
+    fg = sub.add_parser("forget")
+    fg.add_argument(
+        "session",
+        help="session name (a folder name in the recordings folder, like 2026-12-17_103423) or its full path",
+    )
+    fg.add_argument("--apply", action="store_true", help="remove it (default: only list what would go)")
     args = ap.parse_args()
 
     store = KnowledgeStore()
@@ -96,24 +134,43 @@ def main() -> int:
             print("nothing to digest")
             return 0
         failed = False
-        for s in sessions:
-            if not has_events(s):
-                print(f"not a session: {s}", file=sys.stderr)
-                return 2
-            report = dg.digest_session(s, store, learners, force=args.force)
-            _print_report(report)
-            failed |= not report.ok
+        with _locked("digest") as got:
+            if not got:
+                print(BUSY_TEXT, file=sys.stderr)
+                return 1
+            for s in sessions:
+                if not has_events(s):
+                    print(f"not a session: {s}", file=sys.stderr)
+                    return 2
+                report = dg.digest_session(s, store, learners, force=args.force)
+                _print_report(report)
+                failed |= not report.ok
         return 1 if failed else 0
     if args.cmd == "rebuild":
-        for name, m in dg.rebuild(store, learners).items():
-            print(f"{name}: " + ", ".join(f"{k}={v:g}" for k, v in m.items()))
+        with _locked("rebuild") as got:
+            if not got:
+                print(BUSY_TEXT, file=sys.stderr)
+                return 1
+            for name, m in dg.rebuild(store, learners).items():
+                print(f"{name}: " + ", ".join(f"{k}={v:g}" for k, v in m.items()))
         return 0
     if args.cmd == "prune":
-        pruned = dg.prune_media(store, args.keep_gb, learners)
+        with _locked("prune") as got:
+            if not got:
+                print(BUSY_TEXT, file=sys.stderr)
+                return 1
+            pruned = dg.prune_media(store, args.keep_gb, learners)
         print(f"pruned {len(pruned)} session(s); {dg.media_bytes() / 1e9:.2f} GB raw media left")
         return 0
     if args.cmd == "tidy":
-        found = (dg.discard_empty_sessions if args.apply else dg.empty_sessions)(store, learners)
+        if args.apply:
+            with _locked("tidy") as got:
+                if not got:
+                    print(BUSY_TEXT, file=sys.stderr)
+                    return 1
+                found = dg.discard_empty_sessions(store, learners)
+        else:
+            found = dg.empty_sessions(store, learners)
         for s in found:
             verb = "removed" if args.apply else "nothing was played in"
             print(f"{verb} {s.session}: {s.bytes / 1e6:.0f} MB, {s.duration_s / 60:.0f} min")
@@ -125,6 +182,37 @@ def main() -> int:
         else:
             print("nothing to tidy (sessions that are not digested yet are never listed)")
         return 0
+    if args.cmd == "forget":
+        from deadbymapper.learning.worker import control_dir
+
+        name = _forget_name(args.session)
+        if name is None:
+            print(
+                f"not a session: {args.session!r} - give a session name (like 2026-12-17_103423) or the full path of a "
+                "folder directly in the recordings folder",
+                file=sys.stderr,
+            )
+            return 2
+        res = dg.forget_session(store, name, learners=learners, control=control_dir(), apply=args.apply)
+        if res.why == "unknown":
+            print(f"nothing of {name} is known - nothing changed")
+            return 0
+        for what in res.removed:
+            print(("removed  " if res.done else "would go ") + what)
+        print("sections owed a rebuild: " + (", ".join(res.owed) or "none"))
+        if not res.done and (res.own_files or res.own_rejections):
+            print(
+                f"YOUR OWN placements / labels for this session ({res.own_files} file(s)) and {res.own_rejections} "
+                "rejection(s) will be deleted too. This cannot be undone."
+            )
+        if res.done:
+            print(f"forgot {name}")
+            return 0
+        if res.why == "dry run":
+            print("nothing changed: run again with --apply to delete all of the above (it cannot be undone)")
+            return 0
+        print(f"not done: {res.why} - run again later (what was done is finished by the next call)", file=sys.stderr)
+        return 1
     return 2
 
 

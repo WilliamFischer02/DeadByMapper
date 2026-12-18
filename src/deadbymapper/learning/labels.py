@@ -36,6 +36,55 @@ from .store import KnowledgeStore, read_json, write_json
 
 TIMELINE_KINDS = ("state", "trial", "gen_counter", "interaction", "status", "cue", "terror", "alignment")
 
+# The player's placements change what ``map_layout`` builds. The app relearns the map at once, but a worker aggregate
+# that read the labels BEFORE a placement and writes AFTER the app would drop it, and nothing would say so (review of
+# M19). So every placement bumps a counter AFTER its label is written; a reader reads the counter BEFORE the labels and
+# writes what it read into its section (``_meta.placed_rev``); a section whose number is not today's is owed a rebuild
+# (``placed_owed``). The same order as the ledger's: what changes first, the note of it after.
+PLACED_REV = "placed_rev.json"
+PLACED_READERS = ("map_layout",)  # sections built from the player's placements
+
+
+def placed_rev(store: KnowledgeStore, *, strict: bool = False) -> int:
+    """``strict``: a counter file that stays locked raises (OSError) instead of reading as 0."""
+    from .store import _read_json
+
+    doc = _read_json(store.root / PLACED_REV, {}, strict=strict)
+    rev = doc.get("rev") if isinstance(doc, dict) else None
+    return int(rev) if isinstance(rev, int) else 0
+
+
+def bump_placed_rev(store: KnowledgeStore) -> tuple[int, int]:
+    """After a placement's label is written: (the number before, the number now). Strict: a counter that stays locked
+    raises rather than starting again at 0 (a stale section would then look current)."""
+    from .store import _read_json
+
+    doc = _read_json(store.root / PLACED_REV, {}, strict=True)
+    rev = doc.get("rev") if isinstance(doc, dict) else None
+    before = int(rev) if isinstance(rev, int) else 0
+    write_json(store.root / PLACED_REV, {"rev": before + 1})
+    return before, before + 1
+
+
+def section_placed_rev(section: dict[str, Any]) -> int:
+    meta = section.get("_meta") if isinstance(section, dict) else None
+    rev = meta.get("placed_rev") if isinstance(meta, dict) else None
+    return int(rev) if isinstance(rev, int) else 0
+
+
+def placed_owed(store: KnowledgeStore) -> list[str]:
+    """Sections built from placements that miss one (their counter is not today's) - of a learner that has evidence at
+    all (a folder whose learner never ran has nothing to rebuild; the app's one-map section alone is not one)."""
+    now = placed_rev(store)
+    out = []
+    for name in PLACED_READERS:
+        if not (store.root / "evidence" / name).is_dir():
+            continue
+        section = store.section(name)
+        if section and section_placed_rev(section) != now:
+            out.append(name)
+    return out
+
 
 def _labels_dir(store: KnowledgeStore) -> Path:
     return store.root / "labels"

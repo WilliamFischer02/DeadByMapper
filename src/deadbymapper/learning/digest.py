@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import shutil
 import sys
 import time
@@ -28,11 +29,12 @@ from typing import Any
 
 from ..config.paths import recordings_dir
 from ..recording.events_file import has_events, open_events
+from . import labels as labels_mod
 from . import rejected
 from .labels import manual_labels
 from .learner import DigestInterrupted, Learner, LearnerContext, ordered, pausing
 from .session import SessionData
-from .store import KnowledgeStore
+from .store import KnowledgeStore, read_json, write_json
 
 log = logging.getLogger(__name__)
 
@@ -210,6 +212,8 @@ def needs_digest(
     """``stamps=False``: leave learners with an input stamp out (the service asks after a digest whether a
     learner can NEVER run on the session; a changed stamp means the player changed something meanwhile).
     ``view``: the ledger, the rejections and the evidence listing as read once for a whole pass (``PassView``)."""
+    if forgetting(store, session_dir.name):
+        return False  # on its way out (``forget_session``): never digested again
     entry = (view.ledger if view is not None else store.ledger())["sessions"].get(session_dir.name)
     if entry is None:
         return True
@@ -290,6 +294,9 @@ def digest_session(
     learners = ordered(learners if learners is not None else default_learners())
     session = SessionData(session_dir)
     report = DigestReport(session=session.id)
+    if forgetting(store, session.id):
+        report.skipped["*"] = "forgotten"  # ``forget_session`` is taking it out: nothing may be added back
+        return report
     ledger = store.ledger()
     entry = ledger["sessions"].setdefault(session.id, {"learners": {}})
     entry.update(
@@ -453,6 +460,15 @@ def digest_session(
     return report
 
 
+def _placed_rev_strict(store: KnowledgeStore) -> int | None:
+    """The placement counter, or None when it cannot be read this instant: then no number is stamped (a 0 stamped for a
+    counter that is really higher would read as owed for ever after - or, worse, as current when it is 0 again)."""
+    try:
+        return labels_mod.placed_rev(store, strict=True)
+    except OSError:
+        return None
+
+
 def _aggregate(
     store: KnowledgeStore,
     learners: list[Learner],
@@ -486,6 +502,7 @@ def _aggregate(
             return gains, metrics, [x.name for x in learners[i:]], failed
         ctx = LearnerContext(store)
         gone = rejected.keys(store)  # before the evidence: one rejected meanwhile leaves the section owed
+        placed = _placed_rev_strict(store) if ln.name in labels_mod.PLACED_READERS else None  # (and placements)
         evidence = store.evidence(ln.name, gone=gone)
         before = ln.describe(store.section(ln.name))
         try:
@@ -502,6 +519,7 @@ def _aggregate(
                     # what this aggregate cost (time held by a trial excluded): decides deferral next time
                     "aggregate_s": round(max(0.0, time.perf_counter() - t0 - held[0]), 2),
                     "rejected": sorted(gone),
+                    **({"placed_rev": placed} if placed is not None else {}),
                 }
                 store.write_section(ln.name, knowledge)
                 metrics[ln.name] = ln.evaluate(evidence, knowledge)
@@ -581,14 +599,16 @@ def aggregate_failures(store: KnowledgeStore, ledger: dict[str, Any] | None = No
 
 def aggregates_owed(store: KnowledgeStore) -> list[str]:
     """Sections whose evidence changed in a digest that was stopped before it could rebuild them (or whose rebuild
-    raised, fewer than ``MAX_AGGREGATE_TRIES`` times), and those that still hold a trial the player rejected (or miss
-    one they took back) - but not one whose rebuild has failed as often as it may: it waits for new evidence."""
+    raised, fewer than ``MAX_AGGREGATE_TRIES`` times), those that still hold a trial the player rejected (or miss
+    one they took back), and those that miss a placement (``labels.placed_owed``) - but not one whose rebuild has
+    failed as often as it may: it waits for new evidence."""
     ledger = store.ledger()
     owed = ledger.get("aggregate_pending", [])
     names = [str(n) for n in owed] if isinstance(owed, list) else []
     fails = aggregate_failures(store, ledger)
     given_up = {n for n, f in fails.items() if int(f.get("tries", 0)) >= MAX_AGGREGATE_TRIES}
-    return names + [n for n in rejected.owed(store) if n not in names and n not in given_up]
+    out = names + [n for n in rejected.owed(store) if n not in names and n not in given_up]
+    return out + [n for n in labels_mod.placed_owed(store) if n not in out and n not in given_up]
 
 
 def _note_aggregates(
@@ -830,6 +850,22 @@ def _finish_prune(d: Path) -> None:
             log.info("left-over %s is still in use", p.name)
 
 
+def _mark_sessions(store: KnowledgeStore, marks: dict[str, dict[str, Any]]) -> list[str]:
+    """Write only these keys of these sessions' ledger entries, into a ledger read NOW (not the copy read seconds
+    earlier). An entry that vanished meanwhile (``forget_session`` took the session out) is skipped, never made again:
+    nothing here inserts a session key. Returns the sessions marked. (Review of m21, S-A: a housekeeping pass that
+    wrote back its old copy put a forgotten session and the old ``aggregate_pending`` back.)"""
+    if not marks:
+        return []
+    led = store.ledger()
+    done = [sid for sid in marks if isinstance(led["sessions"].get(sid), dict)]
+    for sid in done:
+        led["sessions"][sid].update(marks[sid])
+    if done:
+        store.write_ledger(led)
+    return done
+
+
 def prune_media(
     store: KnowledgeStore,
     keep_gb: float,
@@ -892,8 +928,6 @@ def prune_media(
             except OSError:  # (it carries the prune suffix: no learner takes it for media; swept next time)
                 log.info("could not delete %s yet", aside.name)
         pruned.append(d.name)
-        if d.name in ledger["sessions"]:
-            ledger["sessions"][d.name]["media"] = False  # informational: readers ask the disk (_has_media)
         return freed
 
     order = prune_order([d for d in sessions if _has_media(d)], store)
@@ -918,9 +952,8 @@ def prune_media(
                 continue
             log.warning("raw media over the hard ceiling: dropping undigested session %s", d.name)
             total -= drop(d)
-    finally:
-        if pruned:  # whatever went IS gone, also when a later session raised
-            store.write_ledger(ledger)
+    finally:  # whatever went IS gone, also when a later session raised; informational (readers ask the disk)
+        _mark_sessions(store, {sid: {"media": False} for sid in pruned})
     return pruned
 
 
@@ -1059,7 +1092,6 @@ def discard_empty_sessions(
     found = empty_sessions(store, learners, root, protect=protect)
     if not found:
         return found
-    ledger = store.ledger()
     gone: list[EmptySession] = []
     for s in found:
         try:
@@ -1067,7 +1099,6 @@ def discard_empty_sessions(
         except OSError:
             log.warning("could not remove the empty session %s", s.session, exc_info=True)
             continue
-        ledger["sessions"][s.session].update({"media": False, "discarded": "nothing was played"})
         gone.append(s)
         log.info(
             "removed session %s: nothing was played in it (%.0f MB, %.0f min)",
@@ -1075,6 +1106,227 @@ def discard_empty_sessions(
             s.bytes / 1e6,
             s.duration_s / 60,
         )
-    if gone:
-        store.write_ledger(ledger)
+    # only the keys changed, into the ledger as it is NOW: a session forgotten meanwhile stays forgotten
+    _mark_sessions(store, {s.session: {"media": False, "discarded": "nothing was played"} for s in gone})
     return gone
+
+
+# --------------------------------------------------------------------------- forgetting one session
+FORGET_DIR = "forget"  # in the knowledge folder: one note per session on its way out (what it fed, to owe again)
+BUSY = "busy"  # a skip reason: the knowledge folder was held (``lock.knowledge_lock``) - nothing done, no failure
+# A session id is a plain folder name, never a path: the recorder writes ``YYYY-MM-DD_HHMMSS``, tests use plain names.
+# No dot, no separator, no space, nothing a path could resolve away ("..", "name." and "name " are the same folder as
+# "" or "name" to Windows) - review of m21: ``forget ..`` deleted the whole user folder.
+SESSION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
+
+
+_DEVICE_NAMES = frozenset({"CON", "PRN", "AUX", "NUL"} | {f"{d}{i}" for d in ("COM", "LPT") for i in range(10)})
+
+
+def valid_session_id(session: object) -> bool:
+    """A plain folder name (``SESSION_ID``) that is no Windows device name (``NUL`` is no folder)."""
+    return (
+        isinstance(session, str) and SESSION_ID.fullmatch(session) is not None and session.upper() not in _DEVICE_NAMES
+    )
+
+
+class UnsafePathError(ValueError):
+    """A path about to be deleted is not a direct child of the folder it must lie in."""
+
+
+def _remove(path: Path, parent: Path, session: str) -> None:
+    """Delete ``path`` - only if it lies DIRECTLY in ``parent`` (resolved: links and junctions followed), is not
+    ``parent`` itself, and is named for ``session`` (``<session>``, ``<session>.json``, ``<session>.<rest>``).
+    Checked right before every delete, not once."""
+    rp, pp = path.resolve(), parent.resolve()
+    named = rp.name == session or rp.name.startswith(f"{session}.")
+    if not valid_session_id(session) or rp.parent != pp or rp == pp or path.parent.resolve() != pp or not named:
+        raise UnsafePathError(f"{path} is not a file of {session!r} directly in {parent}")
+    if path.is_dir() and not path.is_symlink():
+        shutil.rmtree(path)
+    else:
+        path.unlink(missing_ok=True)
+
+
+def _forget_note(store: KnowledgeStore, session: str) -> Path:
+    return store.root / FORGET_DIR / f"{session}.json"
+
+
+def forgetting(store: KnowledgeStore, session: str) -> bool:
+    """Is ``forget_session`` taking this session out (begun, perhaps ended half-way)? Then nothing digests it."""
+    return valid_session_id(session) and _forget_note(store, session).exists()
+
+
+def forgetting_sessions(store: KnowledgeStore) -> list[str]:
+    """Sessions part-way out of a forget (it was ended, or a file was in use): ``tools/learn.py status`` lists them."""
+    d = store.root / FORGET_DIR
+    if not d.is_dir():
+        return []
+    return sorted(p.stem for p in d.glob("*.json") if valid_session_id(p.stem))
+
+
+@dataclass
+class Forgotten:
+    session: str
+    done: bool
+    # "" = done; "not a session id", "unknown" (nothing of it is known: nothing touched), "dry run", "being written",
+    # "a digest runs" (the knowledge folder is held), "busy" (a file in use: call again), "unsafe path"
+    why: str = ""
+    owed: list[str] = field(default_factory=list)  # sections it fed, owed a rebuild
+    removed: list[str] = field(default_factory=list)  # what went (or, with apply=False, would go)
+    own_files: int = 0  # of those: the player's own labels / placements of the session (files)
+    own_rejections: int = 0  # ... and their rejections of its trials
+
+
+def _session_files(store: KnowledgeStore, session: str) -> list[tuple[Path, Path]]:
+    """(path, the folder it must lie directly in) of everything of one session in the knowledge folder: evidence
+    documents and sidecar folders of every learner (also learners no longer registered), and its labels."""
+    out: list[tuple[Path, Path]] = []
+    ev = store.root / "evidence"
+    if ev.is_dir():
+        for d in sorted(p for p in ev.iterdir() if p.is_dir()):
+            out += [(p, d) for p in (d / f"{session}.json", d / session) if p.exists()]
+    labels = store.root / "labels"
+    if labels.is_dir():
+        out += [
+            (p, labels)
+            for p in sorted(labels.iterdir())
+            if p.is_file() and (p.name == f"{session}.json" or p.name.startswith(f"{session}."))
+        ]
+    return out
+
+
+def _fed(store: KnowledgeStore, session: str, ledger: dict[str, Any]) -> set[str]:
+    entry = ledger["sessions"].get(session) or {}
+    names = set((entry.get("learners") or {}).keys())
+    ev = store.root / "evidence"
+    if ev.is_dir():
+        names |= {d.name for d in ev.iterdir() if (d / f"{session}.json").exists()}
+    return names
+
+
+def forget_session(
+    store: KnowledgeStore,
+    session: str,
+    root: Path | None = None,
+    *,
+    learners: list[Learner] | None = None,
+    control: Path | None = None,
+    apply: bool = True,
+    _step: Callable[[str], None] = lambda _s: None,
+) -> Forgotten:
+    """Take ONE session out completely: its ledger entry, its evidence and sidecars, its labels and rejections, and
+    its recording folder. The sections it fed are owed a rebuild (the next digest does it).
+
+    ``session`` must be a plain session id (``valid_session_id``), checked before anything is read or written, and
+    every path is checked again right before it is deleted (``_remove``). A session nothing is known of is refused
+    without a write ("unknown").
+
+    The order is the ledger rule of the digest (to REMOVE: the ledger first, then the disk), with a note first that
+    holds what must be owed: ``forget/<session>.json``. While the note exists nothing digests the session
+    (``needs_digest``, ``digest_session``), and a call that was ended at any line is finished by the next call.
+    Steps: note -> ledger (entry gone, sections owed, one write) -> evidence + labels -> ledger (owed again) ->
+    rejections -> recording folder -> note gone.
+
+    ``control``: the worker's control folder. The whole forget HOLDS the knowledge lock there (``lock.knowledge_lock``):
+    a worker that starts meanwhile digests nothing and notes nothing (it reports ``busy``); a forget that finds the
+    lock held refuses ("a digest runs"). Without ``control`` (tests, in-process) nothing is locked. Refuses a session
+    being written. ``apply=False``: says what would go, changes nothing."""
+    if not valid_session_id(session):
+        return Forgotten(str(session), False, why="not a session id")
+    dry = _forget(store, session, root, learners, apply=False, step=_step)
+    if not apply or dry.why == "unknown":
+        return dry  # (a typo or a prefix of a real id: not even the lock file is touched)
+    if control is None:
+        return _forget(store, session, root, learners, apply=True, step=_step)
+    from .lock import LOCK_WAIT_S, knowledge_lock
+
+    with knowledge_lock(control, wait_s=LOCK_WAIT_S) as got:  # (a probe holds it for an instant)
+        if not got:
+            return Forgotten(session, False, why="a digest runs")
+        return _forget(store, session, root, learners, apply=True, step=_step)
+
+
+def _forget(
+    store: KnowledgeStore,
+    session: str,
+    root: Path | None,
+    learners: list[Learner] | None,
+    *,
+    apply: bool,
+    step: Callable[[str], None],
+) -> Forgotten:
+    assert valid_session_id(session)
+    root = root or recordings_dir()
+    folder = root / session
+    note = _forget_note(store, session)
+    ledger = store.ledger()  # strict: a locked ledger raises, it is never "empty"
+    owed = _fed(store, session, ledger)
+    if note.exists():
+        prev = read_json(note, None)
+        owed |= {str(n) for n in prev.get("owe", [])} if isinstance(prev, dict) else set()
+    files = _session_files(store, session)
+    gone_keys = sorted(k for k in rejected.keys(store, strict=True) if k.split("#", 1)[0] == session)
+    out = Forgotten(session, False, owed=sorted(owed))
+    out.own_files = sum(1 for _p, parent in files if parent.name == "labels")
+    out.own_rejections = len(gone_keys)
+    known = session in ledger["sessions"]
+    out.removed = ([f"ledger.json: sessions/{session}"] if known else []) + [str(p) for p, _ in files]
+    out.removed += [f"rejected.json: {k}" for k in gone_keys]
+    if folder.is_dir():
+        out.removed.append(str(folder))
+    if not (out.removed or note.exists()):
+        out.why = "unknown"  # nothing of it anywhere: nothing is written either (a typo, a prefix of a real id)
+        return out
+    if not apply:
+        out.why = "dry run"
+        return out
+    if folder.is_dir() and being_written(folder):
+        out.why = "being written"
+        return out
+    # 0. the note: what to owe, and "nothing digests it" from now on
+    note.parent.mkdir(parents=True, exist_ok=True)
+    write_json(note, {"session": session, "owe": sorted(owed), "unix": round(time.time(), 1)})
+    step("note")
+
+    def owe() -> None:
+        led = store.ledger()
+        led["sessions"].pop(session, None)
+        pending = [str(n) for n in led.get("aggregate_pending", [])]  # every name already owed stays (review N2)
+        led["aggregate_pending"] = pending + sorted(n for n in owed if n not in pending)
+        store.write_ledger(led)
+
+    try:
+        # 1. the ledger: the entry gone, every section it fed owed, in one write
+        owe()
+        step("ledger")
+        # 2. evidence, sidecars, labels - each checked right before it goes
+        for p, parent in files:
+            _remove(p, parent, session)
+            step("removed")
+        step("evidence")
+        # 3. owed again: an aggregate that ran between 1 and 2 (an in-process one: the worker is locked out) rebuilt
+        #    the sections WITH this session's evidence
+        owe()
+        step("owed again")
+        # 4. its rejections (after the evidence: with the evidence still there they kept its trials out)
+        if gone_keys:
+            rejected.drop_session(store, session)
+        step("rejections")
+        # 5. the recording folder
+        if folder.is_dir():  # (as listed: a FILE of that name is no session and is not deleted)
+            _remove(folder, root, session)
+        step("folder")
+        # 6. done: the note goes last
+        _remove(note, note.parent, session)
+    except UnsafePathError:
+        log.error("forget %s: refused to delete outside its folder", session, exc_info=True)
+        out.why = "unsafe path"
+        return out
+    except OSError as exc:
+        log.warning("forget %s: %s in use - call again", session, exc)
+        out.why = BUSY
+        return out
+    out.done = True
+    log.info("forgot session %s (sections owed: %s)", session, ", ".join(sorted(owed)) or "none")
+    return out

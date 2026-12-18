@@ -20,6 +20,7 @@ import contextlib
 import logging
 import subprocess
 import threading
+import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -31,6 +32,7 @@ from ..core.lifecycle import Service
 from . import digest as dg
 from . import worker as wk
 from .learner import Learner
+from .lock import digest_running, knowledge_lock
 from .store import KnowledgeStore
 from .view import LearnTopic, MapProgress, map_progress
 
@@ -40,6 +42,8 @@ WORKER_POLL_S = 0.5  # how often the pause flag follows the game while a worker 
 STOP_GRACE_S = 3.0  # the app is closing: this long for the worker to stop by itself, then it is ended
 MAX_WORKER_TRIES = 3  # a worker that stops early without being told to is started this often, no more
 PAUSED = "Paused while you play"
+HELD = "Waiting: the knowledge folder is in use by another DeadByMapper tool"  # (a forget, a digest started by hand)
+HELD_BACKOFF_MAX_S = 60.0  # while another holder keeps the lock, it is looked at less and less often, up to this
 
 
 @dataclass(frozen=True, slots=True)
@@ -132,6 +136,9 @@ class LearnService(Service):
         self._gave_up: dict[str, int] = {}  # session -> workers that stopped early without being told to
         self._tidied = False  # empty sessions left by an earlier run are looked for once
         self._compress_due = True  # finished sessions' events to compress: at the start, after a prune, left over
+        self._housekeeping_due = False  # prune / tidy / compress / thin skipped because the lock was held: next poll
+        self._held_backoff = 0.0  # seconds: another holder of the knowledge lock (``learning/lock.py``) is
+        self._held_until = 0.0  # ... not looked for again before this ``time.monotonic()``
 
     # ------------------------------------------------------------------ lifecycle
     def start(self) -> None:
@@ -188,15 +195,17 @@ class LearnService(Service):
         pending = self._pending()
         owed = [] if pending else self._owed()
         if not pending and not owed:
-            if not self._tidied and not self.busy():
-                self._tidied = True
-                self._discard_empty()
-            if self._compress_due and not self.busy():
-                self._compress_events()
+            due = not self._tidied or self._compress_due or self._housekeeping_due
+            if due and not self.busy() and not self._housekeep(full=self._housekeeping_due):
+                return False  # held: said as waiting, tried again at the next poll
             self._refresh("idle", "")
             return False
         if self.busy():
             self._refresh("waiting", "Waiting for the trial to end")
+            return False
+        if self._held():
+            return False  # another tool holds the knowledge folder: no worker exe every few seconds
+        if self._housekeeping_due and not self._housekeep(full=True):
             return False
         session_dir = pending[0] if pending else None  # None: only sections a stopped digest left owing
         name = session_dir.name if session_dir is not None else ""
@@ -209,6 +218,11 @@ class LearnService(Service):
         report = self._digest(session_dir, label, defer_heavy=len(pending) > 1)
         if report is None:
             return False  # the app is closing
+        if report.skipped.get("*") == dg.BUSY:
+            # a forget (or a digest started by hand) took the knowledge folder after the probe: nothing was done,
+            # nothing failed - looked at again after the back-off (never counted toward any give-up)
+            self._back_off()
+            return False
         if report.errors:
             if name:
                 self._failed.add(name)
@@ -239,19 +253,9 @@ class LearnService(Service):
             self._give_up(name, "the digest finished but the session is still not learned from")
         self._levels = before
         self._last_gain = tuple(report.gains)
-        protect = (self.active_session,) if self.active_session else ()
-        try:
-            pruned = dg.prune_media(self.store, self.keep_media_gb, self.learners, self.root, protect=protect)
-        except OSError:  # the ledger is busy this instant: prune after the next digest
-            log.warning("could not prune recordings this time", exc_info=True)
-            pruned = []
-        if pruned:
-            log.info("pruned raw media of %d digested session(s)", len(pruned))
-        self._discard_empty()
         self._compress_due = True
-        self._compress_events()
-        self._thin_extracted()
-        self._refresh("idle", "")
+        if self._housekeep(full=True):
+            self._refresh("idle", "")
         done = f"Learned from {name}" if name else "Knowledge rebuilt"
         trouble = self._section_trouble(report)
         if report.errors:
@@ -378,6 +382,65 @@ class LearnService(Service):
             seconds=float(result.get("seconds", 0.0)),
             failed_aggregates={str(k): str(v) for k, v in dict(result.get("failed_aggregates") or {}).items()},
         )
+
+    def _control_dir(self) -> Path:
+        return self._control or wk.control_dir()
+
+    def _held(self) -> bool:
+        """Does another tool hold the knowledge lock (a forget, ``tools/learn.py digest`` / ``rebuild``)? Then no worker
+        is started (it would only wait a second and say busy): looked at again after a back-off that doubles up to
+        ``HELD_BACKOFF_MAX_S`` while the holder stays. The probe is for this decision only - the worker still takes
+        the lock itself, and forget / the tool wait a second for it, so the instant the probe holds it costs nobody."""
+        if time.monotonic() < self._held_until:
+            self._refresh("waiting", HELD)
+            return True
+        if digest_running(self._control_dir()):
+            self._back_off()
+            return True
+        if self._held_backoff:
+            log.info("the knowledge folder is free again")
+        self._held_backoff = 0.0
+        return False
+
+    def _back_off(self) -> None:
+        first = not self._held_backoff
+        self._held_backoff = min(HELD_BACKOFF_MAX_S, max(self.poll_s, self._held_backoff * 2))
+        self._held_until = time.monotonic() + self._held_backoff
+        self._refresh("waiting", HELD)
+        if first:  # said once, not at every poll (and never "Learning from <id>" while nothing learns)
+            log.info("the knowledge folder is held by another tool: learning waits")
+            self.set_health("ok", HELD)
+
+    def _housekeep(self, *, full: bool) -> bool:
+        """The app's own read-then-write housekeeping of the knowledge folder and the recordings - ``full``: prune the
+        media, tidy empty sessions, compress finished events, thin extracted pictures; else only what is still due at
+        the start (tidy once, compress left-overs). Under the knowledge lock, as the worker and forget are (review of
+        m21, S-A: a forget between a pass's ledger read and its write was undone by it). Held by another tool: nothing
+        is done or counted, it is due again (``_housekeeping_due``), the view says waiting; returns False.
+        (The worker never runs meanwhile: this service starts it, after this returns.)"""
+        with knowledge_lock(self._control_dir()) as got:
+            if not got:
+                self._housekeeping_due = self._housekeeping_due or full
+                self._refresh("waiting", HELD)
+                return False
+            self._housekeeping_due = False
+            protect = (self.active_session,) if self.active_session else ()
+            if full:
+                try:
+                    pruned = dg.prune_media(self.store, self.keep_media_gb, self.learners, self.root, protect=protect)
+                except OSError:  # the ledger is busy this instant: prune after the next digest
+                    log.warning("could not prune recordings this time", exc_info=True)
+                    pruned = []
+                if pruned:
+                    log.info("pruned raw media of %d digested session(s)", len(pruned))
+            if full or not self._tidied:
+                self._tidied = True
+                self._discard_empty()
+            if (full or self._compress_due) and not self.busy():
+                self._compress_events()
+            if full:
+                self._thin_extracted()
+        return True
 
     def _discard_empty(self) -> None:
         """A session in which nothing was played (the game sat in a menu) is not worth a byte once the

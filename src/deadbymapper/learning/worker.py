@@ -38,6 +38,7 @@ from pathlib import Path
 from typing import Any
 
 from ..recording.events_file import has_events
+from .lock import LOCK_WAIT_S, RUNNING_FILE, digest_running, knowledge_lock  # noqa: F401 - (re-exported)
 
 WORKER_FLAG = "--digest-worker"
 PAUSE_FLAG = "digest.pause"
@@ -261,21 +262,23 @@ def worker_main(argv: list[str]) -> int:
         import cv2
 
         cv2.setNumThreads(1)
-    from . import digest as dg
     from .store import KnowledgeStore
 
     store = KnowledgeStore(args.knowledge)
     name = args.session.name if args.session else "owed aggregates"
     log.info("digest worker %d: %s", os.getpid(), name)
     try:
-        if args.session:
-            if not has_events(args.session):
-                raise FileNotFoundError(f"not a recorded session: {args.session}")
-            report = dg.digest_session(
-                args.session, store, should_stop=gate.stop, wait=gate.wait, defer_heavy=args.defer_heavy
-            )
-        else:
-            report = dg.finish_aggregates(store, should_stop=gate.stop, wait=gate.wait)
+        with knowledge_lock(control, wait_s=LOCK_WAIT_S) as got:
+            if not got:
+                # a forget (or another digest) holds the knowledge folder: nothing digested, nothing noted - the app
+                # tries again at its next poll and never counts this as a failure (``digest.BUSY``)
+                from . import digest as dg
+
+                log.info("digest worker %d: the knowledge folder is busy, %s not digested now", os.getpid(), name)
+                _write_result(control, {**asdict(dg.DigestReport(session=name, skipped={"*": dg.BUSY})),
+                                        "token": args.token})  # fmt: skip
+                return 0
+            report = _run(args, store, gate)
     except Exception as exc:  # reported, never a dialog over the game
         log.exception("digest worker failed on %s", name)
         _write_result(control, {"session": name, "token": args.token, "crashed": f"{type(exc).__name__}: {exc}"})
@@ -291,3 +294,13 @@ def worker_main(argv: list[str]) -> int:
     )
     _write_result(control, {**asdict(report), "token": args.token})
     return 0
+
+
+def _run(args: argparse.Namespace, store: Any, gate: Gate) -> Any:
+    from . import digest as dg
+
+    if not args.session:
+        return dg.finish_aggregates(store, should_stop=gate.stop, wait=gate.wait)
+    if not has_events(args.session):
+        raise FileNotFoundError(f"not a recorded session: {args.session}")
+    return dg.digest_session(args.session, store, should_stop=gate.stop, wait=gate.wait, defer_heavy=args.defer_heavy)
