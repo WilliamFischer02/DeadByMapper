@@ -27,10 +27,12 @@ from ..core.events import (
     PlayerStatus,
     PlayerStatusObserved,
 )
+from ..recording.events_file import has_events
 from ..recording.media import read_audio_index, read_frames_index
 from ..recording.replayer import read_events
 
 E = TypeVar("E", bound=Event)
+READ_THROUGH = 12  # a forward skip up to this many frames is decoded through, not sought (key frames ~12 apart)
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,7 +74,7 @@ class SessionData:
     @cached_property
     def events(self) -> list[Event]:
         """Every recorded event in publish order (including derived ones such as PoseEstimate)."""
-        if not (self.dir / "events.jsonl").exists():
+        if not has_events(self.dir):
             return []
         out: list[Event] = []
         with contextlib.suppress(ValueError, KeyError):  # a torn last line after a crash: keep the rest
@@ -182,7 +184,14 @@ class SessionData:
             self.close()  # one open segment at a time
             cap = self._caps[seg] = cv2.VideoCapture(str(self.dir / f"frames_{seg:03d}.mp4"))
             self._next_frame[seg] = 0
-        if self._next_frame.get(seg) != i:
+        nxt = self._next_frame.get(seg, 0)
+        if nxt < i <= nxt + READ_THROUGH:
+            # a short skip forward (a thinned read, the next frame pair): decode through it - a seek costs about 8 ms
+            # and decodes from the key frame anyway. The same frames: seeking is frame-exact on these files (checked on
+            # 547 frames of two sessions, docs/research/2026-12-17/core.md)
+            for _ in range(i - nxt):
+                cap.grab()
+        elif nxt != i:
             cap.set(cv2.CAP_PROP_POS_FRAMES, i)  # sequential reads skip the (slow) seek
         ok, img = cap.read()
         self._next_frame[seg] = i + 1

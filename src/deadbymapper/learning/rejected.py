@@ -8,8 +8,11 @@ OTHER sessions were extracted with (learned spots and the turn rate of the day) 
 whole session stay while one of its trials counts.
 
 The app never writes the digest's ledger for this (the worker process may hold it open): which sections still contain a
-rejected trial follows from a note the aggregates leave (``rejected_applied.json``: section -> the rejections it was
-built with). A section built with other rejections than today's is owed a rebuild (``owed``).
+rejected trial follows from what each section says it was built without (``_meta.rejected``, written with the section
+in one document; older sections: the note the aggregates leave, ``rejected_applied.json``, still written for an older
+build that shares the folder). A section built with other rejections than today's is owed a rebuild (``owed``). The app
+rebuilds the rejected trial's map at once and says so in the same document (``layout_learning.relearn_map``), so the
+worker does not rebuild all of ``map_layout`` after every click.
 """
 
 from __future__ import annotations
@@ -34,9 +37,10 @@ def trial_key(session: str, trial: int) -> str:
     return f"{session}#{int(trial)}"
 
 
-def keys(store: KnowledgeStore) -> frozenset[str]:
-    """``<session>#<trial>`` of every rejected trial."""
-    doc = read_json(store.root / FILE, {})
+def keys(store: KnowledgeStore, *, strict: bool = False) -> frozenset[str]:
+    """``<session>#<trial>`` of every rejected trial. ``strict``: a file that stays locked raises (for a claim about
+    what a section holds), instead of reading as "none"."""
+    doc = _read_json(store.root / FILE, {}, strict=strict)
     trials = doc.get("trials") if isinstance(doc, dict) else None
     return frozenset(str(k) for k in trials) if isinstance(trials, dict) else frozenset()
 
@@ -122,22 +126,57 @@ def note_applied(store: KnowledgeStore, section: str, gone: frozenset[str]) -> N
         log.warning("could not note what %s was built without", section, exc_info=True)
 
 
+def built_without(section: dict[str, Any], applied: dict[str, Any], name: str) -> list[str]:
+    """The rejections a section was built without: its own ``_meta.rejected``, else (built by an older build) the
+    note."""
+    meta = section.get("_meta")
+    own = meta.get("rejected") if isinstance(meta, dict) else None
+    if isinstance(own, list):
+        return sorted(str(k) for k in own)
+    return sorted(str(k) for k in applied.get(name) or [])
+
+
+def applied_notes(store: KnowledgeStore) -> dict[str, Any]:
+    doc = read_json(store.root / APPLIED, {})
+    return doc if isinstance(doc, dict) else {}
+
+
+# section file -> ((mtime_ns, size), its _meta): ``owed`` runs at every poll of the app; a section (map_layout, the
+# sound cues) is read again only when it was replaced
+_META_CACHE: dict[str, tuple[tuple[int, int], dict[str, Any]]] = {}
+
+
+def section_meta(store: KnowledgeStore, name: str) -> dict[str, Any]:
+    path = store.root / f"{name}.json"
+    try:
+        st = path.stat()
+    except OSError:
+        return {}
+    stamp = (st.st_mtime_ns, st.st_size)
+    hit = _META_CACHE.get(str(path))
+    if hit is not None and hit[0] == stamp:
+        return hit[1]
+    section = store.section(name)
+    meta = section.get("_meta")
+    meta = meta if isinstance(meta, dict) else {}
+    if section:  # (an empty read is a file held open this instant: asked again next time)
+        _META_CACHE[str(path)] = (stamp, meta)
+    return meta
+
+
 def owed(store: KnowledgeStore) -> list[str]:
     """Sections built with other rejections than today's, where that makes a difference: the learner has evidence of a
-    session concerned. Two small files unless something changed."""
+    session concerned. Two small files and the date of each section unless something changed."""
     now = keys(store)
-    doc = read_json(store.root / APPLIED, {})
-    applied = doc if isinstance(doc, dict) else {}
-    if not now and not any(applied.values()):
-        return []
+    applied = applied_notes(store)
     root = store.root / "evidence"
     out = []
     for d in sorted(p for p in root.iterdir() if p.is_dir()) if root.is_dir() else []:
-        changed = {k.rpartition("#")[0] for k in now ^ frozenset(applied.get(d.name) or [])}
+        meta = section_meta(store, d.name)
+        changed = {k.rpartition("#")[0] for k in now ^ frozenset(built_without({"_meta": meta}, applied, d.name))}
         if not any(store.has_evidence(d.name, s) for s in changed):
             continue
-        meta = store.section(d.name).get("_meta")
-        cost = meta.get("aggregate_s") if isinstance(meta, dict) else None
+        cost = meta.get("aggregate_s")
         if isinstance(cost, (int, float)) and cost > LAZY_S:
             continue
         out.append(d.name)

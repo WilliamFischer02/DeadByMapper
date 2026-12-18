@@ -45,6 +45,7 @@ from typing import Any
 import numpy as np
 
 from ..localization.exit_tail import EXIT_TAIL_M, exit_from_ticks, trailing_exit
+from ..recording.events_file import has_events, open_events
 
 log = logging.getLogger(__name__)
 
@@ -344,7 +345,7 @@ def recorded_hud_scales(session_dir: Path) -> tuple[float, ...]:
 
     try:
         own = scale_in(session_dir)
-        with (session_dir / "events.jsonl").open("r", encoding="utf-8", errors="replace") as fh:
+        with open_events(session_dir, errors="replace") as fh:
             for line in fh:  # (tens of MB: only lines that name the event are parsed)
                 if '"GameSettingsObserved"' in line:
                     rec = json.loads(line)
@@ -478,13 +479,12 @@ def _read_session_events(
     a pallet dropped, a vault, out of the basement) inside the trial, from the session's events. One cheap
     pass: only lines that name one of the two event types are parsed (a session's events file is tens of
     MB). A session recorded before places were detected simply has none."""
-    path = session_dir / "events.jsonl"
     marks: list[tuple[int, str]] = []
     places: list[dict[str, Any]] = []
-    if not path.exists():
+    if not has_events(session_dir):
         return marks, places
     try:
-        with path.open("r", encoding="utf-8", errors="replace") as fh:
+        with open_events(session_dir, errors="replace") as fh:
             for line in fh:
                 is_mark, is_place = '"UserMark"' in line, '"PlaceObserved"' in line
                 if not (is_mark or is_place):

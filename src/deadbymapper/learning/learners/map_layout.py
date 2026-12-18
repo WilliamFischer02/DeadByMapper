@@ -129,7 +129,7 @@ class MapLayoutLearner:
                 log.exception("map layout failed for %s", map_id)
                 before = (ctx.store.section(NAME).get("by_map") or {}).get(map_id)
                 if before is not None:
-                    by_map[map_id] = kept_entry(ctx.store, before)
+                    by_map[map_id] = kept_entry(ctx.store, before, trials=n)
         return {"by_map": by_map}
 
     def evaluate(self, evidence: list[dict[str, Any]], knowledge: dict[str, Any]) -> dict[str, float]:

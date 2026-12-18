@@ -1196,19 +1196,25 @@ def save_start_posterior(directory: Any, trial: int, logp: F64) -> None:
 
 
 def map_trials(
-    store: KnowledgeStore, map_id: str, *, learner: str = "map_layout", rejected: bool = False
+    store: KnowledgeStore,
+    map_id: str,
+    *,
+    learner: str = "map_layout",
+    rejected: bool = False,
+    gone: frozenset[str] | None = None,
 ) -> list[TrialData]:
     """Every stored trial of one map with its labels, batch alignment and start posterior. ``rejected``: also the ones
-    the player rejected (to SHOW them; nothing may be learned from those)."""
+    the player rejected (to SHOW them; nothing may be learned from those). ``gone``: the rejected trials as already
+    read (``KnowledgeStore.evidence``)."""
     yaw = store.section("mouse_yaw")
     batches = {
         f"{e.get('_session')}#{e.get('trial')}": e
-        for e in store.evidence(learner, rejected=rejected)
+        for e in store.evidence(learner, rejected=rejected, gone=gone)
         if e.get("kind") == "batch" and e.get("map_id") == map_id
     }
     labels: dict[str, dict[int, tuple[float, float, float, float | None, float]]] = {}
     out = []
-    for t in store.evidence("trial_tracks", rejected=rejected):
+    for t in store.evidence("trial_tracks", rejected=rejected, gone=gone):
         if t.get("kind") != "track" or t.get("map_id") != map_id:
             continue
         td = trial_data_from_track(t, yaw)
@@ -1232,10 +1238,11 @@ def map_trials(
     return out
 
 
-def kept_entry(store: KnowledgeStore, before: dict[str, Any]) -> dict[str, Any]:
+def kept_entry(store: KnowledgeStore, before: dict[str, Any], trials: int | None = None) -> dict[str, Any]:
     """A map's earlier knowledge, kept because rebuilding it failed (one odd trial must not empty the live map):
     marked ``stale``, and without the spots of a placement the player has taken back since (review 12b) or of a trial
-    they rejected."""
+    they rejected. ``trials``: how many of the map's trials count today (rejected ones left out); the old count
+    included them."""
     from ..learning.rejected import keys
 
     gone = set(keys(store))
@@ -1246,6 +1253,8 @@ def kept_entry(store: KnowledgeStore, before: dict[str, Any]) -> dict[str, Any]:
     out = {**before, "stale": True, "alignments": {k: a for k, a in (before.get("alignments") or {}).items()
                                                   if k not in gone}}  # fmt: skip
     out["aligned"] = sum(1 for a in out["alignments"].values() if float(a.get("conf", 0.0)) >= ALIGN_MIN_CONF)
+    if trials is not None:
+        out["trials"] = int(trials)
     for kind in ("generators", "exit_gates"):
         out[kind] = [c for c in before.get(kind) or [] if not gone & set(c.get("members") or [])]
     return out
@@ -1466,23 +1475,47 @@ def floors_entry(n_trials: int) -> dict[str, Any]:
     return {"trials": n_trials, "waiting_for": "floors", "generators": [], "exit_gates": []}
 
 
-def relearn_map(store: KnowledgeStore, map_id: str) -> None:
-    """Re-aggregate the ``map_layout`` knowledge of one map now (other maps untouched)."""
+def relearn_map(
+    store: KnowledgeStore, map_id: str, *, rejected: tuple[frozenset[str], frozenset[str]] | None = None
+) -> bool:
+    """Re-aggregate the ``map_layout`` knowledge of one map now (other maps untouched).
+
+    ``rejected`` = (before, after): the player rejected a trial of this map (or took that back); the map is relearned
+    without ``after``. A trial belongs to one map, so the whole section then holds ``after`` - if it held ``before``
+    until now: the section says so itself (``_meta.rejected``, one document, no second file to race on) and the worker
+    does not rebuild all of it again. Returns whether that was claimed.
+
+    The map is computed first and the section read just before it is written: a rebuild by the digest worker in between
+    (another process) is lost only within that instant, not during the seconds the map takes (it is rebuilt from the
+    evidence by the next digest that touches ``map_layout``). The rejection claim can never be wrong: a worker's section
+    written after this one carries its own ``_meta.rejected``."""
+    from ..learning.rejected import applied_notes, built_without
     from ..world.map_registry import MapRegistry
 
     registry = MapRegistry.load()
     if map_id not in registry or not registry.get(map_id).has_geometry:
-        return
-    section = store.section("map_layout")
-    by_map = dict(section.get("by_map", {}))
+        return False
     m = registry.get(map_id)
+    gone = rejected[1] if rejected is not None else None  # ONE reading: what the claim says is what was used
     if m.is_multi_floor:
-        tracks = [t for t in store.evidence("trial_tracks") if t.get("kind") == "track"]
-        by_map[map_id] = floors_entry(sum(1 for t in tracks if t.get("map_id") == map_id))
+        tracks = [t for t in store.evidence("trial_tracks", gone=gone) if t.get("kind") == "track"]
+        entry = floors_entry(sum(1 for t in tracks if t.get("map_id") == map_id))
     else:
-        by_map[map_id] = layout_entry(m, map_trials(store, map_id))
-    section["by_map"] = by_map
+        entry = layout_entry(m, map_trials(store, map_id, gone=gone))
+    from ..learning.store import _read_json
+
+    # strict: a section held open this instant must not read as empty - written back, it would hold this map only
+    section = _read_json(store.root / "map_layout.json", {}, strict=True)
+    section = section if isinstance(section, dict) else {}
+    section["by_map"] = {**dict(section.get("by_map", {})), map_id: entry}
     meta = dict(section.get("_meta", {}))
     meta["relearned_unix"] = time.time()
+    claimed = False
+    if rejected is not None and section.get("by_map"):
+        before, after = rejected
+        if built_without({"_meta": meta}, applied_notes(store), "map_layout") == sorted(before):
+            meta["rejected"] = sorted(after)
+            claimed = True
     section["_meta"] = meta
     store.write_section("map_layout", section)
+    return claimed

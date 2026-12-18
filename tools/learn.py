@@ -26,6 +26,7 @@ from deadbymapper.config.paths import recordings_dir  # noqa: E402
 from deadbymapper.learning import digest as dg  # noqa: E402
 from deadbymapper.learning.learners import all_learners  # noqa: E402
 from deadbymapper.learning.store import KnowledgeStore  # noqa: E402
+from deadbymapper.recording.events_file import has_events  # noqa: E402
 
 
 def _session_path(arg: str) -> Path:
@@ -96,7 +97,7 @@ def main() -> int:
             return 0
         failed = False
         for s in sessions:
-            if not (s / "events.jsonl").exists():
+            if not has_events(s):
                 print(f"not a session: {s}", file=sys.stderr)
                 return 2
             report = dg.digest_session(s, store, learners, force=args.force)
