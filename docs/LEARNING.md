@@ -39,6 +39,18 @@ knowledge/ledger.json, metrics.json                                 provenance +
   budget is for video and sound ALONE (the owner, 2026-12-17: 50 GB of video, 15 GB of extracted data, 5 GB for training).
 - **Extracted data has its own limit** (`learn.keep_extracted_gb`, 15 GB; `digest.kept_bytes`): above it picture sets are
   thinned, the oldest of the map that has most, never below 6 per map (`digest.thin_pictures`). Numbers are never dropped.
+  A set with a picture the player named as a main building or shack goes LAST (see the next point).
+- **The player's word on kept pictures** (`learning/sights.py`, `knowledge/labels/<session>.sights.json`, Routes page
+  "Help it learn this map"): after a trial the player may say what up to 8 of its kept pictures show - main building,
+  shack, neither, can't tell. Written by the APP only, read strictly before every write (a locked file raises, nothing is
+  lost), replaced whole; one entry per picture (`picture`, `t_ns`, `what`, `picked`, `map_id`, `answered_unix`), changed
+  or taken back at will. No picture bytes are copied: an answer stays when its picture is thinned. Which pictures are
+  asked (`sights.pick`, no model): up to 3 `near_box` (on a route the PLAYER placed, close to a drawn main building /
+  shack box with the heading pointing at it), the rest `spread` over the route's pieces (slow camera first, different
+  places), at least 2 `random`; never one already answered, never on a rejected trial (`sights.answers` leaves those
+  out). `sights.summary` gives per map the counts and, for answers on trials the player placed, where the player stood and
+  which way they looked (a guess or an area gives no place). Nothing learns from it yet: it is the labelled set the
+  research note `docs/research/2026-12-17/landmarks.md` found missing.
 - **Motion seen by the camera stays too** (`learners/camera_motion.py`): turn, speed signs and picture quality for every
   stored frame pair, about 15 a second. It needs the full-rate video, so it cannot be made from the small pictures later.
 - **Small pictures of every trial stay for good** (`learners/trial_pictures.py`): about one 640 px WebP a second of the
