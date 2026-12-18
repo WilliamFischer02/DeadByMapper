@@ -4,6 +4,8 @@ the learned terror-radius presence model inside the live analyser (tier change l
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -641,3 +643,51 @@ def test_the_presence_model_judges_only_the_games_own_sound(tmp_path, tr_session
     window_s = model.window_frames * 0.01
     assert not any(on for t, on in scored if 12.0 <= t < 12.0 + window_s - 0.02)  # a full window first
     assert any(on for t, on in scored if 12.0 + window_s < t < 14.0)
+
+
+def test_the_aggregate_streams_its_trials_and_judges_only_the_newest_window(tmp_path, cue_session, monkeypatch):
+    """S2: the aggregate holds ONE trial's band steps at a time, whatever the number of trials, and judges per setup
+    only the newest MAX_TRIAL_H_PER_SETUP trial-hours; the section says how many were left out."""
+    import gc
+    import shutil
+    import weakref
+
+    from deadbymapper.audio import cue_folds as cf
+
+    store, ev = _cue_store(tmp_path, cue_session)
+    ln = AudioCuesLearner()
+    session, _gens = cue_session
+    doc = store.evidence_doc(ln.name, session.id)
+    copies = [f"2026-12-{d:02d}_120000" for d in (2, 3, 4, 5)]
+    for sid in copies:  # the same trial under four more session ids
+        dst = Path(store.evidence_dir(ln.name, sid))
+        dst.mkdir(parents=True, exist_ok=True)
+        for p in Path(ev).glob("*.npy"):
+            shutil.copy(p, dst / p.name)
+        store.write_evidence(ln.name, sid, ln.version, doc["items"])
+    whole = [e for e in store.evidence(ln.name) if e.get("kind") == "trial_steps"]
+    assert len(whole) == 5
+    one_h = (whole[0]["end_ns"] - whole[0]["s0_ns"]) / 3.6e12
+    monkeypatch.setattr(cf, "MAX_TRIAL_H_PER_SETUP", 2.5 * one_h)  # room for the newest two
+    alive: weakref.WeakSet = weakref.WeakSet()
+    most = [0]
+    made = [0]
+    real = cf.TrialPatches
+
+    class Counted(real):
+        def __init__(self, trial):
+            super().__init__(trial)
+            gc.collect()
+            alive.add(self)
+            made[0] += 1
+            most[0] = max(most[0], len(alive))
+
+    monkeypatch.setattr(cf, "TrialPatches", Counted)
+    section = AudioCuesLearner().aggregate(store.evidence(ln.name), LearnerContext(store))
+    assert made[0] == 2 and most[0] == 1
+    assert section["evaluation"]["whole_trials"] == 2
+    ((_key, left),) = section["window"]["left_out"].items()
+    assert left["trials"] == 3 and left["older_than"] == sorted([*copies, session.id])[-2]  # newest by session id
+    # ... and the snippets of the three sessions older than the window do not train either
+    assert section["window"]["snippet_sessions_left_out"] == 3
+    assert section["examples"]["generator_completed"] == 2 * len(_gens)

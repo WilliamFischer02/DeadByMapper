@@ -14,8 +14,10 @@ trusted), and a cue publishes for a setup only if that setup's own held-out whol
 (``cue_folds.verdict``) and the shifted-label control falls to chance.
 
 Evidence sidecars are short snippets of the game's own audio (what the player heard) and band levels of whole trials
-(24 numbers per 100 ms - no sound can be played back from them), stored only in the local knowledge directory -
-never in the repository.
+(24 log band levels per 100 ms, no waveform: speech is not usefully recoverable from them, a coarse impression of the
+sound may be), stored only in the local knowledge directory - never in the repository. Nothing thins the whole-trial
+files (~3.5 MB per trial-hour); they count in the extracted-data budget (``digest.kept_bytes``). The aggregate is
+BOUNDED: it judges per setup the newest ``cue_folds.MAX_TRIAL_H_PER_SETUP`` trial-hours and reads one trial at a time.
 """
 
 from __future__ import annotations
@@ -68,8 +70,10 @@ class _Data:
     background_s: float
     trials: int
     trial_s: float = 0.0
-    whole: list[cue_folds.WholeTrial] | None = None  # v4: whole trials with their band steps (held-out test)
+    whole: list[cue_folds.WholeTrial] | None = None  # v4: whole trials IN THE WINDOW (steps read when scored)
     setups: dict[str, dict[str, str]] | None = None  # session -> setup fields
+    left_out: dict[str, dict[str, Any]] | None = None  # setup key -> trials left out of the window (newest_window)
+    out_of_window: frozenset[str] = frozenset()  # sessions older than their setup's window: their snippets are not read
 
 
 class AudioCuesLearner:
@@ -222,9 +226,25 @@ class AudioCuesLearner:
         trial_s = 0.0
         setups: dict[str, dict[str, str]] = {}
         whole_items: list[dict[str, Any]] = []
+        for e in evidence:  # the setups first: they decide the window
+            sess = str(e.get("_session", ""))
+            if e.get("kind") == "summary":
+                setup = e.get("setup")
+                if isinstance(setup, dict):
+                    setups[sess] = {str(k): str(v) for k, v in setup.items()}
+                elif e.get("game_volume") not in (None, ""):  # v3: the volume is all it recorded (a poorer key)
+                    setups[sess] = {"MainVolume": str(e["game_volume"])}
+            elif e.get("kind") == "trial_steps":
+                whole_items.append(e)
+        # BOUNDED (review of m20, S2): the newest MAX_TRIAL_H_PER_SETUP trial-hours of each setup are judged, and the
+        # snippets of sessions older than a setup's window are not even read - memory and time do not grow with the
+        # number of sessions once the window is full
+        everything = [w for w in (_whole_trial(e, ctx.store, self.name, setups) for e in whole_items) if w is not None]
+        whole, left_out = cue_folds.newest_window(everything)
+        out_of_window = _sessions_out_of_window(setups, left_out)
         wanted: dict[str, list[str]] = {}
         for e in evidence:
-            if e.get("kind") in ("positive", "negative"):
+            if e.get("kind") in ("positive", "negative") and str(e.get("_session", "")) not in out_of_window:
                 wanted.setdefault(str(e.get("_session", "")), []).append(str(e.get("file", "")))
         steps_of_session = {
             sess: SessionSteps.load(Path(ctx.store.evidence_dir(self.name, sess)), files)
@@ -235,16 +255,8 @@ class AudioCuesLearner:
             if e.get("kind") == "summary":
                 trials += int(e.get("trials", 0))
                 trial_s += float(e.get("trial_s", 0.0))
-                setup = e.get("setup")
-                if isinstance(setup, dict):
-                    setups[sess] = {str(k): str(v) for k, v in setup.items()}
-                elif e.get("game_volume") not in (None, ""):  # v3: the volume is all it recorded (a poorer key)
-                    setups[sess] = {"MainVolume": str(e["game_volume"])}
                 continue
-            if e.get("kind") == "trial_steps":
-                whole_items.append(e)
-                continue
-            if e.get("kind") not in ("positive", "negative"):
+            if e.get("kind") not in ("positive", "negative") or sess not in steps_of_session:
                 continue
             got = steps_of_session[sess].get(str(e.get("file", "")))
             if got is None:
@@ -264,8 +276,7 @@ class AudioCuesLearner:
                 bg_s += n_samples / 16000
         for cache in steps_of_session.values():
             cache.save()  # only where something was (re)computed
-        whole = [w for w in (_whole_trial(e, ctx.store, self.name, setups) for e in whole_items) if w is not None]
-        data = _Data(pos, negs, by_sess, bg_s, trials, trial_s, whole, setups)
+        data = _Data(pos, negs, by_sess, bg_s, trials, trial_s, whole, setups, left_out, frozenset(out_of_window))
         self._cache = (key, data)
         return data
 
@@ -273,24 +284,40 @@ class AudioCuesLearner:
     def aggregate(self, evidence: list[dict[str, Any]], ctx: LearnerContext) -> dict[str, Any]:
         data = self._load(evidence, ctx)
         self._judged = {}  # never report a cue's quality from an earlier aggregate
-        whole = data.whole if self.held_out_quality else []
-        whole = whole or []
+        whole = (data.whole if self.held_out_quality else []) or []  # the window's trials (see ``_load``)
+        left_out = data.left_out or {}
+        positives, negatives = data.positives, data.negatives_by_session
         # the setups that were judged: every full key a whole trial was recorded under
         setups = {cuelib.setup_key(t.setup): dict(t.setup) for t in whole if t.setup}
         models: list[cuelib.CueModel] = []
         cues: dict[str, Any] = {}
         not_learned: dict[str, str] = {}
-        feats = [cue_folds.TrialPatches(t) for t in whole]  # shared by the cues of one background length ...
-        order = sorted(data.positives, key=lambda c: (cuelib.CUE_SPECS[c].bg_steps, list(cuelib.CUE_SPECS).index(c)))
-        for cue in order:  # ... so they come one length after the other
-            examples = data.positives[cue]
+        # every cue's models first; then each trial is read ONCE, scored by every cue (the cues of one background
+        # length share its medians) and dropped: one trial's steps in memory at a time
+        order = sorted(positives, key=lambda c: (cuelib.CUE_SPECS[c].bg_steps, list(cuelib.CUE_SPECS).index(c)))
+        judges: dict[TrialCue, cue_folds.CueJudge] = {}
+        for cue in order:
             spec = cuelib.CUE_SPECS.get(cue)
-            if spec is None:
+            if spec is None or not positives[cue]:
                 continue
             try:
-                judged = cue_folds.judge_cue(spec, examples, data.negatives_by_session, whole, setups, breathe, feats)
+                judges[cue] = cue_folds.CueJudge(spec, positives[cue], negatives, whole, setups, breathe)
             finally:
                 cuelib.clear_row_cache()
+        for i, t in enumerate(whole):
+            breathe()
+            try:
+                feats = cue_folds.TrialPatches(t)
+            except (OSError, ValueError) as exc:
+                log.warning("audio_cues: whole trial %s of %s unreadable (%s): left out", t.trial, t.session, exc)
+                continue
+            for judge in judges.values():
+                judge.add(i, feats)
+            del feats
+        for cue, judge in judges.items():
+            examples = positives[cue]
+            spec = judge.spec
+            judged = judge.finish()
             final = judged.final
             if final is None:
                 not_learned[cue.value] = judged.why_not
@@ -337,7 +364,7 @@ class AudioCuesLearner:
                 "rejected": {str(i): r for i, r in sorted(final.rejected.items())},
                 "onsets_s": [round(o, 2) for o in offsets],
             }
-        del feats
+        del judges
         cues = {
             c.value: cues[c.value] for c in cuelib.CUE_SPECS if c.value in cues
         }  # one order, whatever was fitted first
@@ -353,7 +380,15 @@ class AudioCuesLearner:
             "cues": cues,
             "models_file": cuelib.MODELS_FILE,
             "models_id": models_id,
-            "examples": {c.value: len(data.positives.get(c, [])) for c in cuelib.CUE_SPECS},  # labelled
+            "examples": {c.value: len(positives.get(c, [])) for c in cuelib.CUE_SPECS},  # labelled, in the window
+            "window": {
+                "max_trial_h_per_setup": cue_folds.MAX_TRIAL_H_PER_SETUP,
+                "left_out": {
+                    k: {kk: v for kk, v in d.items() if kk != "cutoff"} | {"older_than": d["cutoff"]}
+                    for k, d in sorted(left_out.items())
+                },
+                "snippet_sessions_left_out": len(data.out_of_window),
+            },
             "not_learned": not_learned,
             "trials": data.trials,
             "background_s": round(data.background_s, 1),
@@ -529,7 +564,9 @@ def _whole_trial(
 ) -> cue_folds.WholeTrial | None:
     sess = str(item.get("_session", ""))
     try:
-        steps = np.load(Path(store.evidence_dir(learner, sess)) / str(item["file"]))
+        path = Path(store.evidence_dir(learner, sess)) / str(item["file"])
+        if not path.is_file():
+            raise OSError(f"missing {path.name}")
         moments = []
         for c, t in item.get("moments", []):
             try:
@@ -539,17 +576,26 @@ def _whole_trial(
         return cue_folds.WholeTrial(
             sess,
             int(item.get("trial", -1)),
-            np.asarray(steps, dtype=np.float32),
+            None,  # read when the trial is scored (the aggregate streams the trials)
             int(item["first_ns"]),
             int(item["s0_ns"]),
             int(item["end_ns"]),
             bool(item.get("opening", False)),
             moments,
             setups.get(sess, {}),
+            str(path),
         )
     except (OSError, ValueError, KeyError, TypeError):
         log.warning("audio_cues: whole trial %s of %s unreadable", item.get("trial"), sess)
         return None
+
+
+def _sessions_out_of_window(setups: dict[str, dict[str, str]], left_out: dict[str, dict[str, Any]]) -> set[str]:
+    """Sessions older than the window of a setup their key pools into (only where the window left trials out)."""
+    cut = [(cuelib.setup_fields(k), d["cutoff"]) for k, d in left_out.items()]
+    if not cut:
+        return set()
+    return {s for s, f in setups.items() if any(cuelib.pools_into(f, full) and s < c for full, c in cut)}
 
 
 def _openings(session: Any) -> list[tuple[int, bool]]:

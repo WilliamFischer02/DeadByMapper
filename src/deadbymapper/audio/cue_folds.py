@@ -45,11 +45,18 @@ TARGET = 0.85  # inner precision estimate a threshold must reach ((d): chosen be
 MIN_FOUND = math.ceil(3.0 * TARGET / (1.0 - TARGET) - 1e-9)  # H / (H + 3) >= TARGET with no false alarm: 17
 OUTER_FOLDS = 10
 INNER_FOLDS = 5
-# Chosen BEFORE looking at any result of this procedure (2026-12-17): the rule of three's bound with no false alarm in
-# 3 h is 1 per hour - the order of the false-alarm rates measured (0-4 per trial-hour) - so below 3 h the bound and not
-# the detector decides; and 12 moments measure a detection rate to about +-14 % (one standard error at 50 %).
+# Chosen before this procedure's first run on real evidence (2026-12-17) - but with round 1's whole-trial bench numbers
+# known, so not blind; they can only WITHHOLD: the rule of three's bound with no false alarm in 3 h is 1 per hour - the
+# order of the false-alarm rates measured (0-4 per trial-hour) - so below 3 h the bound and not the detector decides;
+# and 12 moments measure a detection rate to about +-14 % (one standard error at 50 %).
 MIN_TRIAL_H = 3.0
 MIN_LABELS = 12
+# The judgement is BOUNDED (review of m20, S2): per setup only the newest ``MAX_TRIAL_H_PER_SETUP`` trial-hours of whole
+# trials are judged, and only their sessions' snippets train (``newest_window``). Fixed 2026-12-18 before measuring it:
+# 5 x MIN_TRIAL_H, so a rare cue (gates: ~3 per trial-hour) still has ~45 moments and the rule-of-three bound is 0.2
+# false alarms per trial-hour; at the owner's pace (~11 trial-hours in four days) it holds about the last week. The
+# trials are also streamed (one trial's steps in memory at a time), so memory does not grow with their number.
+MAX_TRIAL_H_PER_SETUP = 15.0
 PUBLISH_MIN_DETECTION = 0.5
 PUBLISH_MIN_PRECISION = 0.8
 CONTROL_SHIFT_S = (20.0, 60.0)
@@ -66,17 +73,56 @@ Example = cuelib.PositiveExample  # a labelled snippet: band steps, label step, 
 class WholeTrial:
     session: str
     trial: int
-    steps: np.ndarray  # (n, N_BANDS) band steps from ``first_ns`` (20 s before IN_MATCH) to the trial's end
+    steps: np.ndarray | None  # (n, N_BANDS) band steps from ``first_ns`` (20 s before IN_MATCH); None: read ``path``
     first_ns: int
     s0_ns: int  # IN_MATCH: the detector listens from here
     end_ns: int
     opening: bool  # IN_MATCH right after a loading screen: the earliest-time game rule applies
     moments: list[tuple[TrialCue, int]]  # HUD-derived (and manual) cue moments inside the trial
     setup: dict[str, str]
+    path: str = ""  # the evidence sidecar the steps are read from when needed (the aggregate streams them)
 
     @property
     def hours(self) -> float:
         return max(self.end_ns - self.s0_ns, 0) / 3.6e12
+
+    def load_steps(self) -> np.ndarray:
+        """The steps (float32), read from ``path`` when not held - the caller drops them after use."""
+        if self.steps is not None:
+            return self.steps
+        return np.asarray(np.load(self.path), dtype=np.float32)
+
+
+def newest_window(
+    trials: list[WholeTrial], max_h: float | None = None
+) -> tuple[list[WholeTrial], dict[str, dict[str, Any]]]:
+    """The newest trials of each setup up to ``max_h`` trial-hours (never more: a trial that does not fit ends the
+    window), in their original order, and per setup key what was left out: {"trials", "trial_h", "cutoff"} with
+    ``cutoff`` the oldest session kept (sessions older than it are out of the window for snippets too)."""
+    max_h = MAX_TRIAL_H_PER_SETUP if max_h is None else max_h
+    by_key: dict[str, list[int]] = {}
+    for i, t in enumerate(trials):
+        by_key.setdefault(cuelib.setup_key(t.setup), []).append(i)
+    keep: set[int] = set()
+    out: dict[str, dict[str, Any]] = {}
+    for key, members in by_key.items():
+        idx = sorted(members, key=lambda i: (trials[i].session, trials[i].trial, trials[i].s0_ns), reverse=True)
+        total = 0.0
+        kept: list[int] = []
+        for i in idx:
+            if total + trials[i].hours > max_h:
+                break
+            total += trials[i].hours
+            kept.append(i)
+        keep.update(kept)
+        left = [i for i in idx if i not in set(kept)]
+        if left:
+            out[key] = {
+                "trials": len(left),
+                "trial_h": round(sum(trials[i].hours for i in left), 3),
+                "cutoff": min((trials[i].session for i in kept), default="~"),  # "~" sorts after every session id
+            }
+    return [t for i, t in enumerate(trials) if i in keep], out
 
 
 def step_ts(first_ns: int, d: int) -> int:
@@ -518,8 +564,8 @@ class TrialPatches:
     float32 (as stored); float32 -> float64 is exact, so every number is the one a float64 copy would give."""
 
     def __init__(self, trial: WholeTrial) -> None:
-        self.steps = trial.steps
-        self.levels = cuelib.step_levels(np.asarray(trial.steps, dtype=np.float64))
+        self.steps = trial.load_steps()
+        self.levels = cuelib.step_levels(np.asarray(self.steps, dtype=np.float64))
         self._bg: dict[int, tuple[np.ndarray, np.ndarray]] = {}
 
     def keep(self, b: int) -> None:
@@ -552,12 +598,16 @@ class TrialPatches:
 
 @dataclass
 class Tally:
-    """Per trial and model column: hits and false alarms at every threshold of ``GRID``."""
+    """Per trial and model column: hits and false alarms at every threshold of ``GRID``; for the HELD-OUT columns also
+    the lags and the control's hits at every threshold (all the held-out score needs - no raw scores are kept)."""
 
     labels: int
     hours: float
     hits: dict[tuple[int, int, float], np.ndarray] = field(default_factory=dict)  # (f, g, shrink) -> per threshold
     false: dict[tuple[int, int, float], np.ndarray] = field(default_factory=dict)
+    lags: dict[tuple[int, int, float], list[list[float]]] = field(default_factory=dict)  # held-out columns only
+    ctrl: dict[tuple[int, int, float], np.ndarray] = field(default_factory=dict)  # held-out columns: control hits
+    ctrl_labels: int = 0
 
 
 def trial_fires(
@@ -573,15 +623,20 @@ def trial_fires(
 
 
 def score_trial(
-    spec: cuelib.CueSpec, trial: WholeTrial, feats: TrialPatches, columns: dict[tuple[int, int, float], tuple]
-) -> tuple[Tally, dict[tuple[int, int, float], tuple[np.ndarray, np.ndarray]]]:
-    """Scores of every column on the trial and its tally over ``GRID``; returns the raw (starts, scores) too."""
+    spec: cuelib.CueSpec,
+    trial: WholeTrial,
+    feats: TrialPatches,
+    columns: dict[tuple[int, int, float], tuple],
+    held: frozenset[tuple[int, int, float]] = frozenset(),
+) -> Tally:
+    """Scores of every column on the trial and its tally over ``GRID``; for the ``held`` (held-out) columns also the
+    lags and the control's hits at every threshold."""
     starts, x = feats.patches(spec.pattern_steps, spec.bg_steps)
     moments = [t for c, t in trial.moments if c == spec.cue]
-    tally = Tally(len(moments), trial.hours)
-    raw = {}
+    ctrl = [m for m in (shifted(trial.session, t) for t in moments) if trial.s0_ns <= m <= trial.end_ns]
+    tally = Tally(len(moments), trial.hours, ctrl_labels=len(ctrl))
     if not columns or starts.size == 0:
-        return tally, raw
+        return tally
     keys = list(columns)
     w = np.stack([columns[k][0] for k in keys], axis=1)
     off = np.array([columns[k][1] for k in keys])
@@ -592,19 +647,27 @@ def score_trial(
         col = sc[:, j]
         above = col >= lo
         s_up, v_up = starts[above], col[above]
-        raw[key] = (starts, col)
         hits = np.zeros(len(GRID))
         false = np.zeros(len(GRID))
+        keep = key in held
+        lags: list[list[float]] = [[] for _ in GRID]
+        chits = np.zeros(len(GRID))
         for k, thr in enumerate(GRID):
             fires = trial_fires(spec, trial, s_up, v_up, thr)
-            h, _lags, _used = match(fires, moments, spec)
+            h, lag, _used = match(fires, moments, spec)
             hits[k] = h
             false[k] = len(fires) - h
+            if keep:
+                lags[k] = lag
+                chits[k] = match(fires, ctrl, spec)[0]
             if not fires:  # higher thresholds fire even less
                 break
         tally.hits[key] = hits
         tally.false[key] = false
-    return tally, raw
+        if keep:
+            tally.lags[key] = lags
+            tally.ctrl[key] = chits
+    return tally
 
 
 # --------------------------------------------------------------------------- the whole procedure for one cue
@@ -653,6 +716,188 @@ def unthresholded_reason(ok: bool, why: str, trials: int, unthresholded: int, la
     return ok, why
 
 
+class CueJudge:
+    """The whole procedure for one cue, in three steps so that the trials can be STREAMED (review of m20, S2): every
+    fold model is fitted when the judge is made (the fitting tables are dropped then); ``add`` scores one trial with
+    every model that may score it and keeps only its small tally; ``finish`` chooses the thresholds inside the folds
+    and judges each setup. ``trials`` are the trials (meta only: their steps are read by the caller) in a fixed order;
+    ``add`` takes the trial's index in it."""
+
+    def __init__(
+        self,
+        spec: cuelib.CueSpec,
+        examples: list[Example],
+        negatives_by_session: dict[str, list[np.ndarray]],
+        trials: list[WholeTrial],
+        setups: dict[str, dict[str, str]],
+        breathe: Callable[[], None] = lambda: None,
+    ) -> None:
+        self.spec, self.examples, self.trials, self.setups, self.breathe = spec, examples, trials, setups, breathe
+        self.plan = Plan.of(sorted({t.session for t in trials}))
+        folds = CueFolds(spec, examples, negatives_by_session, self.plan, breathe)
+        self.fits: dict[tuple[int, int], FitResult | None] = {}
+        self.final = folds.fit((NO_TRIALS, NO_TRIALS))
+        self.why_not = folds.why_not
+        if self.final is not None:
+            for model in self.plan.models()[1:]:
+                breathe()
+                self.fits[model] = folds.fit(model)
+            self.fits[(NO_TRIALS, NO_TRIALS)] = self.final
+        del folds  # the fitting tables grow with the examples: not kept while trials are scored
+        self.tallies: dict[int, Tally] = {}
+
+    def columns_for(self, t: WholeTrial) -> tuple[dict[tuple[int, int, float], tuple], frozenset]:
+        f, g = self.plan.cell(t.session)
+        out: dict[tuple[int, int, float], tuple] = {}
+        for model in [(f, NO_TRIALS)] + [(ff, g) for ff in range(self.plan.k) if ff != f]:
+            fit = self.fits.get(model)
+            if fit is not None:
+                out.update({(model[0], model[1], sh): fit.w[sh] for sh in cuelib.SHRINK_GRID})
+        held = frozenset(k for k in out if k[1] == NO_TRIALS)
+        return out, held
+
+    def add(self, i: int, feats: TrialPatches) -> None:
+        if self.final is None:
+            return
+        t = self.trials[i]
+        feats.keep(self.spec.bg_steps)
+        cols, held = self.columns_for(t)
+        self.tallies[i] = score_trial(self.spec, t, feats, cols, held)
+
+    def finish(self) -> CueJudgement:
+        spec, trials, setups, plan, final = self.spec, self.trials, self.setups, self.plan, self.final
+        if final is None:  # nothing to judge
+            return CueJudgement(spec.cue, None, 0.5, GRID[-1], {}, self.examples, True, self.why_not)
+        tallies = self.tallies
+        shrinks = cuelib.SHRINK_GRID
+        every = sorted(tallies)  # the trials that were scored (an unreadable one is left out by the caller)
+        pools = {
+            key: [i for i in every if cuelib.pools_into(trials[i].setup, fields)] for key, fields in setups.items()
+        }
+
+        def summed(
+            members: list[int], col: Callable[[int], tuple[int, int, float] | None]
+        ) -> tuple[np.ndarray, np.ndarray, int]:
+            h = np.zeros(len(GRID))
+            fa = np.zeros(len(GRID))
+            n = 0
+            for i in members:
+                key = col(i)
+                n += tallies[i].labels
+                if key is None or key not in tallies[i].hits:
+                    continue
+                h += tallies[i].hits[key]
+                fa += tallies[i].false[key]
+            return h, fa, n
+
+        def pick_shrink(members: list[int], col: Callable[[int, float], tuple | None]) -> float:
+            best: tuple[float, float, float] | None = None
+            for sh in shrinks:
+                h, fa, n = summed(members, lambda i, sh=sh: col(i, sh))
+                k = choose(h, fa, n)
+                score = (float(h[k]), -float(fa[k])) if k is not None else (-1.0, 0.0)
+                if best is None or score > best[:2]:
+                    best = (*score, sh)
+            return best[2] if best is not None else 0.5
+
+        # each outer fold: shrink (pooled) and per-setup thresholds from its INNER tallies, applied to its held-out
+        # trials (their own scores never enter the choice: tested)
+        zero = {"labels": 0, "hits": 0, "false": 0, "hours": 0.0, "fires": 0, "control_labels": 0, "control_hits": 0}
+        held: dict[str, dict[str, Any]] = {
+            k: {**zero, "trials": 0, "lags": [], "unthresholded": 0, "fold_thr": []} for k in setups
+        }
+        self.fold_thresholds: dict[str, dict[int, float | None]] = {k: {} for k in setups}
+        for f in range(plan.k):
+            train = [i for i in every if plan.outer[trials[i].session] != f]
+            test = [i for i in every if plan.outer[trials[i].session] == f]
+
+            def inner_col(i: int, sh: float, f: int = f) -> tuple[int, int, float]:
+                return (f, plan.inner[trials[i].session], sh)
+
+            sh = pick_shrink(train, inner_col)
+            for key, members in pools.items():
+                mset = set(members)
+                h, fa, n = summed([i for i in train if i in mset], lambda i, sh=sh: inner_col(i, sh))
+                k = choose(h, fa, n)
+                mine = [i for i in test if i in mset]
+                if mine:
+                    self.fold_thresholds[key][f] = GRID[k] if k is not None else None
+                    if k is not None:
+                        held[key]["fold_thr"].append(GRID[k])
+                for i in mine:
+                    tl = tallies[i]
+                    acc = held[key]
+                    acc["labels"] += tl.labels
+                    acc["hours"] += tl.hours
+                    acc["trials"] += 1
+                    acc["control_labels"] += tl.ctrl_labels
+                    col = (f, NO_TRIALS, sh)
+                    if k is None or col not in tl.hits:
+                        acc["unthresholded"] += 1  # its fold chose no threshold: it would have published nothing
+                        continue
+                    hits, false = int(tl.hits[col][k]), int(tl.false[col][k])
+                    acc["hits"] += hits
+                    acc["false"] += false
+                    acc["lags"] += tl.lags[col][k]
+                    acc["fires"] += hits + false
+                    acc["control_hits"] += int(tl.ctrl[col][k])
+
+        # the final model: shrink and thresholds from the OUTER tallies (cross-validation over all sessions)
+        def outer_col(i: int, sh: float) -> tuple[int, int, float]:
+            return (plan.outer[trials[i].session], NO_TRIALS, sh)
+
+        shrink = pick_shrink(every, outer_col)
+        hh, ff, nn = summed(every, lambda i: outer_col(i, shrink))
+        k_all = choose(hh, ff, nn)
+        default_thr = GRID[k_all] if k_all is not None else GRID[-1]
+        window = match_window_s(spec)
+        out: dict[str, SetupJudgement] = {}
+        control_ok = True
+        for key, members in pools.items():
+            h, fa, n = summed(members, lambda i: outer_col(i, shrink))
+            k = choose(h, fa, n)
+            thr = GRID[k] if k is not None else None
+            acc = held[key]
+            if thr is not None and acc["fold_thr"]:
+                # (N3) the published threshold is never below the lowest threshold a fold chose and was scored with
+                thr = max(thr, min(acc["fold_thr"]))
+            ok, why, det, prec = verdict(acc["labels"], acc["hits"], acc["false"], acc["hours"])
+            chance = 1.0 - math.exp(-(acc["fires"] / acc["hours"]) * window / 3600.0) if acc["hours"] > 0 else 0.0
+            c_det = acc["control_hits"] / acc["control_labels"] if acc["control_labels"] else 0.0
+            c_ok = acc["control_labels"] < MIN_LABELS or c_det <= chance + CONTROL_MARGIN
+            control_ok = control_ok and c_ok
+            ok, why = unthresholded_reason(ok, why, acc["trials"], acc["unthresholded"], acc["labels"])
+            if ok and (thr is None or final is None):
+                ok, why = False, "no threshold reaches the target on all of this setup's trials"
+            out[key] = SetupJudgement(
+                key,
+                thr,
+                ok,
+                why,
+                {
+                    "trials": acc["trials"],
+                    "trial_h": round(acc["hours"], 3),
+                    "labels": acc["labels"],
+                    "hits": acc["hits"],
+                    "false": acc["false"],
+                    "detection": round(det, 3),
+                    "fa_per_trial_h": round(acc["false"] / acc["hours"], 2) if acc["hours"] else None,
+                    "precision_est": round(prec, 3),
+                    "lag_vs_hud_s_median": round(float(np.median(acc["lags"])), 2) if acc["lags"] else None,
+                    "trials_without_threshold": acc["unthresholded"],
+                    "fold_thresholds": sorted(acc["fold_thr"]),
+                },
+                {
+                    "labels": acc["control_labels"],
+                    "hits": acc["control_hits"],
+                    "detection": round(c_det, 3),
+                    "chance": round(chance, 3),
+                    "ok": c_ok,
+                },
+            )
+        return CueJudgement(spec.cue, final, shrink, default_thr, out, self.examples, control_ok)
+
+
 def judge_cue(
     spec: cuelib.CueSpec,
     examples: list[Example],
@@ -660,158 +905,10 @@ def judge_cue(
     trials: list[WholeTrial],
     setups: dict[str, dict[str, str]],
     breathe: Callable[[], None] = lambda: None,
-    feats: list[TrialPatches] | None = None,
 ) -> CueJudgement:
-    """Fit every fold model of one cue, score every whole trial with the models that never saw it, choose thresholds
-    inside the folds and judge each setup on its held-out trials (see the module doc). ``setups``: key -> fields.
-    ``feats``: the trials' ``TrialPatches`` (one per trial, shared by the cues of one background length)."""
-    plan = Plan.of(sorted({t.session for t in trials}))
-    folds = CueFolds(spec, examples, negatives_by_session, plan, breathe)
-    fits: dict[tuple[int, int], FitResult | None] = {}
-    final = folds.fit((NO_TRIALS, NO_TRIALS))
-    why_not = folds.why_not
-    if final is None:  # nothing to judge
-        return CueJudgement(spec.cue, None, 0.5, GRID[-1], {}, examples, True, why_not)
-    for model in plan.models()[1:]:
-        breathe()
-        fits[model] = folds.fit(model)
-    fits[(NO_TRIALS, NO_TRIALS)] = final
-    shrinks = cuelib.SHRINK_GRID
-
-    def columns_for(t: WholeTrial) -> dict[tuple[int, int, float], tuple]:
-        f, g = plan.cell(t.session)
-        out: dict[tuple[int, int, float], tuple] = {}
-        for model in [(f, NO_TRIALS)] + [(ff, g) for ff in range(plan.k) if ff != f]:
-            fit = fits.get(model)
-            if fit is not None:
-                out.update({(model[0], model[1], sh): fit.w[sh] for sh in shrinks})
-        return out
-
-    tallies: list[Tally] = []
-    raws: list[dict] = []
+    """One cue, all steps (tests and tools; the learner streams the trials through ``CueJudge`` for all cues)."""
+    judge = CueJudge(spec, examples, negatives_by_session, trials, setups, breathe)
     for i, t in enumerate(trials):
         breathe()
-        tp = feats[i] if feats is not None else TrialPatches(t)
-        tp.keep(spec.bg_steps)
-        tally, raw = score_trial(spec, t, tp, columns_for(t))
-        tallies.append(tally)
-        raws.append({k: v for k, v in raw.items() if k[1] == NO_TRIALS})  # outer columns: for the held-out score
-    pools = {
-        key: [i for i, t in enumerate(trials) if cuelib.pools_into(t.setup, fields)] for key, fields in setups.items()
-    }
-    every = list(range(len(trials)))
-
-    def summed(
-        members: list[int], col: Callable[[int], tuple[int, int, float] | None]
-    ) -> tuple[np.ndarray, np.ndarray, int]:
-        h = np.zeros(len(GRID))
-        fa = np.zeros(len(GRID))
-        n = 0
-        for i in members:
-            key = col(i)
-            n += tallies[i].labels
-            if key is None or key not in tallies[i].hits:
-                continue
-            h += tallies[i].hits[key]
-            fa += tallies[i].false[key]
-        return h, fa, n
-
-    def pick_shrink(members: list[int], col: Callable[[int, float], tuple | None]) -> float:
-        best: tuple[float, float, float] | None = None
-        for sh in shrinks:
-            h, fa, n = summed(members, lambda i, sh=sh: col(i, sh))
-            k = choose(h, fa, n)
-            score = (float(h[k]), -float(fa[k])) if k is not None else (-1.0, 0.0)
-            if best is None or score > best[:2]:
-                best = (*score, sh)
-        return best[2] if best is not None else 0.5
-
-    # each outer fold: shrink (pooled) and per-setup thresholds from its INNER tallies, applied to its held-out trials
-    zero = {"labels": 0, "hits": 0, "false": 0, "hours": 0.0, "fires": 0, "control_labels": 0, "control_hits": 0}
-    held: dict[str, dict[str, Any]] = {k: {**zero, "trials": 0, "lags": [], "unthresholded": 0} for k in setups}
-    for f in range(plan.k):
-        train = [i for i in every if plan.outer[trials[i].session] != f]
-        test = [i for i in every if plan.outer[trials[i].session] == f]
-
-        def inner_col(i: int, sh: float, f: int = f) -> tuple[int, int, float]:
-            return (f, plan.inner[trials[i].session], sh)
-
-        sh = pick_shrink(train, inner_col)
-        for key, members in pools.items():
-            mem_train = [i for i in train if i in set(members)]
-            h, fa, n = summed(mem_train, lambda i, sh=sh: inner_col(i, sh))
-            k = choose(h, fa, n)
-            thr = GRID[k] if k is not None else None
-            for i in test:
-                if i not in set(members):
-                    continue
-                t = trials[i]
-                acc = held[key]
-                moments = [tt for c, tt in t.moments if c == spec.cue]
-                acc["labels"] += len(moments)
-                acc["hours"] += t.hours
-                acc["trials"] += 1
-                ctrl = [m for m in (shifted(t.session, tt) for tt in moments) if t.s0_ns <= m <= t.end_ns]
-                acc["control_labels"] += len(ctrl)
-                raw = raws[i].get((f, NO_TRIALS, sh))
-                if thr is None or raw is None:
-                    acc["unthresholded"] += 1  # its fold could not choose a threshold: it would have published nothing
-                    continue
-                fires = trial_fires(spec, t, raw[0], raw[1], thr)
-                hits, lags, _ = match(fires, moments, spec)
-                acc["hits"] += hits
-                acc["false"] += len(fires) - hits
-                acc["lags"] += lags
-                acc["fires"] += len(fires)
-                acc["control_hits"] += match(fires, ctrl, spec)[0]
-
-    # the final model: shrink and thresholds from the OUTER tallies (cross-validation over all sessions)
-    def outer_col(i: int, sh: float) -> tuple[int, int, float]:
-        return (plan.outer[trials[i].session], NO_TRIALS, sh)
-
-    shrink = pick_shrink(every, outer_col)
-    hh, ff, nn = summed(every, lambda i: outer_col(i, shrink))
-    k_all = choose(hh, ff, nn)
-    default_thr = GRID[k_all] if k_all is not None else GRID[-1]
-    window = match_window_s(spec)
-    out: dict[str, SetupJudgement] = {}
-    control_ok = True
-    for key, members in pools.items():
-        h, fa, n = summed(members, lambda i: outer_col(i, shrink))
-        k = choose(h, fa, n)
-        thr = GRID[k] if k is not None else None
-        acc = held[key]
-        ok, why, det, prec = verdict(acc["labels"], acc["hits"], acc["false"], acc["hours"])
-        chance = 1.0 - math.exp(-(acc["fires"] / acc["hours"]) * window / 3600.0) if acc["hours"] > 0 else 0.0
-        c_det = acc["control_hits"] / acc["control_labels"] if acc["control_labels"] else 0.0
-        c_ok = acc["control_labels"] < MIN_LABELS or c_det <= chance + CONTROL_MARGIN
-        control_ok = control_ok and c_ok
-        ok, why = unthresholded_reason(ok, why, acc["trials"], acc["unthresholded"], acc["labels"])
-        if ok and (thr is None or final is None):
-            ok, why = False, "no threshold reaches the target on all of this setup's trials"
-        out[key] = SetupJudgement(
-            key,
-            thr,
-            ok,
-            why,
-            {
-                "trials": acc["trials"],
-                "trial_h": round(acc["hours"], 3),
-                "labels": acc["labels"],
-                "hits": acc["hits"],
-                "false": acc["false"],
-                "detection": round(det, 3),
-                "fa_per_trial_h": round(acc["false"] / acc["hours"], 2) if acc["hours"] else None,
-                "precision_est": round(prec, 3),
-                "lag_vs_hud_s_median": round(float(np.median(acc["lags"])), 2) if acc["lags"] else None,
-                "trials_without_threshold": acc["unthresholded"],
-            },
-            {
-                "labels": acc["control_labels"],
-                "hits": acc["control_hits"],
-                "detection": round(c_det, 3),
-                "chance": round(chance, 3),
-                "ok": c_ok,
-            },
-        )
-    return CueJudgement(spec.cue, final, shrink, default_thr, out, examples, control_ok)
+        judge.add(i, TrialPatches(t))
+    return judge.finish()

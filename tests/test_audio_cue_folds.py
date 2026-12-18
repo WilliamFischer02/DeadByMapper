@@ -315,3 +315,111 @@ def test_what_the_verdict_says_when_folds_chose_no_threshold():
     )  # with folds lacking a threshold, more trials might
     assert cf.unthresholded_reason(True, "", 67, 2, 250) == (True, "")  # passed although two folds found none
     assert cf.unthresholded_reason(False, "y", 67, 0, 250) == (False, "y")
+
+
+# --------------------------------------------------------------------------- review of m20: S2, N3, N7
+def _meta_trial(sid: str, hours: float, setup: dict[str, str], k: int = 0) -> cf.WholeTrial:
+    s0 = 10**12
+    return cf.WholeTrial(sid, k, None, s0 - 2 * 10**10, s0, s0 + int(hours * 3.6e12), True, [], setup, "unused")
+
+
+def test_the_window_never_holds_more_than_its_cap_per_setup_whatever_is_fed():
+    """S2: the judgement is bounded - per setup at most MAX_TRIAL_H_PER_SETUP trial-hours, the NEWEST ones."""
+    rng = np.random.default_rng(3)
+    for n in (0, 5, 60, 400):
+        trials = [
+            _meta_trial(f"2026-{1 + i // 28:02d}-{1 + i % 28:02d}_1200{i % 60:02d}", float(rng.uniform(0.05, 0.6)),
+                        LAPTOP if i % 3 else DESKTOP, i)
+            for i in range(n)
+        ]  # fmt: skip
+        kept, left = cf.newest_window(trials)
+        for setup in (LAPTOP, DESKTOP):
+            key = cuelib.setup_key(setup)
+            mine = [t for t in trials if t.setup == setup]
+            held = [t for t in kept if t.setup == setup]
+            assert sum(t.hours for t in held) <= cf.MAX_TRIAL_H_PER_SETUP
+            if held and len(held) < len(mine):  # what is kept is the newest, what is left out is counted
+                assert min(t.session for t in held) >= max(t.session for t in mine if t not in held)
+                assert left[key]["trials"] == len(mine) - len(held)
+                assert left[key]["cutoff"] == min(t.session for t in held)
+            else:
+                assert key not in left
+    assert cf.MAX_TRIAL_H_PER_SETUP >= 3 * cf.MIN_TRIAL_H
+
+
+def _world_of(n: int, setup_of, times_of):
+    trials, examples, negs = [], [], {}
+    for k in range(n):
+        sid = f"2026-12-{k + 1:02d}_120000"
+        tr, ex, ng = _trial_world(sid, setup_of(k), k, times_of(k))
+        trials.append(tr)
+        examples += ex
+        negs[sid] = ng
+    return trials, examples, negs, {cuelib.setup_key(t.setup): t.setup for t in trials}
+
+
+def _run_judge(trials, examples, negs, setups) -> cf.CueJudge:
+    judge = cf.CueJudge(GEN, examples, negs, trials, setups)
+    for i, t in enumerate(trials):
+        judge.add(i, cf.TrialPatches(t))
+    judge.verdict = judge.finish()
+    return judge
+
+
+def test_a_folds_threshold_ignores_its_held_out_trials_and_the_published_one_is_never_below_the_folds(monkeypatch):
+    """N7: the threshold a fold applies to its held-out trials is chosen without them - making their sound louder,
+    noisier, anything, does not move it. N3: the published threshold is at least the lowest threshold a fold chose."""
+    monkeypatch.setattr(cf, "MIN_TRIAL_H", 0.5)
+    trials, examples, negs, setups = _world_of(
+        14, lambda k: LAPTOP, lambda k: [40.0 + 37 * i + (k % 5) for i in range(5)]
+    )
+    key = cuelib.setup_key(LAPTOP)
+    before = _run_judge(trials, examples, negs, setups)
+    sj = before.verdict.setups[key]
+    assert sj.held_out["fold_thresholds"] and sj.threshold is not None
+    assert sj.threshold >= min(sj.held_out["fold_thresholds"])
+    f = before.plan.outer[trials[0].session]
+    assert before.fold_thresholds[key][f] is not None
+    rng = np.random.default_rng(11)
+    changed = list(trials)
+    for i, t in enumerate(trials):
+        if before.plan.outer[t.session] == f:  # every held-out trial of fold f: a different sound altogether
+            noisy = (t.steps + rng.normal(0, 3.0, t.steps.shape)).astype(np.float32)
+            changed[i] = cf.WholeTrial(t.session, t.trial, noisy, t.first_ns, t.s0_ns, t.end_ns, t.opening,
+                                       t.moments, t.setup)  # fmt: skip
+    after = _run_judge(changed, examples, negs, setups)
+    assert after.fold_thresholds[key][f] == before.fold_thresholds[key][f]
+    assert after.verdict.setups[key].held_out != sj.held_out  # ... while its held-out score did change
+
+
+def test_trials_are_streamed_one_at_a_time_and_read_from_disk(tmp_path, monkeypatch):
+    """S2: a trial's steps are read when it is scored and dropped after; the judgement is the same as with the steps
+    in memory."""
+    import gc
+    import weakref
+
+    monkeypatch.setattr(cf, "MIN_TRIAL_H", 0.5)
+    trials, examples, negs, setups = _world_of(
+        12, lambda k: LAPTOP, lambda k: [40.0 + 37 * i + (k % 5) for i in range(5)]
+    )
+    lazy = []
+    for t in trials:
+        p = tmp_path / f"{t.session}.npy"
+        np.save(p, t.steps)
+        lazy.append(cf.WholeTrial(t.session, t.trial, None, t.first_ns, t.s0_ns, t.end_ns, t.opening, t.moments,
+                                  t.setup, str(p)))  # fmt: skip
+    alive: weakref.WeakSet = weakref.WeakSet()
+    most = [0]
+    judge = cf.CueJudge(GEN, examples, negs, lazy, setups)
+    for i, t in enumerate(lazy):
+        feats = cf.TrialPatches(t)
+        alive.add(feats)
+        gc.collect()
+        most[0] = max(most[0], len(alive))
+        judge.add(i, feats)
+        del feats
+    assert most[0] == 1
+    key = cuelib.setup_key(LAPTOP)
+    assert (
+        judge.finish().setups[key].held_out == _run_judge(trials, examples, negs, setups).verdict.setups[key].held_out
+    )
