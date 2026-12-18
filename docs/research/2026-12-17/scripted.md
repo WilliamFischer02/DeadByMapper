@@ -300,3 +300,37 @@ the MAP frame rests on two placed trials. No app code, no learner, nothing in `s
 Owner asks (batched, optional): in the next public matches with Learn mode on, when the gates are powered, stand still for
 two seconds and turn the camera slowly once around (it gives clean bearings to both switch auras), then press F10 at the
 switch you open - that gives held-out gate positions for the reader's second version.
+
+---
+
+# Second round (lane m21/fov, 2026-12-17 night)
+
+## Stop rules, second round (written before each score; reader v2 frozen in the same commit)
+
+**Part 1, `picture_fov` learner.** REGISTERED only if, reproduced through the learner's own `extract` gates on the 58
+measured trials (A2: n >= 30 pairs, not starved): (a) the drawn tests pass (far points within 1 %, a near wall rejected);
+(b) per setup the value is stable against the learner's one free choice, the rotation-residual gate (0.75-2 px): it moves
+by less than its own predictive sigma; (c) leave one session out, at least 80 % of trials lie within 2 predictive sigma;
+(d) the bill is below 15 s per session with video. Otherwise `LEARNERS = []` and a test pins it.
+
+**Part 2, reader v2 for exit-gate switch auras.**
+- Material: own trials (begun on screen after a loading screen or lobby, `picture_fov.swing_starts`) in sessions that v1
+  NEVER read (`b2dev`, `b2held`, `b2nopower`), video read only from scratch COPIES, `ColorBlindMode` = 0 in the session's
+  meta. Frames only from the HUD's "gates powered" to +15 s and only while the own status is healthy or injured (the last
+  status before the frame; none known = no frame).
+- Reader v2 (`gates_v2.py`) and its two thresholds are frozen in this commit. Thresholds were set on development material
+  only (`b4_people.py`: the 970 development switch icons and the 9 v1 false accepts on development / no-power material).
+- Bearings with the measured field of view per machine (RULES C: desktop 95.4, laptop 96.1); also reported at +-3 deg
+  (part 1 shows the value is uncertain by that much).
+- A point COUNTS only if it is `reported` by the frozen B3 rules AND passes its own trial's shuffle check: in 50 runs with
+  the trial's picture angles permuted across its icons, at most 5 give a reported point with at least as many rays.
+- GO (still research: "a reader worth a bench row", not app code) only if ALL hold: (a) at least 3 held-out trials with a
+  counted point and an exit-gate stop after the power; (b) the median distance of a counted point to the nearest such
+  stop <= 6 m; (c) 0 counted points in the no-power control (new sessions' own trials without power: 120-180 s, healthy /
+  injured frames) and accepted icons in at most 1 % of those frames; (d) the people test holds: v2 accepts none of the 9
+  v1 false accepts and the drawn self-test passes (teammate in a white shirt, close up, yellow and red auras, pistons:
+  nothing stored).
+- Fewer than 3 qualifying held-out trials: INCONCLUSIVE (stays research, nothing built). Any counted point in the control:
+  NO-GO for v2.
+- The OTHER gate: how often two counted points come from one trial, and the angle between them seen from the route,
+  against the same with shuffled angles. No verdict hangs on it unless at least 3 trials give both.
