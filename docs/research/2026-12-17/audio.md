@@ -35,8 +35,36 @@ that can be scored (3 s for the generator, 1 s for the sacrifice: 17 %), so 2183
 background per cue. With 0 false alarms the rule of three still allows 3 / 1.5 h = 2/h, against 2.6 gate events per trial-hour: the
 gates cannot reach 80 % on snippets whatever the detector does. Whole held-out trials are the honest test (section 1b).
 
-### 1b. Whole held-out trials
-(filled below when the bench finishes)
+### 1b. Whole held-out trials (the honest test; MEASURED, `bench2.py` + `bar.py`)
+78 trials with full, unstarved sound (11 desktop = 2.00 trial-hours, 67 laptop = 11.03 trial-hours; 4 desktop sessions were refused
+for missing audio blocks). 10 folds by session: the UNCHANGED learner (fit only) trains on the evidence of the other ~91 sessions, every
+learned model is run as if it published over the whole trial (from 20 s before IN_MATCH, the detector's own firing logic, refractory
+and game-rule earliest times), and its cues are matched to the HUD-derived moments as `tools/audio_cue_bench.py` does. Batch scoring is
+checked equal to the streaming `CueDetector` on one trial (same 5 cues at the same nanosecond). Detection counts ALL labels (also the
+hook labels the sound never confirmed); "false" = a cue no HUD label explains. prec-est = the bar's estimate (rule-of-three upper bound
+on the false alarms of these trial-hours).
+| cue | test laptop: det / FA per h / prec-est | test desktop: det / FA per h / prec-est | train desktop -> laptop | train laptop -> desktop |
+|---|---|---|---|---|
+| generator | 63 % / 3.6 / 79 % fail | 56 % / 3.0 / 67 % fail | 64 % / 2.4 / **84 % pass** | 56 % / 3.5 / 64 % fail |
+| gates powered | 97 % (31/32) / 0 / **91 % pass** | 3/3 / 0 / 50 % fail (2 h) | 84 % / 0.8 / 69 % fail | 3/3 / 0 / 50 % fail |
+| gate opened | 74 % / 0.2 / **82 % pass** | 3/3 / 2.0 / 30 % fail | 90 % / 0.5 / 78 % fail | 3/3 / 2.0 / 30 % fail |
+| hook | 65 % / 4.4 / 79 % fail | 60 % / 3.0 / 80 % fail (79.97) | 67 % / 6.3 / 74 % fail | 62 % / 3.0 / **80 % pass** |
+| sacrifice | 63 % / 0.5 / **82 % pass** | 57 % / 0 / 73 % fail (2 h) | 73 % / 0.7 / **81 % pass** | 50 % / 0 / 70 % fail |
+All folds, both machines (13.03 h): generator 62 % / 3.5 per h / 78 %; gates powered 97 % / 0 / 92 %; gate opened 76 % / 0.5 / 74 %;
+hook 65 % / 4.1 / 80 %; sacrifice 62 % / 0.5 / 84 %. Plain precision (hits / (hits + false)): 79 / 100 / 81 / 81 / 89 %.
+
+Controls (MEASURED): the real detector's cues against labels moved by U(20, 60) s: 0-7 % "detection" (3 seeds; generator 4 %, hook 3-6 %,
+sacrifice 1-7 %, gates 0 %) against 62-97 % on the true labels. Training control (positives re-extracted at shifted times): section 3.
+
+The desktop's 2.00 trial-hours cannot pass the bar for a rare cue whatever happens: with 0 false alarms the rule of three allows
+1.5 per hour. What the desktop needs (GUESS from these rates, 10-minute trials): gates powered ~8 trial-hours (~48 trials) with 0
+false alarms; sacrifice ~3 h (~6 more trials) with 0; hook a few more trials at today's rate; gate opened cannot pass at 2 false
+alarms per hour (the game-rule prior removes all 4 desktop ones, section 3). The desktop is not played any more (the laptop is the
+owner's machine now), so "both machines" may never be met on the desktop.
+
+The generator's "false alarms" are partly real: 34 of its 46 lie in a stretch where the HUD counter was unread and had DROPPED by the
+next reading (31 have no counter reading within 30 s). Scoring against that bracket would pass it (87 % on the laptop) - but the
+brackets are so long that shifted brackets still "detect" 50 %: that scoring is rejected, the point-label numbers above stand.
 
 ## 2. The aggregate: same section, faster (MEASURED)
 Section JSON (the learner's output + its metrics, `json.dumps(sort_keys=True)`) on the 99-session copy: byte-equal before / after (`cmp`).
