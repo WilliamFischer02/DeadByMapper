@@ -176,3 +176,21 @@ session) + 0.48 MB of the new steps cache. 79 of 99 sessions still have their fu
 3. Sample rate / mono: no evidence that either limits anything - every cue's band lies under 7 kHz (features stop at 7 kHz) and the
    cues are trial-wide (no direction to keep). Lead / lag: generator, gates and sacrifice onsets sit inside their windows (2 %, 0 %, 2 %
    on an edge).
+
+## Proposals for the lead (nothing publishes on this lane's word; the fair-play reviewer looks first)
+1. Candidates by the numbers on whole held-out trials: gates powered, gate opened, sacrifice (laptop only - the desktop's 2 trial-hours
+   cannot pass anything rare), and the hook with the wider window (e) (both machines, both cross directions). The app itself will keep
+   all of them withheld until its learner measures false alarms on whole trials (proposal 3) - or the lead decides that this bench is
+   the held-out test.
+2. Take or drop commit "PROPOSAL ... hook search window" (training only, no version bump).
+3. Whole-trial band steps as `audio_cues` evidence (section 5.1): a version bump; ~26 min of worker time for the 79 sessions with
+   sound; +0.58 MB per trial, and the background snippets may shrink.
+4. Aggregate under 30 s (section 2): only by giving up byte-equality (folds by session + per-session statistics). Until then keep
+   `rejected.LAZY_S`; the measured time is 128 s (with caches) on 99 sessions.
+
+## Not verified
+- The FA counts take the HUD as the truth: a real cue the HUD missed counts as a false alarm (34 of 46 generator "false alarms" lie
+  where the counter was unread and then had dropped), and the HUD's false hooks count as misses. Both make the numbers pessimistic.
+- Desktop numbers rest on 11 trials (2.0 h); "both machines" there is a statement about 3 gate events.
+- The live detector was not run in the app; the batch firing logic was checked equal to `CueDetector` on one trial only.
+- Peak memory and times were measured while other lanes ran on the laptop (times vary +-30 %).
