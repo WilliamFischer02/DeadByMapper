@@ -422,6 +422,9 @@ quit, tell me the folder name." Recordings land in `%LOCALAPPDATA%\DeadByMapper\
 - A learner that reads something the player edits has an `input_stamp` (only it, only that session, becomes due). Taking it off the
   record must mark its section owed in the same ledger write: with the input gone the session is never pending again.
 - A check that finds a third of the losses may say what it saw, never that all is well.
+- The picture's turn (`camera_motion`) is no second compass: its gain follows the distance of the scenery (0.38-0.94), it misses three flicks of four and
+  running without the mouse reads as turning. Good for "the camera stood still" and ratios inside ONE trial; not for a rate, a heading or a distance
+  (docs/research/2026-12-17/odometry.md). Across 11 carries pinned on both sides the heading jumped by a median of 84 deg: after a carry the heading is unknown.
 - "The footage freezes" was no footage fault: where a privacy rule hides the picture, the page left the last frame standing. A hidden or missing stretch
   is SAID (`playback.hidden_spans`), never bridged. The Esc menu lists every player's name; it is hidden, and after it the picture comes back only on proof
   that the player's own trial still ran (`cannot_have_ended`, or `escaped_later`: generators left at the menu AND their own ESCAPED at the end).
