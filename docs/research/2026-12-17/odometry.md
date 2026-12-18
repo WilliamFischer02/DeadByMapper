@@ -314,4 +314,20 @@ No file under `src/` changed: `tools/bench_localization.py` (50 seeds) was run o
 at hand (below); `bench_global.py` was not run (nothing it reads changed). No false-LOCKED row was added because nothing
 new can steer the localizer.
 
-(bench output)
+`uv run python tools/bench_localization.py` (defaults, this branch = 71d225e + docs only), MEASURED:
+
+```
+map=test_realm.test_arena seeds=50 visits=4 particles=5000 dpc_error=+1.5% realism=None
+  after fix 1:  10.0% within 3 m  (n=50)
+  after fix 2:  22.0% within 3 m  (n=50)
+  after fix 3:  72.0% within 3 m  (n=50)
+  after fix 4:  96.0% within 3 m  (n=50)
+  final error: median 1.13 m, p90 1.69 m, max 58.96 m
+  first LOCKED at: median 52 s (29/50 runs locked)
+  FALSE-LOCKED: 0.00% of LOCKED samples had error > 5 m; RUNS: 0/29 locked runs ever > 5 m wrong while LOCKED (95 % 0.0-11.9 %)
+  cost: 1.73 ms per 60 Hz tick
+  dot RUNS: 31/50 runs showed a dot; 0/31 of them a dot > 20 m wrong (95 % 0.0-11.2 %)
+  display: jumps/run 0.00 (max 0), dot shown while > 20 m wrong 0.00 % (0/4931), AREA covers truth 66 % (71203 samples), first DOT median 52 s (31/50)
+  switches granted / withheld: 0 / 0
+  governor: 0.135 ms mean / 0.41 ms p99 per publish
+```
