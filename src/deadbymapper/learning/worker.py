@@ -33,6 +33,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Iterator
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
@@ -47,6 +48,71 @@ POLL_S = 0.2  # how often the flags are looked at, at most
 ORPHAN_GRACE_S = 5.0  # the app is gone: this long to reach a checkpoint and leave tidily, then exit anyway
 
 log = logging.getLogger(__name__)
+
+
+RUNNING_FILE = "digest.running"  # locked by the worker for as long as it digests: the OS frees it when the process ends
+
+
+@contextlib.contextmanager
+def holding_running(control: Path) -> Iterator[None]:
+    """Hold ``digest.running`` locked while a digest runs (``digest_running`` asks). A lock, not a file that says so: a
+    worker that is ended leaves no stale "running" behind - the system releases the lock with the process."""
+    control.mkdir(parents=True, exist_ok=True)
+    try:
+        fh = open(control / RUNNING_FILE, "a+b")  # noqa: SIM115 - held for the whole digest
+    except OSError:
+        yield  # cannot be marked: nothing that asks will wait for it, the digest itself still runs
+        return
+    try:
+        if not _lock(fh):
+            log.warning("another digest holds %s", control / RUNNING_FILE)
+        yield
+    finally:
+        fh.close()  # releases the lock
+
+
+def digest_running(control: Path) -> bool:
+    """Does a digest worker run against this control folder right now (it holds the lock of ``holding_running``)?"""
+    path = control / RUNNING_FILE
+    if not path.exists():
+        return False
+    try:
+        with open(path, "a+b") as fh:
+            if not _lock(fh):
+                return True
+            _unlock(fh)
+            return False
+    except OSError:
+        return True  # cannot even open it: assume the worst
+
+
+def _lock(fh: Any) -> bool:
+    fh.seek(0)
+    try:
+        if sys.platform == "win32":
+            import msvcrt
+
+            msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return False
+    return True
+
+
+def _unlock(fh: Any) -> None:
+    fh.seek(0)
+    with contextlib.suppress(OSError):
+        if sys.platform == "win32":
+            import msvcrt
+
+            msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
 
 
 def control_dir() -> Path:
@@ -261,21 +327,14 @@ def worker_main(argv: list[str]) -> int:
         import cv2
 
         cv2.setNumThreads(1)
-    from . import digest as dg
     from .store import KnowledgeStore
 
     store = KnowledgeStore(args.knowledge)
     name = args.session.name if args.session else "owed aggregates"
     log.info("digest worker %d: %s", os.getpid(), name)
     try:
-        if args.session:
-            if not has_events(args.session):
-                raise FileNotFoundError(f"not a recorded session: {args.session}")
-            report = dg.digest_session(
-                args.session, store, should_stop=gate.stop, wait=gate.wait, defer_heavy=args.defer_heavy
-            )
-        else:
-            report = dg.finish_aggregates(store, should_stop=gate.stop, wait=gate.wait)
+        with holding_running(control):
+            report = _run(args, store, gate)
     except Exception as exc:  # reported, never a dialog over the game
         log.exception("digest worker failed on %s", name)
         _write_result(control, {"session": name, "token": args.token, "crashed": f"{type(exc).__name__}: {exc}"})
@@ -291,3 +350,13 @@ def worker_main(argv: list[str]) -> int:
     )
     _write_result(control, {**asdict(report), "token": args.token})
     return 0
+
+
+def _run(args: argparse.Namespace, store: Any, gate: Gate) -> Any:
+    from . import digest as dg
+
+    if not args.session:
+        return dg.finish_aggregates(store, should_stop=gate.stop, wait=gate.wait)
+    if not has_events(args.session):
+        raise FileNotFoundError(f"not a recorded session: {args.session}")
+    return dg.digest_session(args.session, store, should_stop=gate.stop, wait=gate.wait, defer_heavy=args.defer_heavy)

@@ -45,6 +45,16 @@ def keys(store: KnowledgeStore, *, strict: bool = False) -> frozenset[str]:
     return frozenset(str(k) for k in trials) if isinstance(trials, dict) else frozenset()
 
 
+def drop_session(store: KnowledgeStore, session: str) -> None:
+    """Every rejection of one session goes (``digest.forget_session``: the session itself is gone). Strict, like
+    ``set_rejected``."""
+    doc = _read_json(store.root / FILE, {}, strict=True)
+    trials = dict(doc.get("trials") or {}) if isinstance(doc, dict) else {}
+    kept = {k: v for k, v in trials.items() if str(k).split("#", 1)[0] != session}
+    if len(kept) != len(trials):
+        write_json(store.root / FILE, {"trials": kept})
+
+
 def set_rejected(store: KnowledgeStore, session: str, trial: int, on: bool) -> None:
     # strict, like the ledger: a file that stays locked raises - read as "nothing" it would be written back as that, and
     # every other rejection would be gone

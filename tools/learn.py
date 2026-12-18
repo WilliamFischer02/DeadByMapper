@@ -7,6 +7,8 @@
     uv run python tools/learn.py prune --keep-gb 5   # drop raw media of digested sessions down to 5 GB
     uv run python tools/learn.py tidy                # list sessions in which nothing was played (menus only)
     uv run python tools/learn.py tidy --apply        # ... and delete them (the app does this by itself)
+    uv run python tools/learn.py forget <session>    # what taking ONE session out completely would remove
+    uv run python tools/learn.py forget <session> --apply   # ... and do it (ledger, evidence, labels, recording)
 
 Sessions are folders in %LOCALAPPDATA%\\DeadByMapper\\recordings (a name or a full path works).
 An empty file named ``keep`` in a session folder protects it from prune and tidy.
@@ -84,6 +86,9 @@ def main() -> int:
     pr.add_argument("--keep-gb", type=float, required=True)
     td = sub.add_parser("tidy")
     td.add_argument("--apply", action="store_true", help="delete the listed sessions (default: only list them)")
+    fg = sub.add_parser("forget")
+    fg.add_argument("session", help="session name (a folder name in the recordings folder)")
+    fg.add_argument("--apply", action="store_true", help="remove it (default: only list what would go)")
     args = ap.parse_args()
 
     store = KnowledgeStore()
@@ -125,6 +130,22 @@ def main() -> int:
         else:
             print("nothing to tidy (sessions that are not digested yet are never listed)")
         return 0
+    if args.cmd == "forget":
+        from deadbymapper.learning.worker import control_dir
+
+        name = Path(args.session).name
+        res = dg.forget_session(store, name, learners=learners, control=control_dir(), apply=args.apply)
+        for what in res.removed:
+            print(("removed  " if res.done else "would go ") + what)
+        print("sections owed a rebuild: " + (", ".join(res.owed) or "none"))
+        if res.done:
+            print(f"forgot {name}")
+            return 0
+        if res.why == "dry run":
+            print("nothing changed: run again with --apply" if res.removed else f"nothing of {name} is known")
+            return 0
+        print(f"not done: {res.why} - run again later (what was done is finished by the next call)", file=sys.stderr)
+        return 1
     return 2
 
 
