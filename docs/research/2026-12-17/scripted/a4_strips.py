@@ -3,11 +3,10 @@
     uv run python a4_strips.py <a2 dir> <out dir> <session#trial> [...]
 
 The frames of the swing (onset to end, A3 table) are put on a cylinder at the camera yaw integrated from the essential
-matrix rotations, and blended with a weight that is ZERO on the own character's box, the HUD corners, the map title, the
-letterbox and the stored video's name-column mask (pure black, dilated) - those pixels never enter the strip; other frames
-fill the scenery behind them. Far scenery lines up; near things ghost (the camera orbits). One single frame from the middle
-of the swing is written next to it for the eye comparison.
-"""
+matrix rotations, and blended with a weight that is ZERO on the own character's box, the HUD corners, the map title,
+the letterbox and the stored video's name-column mask (pure black, dilated) - those pixels never enter the strip;
+other frames fill the scenery behind them. Far scenery lines up; near things ghost (the camera orbits). One single
+frame from the middle of the swing is written next to it for the eye comparison."""
 
 from __future__ import annotations
 
@@ -32,7 +31,7 @@ def weight_map(gray: np.ndarray) -> np.ndarray:
     m = a2.make_mask(gray).astype(np.uint8)
     dist = cv2.distanceTransform((m > 0).astype(np.uint8), cv2.DIST_L2, 3)
     w = np.clip(dist / 25.0, 0, 1)
-    h, ww = gray.shape
+    ww = gray.shape[1]
     central = 1.0 - np.abs(np.arange(ww) - (ww - 1) / 2.0) / (ww / 2.0)  # prefer columns near the middle ...
     return ((w * np.clip(central, 0, 1)[None, :]) ** SHARP).astype(np.float32)  # ... nearly one frame per column
 
@@ -59,10 +58,10 @@ def strip(a2json: Path, out: Path) -> str:
     mid = None
     tmid = (lo + hi) / 2
     try:
-        for ts, img in sd.iter_frames(a + int(lo * 1e9), a + int(hi * 1e9)):
+        for ts, raw in sd.iter_frames(a + int(lo * 1e9), a + int(hi * 1e9)):
             t = (ts - a) / 1e9
-            r0, r1 = a2.box_rows(*img.shape[:2])
-            img = img[r0:r1]
+            r0, r1 = a2.box_rows(*raw.shape[:2])
+            img = raw[r0:r1]
             img = cv2.resize(img, (W, round(img.shape[0] * W / img.shape[1])), interpolation=cv2.INTER_AREA)
             gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
             if geo is None:

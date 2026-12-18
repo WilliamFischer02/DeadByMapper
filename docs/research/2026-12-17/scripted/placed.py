@@ -1,6 +1,6 @@
-"""The owner's placed trials, read through the app's own code (layout_learning / route_solve), on the COPY of the knowledge
-folder. Gives, per placed trial, the solved route on the map: time, map x / y, the map heading of the camera (counted heading
-+ the solver's turn), the player's own points (anchors with source "player"), and the map's outline."""
+"""The owner's placed trials, read through the app's own code (layout_learning / route_solve), on the COPY of the
+knowledge folder. Gives, per placed trial, the solved route on the map: time, map x / y, the map heading of the camera
+(counted heading + the solver's turn), the player's own points (anchors with source "player"), and the map's outline."""
 
 from __future__ import annotations
 
@@ -32,14 +32,13 @@ class Placed:
     rigid: tuple[float, float, float]  # the player's rigid placement (x0, y0, psi)
 
 
-_REG: MapRegistry | None = None
+_REG: list[MapRegistry] = []
 
 
 def registry() -> MapRegistry:
-    global _REG
-    if _REG is None:
-        _REG = MapRegistry.load()
-    return _REG
+    if not _REG:
+        _REG.append(MapRegistry.load())
+    return _REG[0]
 
 
 def placed_trials(map_ids: set[str] | None = None) -> dict[str, Placed]:

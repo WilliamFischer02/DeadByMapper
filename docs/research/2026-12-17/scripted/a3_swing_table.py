@@ -2,11 +2,10 @@
 
     uv run python a3_swing_table.py <a2 dir> [--json out.json]
 
-Per trial: the cut from the loading screen (largest grey change near the start), the swing's onset / end (camera rate above
-/ below ``MOVE_DPS``), its duration, the integrated yaw from the essential matrix (homography rotation where the essential
-matrix failed: small moves), the same integrated from the homography alone (biased toward near scenery), the shares, and
-the control window (the same integration over standing still later in the trial).
-"""
+Per trial: the cut from the loading screen (largest grey change near the start), the swing's onset / end (camera rate
+above / below ``MOVE_DPS``), its duration, the integrated yaw from the essential matrix (homography rotation where the
+essential matrix failed: small moves), the same integrated from the homography alone (biased toward near scenery), the
+shares, and the control window (the same integration over standing still later in the trial)."""
 
 from __future__ import annotations
 

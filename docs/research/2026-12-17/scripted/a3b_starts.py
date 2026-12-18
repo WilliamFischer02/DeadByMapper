@@ -13,16 +13,15 @@ import itertools
 import sys
 
 import common
-import numpy as np
 import cv2
-
+import numpy as np
 import placed
 
 
 def main() -> int:
     pt = placed.placed_trials()
     by: dict[str, list] = {}
-    for k, p in pt.items():
+    for p in pt.values():
         by.setdefault(p.map_id, []).append(p)
     rows, same, ctrl = [], [], []
     rng = np.random.default_rng(0)
@@ -45,7 +44,11 @@ def main() -> int:
             ctrl.extend(np.hypot(pts[:, 0] - p.x[0], pts[:, 1] - p.y[0]).tolist())
     print(common.md_table(["trial", "map", "start x", "start y", "rigid x0", "rigid y0", "player points"], rows))
     print()
-    print(common.md_table(["map", "trial A", "trial B", "start distance m"], [[m[:30], a, b, round(d, 1)] for m, a, b, d in same]))
+    print(
+        common.md_table(
+            ["map", "trial A", "trial B", "start distance m"], [[m[:30], a, b, round(d, 1)] for m, a, b, d in same]
+        )
+    )
     ds = np.array([d for *_, d in same])
     c = np.array(ctrl)
     if len(ds):

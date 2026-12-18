@@ -1,6 +1,6 @@
 """B2: when does the reader fire, relative to "gates powered"? (MEASURED)
 
-    uv run python b2_summary.py <scan dir>
+uv run python b2_summary.py <scan dir>
 """
 
 from __future__ import annotations
@@ -23,7 +23,9 @@ def main() -> int:
         if P is None:
             n = sum(1 for f in d["frames"] for c in f["c"] if c["ok"])
             fr = sum(1 for f in d["frames"] if any(c["ok"] for c in f["c"]))
-            rows.append([*row, f"no power: {fr} frames / {n} icons in {len(d['frames'])} frames"] + [""] * (len(BINS) - 1))
+            rows.append(
+                [*row, f"no power: {fr} frames / {n} icons in {len(d['frames'])} frames"] + [""] * (len(BINS) - 1)
+            )
             continue
         for lo, hi in BINS:
             fs = [f for f in d["frames"] if lo <= f["t"] - P < hi]

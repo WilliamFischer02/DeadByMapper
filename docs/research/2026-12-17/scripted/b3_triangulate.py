@@ -1,19 +1,18 @@
-"""B3: from accepted switch icons to points (MEASURED). Research only. Parameters FROZEN 2026-12-17 after the development
-trials, before any held-out scan was read.
+"""B3: from accepted switch icons to points (MEASURED). Research only.
+Parameters FROZEN 2026-12-17 after the development trials, before any held-out scan was read.
 
     uv run python b3_triangulate.py <scan dir> [--json out.json] [--shuffle N]
 
-Per trial, only icons inside the TIME GATE (from the HUD's "gates powered" to +``GATE_S``) are used. Each icon is a ray:
-origin = the camera (the dead-reckoned character position, ``BOOM_M`` behind it along the counted heading), direction =
-counted heading + the icon's horizontal angle in the picture. The rays are split between at most two gates by a grid vote
-(a point collects the rays passing within ``TOL_DEG``), each gate's point is refined by least squares on its rays.
-A point is REPORTED only if its rays are >= ``MIN_RAYS``, from camera positions >= ``MIN_BASE_M`` apart and crossing at
->= ``MIN_CROSS_DEG``: else the range along the ray is not bounded.
-Scores: (a) distance to where the player then stood at an exit gate (the route's "exit_gate" stop, same frame);
-(b) on the owner's placed trials, the same rays in MAP coordinates (solved route, counted heading + the solver's turn):
-distance of the point to the outline (gates sit in the outer wall) and to the owner's own exit-gate points.
-Controls: the bearings shuffled in time (``--shuffle``), and the same pipeline on no-power windows (a point there is false).
-"""
+Per trial, only icons inside the TIME GATE (from the HUD's "gates powered" to +``GATE_S``) are used. Each icon is a
+ray: origin = the camera (the dead-reckoned character position, ``BOOM_M`` behind it along the counted heading),
+direction = counted heading + the icon's horizontal angle in the picture. The rays are split between at most two gates
+by a grid vote (a point collects the rays passing within ``TOL_DEG``), each gate's point is refined by least squares
+on its rays. A point is REPORTED only if its rays are >= ``MIN_RAYS``, from camera positions >= ``MIN_BASE_M`` apart
+and crossing at >= ``MIN_CROSS_DEG``: else the range along the ray is not bounded. Scores: (a) distance to where the
+player then stood at an exit gate (the route's "exit_gate" stop, same frame); (b) on the owner's placed trials, the
+same rays in MAP coordinates (solved route, counted heading + the solver's turn): distance of the point to the outline
+(gates sit in the outer wall) and to the owner's own exit-gate points. Controls: the bearings shuffled in time
+(``--shuffle``), and the same pipeline on no-power windows (a point there is false)."""
 
 from __future__ import annotations
 
@@ -166,11 +165,11 @@ def analyse(d: dict, shuffle: int = 0, rng=None) -> dict:
     res["points"] = pts
     stops = [s for s in it.get("stops", []) if s.get("what") == "exit_gate" and P is not None and s["t0_s"] >= P]
     res["stops"] = [(s["t0_s"], s["x"], s["y"]) for s in stops]
+
     def dmin(ps: list[dict]) -> float:
         return min(math.hypot(p["x"] - s0["x"], p["y"] - s0["y"]) for p in ps for s0 in stops)
 
     if stops and pts:
-        s0 = stops[0]
         rep = [p for p in pts if p["reported"]]
         res["d_stop_all"] = dmin(pts)
         if rep:
@@ -180,7 +179,9 @@ def analyse(d: dict, shuffle: int = 0, rng=None) -> dict:
             ds = []
             for _ in range(shuffle):
                 Rs = R.copy()
-                Rs[:, 2] = Rs[:, 2] - np.array([gc.bearing_deg(px, d["hfov"]) for _t, px in icons_in_gate(d, P, P + GATE_S)])
+                Rs[:, 2] = Rs[:, 2] - np.array(
+                    [gc.bearing_deg(px, d["hfov"]) for _t, px in icons_in_gate(d, P, P + GATE_S)]
+                )
                 az = np.array([gc.bearing_deg(px, d["hfov"]) for _t, px in icons_in_gate(d, P, P + GATE_S)])
                 Rs[:, 2] += rng.permutation(az)
                 q = [p for p in two_gates(Rs) if p["reported"]]
@@ -226,19 +227,30 @@ def main() -> int:
         pts = r.get("points", [])
         desc = "; ".join(f"{'R' if q['reported'] else '-'} n{q['n']} base {q['base']:.0f} cross {q['cross']:.0f} "
                          f"rng {q['range']:.0f} err {q['med_err']:.1f}" for q in pts)  # fmt: skip
-        rows.append([r["key"], (r["map_id"] or "")[:20], r.get("icons", 0), desc or "-",
-                     r.get("stops", [None])[0][0] if r.get("stops") else "-",
-                     r.get("d_stop", float("nan")), r.get("d_stop_all", float("nan")),
-                     (r.get("shuffled") or {}).get("median") or float("nan"),
-                     f"{(r.get('shuffled') or {}).get('n_with_point', '-')}/{(r.get('shuffled') or {}).get('runs', '-')}"])
+        rows.append(
+            [
+                r["key"],
+                (r["map_id"] or "")[:20],
+                r.get("icons", 0),
+                desc or "-",
+                r.get("stops", [None])[0][0] if r.get("stops") else "-",
+                r.get("d_stop", float("nan")),
+                r.get("d_stop_all", float("nan")),
+                (r.get("shuffled") or {}).get("median") or float("nan"),
+                f"{(r.get('shuffled') or {}).get('n_with_point', '-')}/{(r.get('shuffled') or {}).get('runs', '-')}",
+            ]
+        )
     print(common.md_table(["trial", "map", "icons in gate", "points (R = reported)", "gate stop t", "d stop (reported)",
                            "d stop (any)", "shuffled median", "shuffled runs w/ point"], rows))  # fmt: skip
     mrows = []
     for r in out:
         for q in r.get("map_points", []):
-            mrows.append([r["key"], (r["map_id"] or "")[:22], r.get("player_points"), r.get("gate_pins"),
-                          "R" if q["reported"] else "-", q["n"], round(q["range"]), q["d_wall"] if q["d_wall"] is not None
-                          else float("nan"), q["d_pin"] if q["d_pin"] is not None else float("nan")])  # fmt: skip
+            nan = float("nan")
+            dw = nan if q["d_wall"] is None else q["d_wall"]
+            dp = nan if q["d_pin"] is None else q["d_pin"]
+            rep = "R" if q["reported"] else "-"
+            key, mid = r["key"], (r["map_id"] or "")[:22]
+            mrows.append([key, mid, r.get("player_points"), r.get("gate_pins"), rep, q["n"], round(q["range"]), dw, dp])
     if mrows:
         print()
         print(common.md_table(["trial", "map", "player points", "gate pins", "reported", "rays", "range m",

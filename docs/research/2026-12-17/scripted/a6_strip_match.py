@@ -15,7 +15,7 @@ import statistics as st
 import sys
 from pathlib import Path
 
-import common  # noqa: F401  (thread caps before numpy / cv2)
+import common
 import cv2
 import numpy as np
 
@@ -62,7 +62,7 @@ def main() -> int:
             if len(good) >= 8:
                 pa = np.float32([ka[m.queryIdx].pt for m in good])
                 pb = np.float32([kb[m.trainIdx].pt for m in good])
-                F, msk = cv2.findFundamentalMat(pa, pb, cv2.USAC_MAGSAC, 1.5, 0.999)
+                _F, msk = cv2.findFundamentalMat(pa, pb, cv2.USAC_MAGSAC, 1.5, 0.999)
                 inl = int(msk.sum()) if msk is not None else 0
         col = float(cv2.compareHist(ha, hb, cv2.HISTCMP_CORREL))
         rows[cls].append((inl, col))
@@ -79,7 +79,8 @@ def main() -> int:
         )
     print()
     for r in sorted(detail):
-        print("%-10s %s %s %-36s inliers %4d colour %.2f" % r)
+        cls, a, b, m, inl, col = r
+        print(f"{cls:10s} {a} {b} {m:36s} inliers {inl:4d} colour {col:.2f}")
     return 0
 
 

@@ -37,6 +37,85 @@ power, spread over the list, window 120-180 s of the trial.
 - no power: 2026-11-09_222643, 2026-11-11_010429, 2026-11-11_174648, 2026-12-14_194422, 2026-12-14_202803, 2026-12-15_194043,
   2026-12-15_201310, 2026-12-15_212701, 2026-12-16_112058, 2026-12-16_202241
 
+## A1. Is the opening swing the same every time? (MEASURED, `a2_swing_frames.py`, `a3_swing_table.py`)
+
+Method: frames from 2 s before to 10 s after the trial start (the "intro" state of the timeline), SIFT points outside the
+own character's box, the title, the corners and the black name column; pairs 3 frames apart (0.2 s at 15 fps of analysis);
+the camera's rotation from the essential matrix (USAC_MAGSAC, 1.5 px) or 0 when the picture stands still (median flow < 1 px);
+the homography's rotation beside it. Onset = first rate above 3 deg/s after the cut, end = first rest after that, capped at
+`in_match`. A trial is "clean" when the cut was found, the end came before `in_match`, no gap above 0.5 s, at least half the
+pairs gave an essential matrix, and the recording is not starved. 37 trials measured (13 desktop, 24 laptop; the job was
+stopped there for time), 22 clean (6 desktop, 16 laptop). Control: 6 s of standing still (no key, no count, own status
+healthy / injured) later in the same trial, same method.
+
+| | desktop (1920x1080, ini FOV 95), 6 clean | laptop (2560x1600, ini FOV 87), 16 clean |
+|---|---|---|
+| onset after the cut | 0.51 s (sd 0.03) | 0.46 s (sd 0.13; robust 0.05) |
+| end after the cut | 6.33 s (sd 0.15) | 6.36 s (sd 0.12) |
+| duration | 5.81 s, sd 0.14 = **2.4 %** (robust 0.7 %) | 5.90 s, sd 0.07 = **1.1 %** (robust 0.5 %) |
+| half of the angle reached at | 3.44 s | 3.33 s |
+| angle, essential matrix at the ini FOV | 164.0 deg, sd 4.0 = **2.4 %** (robust 1.4 %) | 187.1 deg, sd 6.4 = **3.4 %** (robust 1.9 %; one trial at 207) |
+| angle, homography | 151.0 deg (2.2 %) | 151.7 deg (10.1 %) |
+| control (standing still, 6 s) | -0.04 deg (sd 0.05) | +0.03 deg (sd 0.13) |
+
+Mouse counts during the swing do not move the picture (pooled slope 0.03 deg per counted deg, r = 0.16; one trial counted
+-497 deg and turned like the others): the swing is the game's, not the player's.
+
+What the numbers mean:
+- **Timing: the same** - start about 0.5 s after the cut, end about 6.35 s after it, 5.8-5.9 s long, within 2.4 % on both
+  machines (within 1 % robustly). One clock for "the player's own camera starts here": about 6.4 s after the cut, i.e. at
+  `in_match` (6.6-7.0 s) minus a few hundred ms.
+- **Angle: the same within one machine** on the desktop (2.4 %, inside the 3 % rule); on the laptop 3.4 % with one outlier
+  (2026-12-14_204348 Dead Dawg, 207 deg), 1.9 % robustly - PARTLY.
+- **Between machines the angle cannot be compared directly**: the essential-matrix angle on the orbiting camera grows with the
+  focal length one assumes (laptop trial 101340: 211 / 187 / 166 / 140 deg at an assumed FOV of 80 / 87 / 95 / 105) - rotation
+  and the orbit's translation trade against each other, and the epipolar residual is flat in the focal (FOV 70-115 within
+  5 %), so the essential matrix cannot calibrate itself. The homography's angle hardly depends on the assumed FOV (176 / 173 /
+  173 / 177) but is biased low by the parallax of near scenery, and how much depends on the place (laptop spread 10 %). At an
+  assumed FOV of 95 the laptop's swing measures about the desktop's angle (166 vs 164 deg, trial 101340; whole laptop set: A2).
+- The desktop recordings are of November, the laptop's of December: a patch between them could change the swing; nothing here
+  separates that from the FOV question except A2.
+
+Verdict A1 (stop rule: spread < 3 % in angle AND duration): **duration GO on both machines; angle GO on the desktop, PARTLY on
+the laptop (3.4 %, robust 1.9 %)**. A2 and A4 are therefore attempted for the desktop rule, with the laptop reported beside.
+
+## A3. Swing strips and start places (MEASURED / EYE, `a4_strips.py`, `a3b_starts.py`, `a6_strip_match.py`)
+
+21 strips (cylinder mosaics of the swing; the own character's box, title, corners and name column weighted to zero in the
+stitch). EYE on all 21: no name text anywhere (the name column is black in the stored video and the stitch leaves a black
+notch there); teammates standing at the start appear in 4 strips (they are in the picture the player saw; nothing about them
+is extracted or kept).
+- 15 of 21 are clear panoramas of 130-207 deg: more of the surroundings than one frame (95 deg), usually two or three
+  recognisable things at once (a building edge, a fence line, a tree line, a shack door).
+- 6 of 21 are smeared: the start was next to a wall, a stack of crates or corn, and near scenery does not follow the orbiting
+  camera like far scenery (Father Campbell's 201310 / 215247, Suffocation Pit 202354, Thompson 004523, Blood Lodge 202803,
+  Disturbed Ward 201801 partly). A single mid-swing frame is the better still there.
+- As an aid for "where on the map is this?": better than one frame for a person in most cases (EYE), not a place descriptor
+  for a program (below).
+
+Do starts repeat per map? Two independent answers, both NO:
+- Placed trials (32; the owner's placements give the start in metres): 13 same-map pairs, median 34.7 m apart, 1 of 13 within
+  10 m (Dead Dawg, 9.7 m), 1 within 20 m. CONTROL two random points in the same outline: median 52.5 m, 3.2 % within 10 m,
+  10.6 % within 20 m. Same-map starts are closer than random (a map's start ring is not the whole map) but not the same place;
+  most placements are older rigid ones (few player points), so a single pair can be off by tens of metres - the best-placed
+  pair (both keyframed, Freddy Fazbear's 212701 / 103224) is 82 m apart.
+- Strip matching (SIFT + fundamental matrix, verified inliers; threshold 25 written before the run): same map 11 pairs, median
+  8 inliers, none >= 25; same realm other map 8 pairs, median 8, none; other realm 191 pairs, median 0, three >= 25 (all with one
+  Freddy strip: repeated fence texture). Colour-only control: same realm 0.72, same map 0.60, other realm -0.08 - colour says
+  the realm, not the place.
+
+Verdict A3: **NO-GO as a place recogniser** (starts do not repeat, strips of one map do not match better than strips of its
+realm);
+strips are good stills for a person's eye (EYE) - a possible aid on the Routes page, not an input to the localizer.
+
+## A4. Metric depth from the swing (report only)
+
+Not measured. One camera gives rotation and the DIRECTION of translation, never its length: the orbit radius (the "arm",
+GUESS about 2.7 m) and every depth scale together. A metric arm needs one known size in the picture - the own character's
+height (a GUESS, and it differs per survivor) or the camera height (1.7 m, the GUESS the M17 teacher check uses). With the A1
+confound (the essential-matrix angle follows the assumed focal) an arm fitted from parallax would inherit the FOV error. NO-GO
+for this lane; the honest way is the teacher check's: per map, against walked distance.
+
 ## B3. Design note for the fair-play reviewer and the lead (NOT built)
 
 What the game shows (EYE, development trials): about 2 s after the HUD's generator counter turns into the gates-powered
