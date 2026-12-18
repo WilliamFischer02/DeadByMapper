@@ -132,8 +132,17 @@ The app starts the digest as a child process: the same executable with `--digest
 - **One session can be taken out completely** (`digest.forget_session`, `tools/learn.py forget <session> [--apply]`):
   a note `knowledge/forget/<session>.json` first (nothing digests the session while it exists), then the ledger (entry
   gone, sections owed), evidence + sidecars + labels, the ledger again, its rejections, the recording folder, the note.
-  Ended at any line, the next call finishes it. It refuses while the session is being written or a digest worker
-  runs (the worker holds `run/digest.running` locked while it digests; the lock dies with the process).
+  Ended at any line, the next call finishes it. Only a plain session id (`digest.valid_session_id`: letters, digits,
+  `_`, `-`; no dot, separator or space, no device name) is accepted, before anything is read or written; an id nothing
+  is known of is "unknown" and writes nothing; every delete is checked right before it happens (directly in its
+  folder, named for the session). The tool takes a name or the full path of a folder DIRECTLY in the recordings
+  folder; its dry run says how many of the player's own label / placement files and rejections go (for good).
+  It refuses a session being written. **One lock** (`learning/lock.py`, `run/digest.running`, the lock dies with the
+  process): the digest worker, `tools/learn.py digest` / `rebuild` and forget each HOLD it for their whole run.
+  A worker that finds it held waits about a second and reports `busy` (no digest, nothing noted, exit 0); the app's
+  service waits and tries again at its next poll, never counted as a failure. A forget that finds it held refuses
+  ("a digest runs"). Part-way out of a forget (ended, or a file held open: "busy"), a session is listed by
+  `tools/learn.py status` with "run forget again".
 - **A stopped digest owes, it does not aggregate.** The sections whose evidence changed are listed in
   the ledger (`aggregate_pending`) and rebuilt by the next digest, or on their own when the app is idle.
 - **Heavy sections wait for the end of a queue.** While more sessions are queued, a section whose last

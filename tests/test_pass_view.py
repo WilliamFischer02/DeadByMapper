@@ -101,18 +101,19 @@ def test_a_view_read_during_a_digest_never_says_done_too_early(tmp_path, monkeyp
     def snap() -> None:
         snaps.append((copy.deepcopy(store.ledger()), dg.PassView.read_evidence(store, learners)))
 
-    for name in ("write_ledger", "write_evidence", "clear_evidence"):
-        real = getattr(KnowledgeStore, name)
+    # (a context, never ``monkeypatch.undo()``: that would also end the isolation from the player's real folder)
+    with monkeypatch.context() as mp:
+        for name in ("write_ledger", "write_evidence", "clear_evidence"):
+            real = getattr(KnowledgeStore, name)
 
-        def wrapped(self: KnowledgeStore, *a: Any, _real: Any = real, **k: Any) -> Any:
-            out = _real(self, *a, **k)
-            snap()
-            return out
+            def wrapped(self: KnowledgeStore, *a: Any, _real: Any = real, **k: Any) -> Any:
+                out = _real(self, *a, **k)
+                snap()
+                return out
 
-        monkeypatch.setattr(KnowledgeStore, name, wrapped)
-    snap()
-    assert dg.digest_session(d, store, learners).ok
-    monkeypatch.undo()
+            mp.setattr(KnowledgeStore, name, wrapped)
+        snap()
+        assert dg.digest_session(d, store, learners).ok
     assert len(snaps) >= 5
     gone = rejected.keys(store)
 

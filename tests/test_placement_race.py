@@ -49,9 +49,9 @@ def test_a_worker_aggregate_overtaken_by_a_placement_leaves_the_section_owed(tmp
         place_trial(store, SIDS[1], 0, 41.0, 50.0, 0.0)  # ... then the player places a route (the app relearns it)
         return out  # ... and the worker writes what it read before
 
-    monkeypatch.setattr(type(learner), "aggregate", overtaken)
-    dg.rebuild(store, learners)  # the worker rebuilds map_layout
-    monkeypatch.undo()
+    with monkeypatch.context() as mp:  # (never ``monkeypatch.undo()``: it would end the isolation from the real folder)
+        mp.setattr(type(learner), "aggregate", overtaken)
+        dg.rebuild(store, learners)  # the worker rebuilds map_layout
     placed = _alignment(store, arena, SIDS[1])
     assert "map_layout" in dg.aggregates_owed(store)  # the race is SEEN
     dg.finish_aggregates(store, learners)
@@ -77,3 +77,24 @@ def test_no_placement_ever_owes_nothing(tmp_path):
     store, _arena, learners = _store(tmp_path)
     dg.rebuild(store, learners)
     assert labels.placed_rev(store) == 0 and "map_layout" not in dg.aggregates_owed(store)
+
+
+def test_a_counter_that_cannot_be_read_is_not_stamped(tmp_path, monkeypatch):
+    """Review N4: a counter held open this instant read as 0 and was stamped - now nothing is stamped (the section is
+    owed until a rebuild could read it)."""
+    store, arena, learners = _store(tmp_path)
+    place_trial(store, SIDS[0], 0, 40.0, 50.0, 0.0)
+
+    def locked(_store: Any, *, strict: bool = False) -> int:
+        if strict:
+            raise PermissionError("held open")
+        return 0
+
+    with monkeypatch.context() as mp:
+        mp.setattr(labels, "placed_rev", locked)
+        dg.rebuild(store, learners)
+    assert "placed_rev" not in store.section("map_layout").get("_meta", {})
+    assert "map_layout" in dg.aggregates_owed(store)
+    dg.rebuild(store, learners)
+    assert store.section("map_layout")["_meta"]["placed_rev"] == labels.placed_rev(store) >= 1
+    assert "map_layout" not in dg.aggregates_owed(store)

@@ -70,7 +70,7 @@ digests it, then the next call finishes and the result is the same; an aggregate
 again; refuses while a digest runs (and a lock file left behind is no "running"); refuses a session being written;
 a session known only to the ledger / only on disk; the tool's list-then-apply; the REAL worker process, held by
 a trial, holds the lock (forget refuses) and holds nothing once stopped.
-Not covered: an in-process digest (`tools/learn.py digest`, tests) takes no lock - forget only knows of the worker.
+Not covered then: an in-process digest took no lock - fixed in section 5.
 
 ## 3. PassView tests (review of M20)
 `tests/test_pass_view.py`: `needs_digest(d, view=PassView.read(...))` == `needs_digest(d)` (also `stamps=False`) for a
@@ -91,3 +91,34 @@ learner has evidence at all can be owed (a test of the leg_review lane, without 
 version owing a section the app had created alone). A placement whose map could not be relearned by the app (no track)
 leaves map_layout owed: the worker rebuilds it (~10 s), which is right - the labels changed and nobody rebuilt.
 `layout_learning.py` (localization lane) changed in two places: `apply_placement` bumps, `relearn_map(placed=...)`.
+
+## 5. Review of m21 (BLOCK B1 + S1, S2, N1-N4) - fixed
+**B1** `forget ..` / `forget ""` / `forget .` deleted the user folder or every learner's evidence. Now:
+`digest.valid_session_id` (`[A-Za-z0-9][A-Za-z0-9_-]{0,63}`, no device names) is checked FIRST in `forget_session`
+(why "not a session id"); a valid id nothing is known of is "unknown" and writes nothing (not even the lock file);
+`_remove(path, parent, session)` checks right before EVERY delete that the resolved path lies directly in its folder,
+is not the folder, and is named `<session>` / `<session>.<rest>` (why "unsafe path"); `tools/learn.py forget` takes a
+plain id or a full path whose resolved parent is the recordings folder, else exit 2. Audit of other paths built from
+the caller's string: the note `forget/<session>.json` (valid id only), labels by prefix (`<session>.` - an id has no
+dot, so no other session's file can match), `rejected.drop_session` (exact key match on the part before `#`),
+`forgetting()` (valid id only, else False). Tests: every bad id x apply False/True, through the function and the
+tool's main - store, recordings (and for the function the whole tmp tree) byte-identical, no note.
+**S1** the running check was asked once and the probe could make a starting worker run unlocked. Now one module
+`learning/lock.py`: `knowledge_lock(control, wait_s)` is HELD by the worker, forget and the tool's digest / rebuild.
+The worker waits `LOCK_WAIT_S` = 1 s (a probe holds the lock for an instant), then reports `skipped {"*": "busy"}`,
+exit 0; the service shows "waiting" and does not count it (`_failed`, `_gave_up`, `_owed_failed` untouched). The probe
+`digest_running` is for display only. Tests with the real worker: started in the middle of a forget (step 2 done) it
+digests and notes nothing (knowledge byte-identical), then digests normally; a second worker meeting a held lock;
+the service four polls against a held lock, then digests; an in-process aggregate holding the lock, with a forget
+called between its evidence read and its section write: refused.
+**S2** `tools/learn.py digest` / `rebuild` take the lock (exit 1 "in use" when held). The app's own `relearn_map`
+(one map, after a placement) does not take it: it never clears `aggregate_pending`, so a forget meanwhile leaves
+map_layout owed and the next digest rebuilds it.
+**N1** dry run: "YOUR OWN placements / labels for this session (n file(s)) and n rejection(s) will be deleted too.
+This cannot be undone." **N2** owing keeps every name already pending, only adds (test with no learners at all).
+(Not changed: `digest_session` itself still writes `aggregate_pending` from its learner list - older code.)
+**N3** `status` lists half-forgotten sessions. **N4** `_aggregate` stamps `_meta.placed_rev` only from a strict read
+of the counter; a counter held open this instant stamps nothing.
+Also: the middle of step 2 is a step of its own in the "ended at any step" test; a real open handle on an evidence file
+and on a file in the recording folder (Windows) gives "busy", the session stays out of every digest, `status` lists
+it, and the next call finishes it.
