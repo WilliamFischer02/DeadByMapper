@@ -135,7 +135,9 @@ class PerceptionPipeline:
         hfov_deg: float = HFOV_DEG,
         gate_models: list[GateModel] | None = None,
         store_factory: StoreFactory | None = None,
+        portraits_legacy: bool = False,
     ) -> None:
+        """``portraits_legacy``: read the portrait column as trial_timeline v6 did (hud_reader.PortraitTracker)."""
         base = regions or load_regions()
         regs = {k: v.scaled(hud_scale) for k, v in base.items()}
         self.regions = regs
@@ -150,7 +152,7 @@ class PerceptionPipeline:
             regs["gen_counter"], self.digits, agree=3, gen_icon=regs.get("gen_icon"), gates_icon=regs.get("gates_icon")
         )
         self.collapse = CollapseBarReader(regs["collapse_bar"]) if "collapse_bar" in regs else None
-        self.portraits = PortraitTracker(hud_scale=hud_scale)
+        self.portraits = PortraitTracker(hud_scale=hud_scale, legacy=portraits_legacy)
         self.progress = ProgressReader(regs["progress_label"], self.spotter, self.strings, hud_scale=hud_scale)
         self.flow = FlowMotionEstimator(hfov_deg=hfov_deg) if flow_enabled else None
         self.hud_scale = hud_scale

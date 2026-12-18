@@ -12,6 +12,7 @@ from __future__ import annotations
 import cv2
 import numpy as np
 
+import hud_icons  # tests/hud_icons.py (pytest puts tests/ on the path)
 from deadbymapper.core.events import PlayerStatusObserved, TrialCue, TrialCueObserved
 from deadbymapper.perception import hud_reader as hr
 from deadbymapper.perception.hud_reader import SLOT_X, SLOT_YS, PortraitTracker, classify_slot, slot_crop
@@ -69,20 +70,9 @@ def _slashes(img: np.ndarray, cx: int, cy: int) -> None:
 
 
 def _glyph(img: np.ndarray, slot: int, state: str) -> None:
-    """Status glyphs are drawn over the game scene, without the portrait's backdrop."""
+    """Status glyphs are drawn over the game scene, without the portrait's backdrop (shapes: tests/hud_icons.py)."""
     cx, cy = _centre(slot)
-    white = (235, 235, 235)
-    if state == "downed":
-        cv2.rectangle(img, (cx - 14, cy - 3), (cx + 14, cy + 4), white, -1)
-    elif state == "carried":
-        cv2.circle(img, (cx, cy), 8, white, -1)
-    elif state == "hooked":
-        cv2.line(img, (cx, cy - 14), (cx, cy + 9), white, 2)
-        cv2.ellipse(img, (cx - 5, cy + 9), (5, 4), 0, 0, 180, white, 1)
-    elif state == "dead":
-        cv2.circle(img, (cx, cy), 9, white, -1)
-        cv2.circle(img, (cx - 3, cy - 2), 2, (20, 20, 20), -1)
-        cv2.circle(img, (cx + 3, cy - 2), 2, (20, 20, 20), -1)
+    hud_icons.ICONS[state](img, cx, cy)
 
 
 def _frame(seed: int, slot1) -> np.ndarray:
@@ -110,12 +100,14 @@ def _hooks(out: list, slot: int = 1) -> list[TrialCueObserved]:
 
 
 def test_pale_white_haired_portrait_is_a_glyph_to_the_colour_test():
-    """The confusion itself (reproduced): colours alone cannot tell this portrait from a glyph."""
+    """The confusion itself (reproduced): colours alone cannot tell this portrait from a glyph - the v6 reader
+    names SOME glyph; the m21 reader names a glyph only when the shape fits one, so this is "unknown"."""
     img = _noise(1)
     _pale_face(img, 1)
-    r = classify_slot(slot_crop(img, 1))
+    r = classify_slot(slot_crop(img, 1), legacy=True)
     assert r.skin < 0.035
     assert r.state in hr.GLYPH_STATES
+    assert classify_slot(slot_crop(img, 1)).state == "unknown"
 
 
 def _white_haired_start() -> list:
@@ -140,7 +132,8 @@ def test_the_drawn_white_haired_teammate_flips_between_face_and_glyph_for_colour
     assert classify_slot(slot_crop(img, 1)).state == "injured"
     img = _noise(3)
     _pale_face(img, 1, injured=True)
-    assert classify_slot(slot_crop(img, 1)).state == "hooked"
+    assert classify_slot(slot_crop(img, 1), legacy=True).state == "hooked"
+    assert classify_slot(slot_crop(img, 1)).state == "unknown"  # m21: light that fits no icon is no icon
 
 
 def test_white_haired_teammate_is_never_hooked_by_its_hair():
@@ -232,10 +225,15 @@ def test_an_icon_over_a_warm_scene_passes_the_colour_test_as_a_face():
     """The reviewer's reproduction: why a reference must never be learned mid-trial."""
     img = _warm_scene(7)
     _glyph(img, 1, "hooked")
-    assert classify_slot(slot_crop(img, 1)).state == "healthy"
-    pt = PortraitTracker(learn_refs=True)  # what a mid-trial start USED to do
+    assert classify_slot(slot_crop(img, 1), legacy=True).state == "healthy"
+    pt = PortraitTracker(learn_refs=True, legacy=True)  # what a mid-trial start USED to do
     out = _hooked_over_warm_then_rehooked(pt)
     assert pt.refs[1] is not None and _hooks(out) == []  # the icon became "the portrait": hook lost
+    # m21: the icon's shape is read before the colours, so it is no face and never "the portrait"
+    assert classify_slot(slot_crop(img, 1)).state == "hooked"
+    pt = PortraitTracker(learn_refs=True)
+    out = _hooked_over_warm_then_rehooked(pt)
+    assert len(_hooks(out)) == 1  # (its reference comes from the face that follows the icon)
 
 
 def test_a_tracker_reset_mid_trial_learns_no_reference_and_keeps_the_hook():
@@ -250,8 +248,10 @@ def test_a_teammate_first_seen_carried_then_hooked_is_a_hook(monkeypatch):
     """The down / carry mark is set BEFORE the first-sighting check (fair-play review 7, NOTE 1)."""
     out = _scripted_run(monkeypatch, ["carried", "hooked"], step_s=11.0)
     assert len(_hooks(out)) == 1
-    out = _scripted_run(monkeypatch, ["downed", "hooked"], step_s=11.0)
+    out = _scripted_run(monkeypatch, ["downed", "hooked"], step_s=11.0, legacy=True)
     assert len(_hooks(out)) == 1
+    out = _scripted_run(monkeypatch, ["downed", "hooked"], step_s=11.0)
+    assert _hooks(out) == []  # m21: a hook comes straight from the carry (tests/test_hud_portraits_m21.py)
     out = _scripted_run(monkeypatch, ["hooked", "injured", "hooked"], step_s=11.0)
     assert _hooks(out) == []  # first seen hooked: no down / carry seen, the re-hook is not believed
 
@@ -273,7 +273,7 @@ def _scripted(states_by_read: list[str]):
     """Patch classify_slot to return slot 1's scripted state (slot 0 / 2 / 3 healthy)."""
     calls = {"n": 0}
 
-    def fake(_crop):
+    def fake(_crop, **_kw):
         k = calls["n"]
         calls["n"] += 1
         slot = k % 4
@@ -283,9 +283,9 @@ def _scripted(states_by_read: list[str]):
     return fake
 
 
-def _scripted_run(monkeypatch, seq: list[str], agree: int = 1, step_s: float = 3.0) -> list:
+def _scripted_run(monkeypatch, seq: list[str], agree: int = 1, step_s: float = 3.0, legacy: bool = False) -> list:
     monkeypatch.setattr(hr, "classify_slot", _scripted(seq))
-    pt = PortraitTracker(agree=agree)
+    pt = PortraitTracker(agree=agree, legacy=legacy)
     out = []
     for i in range(len(seq)):
         out += pt.update(np.zeros((H, W, 3), np.uint8), int(i * step_s * S))
@@ -300,7 +300,7 @@ def test_a_teammate_hook_needs_a_downed_or_carried_portrait_before_it(monkeypatc
 
 def test_a_teammate_is_hooked_at_most_three_times_and_never_after_its_skull(monkeypatch):
     cycle = ["injured", "downed", "carried", "hooked"]
-    seq = ["healthy"] + cycle * 5 + ["dead"] + cycle
+    seq = ["healthy"] + cycle * 5 + ["dead"] * hr.DEAD_AGREE + cycle  # m21: the skull needs DEAD_AGREE reads
     out = _scripted_run(monkeypatch, seq, step_s=11.0)
     assert len(_hooks(out)) == 3
     dead = [e for e in out if isinstance(e, TrialCueObserved) and e.cue == TrialCue.SURVIVOR_SACRIFICED]

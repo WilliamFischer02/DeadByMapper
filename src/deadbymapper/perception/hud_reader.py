@@ -287,7 +287,97 @@ def slot_crop(image_bgr: np.ndarray, slot: int, hud_scale: float | HudLayout = 1
     return image_bgr[int(cy - r) : int(cy + r), int(cx - r) : int(cx + r)]
 
 
-def classify_slot(crop_bgr: np.ndarray) -> SlotReading:
+@dataclass(frozen=True, slots=True)
+class GlyphShape:
+    """The light strokes of the portrait disc as ONE shape (fractions of the crop size): the union of
+    every light component inside the disc, after the progress pie's edge is taken away."""
+
+    n: int  # light pixels kept
+    aspect: float  # bbox width / height
+    fill: float  # kept pixels / bbox area
+    bh: float  # bbox height / crop height
+    top: float  # bbox top / crop height
+
+
+# m21/hud (docs/research/2026-12-18/hud.md). The v6 shape test looked at the LARGEST light component
+# only. Two things break it on the owner's recordings (EYE, development half): the progress pie drawn
+# over a carried / hooked icon has a white radial edge at 12 o'clock that joins the carried figure (a
+# taller, emptier box: "hooked"), and a dim hook falls apart into fragments whose largest piece is
+# compact ("carried"). And anything light that is no glyph (white hair) had to be SOME glyph. Here the
+# shape is the union of the disc's light components with that edge removed, and a glyph is named only
+# when the shape fits that glyph's measured box (union features, 1280-wide crops, 5th-95th percentile
+# on the development half, n = 60-257 reads per glyph): downed aspect 2.1-2.9, top 0.55; hooked aspect
+# 0.74-0.90, fill 0.19-0.25, height 0.40-0.49, top 0.29-0.37, with red blood; skull aspect 0.57-0.64,
+# fill 0.33-0.40, height 0.53-0.57, top 0.24-0.29, with red (a second, front-facing skull: aspect 0.71-0.74,
+# fill 0.56-0.59, height 0.55-0.57, top 0.29; two slots); escape door aspect 0.59-0.69, fill 0.21-0.33,
+# height 0.55, top 0.24, NO red; carried aspect 1.0-1.12, fill 0.36-0.43, height 0.33-0.37, top 0.37-0.39.
+# Everything else light is "unknown": no vote, never a hook. The escape door is named so that it is not
+# taken for a carry and then a hook (four false teammate hooks on the development half); the tracker treats
+# it like "unknown" (two of 590 white-hair reads fitted its box).
+DISC_R = 0.40  # light pixels farther from the centre (fraction of crop height) are the frame / rings
+PIE_EDGE_HALF_W = 0.07  # the pie's 12 o'clock edge: a column this close to the centre ...
+PIE_EDGE_MAX_Y = 0.45  # ... in rows above this that hold nothing else
+GLYPH_RED = 0.012  # red fraction: hook and skull carry blood, the escape door none
+FACE_UNKNOWN = 0.25  # with a reference: a colour "face" this unlike the slot's portrait is no face
+OWN_HOOK_AGREE = 6  # own hooked without a carry before it (the carry was missed): 3 s of hooked reads
+DEAD_AGREE = 5  # a teammate's skull is for good: 2.5 s of skull reads, no escape-door read between them
+_TEMPLATES: tuple[
+    tuple[str, tuple[float, float], tuple[float, float], tuple[float, float], tuple[float, float], int], ...
+] = (
+    # name, aspect, fill, height, top, red (+1 needs red, -1 needs none, 0 either)
+    ("downed", (1.9, 3.4), (0.20, 0.40), (0.14, 0.28), (0.45, 0.65), 0),
+    ("hooked", (0.70, 0.95), (0.17, 0.28), (0.37, 0.52), (0.26, 0.40), 1),
+    ("dead", (0.52, 0.72), (0.30, 0.50), (0.50, 0.60), (0.20, 0.31), 1),
+    ("dead", (0.66, 0.80), (0.50, 0.70), (0.50, 0.62), (0.24, 0.34), 1),  # the front-facing skull
+    ("escaped", (0.52, 0.75), (0.17, 0.33), (0.50, 0.60), (0.20, 0.31), -1),
+    ("carried", (0.90, 1.20), (0.30, 0.46), (0.30, 0.42), (0.30, 0.42), 0),
+)
+
+
+def glyph_shape(crop_bgr: np.ndarray, light_m: np.ndarray | None = None) -> GlyphShape:
+    import cv2
+
+    h, w = crop_bgr.shape[:2]
+    if light_m is None:
+        hsv = cv2.cvtColor(crop_bgr, cv2.COLOR_BGR2HSV)
+        light_m = (hsv[..., 2] > 140) & (hsv[..., 1] < 70)
+    lm = light_m.astype(np.uint8).copy()
+    yy, xx = np.mgrid[:h, :w]
+    cy, cx = (h - 1) / 2, (w - 1) / 2
+    lm[np.hypot(yy - cy, xx - cx) > DISC_R * h] = 0
+    band = np.abs(np.arange(w) - cx) <= PIE_EDGE_HALF_W * w
+    for y in range(int(PIE_EDGE_MAX_Y * h)):
+        if lm[y, ~band].any():
+            break
+        lm[y] = 0
+    n, lab, st, _ = cv2.connectedComponentsWithStats(lm)
+    keep = np.isin(lab, [k for k in range(1, n) if st[k, cv2.CC_STAT_AREA] >= 3])
+    ys, xs = np.nonzero(keep)
+    if len(xs) < 6:
+        return GlyphShape(len(xs), 0.0, 0.0, 0.0, 0.0)
+    bw, bh = int(xs.max() - xs.min() + 1), int(ys.max() - ys.min() + 1)
+    return GlyphShape(len(xs), bw / bh, len(xs) / (bw * bh), bh / h, float(ys.min()) / h)
+
+
+def match_glyph(shape: GlyphShape, red: float) -> str | None:
+    if shape.n < 6:
+        return None
+    for name, a, f, bh, top, need_red in _TEMPLATES:
+        if not (a[0] <= shape.aspect <= a[1] and f[0] <= shape.fill <= f[1]):
+            continue
+        if not (bh[0] <= shape.bh <= bh[1] and top[0] <= shape.top <= top[1]):
+            continue
+        if (need_red > 0 and red < GLYPH_RED) or (need_red < 0 and red >= GLYPH_RED):
+            continue
+        return name
+    return None
+
+
+def classify_slot(crop_bgr: np.ndarray, *, legacy: bool = False) -> SlotReading:
+    """``legacy``: the v6 reader (trial_timeline v6 digests); otherwise the m21 reader: a glyph only
+    when the shape fits it, a colour face only when no glyph fits, "unknown" for anything else light."""
+    if not legacy:
+        return _classify_v7(crop_bgr)
     import cv2
 
     if crop_bgr.size == 0:
@@ -330,6 +420,34 @@ def classify_slot(crop_bgr: np.ndarray) -> SlotReading:
     return SlotReading(state, skin, red, light, aspect)
 
 
+def _classify_v7(crop_bgr: np.ndarray) -> SlotReading:
+    import cv2
+
+    if crop_bgr.size == 0:
+        return SlotReading("empty", 0, 0, 0, 0)
+    hsv = cv2.cvtColor(crop_bgr, cv2.COLOR_BGR2HSV)
+    hh, ss, vv = hsv[..., 0], hsv[..., 1], hsv[..., 2]
+    skin = float(np.mean((hh >= 5) & (hh <= 22) & (ss > 50) & (ss < 170) & (vv > 90)))
+    red = float(np.mean(((hh < 8) | (hh > 170)) & (ss > 140) & (vv > 100)))
+    light_m = (vv > 140) & (ss < 70)
+    light = float(light_m.mean())
+    shape = glyph_shape(crop_bgr, light_m)
+    glyph = match_glyph(shape, red) if light >= 0.015 else None
+    # The glyph comes FIRST: the own portrait's red / yellow rings, a warm scene behind an icon and the
+    # hook's blood all pass the skin test (the player's own hook read as "injured", EYE, dev half). No
+    # face read on the development half fitted a glyph box (n = 430 face reads, 595 white-hair reads; two of the
+    # latter fit the escape door, which changes nothing).
+    if glyph is not None:
+        state = glyph
+    elif skin >= 0.035:
+        state = "injured" if red >= 0.02 else "healthy"
+    elif light >= 0.015:
+        state = "unknown"
+    else:
+        state = "empty"
+    return SlotReading(state, skin, red, light, shape.aspect)
+
+
 _STATUS = {
     "healthy": PlayerStatus.HEALTHY,
     "injured": PlayerStatus.INJURED,
@@ -353,8 +471,12 @@ _NEXT = {
 class PortraitTracker:
     """Debounced per-slot states -> PlayerStatusObserved (slot 0) and TrialCueObserved (teammates)."""
 
-    def __init__(self, *, agree: int = 3, hud_scale: float | HudLayout = 1.0, learn_refs: bool = True) -> None:
+    def __init__(
+        self, *, agree: int = 3, hud_scale: float | HudLayout = 1.0, learn_refs: bool = True, legacy: bool = False
+    ) -> None:
+        """``legacy``: the v6 reader, bit for bit (what trial_timeline v6 digests were made with)."""
         self.agree = agree
+        self.legacy = legacy
         self.layout = as_layout(hud_scale)
         self.reset(learn_refs=learn_refs)
 
@@ -422,12 +544,16 @@ class PortraitTracker:
 
     def read_slot(self, image_bgr: np.ndarray, slot: int, ts_ns: int) -> SlotReading:
         crop = slot_crop(image_bgr, slot, self.layout)
-        r = classify_slot(crop)
+        r = classify_slot(crop, legacy=True) if self.legacy else classify_slot(crop)  # tests replace classify_slot
         face = self._face_score(slot, crop, ts_ns, r.state)
         need = DEAD_FACE_NCC if r.state == "dead" else FACE_NCC
         if face is not None and face >= need and r.state not in ("healthy", "injured"):
             # the slot's own portrait is on screen: light hair / a pale face is not a status glyph
             r = SlotReading("injured" if r.red >= 0.02 else "healthy", r.skin, r.red, r.light, r.aspect)
+        elif not self.legacy and face is not None and face < FACE_UNKNOWN and r.state in ("healthy", "injured"):
+            # skin-coloured pixels that are not this slot's face: a ring or a warm scene around an icon
+            # (dev half: true portraits >= 0.32 against their reference, such colour reads of glyphs <= 0.02)
+            r = SlotReading("unknown", r.skin, r.red, r.light, r.aspect)
         return r
 
     def force_own(self, state: str) -> None:
@@ -443,15 +569,27 @@ class PortraitTracker:
             r = self.read_slot(image_bgr, slot, ts_ns)
             if r.state == "empty":
                 continue
+            if r.state == "unknown":
+                self._cand[slot] = (None, 0)  # no vote, and it breaks the streak (v6 never returns it)
+                continue
             cand, n = self._cand[slot]
             n = n + 1 if r.state == cand else 1
             self._cand[slot] = (r.state, n)
+            if r.state == "escaped":
+                continue  # breaks any other streak (the door over a red scene can fit the skull), changes nothing
             prev = self.states[slot]
             if n < self.agree or r.state == prev:
                 continue
+            if not self.legacy and slot and r.state == "dead" and n < DEAD_AGREE:
+                continue
             if slot == 0:
                 if r.state not in _NEXT.get(prev, set(_STATUS)):
-                    continue
+                    # m21: the carry before the own hook can be missed (a misread, the progress label
+                    # gone) - and then the hook was never accepted: injured while the hook showed for
+                    # 48 s (2026-11-11_004523). A hook without a carry needs twice the agreement.
+                    late_hook = r.state == "hooked" and prev in ("healthy", "injured", "downed")
+                    if self.legacy or not late_hook or n < OWN_HOOK_AGREE:
+                        continue
                 self.states[0] = r.state
                 if r.state == "hooked":
                     self.hooks += 1
@@ -478,6 +616,11 @@ class PortraitTracker:
                     # menu or a fade hides BOTH the down and the carry, this hook is dropped - and a
                     # later read is "hooked == prev", which emits nothing. One missed hook per such gap.
                     if not self._went_down[slot] or self.teammate_hooks[slot] >= MAX_HOOKS:
+                        continue
+                    # m21: straight from the carry only. Dev half: 167 of 168 teammate hooks of this reader
+                    # came from "carried"; the one from "downed" was a killer-power icon (a figure in a
+                    # starburst) that fits the hook's box. A carry that is never read costs that hook.
+                    if not self.legacy and prev != "carried":
                         continue
                     self._went_down[slot] = False
                     self.teammate_hooks[slot] += 1
