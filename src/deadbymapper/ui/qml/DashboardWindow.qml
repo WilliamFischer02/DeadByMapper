@@ -33,9 +33,16 @@ Window {
     // The dashboard's X means "quit DeadByMapper" - always, also while the minimap is showing (the
     // pane has no close button of its own in overlay mode and must never keep the app alive unseen).
     // With unsaved routes the app asks first, in its own style (the bar below), never with a system dialog.
+    // Once the app is ending (bridge.quitting) the close is ALWAYS accepted: Qt asks every window before it quits and
+    // cancels the quit if one refuses - refusing here while "Saving..." (quitAsk -1) or with the question still up left
+    // the app running with no way out (the owner's PC, 2026-12-17; tests/test_ui_quit.py).
     onClosing: function (close) {
+        if (bridge.quitting) {
+            close.accepted = true
+            return
+        }
         bridge.requestQuit()
-        close.accepted = bridge.quitAsk === 0
+        close.accepted = bridge.quitting || bridge.quitAsk === 0
     }
 
     property string page: "live"   // "live" | "routes" | "learning" | "calibrate" | "maps"
