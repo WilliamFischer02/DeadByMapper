@@ -73,3 +73,21 @@ sessions of BOTH machines.
   for >= 2 cues on held-out sessions of both machines.
 - Control for every variant: labels shifted by U(20, 60) s (random sign), positives re-extracted from the full sound at the shifted
   times, scored against the shifted labels: detection must fall to the chance level (false-alarm rate x match window).
+
+## 4. Terror radius "audible" across the two machines (MEASURED, `hb_measure.py`)
+59 214 labelled half-second windows (16 853 "present" by the visual heart) from 73 sessions (9 desktop, 64 laptop). Shrinkage LDA on
+the 48 presence features as the learner fits it; the threshold is chosen on the TRAINING sessions only (the learner's own number chooses
+it on the pooled held-out scores, slightly optimistic).
+| test | AUC | balanced accuracy | per-session balanced acc. p10 / p50 / p90 | confusion tp / fn / fp / tn |
+|---|---|---|---|---|
+| leave one session out, desktop sessions | 0.853 | 77.4 % | 0.71 / 0.74 / 0.86 | 1886 / 761 / 1166 / 5938 |
+| leave one session out, laptop sessions | 0.869 | 80.2 % | 0.69 / 0.81 / 0.87 | 11545 / 2661 / 7337 / 27920 |
+| leave one session out, all | 0.866 | 79.8 % | 0.69 / 0.81 / 0.87 | 13431 / 3422 / 8503 / 33858 |
+| train desktop -> test laptop | 0.869 | 80.1 % | 0.68 / 0.81 / 0.86 | |
+| train laptop -> test desktop | 0.853 | 76.9 % | 0.71 / 0.74 / 0.85 | |
+| control: each session's labels rotated by 25-75 % of its length | 0.488 | 49.0 % | 0.44 / 0.50 / 0.57 | |
+Verdict: "audible" is as good across machines as within one (9 desktop sessions trained a model that does 80 % on the laptop), and the
+control falls to chance. It may keep lighting the meter as today (confidence <= 0.5, "near", never metres). It is NOT a precise signal:
+about 20 % of the windows without the heart are called "audible" (fp 8503 of 42 361), and one session in ten is under 70 %.
+Distance tiers stay uncalibrated: nothing in the data gives a distance (the heart only says present / absent), so no calibration can be
+shown on held-out sessions; the terciles remain an intensity ordering.
