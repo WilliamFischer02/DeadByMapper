@@ -135,6 +135,13 @@ shown on held-out sessions; the terciles remain an intensity ordering.
 (c) note: the gate-opened rule removed all 4 desktop false alarms and lost 2 laptop hits where the HUD had not shown "0 generators"
 15 s before - exactly where the sound would be worth most (HUD unread). A prior that needs the HUD silences the sound's best use.
 
+(b) a pretrained embedding: NOT run - its own rule did not trigger (after (a) and (c) the best cues are above 80 % on whole trials:
+gates powered 91-92 %, sacrifice 82-84 %, gate opened 82 % on the laptop). Licences READ on 2026-12-17 for later: EfficientAT
+(fschmid56/EfficientAT, MobileNetV3 audio taggers) - LICENSE file "MIT License, Copyright (c) 2022 Florian Schmid"; YAMNet - lives in
+tensorflow/models, whose LICENSE is Apache License 2.0 (the YAMNet README itself states no licence, and the weights' own hosting terms
+were NOT read); README: 16 kHz mono, 0.96 s patches with 0.48 s hop, 1024-d embedding, 3.7 M weights, 69.2 M multiplies per patch
+(GUESS ~5-10 ms of CPU per second of sound at 2 threads - not measured). BEATs, PANNs, CLAP: not read.
+
 ## 5. How sound is stored (MEASURED sizes; proposals, nothing changed)
 Per trial today: 2.85 MB of positive snippets + 5.11 MB of background snippets (16 kHz mono int16; 6 s each, one per 12 s, at most 30 per
 session) + 0.48 MB of the new steps cache. 79 of 99 sessions still have their full sound next to the video; 20 have only snippets.
