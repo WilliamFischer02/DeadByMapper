@@ -27,6 +27,11 @@ recording), fixed: generators must have been left when the menu came. Also fixed
 decides a section and its note, a rejected video is not deleted before the media learners saw it. The review was not repeated after the fixes.
 **Measured:** both trials now show all but the menus (79-85, 96-103, 667-672 s / 205-213 s); 69 other trials unchanged. Searched for the menu's "BACK [ESC]"
 (real menus 0.97-1.00): 17 559 showable frames of the two trials and all 22 325 kept small pictures, highest 0.60 = no menu in either.
+**Installed:** `aac8740` (the tree of merge `399a0e4`) on the laptop, app and recorder, 17:50; full run 2006 passed / 2 skipped; smoke test 0, 276.9 MB;
+hand-over 3 of 3; the packaged app rebuilt five sections without a rejected trial in 22 s on a copy (sound cues wait for the next match); settings unchanged.
+**Seen at the install:** the OLD app (`11f7c8d`) froze when the owner closed it: a route was saved on the way out (label and map written 17:46:41-42), then
+"stopped interacting with Windows and was closed" at 17:48:49 (event log, AppHangB1). Data intact (14 knowledge files readable, no temporary file left).
+Cause NOT known, not reproduced: next, save-then-quit on the built exe with a throw-away folder.
 **Open:** the two trials keep the pictures of their first minutes only (old evidence is not made again for it). Died after a menu while hurt: hidden to the end,
 said in words (2026-12-17_133534 55 s, 2026-11-11_174648 52 s).
 
