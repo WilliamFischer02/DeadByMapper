@@ -321,7 +321,7 @@ class App:
         with self._turn_rate_lock:
             self._apply_turn_rate_locked()
 
-    def _settings_for_turn_rate(self) -> dict[str, str]:
+    def _current_game_settings(self) -> dict[str, str]:
         """The game settings the next trial runs with: a replay's RECORDED ones, else the settings
         watcher's latest, else a direct read of the config files (before the watcher's first poll)."""
         if self._game_settings is not None:
@@ -334,7 +334,7 @@ class App:
 
             return read_perception_settings()
         except Exception:
-            log.warning("could not read the game's settings for the turn rate", exc_info=True)
+            log.warning("could not read the game's settings", exc_info=True)
             return {}
 
     def _apply_turn_rate_locked(self) -> None:
@@ -347,7 +347,7 @@ class App:
                 "simulator", self.localizer.dpc, 360.0 / self.localizer.dpc, settled=True
             )
             return
-        gs = self._settings_for_turn_rate()
+        gs = self._current_game_settings()
         prior = PLACEHOLDER
         try:
             by = self.knowledge.section("mouse_yaw").get("by_settings", {})
@@ -526,7 +526,13 @@ class App:
             # worker rebuilds the knowledge between trials. Idle (and says so) until something is learned.
             from .audio.learned import install_audio_knowledge
 
-            self.audio_knowledge = install_audio_knowledge(self.bus, self.clock, pipeline, self.digest.store)
+            # The setup (resolution, volume, headphones) is handed over at once: a cue is published only on a setup
+            # it was judged on, and without this the detector stayed silent until the settings watcher's first event.
+            # Never in the demo: it must not read this PC's game files.
+            known = None if self.mode == "demo" else self._current_game_settings()
+            self.audio_knowledge = install_audio_knowledge(
+                self.bus, self.clock, pipeline, self.digest.store, game_settings=known
+            )
 
     def _build_live(self) -> None:
         from .audio.loopback import LoopbackHeartbeatService
