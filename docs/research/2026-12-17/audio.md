@@ -123,3 +123,13 @@ control falls to chance. It may keep lighting the meter as today (confidence <= 
 about 20 % of the windows without the heart are called "audible" (fp 8503 of 42 361), and one session in ten is under 70 %.
 Distance tiers stay uncalibrated: nothing in the data gives a distance (the heart only says present / absent), so no calibration can be
 shown on held-out sessions; the terciles remain an intensity ordering.
+
+### 3. Results (MEASURED, whole held-out trials, 10 folds by session)
+| variant | generator det / FA per h / prec-est | hook | gate opened | sacrifice | gates powered | verdict |
+|---|---|---|---|---|---|---|
+| today's detector (laptop / desktop) | 63 % / 3.6 / 79 % ; 56 % / 3.0 / 67 % | 65 / 4.4 / 79 ; 60 / 3.0 / 80 | 74 / 0.2 / 82 ; 3 of 3 / 2.0 / 30 | 63 / 0.5 / 82 ; 57 / 0 / 73 | 97 / 0 / 91 ; 3 of 3 / 0 / 50 | - |
+| (a) dense negatives, all test trials | 68 % / 4.1 / 77 % | 64 / 4.6 / 79 | 76 / 0.4 / 76 | 62 / 0.5 / 84 | 97 / 0 / 92 | **NO-GO**: false alarms +17 % (gen), +11 % (hook) |
+| (c) game-rule priors, all test trials | 59 % / 3.2 / 80 % | unchanged (no rule removes one) | 71 / 0.2 / - (FA 6 -> 2, 2 hits lost) | unchanged | unchanged (no FA) | **NO-GO** by the rule: gen FA -9 %; gate opened FA -67 % but -6 points detection |
+| training control: positives at label + U(20,60) s | 3 % / 11.1 | 2 % / 9.7 | 4 % / 8.2 | 1 % / 12.6 | 3 % / 6.4 | falls to chance, as it must |
+(c) note: the gate-opened rule removed all 4 desktop false alarms and lost 2 laptop hits where the HUD had not shown "0 generators"
+15 s before - exactly where the sound would be worth most (HUD unread). A prior that needs the HUD silences the sound's best use.
