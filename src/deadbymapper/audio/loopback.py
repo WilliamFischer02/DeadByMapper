@@ -313,8 +313,11 @@ class LoopbackHeartbeatService(Service):
     def _open(self, choice: ModeChoice, now_ns: int) -> None:
         src = self._factory(choice, self.device_name)
         # Only a process-loopback request for a known pid yields the game's own audio; everything
-        # else (device loopback, fallbacks) is tagged not-game-only at the source.
-        from_game = choice.mode == "process" and choice.pid is not None
+        # else (device loopback, fallbacks) is tagged not-game-only at the source. The one exception is a
+        # source that IS a recording of the game's own sound and says so (``game_audio is True``: the replay
+        # of a session whose meta says it was recorded from process loopback) - a replay runs the live
+        # pipeline, and cues may only be published from game sound (review of m20, S1).
+        from_game = (choice.mode == "process" and choice.pid is not None) or getattr(src, "game_audio", False) is True
         try:
             info = src.open(lambda mono, flags, _g=from_game: self._sink(mono, flags, _g))
         except Exception as exc:

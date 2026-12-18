@@ -78,15 +78,23 @@ class HeartbeatAnalyzer:
         self._tier = 0
         self._lower_ticks = 0
 
-    def feed(self, mono: np.ndarray) -> None:
-        """Append mono float samples at ``sr`` (resample upstream)."""
+    def feed(self, mono: np.ndarray, game_only: bool = True) -> None:
+        """Append mono float samples at ``sr`` (resample upstream). ``game_only`` False (device loopback: every
+        program's sound): the learned presence model, trained on the game's own sound only, is not consulted - its
+        window is emptied and refills with the game's sound when it returns; the M1 tempo path runs as before. The
+        live pipeline always passes the block's tag; offline callers feed recorded game sound (the default)."""
+        if not game_only and (self._bands or self._tier or self._lower_ticks):
+            self._bands.clear()
+            self._gate = PresenceGate()
+            self._tier = 0
+            self._lower_ticks = 0
         x = np.concatenate([self._pending, np.asarray(mono, dtype=np.float32)])
         n = 0 if len(x) < self.frame else 1 + (len(x) - self.frame) // self.hop
         if n > 0:
             frames = sliding_window_view(x, self.frame)[:: self.hop][:n]
             spec = np.abs(np.fft.rfft(frames * self._win, axis=1)) ** 2
             self._env.extend(spec[:, self._band].sum(axis=1).tolist())
-            if self.presence is not None and self.frame == FRAME and self.sr == SR:
+            if game_only and self.presence is not None and self.frame == FRAME and self.sr == SR:
                 self._bands.extend(power_to_db(spec @ _BANDS))
         self._pending = x[n * self.hop :]
 
@@ -94,6 +102,9 @@ class HeartbeatAnalyzer:
         obs = self._analyze_tempo(ts_ns, source)
         model = self.presence
         if model is None or len(self._bands) < model.window_frames:
+            d = self.diag
+            if d is not None and d.presence is not None:  # not judged now: never show an old score as current
+                self.diag = HeartbeatDiag(d.level_db, d.periodicity, d.bpm_candidate, d.level_fast_db, None)
             return obs
         return self._presence_tier(ts_ns, source, model, obs)
 

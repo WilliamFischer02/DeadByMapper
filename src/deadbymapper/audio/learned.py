@@ -14,6 +14,12 @@ listens only for cues whose held-out whole-trial test passed on the setup the ga
 config says (``GameSettingsObserved`` - live: the settings watcher; replay: the recording). Until the setup is known,
 or on a setup that was never judged, nothing is published.
 
+Only the game's OWN sound is listened to: the detector is on ``pipeline.game_taps`` and ignores every block whose
+``game_only`` tag is False (device loopback - the fallback when process loopback fails - carries every program's
+sound, and no model was ever judged on it). When that happens it forgets the background it had heard, health says
+"the game's own sound is not being captured", and it starts again from an empty background when the game's sound
+returns (review of m20, S1).
+
 Knowledge changes (the digest worker rebuilds sections between trials) are picked up automatically:
 the tap checks the section files' modification times every ``poll_s`` seconds of audio and reloads
 when they changed; ``reload()`` can also be called directly. Health is published as
@@ -83,6 +89,8 @@ class AudioKnowledge:
         self._failed = False
         self._unsubs: list[Callable[[], None]] = []
         self._state: MatchState | None = None
+        self._game: bool | None = None  # the latest block's tag: None = no block yet
+        self._loaded: tuple[list[CueModel], TrPresenceModel | None, dict[str, str]] | None = None
         # the setup the cues were judged for; {} = not known yet (nothing published)
         self.setup: dict[str, str] = setup_of(game_settings)
         if bus is not None and require_trial:
@@ -90,7 +98,7 @@ class AudioKnowledge:
         if bus is not None:
             self._unsubs.append(bus.subscribe(GameSettingsObserved, self._on_settings))
         self.reload(force=True)
-        pipeline.taps.append(self._on_block)
+        pipeline.game_taps.append(self._on_block)
 
     # ------------------------------------------------------------------ bus / tap (hot paths)
     def _on_state(self, e: MatchStateChanged) -> None:  # bus thread: O(1)
@@ -103,6 +111,7 @@ class AudioKnowledge:
             self.detector.trial_started(e.ts_ns if opening else None)
         self._state = e.state
         self.detector.active = active
+        self._refresh_health()
 
     def _on_settings(self, e: GameSettingsObserved) -> None:  # bus thread: O(1)
         setup = setup_of(e.values)
@@ -111,11 +120,17 @@ class AudioKnowledge:
             self._sig = None  # reloaded with the new setup at the next block (file reads stay off the bus thread)
             self._next_poll = None
 
-    def _on_block(self, y: np.ndarray, ts_ns: int) -> None:  # audio analysis thread
+    def _on_block(self, y: np.ndarray, ts_ns: int, game_only: bool = False) -> None:  # audio analysis thread
         if self._next_poll is None or ts_ns >= self._next_poll:
             self._next_poll = ts_ns + self.poll_ns
             self.reload()
-        if self._failed:
+        if game_only != self._game:
+            if not game_only:
+                with self._lock:
+                    self.detector.drop_history()  # a background must hold the game's own sound and nothing else
+            self._game = game_only
+            self._refresh_health()
+        if self._failed or not game_only:
             return
         try:
             with self._lock:
@@ -163,19 +178,38 @@ class AudioKnowledge:
         analyzer = getattr(self.pipeline, "analyzer", None)
         if analyzer is not None:
             analyzer.presence = pres  # attribute swap: atomic for the analysis thread
-        self._set_health(*self._describe(models, pres, setup))
+        self._loaded = (models, pres, setup)
+        self._refresh_health()
         return True
+
+    def _refresh_health(self) -> None:
+        if self._loaded is None or self._failed:
+            return
+        models, pres, setup = self._loaded
+        self._set_health(*self._describe(models, pres, setup, self._game, self._state == MatchState.IN_MATCH))
 
     @staticmethod
     def _describe(
-        models: list[CueModel], pres: TrPresenceModel | None, setup: dict[str, str] | None = None
+        models: list[CueModel],
+        pres: TrPresenceModel | None,
+        setup: dict[str, str] | None = None,
+        game: bool | None = True,
+        in_trial: bool = False,
     ) -> tuple[str, str]:
+        """``game``: whether the latest block was the game's own sound (None: none heard yet)."""
         live = [m for m in models if m.publish]
         withheld = [m for m in models if not m.publish and m.withheld]
         learning = [m for m in models if not m.publish and not m.withheld]
         parts = []
-        if live:
-            parts.append("listening for " + ", ".join(f"{CUE_NAMES[m.cue.value]} ({m.examples})" for m in live))
+        live_names = ", ".join(f"{CUE_NAMES[m.cue.value]} ({m.examples})" for m in live)
+        if live and game is True:
+            parts.append("listening for " + live_names)
+        elif live and game is False:
+            parts.append(
+                "the game's own sound is not being captured (other programs' sound is never used): " + live_names
+            )
+        elif live:
+            parts.append("waiting for the game's own sound: " + live_names)
         if learning:
             parts.append(
                 "still learning "
@@ -206,6 +240,8 @@ class AudioKnowledge:
             if models:  # learned, but nothing may be published here: say why, not "nothing learned"
                 return "disabled", "; ".join(parts)
             return "disabled", "no game sounds learned yet - play trials in learn mode"
+        if live and game is False and in_trial:
+            return "degraded", "; ".join(parts)
         return "ok", "; ".join(parts)
 
     def _set_health(self, status: str, detail: str) -> None:
@@ -222,8 +258,8 @@ class AudioKnowledge:
         for u in self._unsubs:
             u()
         self._unsubs.clear()
-        if self._on_block in self.pipeline.taps:
-            self.pipeline.taps.remove(self._on_block)
+        if self._on_block in self.pipeline.game_taps:
+            self.pipeline.game_taps.remove(self._on_block)
         analyzer = getattr(self.pipeline, "analyzer", None)
         if analyzer is not None:
             analyzer.presence = None

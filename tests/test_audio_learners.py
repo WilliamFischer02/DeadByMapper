@@ -276,10 +276,7 @@ def test_heartbeat_learner_learns_presence_and_says_how_well(tmp_path, tr_sessio
     assert ln.describe(knowledge) and 0.0 < ln.level(knowledge) < 1.0
 
 
-def test_presence_model_drives_tiers_with_low_latency(tmp_path, tr_session):
-    """Learned presence inside the live pipeline (0.1 s ticks): tier 0 while the TR layer is absent,
-    tier > 0 within 0.4 s after it starts (the latency budget), back to 0 within 1 s after it stops;
-    confidence <= 0.5 (uncalibrated)."""
+def _presence_model(tmp_path, tr_session) -> TrPresenceModel:
     session, spans = tr_session
     store = KnowledgeStore(tmp_path / "k")
     from deadbymapper.learning.labels import write_manual_labels
@@ -290,7 +287,14 @@ def test_presence_model_drives_tiers_with_low_latency(tmp_path, tr_session):
     ln = HeartbeatLearner()
     ctx = LearnerContext(store, {}, store.evidence_dir(ln.name, session.id))
     store.write_evidence(ln.name, session.id, ln.version, ln.extract(session, ctx))
-    model = TrPresenceModel.from_json(ln.aggregate(store.evidence(ln.name), LearnerContext(store))["presence"])
+    return TrPresenceModel.from_json(ln.aggregate(store.evidence(ln.name), LearnerContext(store))["presence"])
+
+
+def test_presence_model_drives_tiers_with_low_latency(tmp_path, tr_session):
+    """Learned presence inside the live pipeline (0.1 s ticks): tier 0 while the TR layer is absent,
+    tier > 0 within 0.4 s after it starts (the latency budget), back to 0 within 1 s after it stops;
+    confidence <= 0.5 (uncalibrated)."""
+    model = _presence_model(tmp_path, tr_session)
 
     rng = np.random.default_rng(99)  # a fresh world: 10 s quiet, then the TR layer, then quiet again
     x = _noise(rng, 30.0, 0.02)
@@ -304,7 +308,7 @@ def test_presence_model_drives_tiers_with_low_latency(tmp_path, tr_session):
     for i in range(0, x.size, 480):  # 10 ms blocks
         ts = int((i + 480) / SR * 1e9)
         clock.set_ns(ts)
-        pipe.process_block(AudioBlock(ts_ns=ts, mono=x[i : i + 480]))
+        pipe.process_block(AudioBlock(ts_ns=ts, mono=x[i : i + 480], game_only=True))
         pipe.maybe_analyze(ts)
     first_on = next(e for e in out if e.tier > 0)
     assert 10.0 < first_on.ts_ns / 1e9 < 10.4
@@ -608,3 +612,32 @@ def test_a_digest_stopped_or_ended_inside_the_whole_trial_extraction_is_finished
     doc = _evidence_is_whole(store, d.name)
     assert [i["trial"] for i in doc["items"] if i["kind"] == "trial_steps"] == [0]
     assert not dg.needs_digest(d, store, learners)
+
+
+def test_the_presence_model_judges_only_the_games_own_sound(tmp_path, tr_session):
+    """Review of m20 (S1): the learned presence model was trained on the game's own sound (process loopback) and
+    must not judge device loopback (every program's sound). While blocks are not the game's own it is not consulted
+    (the M1 tempo path runs as before), and after the game's sound returns it waits for a window of it."""
+    from deadbymapper.audio.blocks import AudioBlock
+
+    model = _presence_model(tmp_path, tr_session)
+    rng = np.random.default_rng(98)
+    x = _noise(rng, 20.0, 0.02) + _tr_sound(rng, 20.0)  # the TR layer all the time
+    clock = ManualClock(0)
+    pipe = HeartbeatPipeline(clock, HeartbeatAnalyzer(presence=model), lambda e: None, tick_s=0.1)
+    pipe.set_source_rate(SR)
+    scored: list[tuple[float, bool]] = []
+    for i in range(0, x.size, 480):
+        ts = int((i + 480) / SR * 1e9)
+        clock.set_ns(ts)
+        game = not (5.0 <= ts / 1e9 < 12.0)  # process loopback failed for 7 s: device loopback in between
+        pipe.process_block(AudioBlock(ts_ns=ts, mono=x[i : i + 480], game_only=game))
+        pipe.maybe_analyze(ts)
+        d = pipe.analyzer.diag
+        scored.append((ts / 1e9, d is not None and d.presence is not None))
+    assert any(on for t, on in scored if 3.0 < t < 5.0)  # the game's own sound: judged
+    # someone else's: never judged from the first analysis tick on (ticks every 0.1 s; nothing is published between)
+    assert not any(on for t, on in scored if 5.0 + 0.11 <= t < 12.0)
+    window_s = model.window_frames * 0.01
+    assert not any(on for t, on in scored if 12.0 <= t < 12.0 + window_s - 0.02)  # a full window first
+    assert any(on for t, on in scored if 12.0 + window_s < t < 14.0)

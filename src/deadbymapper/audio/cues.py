@@ -886,6 +886,14 @@ class CueDetector:
         self._steps = deque(old, maxlen=self._max_steps(history_for))
         self.last_scores.clear()
 
+    def drop_history(self) -> None:
+        """Forget the sound heard so far (the background), keep the refractory clocks and the trial's opening: the
+        sound stopped being the game's own, and a background must hold nothing else (review of m20, S1)."""
+        self._fe.reset()
+        self._frames.clear()
+        self._steps.clear()
+        self.last_scores.clear()
+
     def reset(self) -> None:
         self._fe.reset()
         self._frames.clear()

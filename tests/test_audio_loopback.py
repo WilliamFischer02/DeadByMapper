@@ -533,3 +533,22 @@ def test_blocks_are_tagged_game_only_at_capture_and_a_device_fallback_never_is()
     h.svc.pipeline.process_block(dev_blk)
     assert seen == [(0.25, True)]
     assert AudioBlock(ts_ns=0, mono=np.zeros(1, np.float32)).game_only is False  # the default fails closed
+
+
+@pytest.mark.parametrize("says", [True, False, None])
+def test_a_recording_of_the_games_own_sound_is_game_sound_in_a_replay_and_nothing_else_is(says):
+    """A replay runs the live pipeline: its blocks are the game's own only when the source says so (the replay of a
+    session recorded from process loopback). Any other source opened outside process mode stays not-game-only."""
+    clock = ManualClock()
+    src = FakeSource("process", "recorded session X")
+    if says is not None:
+        src.game_audio = says
+    svc = LoopbackHeartbeatService(
+        EventBus(synchronous=True), clock, mode="device", source_factory=lambda _c, _n: src,
+        process_support=(False, "replay"), endpoint_id=lambda: None,
+    )  # fmt: skip
+    clock.advance_s(0.5)
+    svc.supervise_once()
+    src.sink(np.full(480, 0.25, np.float32), 0)
+    blk = svc.queue.get(timeout=0)
+    assert blk is not None and blk.game_only is (says is True) and svc.game_only is (says is True)
