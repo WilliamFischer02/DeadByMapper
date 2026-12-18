@@ -151,8 +151,16 @@ def run_ui(app: App, *, screenshot_dir: Path | None = None, screenshot_delay_ms:
     quit_timer.start(1000)
     ret = int(qapp.exec())
     quit_timer.stop()
-    bridge.flush()  # a slider drag in the last half second is still saved
+    from ..core.hang_watch import step
+
+    # Out of the event loop nothing repaints or answers Windows any more: the windows go NOW, so the rest of the
+    # teardown (the recording is finalised, sensors stop) never shows a window that looks dead.
+    for win in qapp.topLevelWindows():
+        win.hide()
+    with step("saving the settings and stopping the playback and the scan", 4.0):
+        bridge.flush()  # a slider drag in the last half second is still saved
     # Tear down QML before the bridge it binds to (avoids 'Cannot read property of null' at exit).
-    del engine
-    del bridge
+    with step("tearing down the QML windows", 2.0):
+        del engine
+        del bridge
     return ret

@@ -78,6 +78,9 @@ class ThreadedService(Service):
         self.set_health("down")
 
 
+STOP_BOUND_S = 2.5  # a service's stop longer than this is named in the log (their joins wait 1-10 s at most)
+
+
 class ServiceGroup:
     def __init__(self) -> None:
         self._services: list[Service] = []
@@ -99,9 +102,12 @@ class ServiceGroup:
                 s.set_health("down", f"start failed: {exc}")
 
     def stop_all(self) -> None:
+        from .hang_watch import step
+
         for s in reversed(self._services):
             try:
-                s.stop()
+                with step(f"stopping {s.name}", STOP_BOUND_S):  # a join that ran out of its timeout is named
+                    s.stop()
             except Exception:
                 log.exception("failed to stop %s", s.name)
         for fn in self._on_stop:

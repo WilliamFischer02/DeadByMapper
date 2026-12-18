@@ -152,6 +152,26 @@ def test_session_data_reads_frames_audio_and_trials(tmp_path):
         s.close()
 
 
+def test_thinned_and_skipping_reads_give_the_same_frames_as_reading_every_frame(tmp_path):
+    """A short forward skip is decoded through instead of sought (``READ_THROUGH``): the very same pixels."""
+    from deadbymapper.learning import session as sm
+
+    d = make_session(tmp_path, "s")
+    every = {ts: img.copy() for ts, img in SessionData(d).iter_frames()}
+    for through in (0, sm.READ_THROUGH):
+        s = SessionData(d)
+        old, sm.READ_THROUGH = sm.READ_THROUGH, through
+        try:
+            for step in (0.2, 0.35):
+                got = list(s.iter_frames(every_s=step))
+                assert len(got) > 3 and all(np.array_equal(img, every[ts]) for ts, img in got)
+            for k in (15, 3, 4, 19, 0, 13):  # backwards, forwards, a long jump
+                assert np.array_equal(s.read_frame(k), every[s.frames_index[k][2]])
+        finally:
+            sm.READ_THROUGH = old
+            s.close()
+
+
 def test_session_data_tolerates_a_session_without_media(tmp_path):
     s = SessionData(make_session(tmp_path, "s", media=False, trial=False))
     assert not s.has_video and not s.has_audio and s.trials == [] and s.frame_at(0) is None

@@ -126,8 +126,12 @@ class LearnService(Service):
         self._control = control  # flags + result of the worker (default: <user folder>/run)
         self._spawn = wk.spawn
         self._owed_failed = False  # rebuilding owed sections raised: not retried until restart
+        # sections whose aggregate raised in this run of the app: no owed-only pass for them until a session is digested
+        # (that digest tries them again, ``digest.MAX_AGGREGATE_TRIES`` in all) - never a worker every few seconds
+        self._sections_failed: set[str] = set()
         self._gave_up: dict[str, int] = {}  # session -> workers that stopped early without being told to
         self._tidied = False  # empty sessions left by an earlier run are looked for once
+        self._compress_due = True  # finished sessions' events to compress: at the start, after a prune, left over
 
     # ------------------------------------------------------------------ lifecycle
     def start(self) -> None:
@@ -187,6 +191,8 @@ class LearnService(Service):
             if not self._tidied and not self.busy():
                 self._tidied = True
                 self._discard_empty()
+            if self._compress_due and not self.busy():
+                self._compress_events()
             self._refresh("idle", "")
             return False
         if self.busy():
@@ -209,6 +215,9 @@ class LearnService(Service):
             else:
                 self._owed_failed = True
             log.warning("digest of %s had errors: %s", name or "owed sections", report.errors)
+        if name and not report.errors:
+            self._sections_failed.clear()  # a session's digest tried the failed sections again
+        self._sections_failed |= set(report.failed_aggregates)
         if "interrupted" in report.skipped.values():
             if self.isolate and not self._stop.is_set():
                 # A worker only stops when the app closes or is gone. One that stops although we are
@@ -239,11 +248,16 @@ class LearnService(Service):
         if pruned:
             log.info("pruned raw media of %d digested session(s)", len(pruned))
         self._discard_empty()
+        self._compress_due = True
+        self._compress_events()
         self._thin_extracted()
         self._refresh("idle", "")
         done = f"Learned from {name}" if name else "Knowledge rebuilt"
+        trouble = self._section_trouble(report)
         if report.errors:
             self.set_health("degraded", f"{done}, but not everything worked: {'; '.join(report.errors.values())}")
+        elif trouble:
+            self.set_health("degraded", f"{done}, but {trouble} (logs/digest.log)")
         else:
             self.set_health("ok", f"{done} in {report.seconds:.0f} s")
         if self.on_digested is not None:
@@ -254,6 +268,21 @@ class LearnService(Service):
         if len(pending) > 1:
             self._wake.set()  # keep going
         return True
+
+    def _section_trouble(self, report: dg.DigestReport) -> str:
+        """Words for sections whose rebuild raised: tried again by the next digests, then it waits for new evidence."""
+        if not report.failed_aggregates:
+            return ""
+        try:
+            fails = dg.aggregate_failures(self.store)
+        except OSError:
+            fails = {}
+        parts = []
+        for n in sorted(report.failed_aggregates):
+            tries = int(fails.get(n, {}).get("tries", 1))
+            more = "waits for new trials" if tries >= dg.MAX_AGGREGATE_TRIES else "tried again after the next trial"
+            parts.append(f"{n} could not be rebuilt ({tries} of {dg.MAX_AGGREGATE_TRIES} tries, {more})")
+        return "; ".join(parts)
 
     def _give_up(self, name: str, why: str) -> None:
         """Not again until the app is started the next time (never a process every five seconds)."""
@@ -268,7 +297,7 @@ class LearnService(Service):
         if self._owed_failed:
             return []
         known = {ln.name for ln in self.learners}
-        return [n for n in dg.aggregates_owed(self.store) if n in known]
+        return [n for n in dg.aggregates_owed(self.store) if n in known and n not in self._sections_failed]
 
     def _digest(self, session_dir: Path | None, label: str, *, defer_heavy: bool = False) -> dg.DigestReport | None:
         """Digest one session (or rebuild what is owed). None: stopped because the app is closing."""
@@ -347,6 +376,7 @@ class LearnService(Service):
             gains=list(result.get("gains", [])),
             metrics=dict(result.get("metrics", {})),
             seconds=float(result.get("seconds", 0.0)),
+            failed_aggregates={str(k): str(v) for k, v in dict(result.get("failed_aggregates") or {}).items()},
         )
 
     def _discard_empty(self) -> None:
@@ -357,6 +387,23 @@ class LearnService(Service):
             dg.discard_empty_sessions(self.store, self.learners, self.root, protect=protect)
         except OSError:
             log.warning("could not tidy the recordings folder", exc_info=True)
+
+    def _compress_events(self) -> None:
+        """Events of finished sessions (video gone, nothing to digest) -> gzip, a few seconds at a time, never in a
+        trial (``digest.compress_pruned_events``)."""
+        protect = (self.active_session,) if self.active_session else ()
+        try:
+            done, more = dg.compress_pruned_events(
+                self.store, self.learners, self.root, protect=protect,
+                should_stop=lambda: self._stop.is_set() or self.busy(),
+            )  # fmt: skip
+        except OSError:
+            log.warning("could not compress events this time", exc_info=True)
+            return
+        if done:
+            log.info("compressed the events of %d finished session(s)", len(done))
+            self._kept_bytes = None  # measured again
+        self._compress_due = more
 
     def _measure_kept(self) -> int:
         """Bytes of extracted data; measured once per digest (a walk of the evidence folder)."""
