@@ -162,3 +162,31 @@ def test_the_tool_lists_then_forgets(tmp_path, monkeypatch, capsys):
     assert tool.main() == 0
     assert f"forgot {a.name}" in capsys.readouterr().out and not a.exists()
     assert a.name not in json.loads((store.root / "ledger.json").read_text(encoding="utf-8"))["sessions"]
+
+
+def test_a_real_worker_holds_the_lock_while_it_digests_and_forget_waits_for_it(tmp_path):
+    """Through the real worker process: held by a trial it still holds the lock; once it is gone, nothing does."""
+    import time
+
+    from deadbymapper.learning import worker as wk
+
+    know, control, root = tmp_path / "know", tmp_path / "run", tmp_path / "rec"
+    control.mkdir()
+    a = make_session(root, "2026-01-01_000000", media=False)
+    wk.set_flag(control, wk.PAUSE_FLAG, True)  # a trial is running: the worker is held at its first checkpoint
+    proc = wk.spawn(["--session", str(a), "--knowledge", str(know), "--control", str(control)])
+    try:
+        deadline = time.monotonic() + 30.0
+        while not digest_running(control) and time.monotonic() < deadline and proc.poll() is None:
+            time.sleep(0.2)
+        assert digest_running(control)
+        res = dg.forget_session(KnowledgeStore(know), a.name, root, learners=[], control=control)
+        assert res.why == "a digest runs" and a.exists()
+        wk.set_flag(control, wk.STOP_FLAG, True)
+        assert proc.wait(timeout=30) in (0, 3)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=10)
+    assert not digest_running(control)
+    assert dg.forget_session(KnowledgeStore(know), a.name, root, control=control).done and not a.exists()

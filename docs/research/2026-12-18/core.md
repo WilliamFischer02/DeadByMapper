@@ -65,10 +65,11 @@ Refuses while the session is being written (`being_written`) and while a digest 
 `run/digest.running` LOCKED for the whole digest (`worker.holding_running`; `msvcrt.locking` / `flock`), released by
 the system with the process - an ended worker leaves no stale "running". The note is written BEFORE the worker is asked,
 so a worker that starts in between sees the note. Dry run by default in the tool (`--apply` to do it).
-Tests `tests/test_forget.py` (12): complete forget + dry run + idempotent; ended at each of the six steps, then nothing
+Tests `tests/test_forget.py` (13): complete forget + dry run + idempotent; ended at each of the six steps, then nothing
 digests it, then the next call finishes and the result is the same; an aggregate between ledger and evidence is owed
 again; refuses while a digest runs (and a lock file left behind is no "running"); refuses a session being written;
-a session known only to the ledger / only on disk; the tool's list-then-apply.
+a session known only to the ledger / only on disk; the tool's list-then-apply; the REAL worker process, held by
+a trial, holds the lock (forget refuses) and holds nothing once stopped.
 Not covered: an in-process digest (`tools/learn.py digest`, tests) takes no lock - forget only knows of the worker.
 
 ## 3. PassView tests (review of M20)
