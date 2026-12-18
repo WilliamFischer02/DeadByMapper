@@ -888,7 +888,7 @@ def test_a_judgement_applies_only_to_setups_that_recorded_the_machine():
 
 def test_nothing_in_the_app_listens_on_the_ungated_tap():
     """Review of M20: ``HeartbeatPipeline.taps`` gets every block, also other programs' sound when the capture falls
-    back to device loopback. A learned result may only come from ``game_taps``; the ungated list is for developer tools."""
+    back to device loopback. A learned result comes from ``game_taps`` only; the ungated list is for tools."""
     import re
     from pathlib import Path
 
