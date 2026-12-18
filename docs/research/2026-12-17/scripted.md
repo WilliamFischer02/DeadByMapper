@@ -334,3 +334,94 @@ by less than its own predictive sigma; (c) leave one session out, at least 80 % 
   NO-GO for v2.
 - The OTHER gate: how often two counted points come from one trial, and the angle between them seen from the route,
   against the same with shuffled angles. No verdict hangs on it unless at least 3 trials give both.
+
+## A2, second round: the `picture_fov` learner (MEASURED; verdict: UNREGISTERED)
+
+Built: `src/deadbymapper/learning/learners/picture_fov.py` (extract / aggregate / evaluate / describe, setup key =
+the session's own resolution + ini `FieldOfView`, one-way pooling of keys with an unknown field, published only with
+>= 5 trials, a standard error <= 1.5 deg and a value in 70-120 deg; else the ini value stays and the section says so).
+Quality gates of its own: the pair turned >= 5 deg; the homography is a pure ROTATION at its focal length (Kabsch fit of
+the matched bearings, median residual <= 1 px); >= 30 pairs per trial; the trial began on screen after loading / lobby;
+not starved (>= 60 % of the window's frames). Kept per trial: focal, field of view, pair counts, frame window - nothing
+of the picture. Tests (`tests/test_picture_fov.py`, drawn frames only, 14 pass): a camera turning over far points at 87
+and 96 deg comes back within 1 %, also letterboxed 16:10; a wall 1 m beyond the character on the swing's orbit is
+rejected ("not a pure turn"); a still camera gives nothing.
+
+Reproduced through the learner's own estimator on the 58 trials of A2 (desktop 8, laptop 50), per-pair detail kept so
+that the one free choice, the rotation gate, could be varied after a single decode (`fov/diag.py`):
+
+| residual gate | laptop (ini 87): trials / value / trial sd / sigma | desktop (ini 95): trials / value |
+|---|---|---|
+| 0.75 px | 8 / 93.4 / 4.0 / 1.8 | 1 / 90.3 |
+| 1.0 px (the learner's) | 17 / 94.7 / 4.3 / 1.3 (published) | 2 / 90.7 |
+| 1.25 px | 20 / 95.4 / 5.5 / 1.6 | 3 / 91.2 |
+| 1.5 px | 26 / 96.8 / 7.9 / 2.0 | 3 / 91.1 |
+| 2.0 px | 36 / 98.2 / 8.9 / 1.9 | 6 / 95.3 |
+| off | 50 / 98.5 / 6.5 / 1.1 (published) | 8 / 95.8 |
+
+- Per trial the learner agrees with A2's `a5_focal.py` within 1 deg on 35 of 58 trials (gate off); the rest read higher (up to
+  +15 deg: it accepts pairs that A2's `|H02| > 60` rule dropped). One trial's value spreads 89-117 deg on the laptop,
+  90-107 on the desktop, in both estimators.
+- Stop rule (b) FAILS: the setup's value moves by 5 deg (laptop) across the gate's plausible range, three to four times
+  its own sigma. (c) FAILS: leave one session out at the learner's gate, 3 of 8 trials within 2 predictive sigma (only 8
+  of the 17 trials can be scored: leaving their session out unpublishes the value). (a) and (d) hold: the bill is 6.8 s per trial with video (median, max
+  8.9 s; decode of 5 s + estimate, 2 threads, below normal).
+- Why (drawn, MEASURED): a scene at ONE middle distance moves like a turn at another focal length. On the swing's orbit
+  (camera 2.7 m behind the pivot) a wall 10 m beyond the character passes the rotation check (median residual 0.30 px)
+  and reads 102.6 deg at a true 96; 3 m: 113.5 (residual 2.3 px, rejected); 1 m: 129.5 (rejected). The rotation check
+  only sees parallax BETWEEN depths. Parallax inflates the field of view, so the lower values are likelier to be right -
+  but desktop trials also read 90-91 at an ini value of 95, so the error is not one-sided either.
+- So RULES C's "laptop 96.1" is a median of a wide, biased distribution: its real uncertainty is several degrees, not
+  the formal 1. What stands: the laptop's picture is WIDER than its ini 87 (1 laptop trial of 50 reads below 90, none
+  below 89.5); how much wider is not measured to better than about +-4 deg.
+- `LEARNERS = []`, pinned by `test_the_learner_is_unregistered_and_needs_the_timeline`; the 10 m wall is pinned too.
+  Next attempt: an orbit model with per-point depth (the pivot and the boom are fixed in the swing), or far points
+  only (sky line, matched across the whole 160 deg).
+
+## B, second round: reader v2 (MEASURED; verdict: INCONCLUSIVE - no qualifying held-out trial)
+
+Reader v2 (`gates_v2.py`, frozen in commit 88feb90 before any new frame was read) adds to v1: a box test (`fill` >= 0.55)
+and a round-vignette test (the darkness of the ring around the icon in 7 sectors, top left out: spread <= 0.45 of the
+icon's brightness), the colour gate (`ColorBlindMode` must be "0"; unknown = off), at most 2 accepted icons per frame
+(else the frame is dropped), and an output of (x, h) per ACCEPTED icon only - a rejected blob leaves a reason count.
+
+**People test (MEASURED, development material - the thresholds were set here, so this is a fit, not a score).** v2
+accepts 0 of v1's 9 false accepts (the 2 shirt frames of 2026-11-11_174648, the 5 piston frames of 2026-12-15_201310,
+2 pre-power frames) and keeps 929 of 970 development switch icons (95.8 %). Control: a test that dropped 4.2 % of icons
+at random would drop both shirt frames with probability 0.002 and all 9 with 4e-13. Drawn self-test
+(`python gates_v2.py selftest`): a teammate in a white shirt and dark vest (normal and close up), a yellow teammate aura
+figure, a red killer aura figure and white generator pistons - alone and next to a switch - leave nothing; three
+switches in one frame leave nothing; the colour gate refuses 1 and unknown.
+
+**Held-out material.** Sessions v1 never read, copied to scratch after their digest: 2026-12-17_191259, _230319,
+_231806, _232952 (laptop, `ColorBlindMode` 0). _234007 was still being written (menus) and was not read. Only _230319
+had the gates powered - with the owner DOWNED at that moment and through the 15 s after (carried and hooked later), so
+the window has no frame under rule 1. Two older sessions with power that v1 skipped were checked too: the owner was
+carried, downed or hooked at the power in all of them. **Qualifying held-out trials: 0 of the 3 required** ->
+INCONCLUSIVE by the stop rule.
+
+**No-power control (new sessions, MEASURED).** 2226 healthy / injured frames of 120-180 s in three own trials: 0 frames
+with an accepted icon, 0 points. v1 also accepted nothing in those frames, so this control has no teeth against v1.
+
+**A second look at v1's held-out trials (NOT a score: these 18 trials were scored in round one).** Same frozen B3 point
+rules, the per-trial shuffle check (50 permutations, at most 5 as strong), distance of a counted point to the nearest
+exit-gate stop the player made after the power:
+
+| icons | ini FOV | measured - 3 | measured | measured + 3 |
+|---|---|---|---|---|
+| v1 (round-one scans) | 4.0 m (n 8) | 4.9 m (n 8) | 5.2 m (n 7) | - |
+| v2 (new scan) | - | 6.8 m (n 7) | 10.1 m (n 8) | 21.4 m (n 7) |
+
+Per trial the result is two-faced in every row: about half the trials within 1-6 m, the rest 11-29 m off (the dead-
+reckoned route's own drift is in that number). v2 is NOT better at placing the gate than v1 (it drops about 4 % of the
+switch icons, and the per-trial points change with them), and a wider field of view makes both worse - the bearings
+prefer a narrower picture than 96, in line with A2's second round. Had these been the held-out trials, v2 at the
+measured field of view would fail rule (b) (10.1 > 6 m).
+
+**The other gate.** Two counted points in one trial: 3 of 18 (at the measured field of view), angles between them 23,
+53 and 104 deg seen from the route; in two of the three the nearer point is 21-22 m from the gate the player used. No
+verdict (rule: needs 3 trials with both and a known truth); nothing here fixes a route's rotation yet.
+
+**Fair play.** Frames only in the power window and while the own status was healthy / injured; colour gate; nothing of
+a rejected blob kept (scan files hold accepted (x, h) and reason counts); no picture kept; all video read from copies
+for the new sessions and read-only in place for round one's (finished) sessions.
