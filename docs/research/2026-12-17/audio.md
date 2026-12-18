@@ -57,3 +57,19 @@ solves (21 s) + fold combinations (12 s), all of which change in the last bits i
 goal (GUESS, about 15-25 s; not built): folds by session (`hash(session) % 5`), per-session scatter statistics computed once per aggregate,
 every held-out fit = total minus its session (O(d^2)). The numbers then change (other folds, other summation order) - the lead decides
 whether a section that is not byte-equal is acceptable. Until then `rejected.LAZY_S` is still needed (128 s > 60 s).
+
+## 3. A better detector: stop rules written BEFORE the experiments
+Scored on whole held-out trials, 10 folds by session (each session tested once, never trained on), thresholds chosen inside the
+training folds, false alarms per trial-hour, per machine of the test session; a cue counts as passing only if it passes on test
+sessions of BOTH machines.
+- (a) dense negatives (training background = the whole trials of the training sessions instead of 6 s snippets, +-15 s around every
+  labelled moment left out): GO if false alarms per trial-hour fall by >= 30 % with <= 5 points of detection lost, for the generator
+  and the hook; else NO-GO.
+- (c) game rules as priors, from what the HUD has shown BEFORE the sound (causal): gates powered only when the HUD counter shows <= 1
+  generator left; gate opened only >= 15 s after the HUD counter reached 0; sacrifice only after a hook was seen in this trial;
+  generator not after the counter reached 0. GO per cue if false alarms fall by >= 50 % with <= 2 points of detection lost.
+- (b) a pretrained embedding: only if, after (a) and (c), the best cue is still under 80 % whole-trial precision AND a model with a
+  licence I read (MIT / Apache-2.0 / BSD) costs <= 10 ms of CPU per second of sound at 2 threads. GO if precision gains >= 10 points
+  for >= 2 cues on held-out sessions of both machines.
+- Control for every variant: labels shifted by U(20, 60) s (random sign), positives re-extracted from the full sound at the shifted
+  times, scored against the shifted labels: detection must fall to the chance level (false-alarm rate x match window).
