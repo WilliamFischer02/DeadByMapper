@@ -13,8 +13,10 @@ in two `meta.json` files. Scripts: `scratchpad\m20\audio\scripts\` (measure1.py,
   test, not the detector, that withholds.
 - Aggregate (goal 2): PARTLY. Byte-equal section, 288 s -> 128 s (first run 198 s). Under 30 s is impossible with identical output
   (measured floor); a design that gets there changes the numbers - lead's call. `rejected.LAZY_S` is still needed.
-- Better detector (goal 3): dense negatives NO-GO, game-rule priors NO-GO (by the written rules), embedding not triggered. A wider hook
-  search window (e) makes the hook pass on BOTH machines and across them (85 % / 74 %); committed separately as a PROPOSAL.
+- Better detector (goal 3): dense negatives NO-GO, game-rule priors NO-GO (by the written rules), embedding not triggered. Thresholds
+  chosen on whole training trials (d): GO on the laptop - all five cues pass there (82 / 81 / 89 / 86 / 83 %), the desktop's 2 h still
+  cannot. A wider hook search window (e) makes the hook pass on BOTH machines and across them (85 % / 74 %); committed separately as a
+  PROPOSAL. (d) and (e) together were not measured.
 - Terror radius (goal 4): GO to keep lighting the meter as today - 77-80 % balanced accuracy within and across machines, control 49 %.
   Tiers stay uncalibrated.
 - Storage (goal 5): proposal with numbers - whole-trial band steps (0.58 MB per trial) so the learner can measure what the bench
@@ -148,6 +150,7 @@ shown on held-out sessions; the terciles remain an intensity ordering.
 | (a) dense negatives, all test trials | 68 % / 4.1 / 77 % | 64 / 4.6 / 79 | 76 / 0.4 / 76 | 62 / 0.5 / 84 | 97 / 0 / 92 | **NO-GO**: false alarms +17 % (gen), +11 % (hook) |
 | (c) game-rule priors, all test trials | 59 % / 3.2 / 80 % | unchanged (no rule removes one) | 71 / 0.2 / - (FA 6 -> 2, 2 hits lost) | unchanged | unchanged (no FA) | **NO-GO** by the rule: gen FA -9 %; gate opened FA -67 % but -6 points detection |
 | training control: positives at label + U(20,60) s | 3 % / 11.1 | 2 % / 9.7 | 4 % / 8.2 | 1 % / 12.6 | 3 % / 6.4 | falls to chance, as it must |
+| (d) threshold per cue from an inner 5-fold whole-trial CV on the training sessions (pre-registered; today's hook window) | 58 % / 2.7 / **82 %** (laptop); 56 / 1.5 / 75 (desktop) | 62 / 3.6 / **81** ; 58 / 3.0 / 80 | 61 / 0 / **86** ; 2 of 3 / 0.5 / 33 | 63 / 0.5 / **83** ; 50 / 0 / 70 | 100 / 0.1 / **89** ; 3 of 3 / 0 / 50 | **GO on the laptop**: all five cues pass there; nothing passes on the desktop (2 h); shifted-label control 0-7 %. Needs whole-trial training data in the app (proposal 3) |
 | (e) hook search window -1.4 .. +0.8 s instead of -0.8 .. +0.2 s (decided from the alignment BEFORE running: 56 of 247 confirmed hook onsets (23 %) sat on an edge of today's window - the hook itself is a hard cut ~1.3 s before the HUD says hooked; no stop rule was written down for it, measured once; today's snippets already hold that window, matching kept at today's windows) | unchanged | **74 % / 3.5 / 85 %** (laptop 74 / 3.8 / 83, desktop 73 / 2.0 / 86) | unchanged | unchanged | unchanged | hook **passes on both machines** in folds; shifted-label control 3-4 % |
 (c) note: the gate-opened rule removed all 4 desktop false alarms and lost 2 laptop hits where the HUD had not shown "0 generators"
 15 s before - exactly where the sound would be worth most (HUD unread). A prior that needs the HUD silences the sound's best use.
