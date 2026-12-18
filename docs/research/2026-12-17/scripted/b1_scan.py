@@ -125,6 +125,13 @@ def scan(group: str, out: Path) -> None:
         print(t["session"], t["trial"], len(frames), "frames", n_ok, "accepted", flush=True)
 
 
+def pick(which: str, ok: bool, why: str) -> bool:
+    """all / accepted / rejected / why:<exact reason list>."""
+    if which.startswith("why:"):
+        return why == which[4:]
+    return which == "all" or (ok if which == "accepted" else not ok)
+
+
 def sheet(path: Path, out: str, which: str, t_lo: float, t_hi: float) -> None:
     """Crops around candidates, recomputed from the video (rejected positions are never stored)."""
     d = json.loads(path.read_text(encoding="utf-8"))
@@ -136,13 +143,13 @@ def sheet(path: Path, out: str, which: str, t_lo: float, t_hi: float) -> None:
         rel = f["t"] - p
         if not (t_lo <= rel <= t_hi):
             continue
-        if not any(which == "all" or (c["ok"] if which == "accepted" else not c["ok"]) for c in f["c"]):
+        if not any(pick(which, c["ok"], c.get("why", "")) for c in f["c"]):
             continue
         r = sd.frame_at(a + int(f["t"] * 1e9))
         if r is None:
             continue
         box = gc.box16x9(r[1])
-        cs = [c for c in gc.candidates(box) if which == "all" or (c.ok if which == "accepted" else not c.ok)]
+        cs = [c for c in gc.candidates(box) if pick(which, c.ok, c.why)]
         for c in cs:
             D = int(max(c.w, c.h) * 1.8) + 10
             pad = cv2.copyMakeBorder(box, D, D, D, D, cv2.BORDER_CONSTANT)

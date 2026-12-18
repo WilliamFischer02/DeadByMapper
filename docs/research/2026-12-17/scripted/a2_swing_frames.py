@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import sys
 from pathlib import Path
 
@@ -30,7 +31,10 @@ from deadbymapper.learning.session import SessionData
 GAP = 3  # frames between the two views of one rotation (~0.26 s at the stored ~11.5 fps)
 E_PX = 1.5  # essential-matrix inlier threshold, px at 1280
 STILL_PX = 1.0  # median horizontal flow below this = the camera did not move (the essential matrix is degenerate then)
-PRE_S, POST_S = 2.0, 10.0
+PRE_S, POST_S = float(os.environ.get("A2_PRE_S", 2.0)), float(os.environ.get("A2_POST_S", 10.0))
+# A2_HFOV_16_10: field of view to ASSUME on the laptop's 16:10 sessions instead of the ini's (A2 measured ~95 there)
+HFOV_16_10 = float(os.environ.get("A2_HFOV_16_10", 0) or 0)
+NO_CONTROL = bool(os.environ.get("A2_NO_CONTROL"))
 CTRL_S = 6.0
 N_FEAT = 1500
 CHAR_BOX = (0.36, 0.12, 0.64, 1.0)
@@ -173,12 +177,14 @@ def main() -> int:
             return 2
         a = int(ctx["start_ns"])
         hfov = float(ctx.get("hfov") or 0) or 87.0
+        if HFOV_16_10 and hfov < 94:
+            hfov = HFOV_16_10
         sd = SessionData(common.RECS / s)
         res = {"session": s, "trial": tr, "start_ns": a, "hfov": hfov, "map_id": ctx.get("map_id", "")}
         try:
             res["swing"] = measure(sd, a - int(PRE_S * 1e9), a + int(POST_S * 1e9), hfov, sift, matcher, True)
             z = common.odo_pairs(s, tr)
-            cw = control_window(z, CTRL_S) if z is not None else None
+            cw = control_window(z, CTRL_S) if z is not None and not NO_CONTROL else None
             if cw is not None:
                 res["control_t"] = cw
                 res["control"] = measure(sd, a + int(cw[0] * 1e9), a + int(cw[1] * 1e9), hfov, sift, matcher, False)

@@ -1,4 +1,5 @@
-"""FROZEN 2026-12-17 (before any held-out frame was read). Exit-gate switch auras: the research reader (part B of docs/research/2026-12-17/scripted.md). NOT app code.
+"""FROZEN 2026-12-17, second freeze (the red-ring test of the first freeze rejected real switches on a red-lit map; changed on
+development evidence only, before any held-out frame was read). Exit-gate switch auras: the research reader (part B of docs/research/2026-12-17/scripted.md). NOT app code.
 
 The game shows every survivor the two exit-gate switches through walls for some seconds after the last generator: the switch
 box drawn WHITE, with its orange-red lamps on top, inside a dark round vignette. The reader looks for exactly that and for
@@ -147,7 +148,7 @@ LAMP_MIN = 3
 MIN_H = 28  # px at WORK_W: switches measured 36-130 on development trials, the hook icon 16-19
 RING_MAX_FRAC = 0.45
 ORANGE_MAX = 0.02
-RED_MAX = 0.08
+RED_MAX = 9.0  # OFF: 96 of 96 red-ring rejects in the 101340 window were real switches (EYE, red-lit realm); MIN_H rejects the hook icon
 
 
 def bearing_deg(x: float, hfov: float, w: int = WORK_W) -> float:
