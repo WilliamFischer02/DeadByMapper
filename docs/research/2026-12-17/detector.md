@@ -63,3 +63,72 @@ REPAIR pictures vs. pictures outside any interaction: >= 0.10: 78.8 % vs 10.8 %;
 
 Decision: the student learns ONE class, `generator`: label at teacher score >= 0.20, ignore band 0.10-0.20, plus the own-character and
 HUD ignore boxes.
+
+## Killer shack (the lead's extra class; OWLv2, 600 random train pictures, EYE)
+"wooden shack" (252 boxes >= 0.10, 92 >= 0.15), "small wooden cabin" (29 / 9), "shed" (109 / 55). EYE on 48 + 32 crops at >= 0.15: "wooden
+shack" boxes any near wooden plank wall (tiles, fences, houses, the main building) and some HUD / name-mask corners; perhaps 3-5 of 48 are the
+shack, no way to tell them from the rest at any score. "shed" boxes the red lockers. DROPPED: the teacher cannot box the killer shack as
+such, so the question "how often does a trial show it" stays open (it would need hand labels, see "What the owner could do").
+
+## Student: RF-DETR Nano, one class `generator` (MEASURED unless marked)
+- Data: 3 984 train pictures (1 200 inside a REPAIR, all hook / gate / totem interaction pictures, 2 500 random), 835 validation pictures,
+  teacher labels 1 142 / 174 generator boxes. Ignore regions in the LOSS (`scripts/train.py`: an "ignore" category is taken out of the
+  targets before matching; unmatched queries whose box lies >= 70 % inside an ignore box get no background loss). The input is never
+  blacked out. About 2.5 % of the queries were masked per batch.
+- Training: 384 px, batch 8 x 2, lr 2e-4, RTX 5070 laptop GPU, about 3 min per epoch; mAP50 against the TEACHER's validation labels
+  0.346 / 0.366 / 0.369 (epoch 3, best) / 0.347 ... 0.350 (epoch 10, stopped by the 36-min GPU turn). The model of epoch 3 is the one scored.
+- Threshold chosen on the validation sessions ONLY (EYE, 32 crops per score band, all 3 559 validation pictures): 0.30-0.40 about 30 of 32
+  generators, 0.40-0.50 about 31 of 32, 0.50-0.60 about 27 of 32 (two figures / auras, three dark). Threshold 0.30.
+- One box per object (added after the first test count, threshold unchanged): the model boxes a generator AND its row of pistons, 1 142 boxes
+  in 525 held-out pictures; with the rule (`suppress_overlaps`: same class, IoU > 0.5 or 80 % of the smaller box inside) 527 boxes.
+
+### Score on the 7 held-out maps (2 661 pictures, 10 trials), threshold 0.30, ONCE
+| measure | value | label |
+|---|---|---|
+| precision, 64 boxes round-robin over the 10 trials | 57-60 of 64 = 89-94 % (4 wrong: an exit-gate-like panel, bushes, a pole by a pallet, one box on the own character; 3 unsure: poles / backlit shapes) | EYE |
+| recall, 12 REPAIR pictures + 24 random others, whole pictures | 12 of 12 clearly visible generators boxed, 0 clear false boxes; 1-2 distant generators not boxed (unsure whether visible) | EYE |
+| recall proxy: REPAIR pictures with a generator box touching the middle | 351 / 423 = 83.0 % (teacher on train/val: 67-69 %) | MEASURED |
+| same, pictures outside any interaction | 135 / 2 130 = 6.3 % | MEASURED |
+| boxes on the own character / HUD that the screen filter dropped | 125 before one-box-per-object; EYE on 32: 2 on the HUD / name column, 1-2 on her, the rest piston rows of the generator being repaired (duplicates of a kept box) | EYE |
+| boxes on the own character that the filter did NOT drop | 1 of 64 checked (a snowy back view with no generator) | EYE |
+| pictures with a generator box per trial | 9 % - 29 % (median about 19 %); 163 of the 525 pictures lie OUTSIDE every interaction (new information: today's app knows a generator only by REPAIR) | MEASURED |
+| far generators (box narrower than 15 % of the width) | 33 of 527 boxes: the detector mostly sees near generators | MEASURED |
+| control: the same pictures cut in 4 x 4 tiles and shuffled | REPAIR 52.5 % vs 83.0 %; outside 2.8 % vs 6.3 % (583 boxes) - tiles keep whole piston rows, so this control is weak | MEASURED |
+| control on menus / loading screens | NOT RUN: RULES.md rule 1 lets a model see the own trial picture only; the lead may decide | - |
+
+Stop rule 2: `generator` reaches >= 80 % precision with >= 50 % recall on the held-out maps by both counts -> **GO for generator** (as research
+evidence; not hand-boxed truth). Every other class: NO-GO at the teacher stage (see the audit).
+
+What is NOT verified: no hand-drawn boxes exist; precision and recall are one rater's EYE counts on 64 boxes and 36 pictures, recall of
+DISTANT generators is unmeasured, box tightness is not scored (piston-row and generator-plus-character boxes count as right), the threshold
+band check used 96 validation crops.
+
+### ONNX and the app's path
+- Export: `rfdetr` `export()`, opset 17, 107.6 MB, input `input` 1 x 3 x 384 x 384, outputs `dets` 1 x 300 x 4, `labels` 1 x 300 x 3
+  (generator, the training's "ignore", spare; the learner reads only the card's classes).
+- ONNX vs torch, 50 held-out pictures, same preprocessing: the same number of boxes >= 0.10 in 50 / 50, largest corner difference 0.001 px
+  (raw outputs of low-score queries differ up to 0.87 in logit: query order of near-ties). DirectML vs CPU: same boxes >= 0.30 in 200 / 200.
+- Through `nets.open_net` (card, licence and hash gate) and `object_sightings.preprocess/decode`: CPU at 2 threads 539-548 ms per picture,
+  DirectML 15.7-16.7 ms per picture (model only, MEASURED on 200 / 2 661 / 3 559 pictures).
+- Card and install: `tools/install_net.py` into a throw-away user folder (scratch) - "installed object_detector generator-1 (Apache-2.0)".
+
+## Not done
+- Step 7 (does the bearing of a detected generator from the placed route point at a generator the player later repaired, against a
+  randomly turned route): not started - the time went to the teacher audit and the held-out score. It is the next experiment; the learner's
+  `sighting` items (time, box) plus the trial's placed route and the camera heading give the bearing (box centre x -> angle through the hfov
+  of the session, `trial_pictures` items carry `hfov`).
+- A hand-boxed test set. The scores above are EYE counts of boxes and pictures, not IoU against drawn boxes.
+- Classes other than generator, and the killer shack: the zero-shot teacher cannot box them on this game (audit above).
+
+## What the detector would need from the OWNER (only if the lead wants more than generator)
+- For pallet, locker, hook, exit gate, window (vault), chest, totem, killer shack: hand labels. A small tool that shows a kept picture with
+  the teacher's proposals and asks "right / wrong / missing" per box (no drawing) would give 200 checked pictures in about 30-40 min (GUESS:
+  6-10 s per picture); drawing missing boxes doubles that. 200 pictures give roughly 50-150 boxes per common class (pallet, locker, window)
+  and too few for hook / gate / totem / chest / shack, which need a filtered sample (the timeline's UNHOOK / gate / CLEANSE moments) of
+  about 100 pictures each, about 15 min per class.
+- For generator: nothing is needed to use it as research evidence. Before it may steer anything, 100 hand-checked held-out pictures with
+  distant generators (the unmeasured part).
+
+## Licences (READ) and the models budget
+OWLv2 base (Apache-2.0, 593 MB) and RF-DETR Nano COCO weights (Apache-2.0, 350 MB) are in `scratchpad/models/`; Grounding DINO base
+(Apache-2.0, 892 MB) was downloaded, judged useless and deleted. Our model file: 107.6 MB ONNX, trained here.
