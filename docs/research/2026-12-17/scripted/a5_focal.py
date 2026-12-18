@@ -7,8 +7,8 @@ at the centre, H[0,2] = f sin(t) and H[2,0] = -sin(t) / f, so f = sqrt(-H[0,2] /
 length (hence the horizontal field of view of the 16:9 trial picture) without knowing the turn. The orbit's parallax
 biases H toward the dominant depth; frame pairs 3, 5 and 8 frames apart (about 8-30 deg) are pooled, median over pairs.
 The essential matrix CANNOT do this (its epipolar residual is flat in the focal: checked, 70-115 deg within 5 %).
-Window: 0.8-5.8 s after the trial start (inside the swing on every trial measured), and as a CONTROL the same estimator on
-a later stretch of the trial in which the player turned the mouse (no movement key), when one exists.
+Window: 0.8-5.8 s after the trial start (inside the swing on every trial measured), and as a CONTROL the same estimator
+on a later stretch of the trial in which the player turned the mouse (no movement key), when one exists.
 """
 
 from __future__ import annotations
@@ -103,11 +103,12 @@ def main() -> int:
         a = int(ctx["start_ns"])
         sd = SessionData(common.RECS / s)
         try:
-            fs, (h, w) = focal_pairs(sd, a + int(0.8e9), a + int(5.8e9), sift, bf)
+            fs, (_h, w) = focal_pairs(sd, a + int(0.8e9), a + int(5.8e9), sift, bf)
             row = {"hfov_set": ctx.get("hfov"), "n": len(fs), "w": w}
             if fs:
                 f = float(np.median(fs))
-                row.update(f=f, fov=fov_of(f, w), f_q25=float(np.percentile(fs, 25)), f_q75=float(np.percentile(fs, 75)))
+                q25, q75 = (float(v) for v in np.percentile(fs, [25, 75]))
+                row.update(f=f, fov=fov_of(f, w), f_q25=q25, f_q75=q75)
             mw = mouse_window(s, tr)
             if mw is not None:
                 fm, _ = focal_pairs(sd, a + int(mw[0] * 1e9), a + int(mw[1] * 1e9), sift, bf)
@@ -117,8 +118,8 @@ def main() -> int:
             sd.close()
         res[key] = row
         out.write_text(json.dumps(res, indent=1), encoding="utf-8")
-        print(key, row.get("hfov_set"), "swing FOV %.1f" % row.get("fov", float("nan")), "n", row["n"],
-              "mouse FOV %.1f" % row.get("mouse_fov", float("nan")), flush=True)  # fmt: skip
+        sw, mo = row.get("fov", float("nan")), row.get("mouse_fov", float("nan"))
+        print(key, row.get("hfov_set"), f"swing FOV {sw:.1f}", "n", row["n"], f"mouse FOV {mo:.1f}", flush=True)
     return 0
 
 

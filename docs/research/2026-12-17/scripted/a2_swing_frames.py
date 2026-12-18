@@ -31,9 +31,9 @@ from deadbymapper.learning.session import SessionData
 GAP = 3  # frames between the two views of one rotation (~0.26 s at the stored ~11.5 fps)
 E_PX = 1.5  # essential-matrix inlier threshold, px at 1280
 STILL_PX = 1.0  # median horizontal flow below this = the camera did not move (the essential matrix is degenerate then)
-PRE_S, POST_S = float(os.environ.get("A2_PRE_S", 2.0)), float(os.environ.get("A2_POST_S", 10.0))
-# A2_HFOV_16_10: field of view to ASSUME on the laptop's 16:10 sessions instead of the ini's (A2 measured ~95 there)
-HFOV_16_10 = float(os.environ.get("A2_HFOV_16_10", 0) or 0)
+PRE_S, POST_S = float(os.environ.get("A2_PRE_S", "2")), float(os.environ.get("A2_POST_S", "10"))
+# A2_HFOV_16_10: field of view to ASSUME on the laptop's 16:10 sessions instead of the ini's (A2 measured ~96 there)
+HFOV_16_10 = float(os.environ.get("A2_HFOV_16_10") or 0)
 NO_CONTROL = bool(os.environ.get("A2_NO_CONTROL"))
 CTRL_S = 6.0
 N_FEAT = 1500

@@ -76,8 +76,50 @@ What the numbers mean:
 - The desktop recordings are of November, the laptop's of December: a patch between them could change the swing; nothing here
   separates that from the FOV question except A2.
 
-Verdict A1 (stop rule: spread < 3 % in angle AND duration): **duration GO on both machines; angle GO on the desktop, PARTLY on
-the laptop (3.4 %, robust 1.9 %)**. A2 and A4 are therefore attempted for the desktop rule, with the laptop reported beside.
+Second pass, ALL 66 laptop trials at an assumed FOV of 95 (the picture's measured FOV, A2; `A2_HFOV_16_10=95`, window
+-1..+8 s, no control): 36 clean. Essential-matrix angle median **161.1 deg** (desktop at its own FOV 95: 165.4), robust spread
+**2.6 %**, plain sd 6.0 %; duration median 5.87 s, robust 1.3 %, plain sd 6.9 %. The plain spread comes from five trials:
+three whose swing "ended" at 4.6-5.1 s, one whose onset was found at 2.0 s, and one at 140 deg (Sanctum of Wrath). EYE on one
+of the short ones (2026-12-16_130138): the camera kept turning until about 6.4 s along a wall a metre away - the near wall
+fills the picture and the measurement reads rest. These are failures of the measurement next to near walls, not different
+swings (EYE on one of five; the other four not looked at). At the same assumed FOV both machines measure the same angle
+within 2.5 % (161 vs 165).
+
+Verdict A1 (stop rule: spread < 3 % in angle AND duration): **GO for the timing on both machines (robust 0.7-1.3 %); angle
+GO on the desktop (2.4 %), PARTLY on the laptop (robust 1.9-2.6 %, plain 3.4-6.0 % because the measurement fails next to near
+walls)**. The swing looks like one scripted move (same start, end, half-time and, at the same FOV, the same angle of about
+161-165 deg by the essential matrix; its true angle is not known because the essential-matrix angle follows the assumed focal). A2 and A4 are therefore attempted for the desktop rule, with the laptop reported beside.
+
+## A2. The picture's real field of view (MEASURED, `a5_focal.py`)
+
+The essential matrix cannot give the focal length (A1). A camera that turns about its vertical axis maps far scenery by
+H = K R K^-1; with the principal point at the centre, f = sqrt(-H[0,2] / H[2,0]) whatever the angle. Per trial: homographies
+of frame pairs 3, 5 and 8 frames apart through the swing (0.8-5.8 s; only pairs with a clear turn), the median f. Independent
+check: the same on a 5 s window later in the trial where the PLAYER turned the mouse (no key held). Starved recordings left
+out; 1280 px wide 16:9 picture (the laptop's letterbox removed).
+
+| | ini FOV | trials (>= 30 pairs) | picture FOV from the swing, median | spread per trial (robust sd) | precision of the median | from the player's own turns |
+|---|---|---|---|---|---|---|
+| desktop 1920x1080 | 95 | 8 | **95.4 deg** | 2.5 deg | +- 1.1 deg | 98.6 (n = 2) |
+| laptop 2560x1600 | 87 | 50 | **96.1 deg** | 3.4 deg | +- 0.6 deg | 94.1 (n = 25) |
+
+(>= 60 pairs: desktop 95.0, 5 trials; laptop 95.8, 34 trials.)
+
+- On the desktop the measured FOV is the ini's (95.4 vs 95). The method is right where the answer is known.
+- On the laptop the 16:9 trial picture shows about **95-96 deg**, not the 87 the ini says - measured in the swing AND,
+  independently, in the player's own turns (94.1). This matches the odometry lane's finding that the laptop's picture yaw
+  gain is lower than the desktop's (0.74 vs 0.85): a picture yaw computed with 87 deg is tan(43.5)/tan(48) = 0.86 of the real
+  one, and 0.85 x 0.86 = 0.73. Why the
+  game draws ~96 deg at an ini value of 87 on a 16:10 screen is not known (GUESS: the FOV setting is defined for another
+  aspect or the letterboxed picture keeps the 16:10 width's angle). Anything that turns picture pixels into degrees on the
+  laptop (`camera_motion`, a gate bearing, the live scan) carries a 14 % scale error with the ini value.
+- Degrees per pixel at the centre of the 1280 px picture: desktop 0.098, laptop 0.098 (f about 583 px).
+- Precision: one trial gives the FOV to about +- 3 deg (robust sd 2.5-3.4; outliers up to 116 when few pairs); ten trials to
+  about +- 1 deg. A learner could measure it per setup from the swing, every trial, with no action by the player.
+
+Verdict A2 (attempted under the desktop's A1 GO): **GO as a measurement** - the swing (and the player's own turns) give the
+picture's real FOV to +- 1 deg over ten trials, and it already found a 14 % error in the laptop's assumed value. The swing's
+angle is NOT a calibration constant by itself (unknown true value, and its essential-matrix angle follows the assumed focal).
 
 ## A3. Swing strips and start places (MEASURED / EYE, `a4_strips.py`, `a3b_starts.py`, `a6_strip_match.py`)
 
@@ -162,5 +204,5 @@ anything about a teammate.
 **Before it may constrain the localizer.** A false-LOCKED bench row of its own (RULES.md 12): the simulator draws two gates
 in the outer wall, generates the aura rays with the measured bearing noise and the measured miss rate, plus wrong rays at
 the measured false-icon rate and rays from a wrong-FOV assumption (the laptop's ini says 87 while the picture measures about
-93, A2), and the bench counts wrong LOCKED runs with and without the new constraint, on fresh seeds (choose on one set, score
+96, A2), and the bench counts wrong LOCKED runs with and without the new constraint, on fresh seeds (choose on one set, score
 on another). Default OFF until that row reads 0 wrong runs and the held-out score below holds on trials recorded after this note.

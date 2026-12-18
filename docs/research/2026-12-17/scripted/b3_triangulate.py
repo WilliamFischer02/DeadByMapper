@@ -219,8 +219,13 @@ def main() -> int:
 
         PLACED.update(placed.placed_trials())
     out = []
+    # --fov16x10 X: sensitivity only (decided before the held-out read): the laptop's 16:9 trial picture measures about
+    # 96 deg wide (A2), its ini says 87. The frozen score uses the ini value.
+    fov_lap = float(sys.argv[sys.argv.index("--fov16x10") + 1]) if "--fov16x10" in sys.argv else 0.0
     for p in sorted(src.glob("*.json")):
         d = json.loads(p.read_text(encoding="utf-8"))
+        if fov_lap and d["hfov"] < 94:
+            d["hfov"] = fov_lap
         out.append(analyse(d, shuffle, rng))
     rows = []
     for r in out:
