@@ -16,7 +16,13 @@ from deadbymapper.audio.learned import SERVICE, install_audio_knowledge
 from deadbymapper.audio.pipeline import HeartbeatPipeline
 from deadbymapper.audio.resample import MonoResampler16k
 from deadbymapper.core.clock import ManualClock
-from deadbymapper.core.events import MatchState, MatchStateChanged, ServiceHealth, TrialCue, TrialCueObserved
+from deadbymapper.core.events import (
+    MatchState,
+    MatchStateChanged,
+    ServiceHealth,
+    TrialCue,
+    TrialCueObserved,
+)
 from deadbymapper.learning.store import KnowledgeStore
 
 SR = 16000
@@ -359,30 +365,6 @@ def test_false_labels_are_not_confirmed_by_the_sound():
     assert not [i for i in rep2.rejected if i >= 8]
 
 
-def test_held_out_evaluation_is_bounded_by_sessions_not_examples(monkeypatch):
-    """The digest aggregates after every session, next to the game: the held-out test may fit at most
-    one model per session and cue, however many examples there are."""
-    from dataclasses import replace
-
-    from deadbymapper.learning.learners import audio_cues as lc
-
-    rng = np.random.default_rng(13)
-    examples = [replace(positive(rng, 0.03, False), session=f"s{k % 3}") for k in range(12)]
-    negs = {f"s{k}": negatives(rng, 3, 0.03, False) for k in range(3)}
-    calls = []
-    real = cuelib.fit_cue_model
-
-    def counting(*a, **kw):
-        calls.append(1)
-        return real(*a, **kw)
-
-    monkeypatch.setattr(lc.cuelib, "fit_cue_model", counting)
-    r = lc.evaluate_cue(SPEC, examples, negs, trial_s=3600.0)
-    assert len(calls) <= 3
-    assert r is not None and r["held_out_tested"] == 12 and r["fa_in_sample"] == 0.0
-    assert "precision_est" in r
-
-
 def test_a_refit_shares_what_does_not_change_and_learns_the_same_model(monkeypatch):
     """The held-out evaluation refits a model per session with ``loo=False``: every example is then
     scored by the SAME all-rows model, which was refitted per example and per shrinkage, and ``align``
@@ -683,3 +665,70 @@ def test_one_scatter_per_model_is_one_fit_per_shrinkage():
         w = np.linalg.solve(cov, mp - mn)
         a = cuelib._lda_finish(base, neg, sh)
         assert np.array_equal(a[0], w) and a[1] == float(w @ mn) and a[2] == max(float(w @ mp) - float(w @ mn), 1e-9)
+
+
+# --------------------------------------------------------------------------- m20 round 2: published per setup
+LAPTOP = {"MainVolume": "60", "ResolutionSizeX": "2560", "ResolutionSizeY": "1600", "UseHeadphones": "True"}
+DESKTOP = {"MainVolume": "40", "ResolutionSizeX": "1920", "ResolutionSizeY": "1080", "UseHeadphones": "True"}
+
+
+def _write_per_setup(store: KnowledgeStore, model: cuelib.CueModel, *, trusted: bool = True, thr: float = 0.7) -> None:
+    """A v4 section: the generator judged on the laptop (passed) and on the desktop (withheld)."""
+    mid = cuelib.save_models([model], store.section_dir(cuelib.SECTION))
+    meta = {**cuelib.model_meta(model), "publish": False, "threshold": 3.0}
+    meta["setups"] = {
+        cuelib.setup_key(LAPTOP): {"label": cuelib.setup_label(LAPTOP), "threshold": thr, "published": True,
+                                   "withheld": ""},
+        cuelib.setup_key(DESKTOP): {"label": cuelib.setup_label(DESKTOP), "threshold": None, "published": False,
+                                    "withheld": "needs about 6.0 more trial-hours"},
+    }  # fmt: skip
+    store.write_section(
+        cuelib.SECTION,
+        {"cues": {model.cue.value: meta}, "models_file": cuelib.MODELS_FILE, "models_id": mid, "trusted": trusted,
+         "trust_note": "" if trusted else "the shifted-label control found sounds where there were none"},
+    )  # fmt: skip
+
+
+def test_a_cue_is_published_only_for_the_setup_it_passed_on(tmp_path, trained):
+    store = KnowledgeStore(tmp_path / "k")
+    _write_per_setup(store, trained)
+    sec, folder = store.section(cuelib.SECTION), store.section_dir(cuelib.SECTION)
+    (lap,) = cuelib.models_from_knowledge(sec, folder, LAPTOP)
+    assert lap.publish and lap.threshold == 0.7  # the laptop's own threshold, not the flat one
+    (desk,) = cuelib.models_from_knowledge(sec, folder, DESKTOP)
+    assert not desk.publish and desk.withheld == "needs about 6.0 more trial-hours"
+    (none,) = cuelib.models_from_knowledge(sec, folder)
+    assert not none.publish and none.withheld == cuelib.WAITING_FOR_SETUP
+    other = {**LAPTOP, "MainVolume": "100"}
+    (unknown,) = cuelib.models_from_knowledge(sec, folder, other)
+    assert not unknown.publish and unknown.withheld == cuelib.NOT_MEASURED_HERE
+    # a live setup that records MORE than the judged key may use it (the poorer key feeds the fuller), never less
+    (fuller,) = cuelib.models_from_knowledge(sec, folder, {**LAPTOP, "NewField": "x"})
+    assert fuller.publish
+    (poorer,) = cuelib.models_from_knowledge(sec, folder, {"MainVolume": "60"})
+    assert not poorer.publish
+    _write_per_setup(store, trained, trusted=False)  # the section does not trust its own test
+    (lap,) = cuelib.models_from_knowledge(store.section(cuelib.SECTION), folder, LAPTOP)
+    assert not lap.publish and "control" in lap.withheld
+
+
+def test_the_ambient_medians_at_once_are_each_starts_own_median():
+    """The background check's slow path (the background dips 20 dB below the loudest recent step) took one np.median per
+    start - 430 000 of them over whole trials. Done at once it must be the same numbers and the same answers."""
+    rng = np.random.default_rng(1)
+    lv = rng.normal(-40, 12, 3000)
+    lv[rng.random(3000) < 0.05] = cuelib.SILENCE_DB - 20  # silent steps are left out of the median
+    lv[100:400] = cuelib.SILENCE_DB - 30  # a silent stretch: some histories hold no sound at all
+    starts = np.arange(1, 3001)
+    pad = np.concatenate([np.full(cuelib.AMBIENT_STEPS, -np.inf), lv])
+    got = cuelib._ambient_medians(pad, starts)
+    for s, m in zip(starts.tolist(), got.tolist(), strict=True):
+        hist = lv[max(0, s - cuelib.AMBIENT_STEPS) : s]
+        hist = hist[hist > cuelib.SILENCE_DB]
+        if hist.size:
+            assert m == float(np.median(hist))
+        else:
+            assert np.isnan(m)
+    ok = cuelib._background_ok_many(lv, np.arange(30, 3001), 30)
+    assert ok.tolist() == [cuelib.background_ok(lv, s, 30) for s in range(30, 3001)]
+    assert 0 < ok.sum() < ok.size

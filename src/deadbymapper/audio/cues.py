@@ -158,12 +158,39 @@ def _background_ok_many(levels: np.ndarray, starts: np.ndarray, b: int) -> np.nd
     pad = np.concatenate([np.full(AMBIENT_STEPS, -np.inf), levels])  # pad[s : s + A] = levels[s - A : s]
     hmax = sliding_window_view(pad, AMBIENT_STEPS)[np.minimum(starts, n)].max(axis=1)
     fast = lo >= hmax - DROPOUT_DB
-    for k in np.flatnonzero(ok & ~fast):  # rare: the background dips well below the loudest recent step
-        s = int(starts[k])
-        hist = levels[max(0, s - AMBIENT_STEPS) : s]
-        hist = hist[hist > SILENCE_DB]
-        ok[k] = not float(lo[k]) < float(np.median(hist)) - DROPOUT_DB
+    slow = np.flatnonzero(ok & ~fast)  # the background dips well below the loudest recent step
+    if slow.size:
+        med = _ambient_medians(pad, starts[slow])
+        with np.errstate(invalid="ignore"):  # (no sound in the history: NaN, and the check passes as before)
+            ok[slow] = ~(lo[slow] < med - DROPOUT_DB)
     return ok
+
+
+_MEDIAN_ROWS = 20000  # histories sorted at a time (20000 x 150 float64 = 24 MB)
+
+
+def _ambient_medians(pad: np.ndarray, starts: np.ndarray) -> np.ndarray:
+    """``np.median(hist[hist > SILENCE_DB])`` of the history ``levels[max(0, s - AMBIENT_STEPS) : s]`` of every start,
+    at once (it was a Python loop: 430 000 medians, a quarter of an aggregate over whole trials). ``pad`` is the levels
+    with AMBIENT_STEPS of -inf in front. Silent steps and the padding are made -inf, so they sort first; the median of
+    the c steps left is then the mean of the two middle ranks after them - the same two numbers ``np.median`` takes
+    and the same arithmetic, so the same result (tested). Rows with the same number of excluded steps share a
+    partition."""
+    out = np.full(starts.size, np.nan)
+    for a in range(0, starts.size, _MEDIAN_ROWS):
+        sel = starts[a : a + _MEDIAN_ROWS]
+        rows = sliding_window_view(pad, AMBIENT_STEPS)[sel].copy()
+        rows[~(rows > SILENCE_DB)] = -np.inf
+        gone = (rows == -np.inf).sum(axis=1)
+        for g in np.unique(gone):
+            c = AMBIENT_STEPS - int(g)
+            if c <= 0:
+                continue
+            k0, k1 = int(g) + (c - 1) // 2, int(g) + c // 2
+            idx = np.flatnonzero(gone == g)
+            part = np.partition(rows[idx], (k0, k1), axis=1)
+            out[a + idx] = (part[:, k0] + part[:, k1]) / 2.0
+    return out
 
 
 def patches(steps: np.ndarray, p: int, b: int, starts: Iterable[int]) -> tuple[np.ndarray, np.ndarray]:
@@ -682,8 +709,74 @@ def model_meta(m: CueModel) -> dict[str, Any]:
     }
 
 
-def models_from_knowledge(section: dict[str, Any], directory: Path) -> list[CueModel]:
-    """Rebuild models from the section JSON + the npz sidecar. Mismatched or missing files -> []."""
+# --------------------------------------------------------------------------- setups
+# What a session's meta really records about how its sound was made: the game's own volume and headphone mix, and the
+# game's resolution (the only trace of WHICH machine played: the desktop 1920x1080, the laptop 2560x1600). No audio
+# device is recorded (process loopback is opened at a fixed 48 kHz by us), so none is invented. A cue is judged and
+# published PER SETUP (lead's decision, 2026-12-17): the same detector measured on another machine is another claim.
+SETUP_FIELDS = ("MainVolume", "UseHeadphones", "ResolutionSizeX", "ResolutionSizeY")
+WAITING_FOR_SETUP = "this PC's game settings are not known yet"
+NOT_MEASURED_HERE = "not measured on this setup"
+
+
+def setup_of(game_settings: dict[str, Any] | None) -> dict[str, str]:
+    """The setup fields a recording (or the live game's config) states; a field it does not state is left out."""
+    gs = game_settings or {}
+    return {k: str(gs[k]) for k in SETUP_FIELDS if gs.get(k) not in (None, "")}
+
+
+def setup_key(fields: dict[str, str]) -> str:
+    """A stable name for a setup ("" = nothing recorded: no setup)."""
+    return ";".join(f"{k}={fields[k]}" for k in sorted(fields))
+
+
+def setup_fields(key: str) -> dict[str, str]:
+    return dict(part.split("=", 1) for part in key.split(";") if "=" in part)
+
+
+def pools_into(poor: dict[str, str], full: dict[str, str]) -> bool:
+    """May what was recorded under ``poor`` count for ``full``? Only ONE way (CLAUDE.md, ``mouse_yaw._pools_into``): a
+    key that records less feeds a fuller key that agrees on everything it does record, never the reverse - a fuller
+    key's sessions are a regime the poorer key cannot tell apart from others. Nothing recorded feeds nothing."""
+    return bool(poor) and all(full.get(k) == v for k, v in poor.items())
+
+
+def setup_label(fields: dict[str, str]) -> str:
+    """For people: "2560x1600, volume 60, headphones"."""
+    parts = []
+    if "ResolutionSizeX" in fields and "ResolutionSizeY" in fields:
+        parts.append(f"{fields['ResolutionSizeX']}x{fields['ResolutionSizeY']}")
+    if "MainVolume" in fields:
+        parts.append(f"volume {fields['MainVolume']}")
+    if "UseHeadphones" in fields:
+        parts.append("headphones" if fields["UseHeadphones"].lower() == "true" else "speakers")
+    return ", ".join(parts) or "unknown setup"
+
+
+def setup_entry(cue_meta: dict[str, Any], live: dict[str, str]) -> tuple[str, dict[str, Any]] | None:
+    """The judgement of one cue that holds for the live setup: its own key, else the fullest judged key that pools
+    INTO it (recorded less, agrees on all it recorded). None: this setup was never judged - nothing is published."""
+    setups = cue_meta.get("setups")
+    if not isinstance(setups, dict) or not live:
+        return None
+    key = setup_key(live)
+    if isinstance(setups.get(key), dict):
+        return key, setups[key]
+    poorer = [k for k in setups if isinstance(setups[k], dict) and pools_into(setup_fields(k), live)]
+    if not poorer:
+        return None
+    best = max(poorer, key=lambda k: (len(setup_fields(k)), k))
+    return best, setups[best]
+
+
+def models_from_knowledge(
+    section: dict[str, Any], directory: Path, setup: dict[str, str] | None = None
+) -> list[CueModel]:
+    """Rebuild models from the section JSON + the npz sidecar. Mismatched or missing files -> [].
+
+    ``setup``: the setup the models will listen in (``setup_of`` the game's settings). A section that judges per setup
+    (v4) publishes a cue only for a setup whose OWN held-out whole-trial score passed, with that setup's threshold;
+    without a setup, for an unknown one, or when the section does not trust itself, nothing is published."""
     cues = section.get("cues")
     if not isinstance(cues, dict) or not cues:
         return []
@@ -722,6 +815,22 @@ def models_from_knowledge(section: dict[str, Any], directory: Path) -> list[CueM
             )
         except (KeyError, ValueError, TypeError):
             continue
+        if isinstance(meta.get("setups"), dict):  # judged per setup (v4): the flat ``publish`` is never used
+            m.publish = False
+            got = setup_entry(meta, setup or {})
+            if got is None:
+                m.withheld = NOT_MEASURED_HERE if setup else WAITING_FOR_SETUP
+            elif section.get("trusted") is False:
+                m.withheld = str(section.get("trust_note") or "the learner does not trust its own test")
+            else:
+                _key, entry = got
+                thr = entry.get("threshold")
+                if entry.get("published") and isinstance(thr, (int, float)):
+                    m.publish = True
+                    m.threshold = float(thr)
+                    m.withheld = ""
+                else:
+                    m.withheld = str(entry.get("withheld") or "not good enough on held-out trials")
         if m.w.size == m.pattern_steps * N_BANDS:
             out.append(m)
     return out
