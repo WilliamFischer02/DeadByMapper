@@ -3,7 +3,7 @@ their learners (numpy only, streaming == batch).
 
     16 kHz mono -> 1024-pt Hann FFT every 10 ms -> power in N log-spaced bands -> dB
 
-The same front end runs live (on ``HeartbeatPipeline.taps``) and offline (learners on recorded
+The same front end runs live (on ``HeartbeatPipeline.game_taps``) and offline (learners on recorded
 snippets, after the same ``MonoResampler16k``), so a model learned from recordings sees exactly the
 numbers it will see live. Feeding a signal in arbitrary block sizes gives the same frames as feeding
 it at once (tested).

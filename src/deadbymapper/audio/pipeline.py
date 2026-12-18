@@ -58,7 +58,10 @@ class HeartbeatPipeline:
         self.tick_ns = s_to_ns(tick_s)
         self.gap_fill_ns = s_to_ns(gap_fill_s)
         self.publisher = TierPublisher(keepalive_s)
-        self.taps: list[Callable[[np.ndarray, int], None]] = []  # (16 kHz block, ts_ns) observers
+        # (16 kHz block, ts_ns) observers of EVERY block, also sound that is not the game's own (device loopback): for
+        # developer tools only. Nothing in the app may listen here - a learned result is published only from
+        # ``game_taps`` (review of M20; pinned by tests/test_audio_cues.py).
+        self.taps: list[Callable[[np.ndarray, int], None]] = []
         # (16 kHz block, ts_ns, game_only) observers: anything LEARNED from the game's own sound listens here and must
         # ignore blocks whose ``game_only`` is False (device loopback carries every program's sound; review of m20)
         self.game_taps: list[Callable[[np.ndarray, int, bool], None]] = []

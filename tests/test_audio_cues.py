@@ -884,3 +884,20 @@ def test_a_judgement_applies_only_to_setups_that_recorded_the_machine():
         cuelib.setup_key(LAPTOP),
         judged,
     )
+
+
+def test_nothing_in_the_app_listens_on_the_ungated_tap():
+    """Review of M20: ``HeartbeatPipeline.taps`` gets every block, also other programs' sound when the capture falls
+    back to device loopback. A learned result may only come from ``game_taps``; the ungated list is for developer tools."""
+    import re
+    from pathlib import Path
+
+    import deadbymapper
+
+    listens = re.compile(r"(?<![a-z_])taps\s*\.\s*(append|extend|insert)|(?<![a-z_])taps\s*(\+=|=\s*\[[^\]])")
+    found = []
+    for path in Path(deadbymapper.__file__).parent.rglob("*.py"):
+        for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if listens.search(line):
+                found.append(f"{path.name}:{n}: {line.strip()}")
+    assert found == []

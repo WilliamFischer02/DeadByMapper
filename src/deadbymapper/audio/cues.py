@@ -859,7 +859,7 @@ class CueHit:
 
 @dataclass
 class CueDetector:
-    """Streaming detector. ``feed`` takes 16 kHz blocks (``HeartbeatPipeline.taps`` signature) and
+    """Streaming detector. ``feed`` takes 16 kHz blocks (live: from ``game_taps`` only) and
     returns the events it published. Thread: runs on the audio analysis thread; keep it cheap."""
 
     models: list[CueModel] = field(default_factory=list)

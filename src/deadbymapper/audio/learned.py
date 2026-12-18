@@ -1,6 +1,6 @@
 """Install what learn mode taught the audio lane into the live heartbeat pipeline.
 
-    knowledge/audio_cues.json + audio_cues/models.npz  -> CueDetector on ``pipeline.taps``
+    knowledge/audio_cues.json + audio_cues/models.npz  -> CueDetector on ``pipeline.game_taps``
                                                           -> TrialCueObserved(source="audio") on the bus
     knowledge/heartbeat.json ("presence")              -> HeartbeatAnalyzer.presence (tier 0 vs > 0)
 
