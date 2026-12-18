@@ -131,8 +131,18 @@ def two_gates(R: np.ndarray) -> list[dict]:
     return out
 
 
+MAX_PER_FRAME = 2  # two gates exist: a frame with more accepted icons is dropped whole (fail closed)
+
+
 def icons_in_gate(d: dict, t0: float, t1: float) -> list[tuple[float, float]]:
-    return [(f["t"], c["x"]) for f in d["frames"] if t0 <= f["t"] <= t1 for c in f["c"] if c["ok"]]
+    out = []
+    for f in d["frames"]:
+        if not (t0 <= f["t"] <= t1):
+            continue
+        ok = [c for c in f["c"] if c["ok"]]
+        if len(ok) <= MAX_PER_FRAME:
+            out += [(f["t"], c["x"]) for c in ok]
+    return out
 
 
 def analyse(d: dict, shuffle: int = 0, rng=None) -> dict:
