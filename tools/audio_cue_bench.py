@@ -127,7 +127,9 @@ def bench_session(sid: str, args: argparse.Namespace, know: KnowledgeStore, ev_r
     t0 = time.monotonic()
     section = learner.aggregate(_evidence(ev_root, sid), ctx)
     fit_s = time.monotonic() - t0
-    models = cuelib.models_from_knowledge(section, store.section_dir(cuelib.SECTION))
+    # what the app would publish: the cues judged good enough on THIS session's setup (volume, headphones, resolution)
+    setup = cuelib.setup_of(session.game_settings)
+    models = cuelib.models_from_knowledge(section, store.section_dir(cuelib.SECTION), setup)
     verdict = {
         m.cue.value: ("publish" if m.publish else f"withheld: {m.withheld or 'too few examples'}") for m in models
     }

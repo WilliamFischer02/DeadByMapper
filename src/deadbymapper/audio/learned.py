@@ -9,6 +9,11 @@ Lead wiring (App._build_live, after the LoopbackHeartbeatService is created)::
     from .audio.learned import install_audio_knowledge
     self.audio_knowledge = install_audio_knowledge(self.bus, self.clock, audio.pipeline, self.digest.store)
 
+The cues are judged PER SETUP (``cues.setup_of``: the game's volume, headphone mix and resolution): the detector
+listens only for cues whose held-out whole-trial test passed on the setup the game runs with now, as the game's own
+config says (``GameSettingsObserved`` - live: the settings watcher; replay: the recording). Until the setup is known,
+or on a setup that was never judged, nothing is published.
+
 Knowledge changes (the digest worker rebuilds sections between trials) are picked up automatically:
 the tap checks the section files' modification times every ``poll_s`` seconds of audio and reloads
 when they changed; ``reload()`` can also be called directly. Health is published as
@@ -25,8 +30,18 @@ from typing import Any
 
 import numpy as np
 
-from ..core.events import MatchState, MatchStateChanged, ServiceHealth
-from .cues import CUE_SPECS, SECTION, CueDetector, CueModel, models_from_knowledge
+from ..core.events import GameSettingsObserved, MatchState, MatchStateChanged, ServiceHealth
+from .cues import (
+    CUE_SPECS,
+    NOT_MEASURED_HERE,
+    SECTION,
+    WAITING_FOR_SETUP,
+    CueDetector,
+    CueModel,
+    models_from_knowledge,
+    setup_label,
+    setup_of,
+)
 from .tr_presence import TrPresenceModel
 
 log = logging.getLogger(__name__)
@@ -52,6 +67,7 @@ class AudioKnowledge:
         *,
         poll_s: float = 5.0,
         require_trial: bool = True,
+        game_settings: dict[str, str] | None = None,
     ) -> None:
         self.bus = bus
         self.clock = clock
@@ -67,8 +83,12 @@ class AudioKnowledge:
         self._failed = False
         self._unsubs: list[Callable[[], None]] = []
         self._state: MatchState | None = None
+        # the setup the cues were judged for; {} = not known yet (nothing published)
+        self.setup: dict[str, str] = setup_of(game_settings)
         if bus is not None and require_trial:
             self._unsubs.append(bus.subscribe(MatchStateChanged, self._on_state))
+        if bus is not None:
+            self._unsubs.append(bus.subscribe(GameSettingsObserved, self._on_settings))
         self.reload(force=True)
         pipeline.taps.append(self._on_block)
 
@@ -83,6 +103,13 @@ class AudioKnowledge:
             self.detector.trial_started(e.ts_ns if opening else None)
         self._state = e.state
         self.detector.active = active
+
+    def _on_settings(self, e: GameSettingsObserved) -> None:  # bus thread: O(1)
+        setup = setup_of(e.values)
+        if setup != self.setup:
+            self.setup = setup  # (a dict swap: atomic for the audio thread)
+            self._sig = None  # reloaded with the new setup at the next block (file reads stay off the bus thread)
+            self._next_poll = None
 
     def _on_block(self, y: np.ndarray, ts_ns: int) -> None:  # audio analysis thread
         if self._next_poll is None or ts_ns >= self._next_poll:
@@ -119,7 +146,8 @@ class AudioKnowledge:
             return False
         self._sig = sig
         try:
-            models = models_from_knowledge(self.store.section(SECTION), Path(self.store.root) / SECTION)
+            setup = self.setup
+            models = models_from_knowledge(self.store.section(SECTION), Path(self.store.root) / SECTION, setup)
             pres = TrPresenceModel.from_json(self.store.section(PRESENCE_SECTION).get("presence") or {})
         except Exception as exc:
             log.exception("audio knowledge: reload failed")
@@ -135,11 +163,13 @@ class AudioKnowledge:
         analyzer = getattr(self.pipeline, "analyzer", None)
         if analyzer is not None:
             analyzer.presence = pres  # attribute swap: atomic for the analysis thread
-        self._set_health(*self._describe(models, pres))
+        self._set_health(*self._describe(models, pres, setup))
         return True
 
     @staticmethod
-    def _describe(models: list[CueModel], pres: TrPresenceModel | None) -> tuple[str, str]:
+    def _describe(
+        models: list[CueModel], pres: TrPresenceModel | None, setup: dict[str, str] | None = None
+    ) -> tuple[str, str]:
         live = [m for m in models if m.publish]
         withheld = [m for m in models if not m.publish and m.withheld]
         learning = [m for m in models if not m.publish and not m.withheld]
@@ -153,17 +183,28 @@ class AudioKnowledge:
                     f"{CUE_NAMES[m.cue.value]} ({m.examples}/{CUE_SPECS[m.cue].min_examples})" for m in learning
                 )
             )
-        if withheld:
-            parts.append(
-                "not trusted yet (too many false alarms when tested on other trials): "
-                + ", ".join(f"{CUE_NAMES[m.cue.value]} ({m.examples})" for m in withheld)
-            )
+
+        def names(ms: list[CueModel]) -> str:
+            return ", ".join(f"{CUE_NAMES[m.cue.value]} ({m.examples})" for m in ms)
+
+        unknown = [m for m in withheld if m.withheld == WAITING_FOR_SETUP]
+        unmeasured = [m for m in withheld if m.withheld == NOT_MEASURED_HERE]
+        rest = [m for m in withheld if m not in unknown and m not in unmeasured]
+        where = f" on {setup_label(setup)}" if setup else ""
+        if unknown:
+            parts.append("waiting for the game's settings (sounds are judged per setup): " + names(unknown))
+        if unmeasured:
+            parts.append(f"never tested{where}: " + names(unmeasured))
+        if rest:
+            parts.append(f"not trusted yet{where} (not good enough when tested on other trials): " + names(rest))
         missing = [CUE_NAMES[c.value] for c in CUE_SPECS if c not in {m.cue for m in models}]
         if missing:
             parts.append("not heard yet: " + ", ".join(missing))
         if pres is not None:
             parts.append(f"terror radius model from {(pres.present_s + pres.absent_s) / 60:.0f} min")
         if not live and pres is None:
+            if models:  # learned, but nothing may be published here: say why, not "nothing learned"
+                return "disabled", "; ".join(parts)
             return "disabled", "no game sounds learned yet - play trials in learn mode"
         return "ok", "; ".join(parts)
 

@@ -17,6 +17,7 @@ from deadbymapper.audio.pipeline import HeartbeatPipeline
 from deadbymapper.audio.resample import MonoResampler16k
 from deadbymapper.core.clock import ManualClock
 from deadbymapper.core.events import (
+    GameSettingsObserved,
     MatchState,
     MatchStateChanged,
     ServiceHealth,
@@ -710,6 +711,38 @@ def test_a_cue_is_published_only_for_the_setup_it_passed_on(tmp_path, trained):
     _write_per_setup(store, trained, trusted=False)  # the section does not trust its own test
     (lap,) = cuelib.models_from_knowledge(store.section(cuelib.SECTION), folder, LAPTOP)
     assert not lap.publish and "control" in lap.withheld
+
+
+def test_the_live_detector_listens_with_the_setup_the_game_says_and_never_says_listening_otherwise(tmp_path, trained):
+    store = KnowledgeStore(tmp_path / "k")
+    _write_per_setup(store, trained)
+    clock = ManualClock(0)
+    bus = _Bus()
+    pipe = HeartbeatPipeline(clock, HeartbeatAnalyzer(), lambda e: None)
+    know = install_audio_knowledge(bus, clock, pipe, store, poll_s=1.0)
+    assert know.detector.models == []  # the game's settings are not known yet: nothing is listened for
+    status, detail = know.health()
+    assert "listening" not in detail and "waiting for the game's settings" in detail
+    rng = np.random.default_rng(21)
+    x, _ = example(rng, 0.03, at=4.0, dur=8.0, hard=False, amp=LOUD)
+
+    bus.emit(GameSettingsObserved(ts_ns=0, values={**LAPTOP, "FieldOfView": "87"}))
+    _drive(pipe, clock, x[:1600], 0.0)  # the next block reloads (never on the bus thread)
+    assert [m.cue for m in know.detector.models] == [TrialCue.GENERATOR_COMPLETED]
+    assert know.detector.models[0].threshold == 0.7
+    assert "listening for generator" in know.health()[1]
+    bus.emit(MatchStateChanged(ts_ns=clock.now_ns() - int(60e9), state=MatchState.IN_MATCH))
+    _drive(pipe, clock, x, 0.1)
+    assert [e.cue for e in bus.events if isinstance(e, TrialCueObserved)] == [TrialCue.GENERATOR_COMPLETED]
+
+    n = len([e for e in bus.events if isinstance(e, TrialCueObserved)])
+    bus.emit(GameSettingsObserved(ts_ns=0, values=DESKTOP))  # the game switched to a setup the cue failed on
+    _drive(pipe, clock, x, 8.2)
+    assert know.detector.models == []
+    assert len([e for e in bus.events if isinstance(e, TrialCueObserved)]) == n
+    status, detail = know.health()
+    assert "listening" not in detail and "not trusted yet on 1920x1080, volume 40, headphones" in detail
+    know.close()
 
 
 def test_the_ambient_medians_at_once_are_each_starts_own_median():
