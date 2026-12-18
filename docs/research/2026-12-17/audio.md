@@ -89,6 +89,7 @@ Section JSON (the learner's output + its metrics, `json.dumps(sort_keys=True)`) 
 | full aggregate, first run (writes the steps caches) | 288 s (with profiler) | 198 s |
 | full aggregate, caches present | - | **128 s** |
 | reading the evidence (`_load`) | 90 s (2982 file opens + FFT) | 5 s (99 cache files) |
+| peak private bytes of the aggregate | 359 MB | 381 MB (+22 MB: the memoised example patch tables, one cue at a time) |
 What changed: patches and rises vectorised (bit-identical to the per-step code: tested on synthetic worlds with silence / dropouts and on
 400 real snippets), one scatter product per model shared by the three shrinkages, memoised example patch tables, and a per-session
 band-steps cache (`<evidence>/audio_cues/<session>/steps_cache.npz`, 39.5 MB for all 99 sessions = 0.48 MB per trial, checked against each
