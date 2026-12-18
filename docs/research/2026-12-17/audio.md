@@ -197,3 +197,104 @@ session) + 0.48 MB of the new steps cache. 79 of 99 sessions still have their fu
 - Desktop numbers rest on 11 trials (2.0 h); "both machines" there is a statement about 3 gate events.
 - The live detector was not run in the app; the batch firing logic was checked equal to `CueDetector` on one trial only.
 - Peak memory and times were measured while other lanes ran on the laptop (times vary +-30 %).
+
+## Round 2 (2026-12-17 night): the learner measures it itself - `audio_cues` v4
+
+The lead's decisions: the bench above is not the app's test; the learner keeps whole trials and judges itself on them (proposal 3); the
+wider hook window is a TRAINING window; folds by session with per-session statistics; "both machines" becomes PER SETUP.
+
+### What was built
+- **Evidence (v4).** Per trial: the 24 log bands of the game's sound, 100 ms steps, from 20 s before the trial to its end, float32
+  (`trial_NNN.npy`, 96 bytes per step = 0.58 MB per 10 minutes), written whole next to the evidence document, with an item `trial_steps`
+  {trial, file, first_ns, s0_ns, end_ns, opening, steps, moments}. `moments` are the HUD-derived labels of that trial. Process loopback
+  only (`audio_game_only` as before). Never from a starved stretch: a trial whose sound is not complete (`training.audio16k` refuses it)
+  or that is longer than an hour keeps no steps and the summary says why. The files are sidecars: counted in the extracted-data
+  budget (`kept_bytes`), deleted with the evidence on re-extraction or purge. A rejected trial's steps go with its other items
+  (`store.evidence` sieves by `trial`; tested). A session whose media are gone keeps its v3 evidence, is never pending again and does
+  not hold up the pruner (digest skips it as "media already pruned"; tested). A digest stopped or ended inside the new extraction leaves
+  no record of audio_cues for that session, and the next digest completes it with whole files (tested, both ways).
+- **Setup key** (`cues.setup_of`): what the session's meta records that changes the sound: `MainVolume`, `UseHeadphones`,
+  `ResolutionSizeX/Y` from the game's own settings (the recorder stores them; the live app gets them from `GameSettingsObserved`). No
+  audio device is recorded and process loopback is opened at a fixed 48 kHz, so nothing about the device is in the key. The resolution is
+  there because it is what tells the two machines apart in the meta (desktop vs laptop) and the machine changes the output chain; it is
+  NOT a claim that resolution changes the game's sound. Pooling one way: a key that records less (older sessions: only `MainVolume`)
+  may feed a fuller key that agrees on what it records, never the reverse; an empty key feeds nothing.
+- **Aggregate** (`audio/cue_folds.py`): 10 outer folds by session, 5 inner folds; every model is fitted only on sessions of other
+  folds (the background statistics are summed per fold cell so each model's are exact for what it may see). The threshold of a setup
+  in an outer fold is chosen on the INNER whole-trial scores of that setup's training trials: the lowest threshold with detection
+  >= 50 % and `H / (H + F + 3)` >= 85 % (TARGET). It is then applied, unchanged, to the fold's held-out trials. A held-out trial whose
+  fold found no such threshold publishes nothing - its moments count as missed. Score: hits / false alarms / trial-hours of the
+  streaming detector's own firing (refractory, earliest times, mute before the trial; batch == `CueDetector`, tested) on WHOLE held-out
+  trials, matched to the HUD moments as `tools/audio_cue_bench.py` does.
+- **Bar, minimums and control - written into the code before the first aggregate on real evidence, not changed after** (only the wording
+  of the withheld reasons was made more exact after the first results):
+  `published` for a setup when its held-out detection >= 50 %, precision estimate `H / (H + F + 3)` >= 80 %, at least 3.0 trial-hours
+  and 12 labels. Why 3 h: the rule-of-three bound on false alarms at 3 h is 1 per trial-hour, the order of the false-alarm rates measured
+  in round 1 (0-4 per h), so below 3 h the bound alone, not the detector, would decide. Why 12 labels: a detection measured on 12
+  moments has a standard error of about 14 points - less and "50 %" is a coin. Control: every label moved by U(20, 60) s (fixed per
+  session and moment, random sign); its "detection" must stay within 10 points of the chance a detector firing at its rate would have;
+  any cue that fails (with >= 12 moved labels) makes the section `trusted: false` and nothing is published anywhere.
+- **Live** (`audio/cues.py`, `audio/learned.py`): the detector takes the thresholds of ITS setup (exact key first, else the fullest
+  judged key that pools into it). Unknown setup -> nothing published, health says "waiting for the game's settings (sounds are judged
+  per setup)"; a setup never judged -> "never tested on <setup>"; withheld -> "not trusted yet on <setup>". Never "listening" for a
+  withheld cue (tested). The guards stay: no cue out of silence or a dropout, none before the earliest time, de-duplication per (cue,
+  source), and the HUD stays the authority (`match_model._on_cue`: a sound counts generators only while the counter cannot be read and
+  a sacrifice only while the status column cannot be read).
+
+### What a published cue lets the pane show, and why the player could perceive it
+The detector listens to the game's own sound from the game's own process - the sound the player hears in their headphones at that
+moment - and only for sounds the game plays to every survivor (the generator-done chime, the gates-powered siren, a gate opening, the
+hook and sacrifice sounds every survivor hears). It says nothing about where the sound came from, nothing about the killer, and nothing
+the player did not just hear.
+- gates powered (published on the laptop setup): the pane marks the exit gates "powered" and the generator count 0 - only while the HUD
+  counter cannot be read; the player heard the siren.
+- gate opened (published on the laptop setup): a line in the pane's recent-events list ("gate opened"), no place on the map.
+- hook (published on the laptop setup): a line in the recent-events list ("someone was hooked"), no place, no name; the HUD portraits
+  stay the authority on who.
+- generator done and sacrifice: withheld. If they passed, generator done would lower the count and mark the generator being repaired as
+  done (only while the counter cannot be read); sacrifice would add a lost survivor (only while the status column cannot be read).
+
+### Results (MEASURED on the copy `scratchpad\m20\audio\user4\knowledge`: 79 sessions with sound re-extracted at v4, 78 whole trials,
+13.03 trial-hours; the 4 starved desktop trials of round 1 refused again: "sound incomplete")
+Setups: `1920x1080, volume 40, headphones` (desktop, 11 trials, 2.00 h) and `2560x1600, volume 60, headphones` (laptop, 67 trials,
+11.03 h). Section trusted (every control at chance).
+| cue | setup | thr | held-out det | FA per trial-h | prec-est | lag vs HUD | control det / chance | verdict |
+|---|---|---|---|---|---|---|---|---|
+| gates powered | laptop | 0.5 | 32/32 = 100 % | 0.09 (1) | 88.9 % | +0.93 s | 0 % / 0.9 % | **published** |
+| gate opened | laptop | 0.8 | 23/31 = 74 % | 0 | 88.5 % | +0.63 s | 0 % / 0.6 % | **published** |
+| hook | laptop | 1.1 | 184/301 = 61 % | 2.9 (32) | 84.0 % | +0.53 s | 5.7 % / 3.3 % | **published** |
+| generator | laptop | - | 32/250 = 13 % | 0.73 (8) | 74.4 % | +0.62 s | 0.4 % / 1.0 % | withheld: in 51 of 67 trials no threshold reached the target on the fold's training trials |
+| sacrifice | laptop | 0.9 | 19/63 = 30 % | 0.18 (2) | 79.2 % | -10.2 s | 1.7 % / 0.6 % | withheld: detection 30 %, 19 of 67 trials without a threshold |
+| hook | desktop | 0.9 | 44/60 = 73 % | 1.5 (3) | 88.0 % | +0.55 s | 1.7 % / 4.0 % | withheld: needs about 1.0 more trial-hours (has 2.0 of 3.0) |
+| generator | desktop | - | - | - | - | - | - | withheld: no threshold reached the target on its training trials (32 moments in 11 trials) |
+| gates powered, gate opened, sacrifice | desktop | - | - | - | - | - | - | withheld: too few moments (3, 3, 14) to choose a threshold inside the folds |
+(The thresholds column is the FINAL threshold, chosen on the outer scores of all of that setup's trials; the held-out numbers come from
+the per-fold thresholds. Lag = the sound's cue minus the HUD moment; the sacrifice sound leads the skull by ~10 s, as known.)
+
+Against round 1's bench: gates powered and gate opened agree; the hook now passes on the laptop (61 % / 84 %) where the unchanged
+detector missed by a point (the training window (e) and per-setup thresholds); generator and sacrifice fall. Why (MEASURED in the
+section, interpretation GUESS): the honest test asks more - a threshold must reach 85 % estimated precision on whole TRAINING trials
+of the same setup before it is used, and a fold that cannot find one publishes nothing. The generator's plain precision is ~79 % (its
+"false alarms" are partly real completions the HUD missed, round 1), so most folds find no threshold. The sacrifice has only 57
+examples; models fitted without two folds of ten are weaker, and 19 trials had none.
+
+### The bill (MEASURED on this laptop, other lanes running; the worker runs at idle priority, so the owner's times may be longer)
+- Re-digest (extraction): 79 sessions with sound in 400 s (6.7 min, 4.5 s mean, 10.1 s max per session) - the lead's estimate was ~26
+  min. Sessions without sound keep their v3 evidence (only 2026-12-01_120000 here, video only).
+- Size: 46.5 MB of trial steps for 13.03 trial-hours = 0.595 MB per 10 minutes; `evidence/audio_cues` 665 MB (v3) -> 723 MB (v4).
+- Aggregate: first run after the re-extraction 118.8 s (59.8 s of it fills the per-session step cache of the background snippets, once);
+  then 49.9 s, and 39.5 s after sharing the trial medians between cues and vectorising the remaining loops (section byte-identical,
+  checked). Every change of one session re-runs the whole aggregate (folds cannot be updated incrementally), so a change of one session
+  costs one aggregate plus that session's cache fill (~1 s). The owner's v3 section on the copy says 300 s.
+- Peak private bytes: aggregate 606-709 MB; extraction 809 MB (measured before the float32 changes to `audio16k` / `log_bands`).
+- `rejected.LAZY_S`: keep it. The cost check is automatic per section (`aggregate_s` > 60 s waits for the next match); `audio_cues` now
+  stays below it (~40 s) and so is rebuilt right after a rejection, but the aggregate grows with the trial-hours (~3 s per trial-hour
+  here), so it will cross 60 s again at ~20 trial-hours (~40 more laptop trials). Nothing to edit.
+
+### Not yet run (the owner started the game at 22:20; resumes when it is closed)
+- The final aggregate time and peak after the last two exact speed-ups (leave-one-out medians, alignment tables) and the reworded reasons.
+- Peak private bytes of the v4 extraction on the longest session with the float32 changes.
+- The live check (C): the real streaming `CueDetector` with the learned section on >= 6 whole held-out laptop trials
+  (`tools/audio_cue_bench.py`, which aggregates without each session) - hits / false alarms / lag against the HUD.
+- My test files after the last edits (they passed before the leave-one-out / alignment / wording changes; the equality tests of the
+  vectorised parts passed after them).
