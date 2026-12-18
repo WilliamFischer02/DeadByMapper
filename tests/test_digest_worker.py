@@ -844,7 +844,7 @@ def test_a_digest_ended_in_the_deferral_branch_is_finished_by_the_next_one(
         monkeypatch.setattr(cheap, "aggregate", lambda ev, ctx: (_ for _ in ()).throw(Killed()))
         defer = True
     elif where == "before the note":
-        monkeypatch.setattr(dg, "_note_aggregates", lambda store, names: (_ for _ in ()).throw(Killed()))
+        monkeypatch.setattr(dg, "_note_aggregates", lambda store, names, **_kw: (_ for _ in ()).throw(Killed()))
         defer = True
     else:
         heavy.die_in_aggregate = True

@@ -121,7 +121,9 @@ def reject_trial(store: KnowledgeStore, session: str, trial: int, on: bool = Tru
     from ..localization.layout_learning import relearn_map
     from . import rejected
 
+    before = rejected.keys(store, strict=True)
     rejected.set_rejected(store, session, trial, on)
+    after = rejected.keys(store, strict=True)
     map_id = next(
         (
             str(t.get("map_id") or "")
@@ -132,6 +134,7 @@ def reject_trial(store: KnowledgeStore, session: str, trial: int, on: bool = Tru
     )
     if map_id:
         try:
-            relearn_map(store, map_id)
+            # (says so in the section: the worker does not rebuild all of map_layout again, review of M19)
+            relearn_map(store, map_id, rejected=(before, after))
         except Exception:  # the rejection stands; the digest rebuilds the section
             log.exception("could not re-learn %s after a rejection", map_id)

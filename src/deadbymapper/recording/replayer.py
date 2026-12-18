@@ -11,6 +11,7 @@ from pathlib import Path
 from ..core.bus import EventBus
 from ..core.clock import ManualClock
 from ..core.events import Event, MatchStateChanged, PoseEstimate, from_record
+from .events_file import open_events
 
 log = logging.getLogger(__name__)
 
@@ -27,7 +28,7 @@ def read_events(
     (ValueError), both written by a newer app or recorder - is skipped and counted in ``skipped``
     (``unknown_type`` / ``unknown_value``); the rest of the session is replayed."""
     counts = skipped if skipped is not None else {}
-    with (session_dir / "events.jsonl").open(encoding="utf-8") as f:
+    with open_events(session_dir) as f:
         for raw in f:
             line = raw.strip()
             if not line:

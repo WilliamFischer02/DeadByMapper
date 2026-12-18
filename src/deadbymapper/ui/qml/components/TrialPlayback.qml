@@ -101,9 +101,7 @@ Item {
                     : tp.pb.state === "unavailable" ? (tp.pb.detail || "This trial cannot be watched back")
                     : !tp.ready ? "Pick a trial to watch it back"
                     : tp.pb.hasVideo !== true ? (tp.pb.videoNote || "No video was kept for this trial")
-                    : tp.gap !== null ? (tp.gap.why === "private"
-                        ? "Picture hidden until " + tp.fmt(tp.gap.t1) + ": a menu or results screen, which can show other players' names"
-                        : "No picture is stored until " + tp.fmt(tp.gap.t1))
+                    : tp.gap !== null ? tp.gap.line  // the reason in words, true per case (playback.hidden_spans)
                     : "Opening the recording…"
                 color: theme.text
                 font.family: theme.font

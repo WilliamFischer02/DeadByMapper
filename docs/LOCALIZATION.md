@@ -2030,6 +2030,17 @@ No solver constant was changed: no correction (length scale, turn scale, heading
 | `LONG_CHORD_M` | 20 m | the length ratio only from chords this long: a ratio of noisy short lengths is biased upwards |
 | `SIM_PROMISE_M` | 16 / 5.5 / 4 / 2.4 m | what the solver bench promised with 1 / 2 / 3 / 5 keyframes per piece (READ, outlook.md) |
 
+## The picture's turn as a second heading record (2026-12-17, lane `m20/odometry`): NO-GO, nothing built
+`camera_motion` (the band yaw of every stored frame pair) against the counted turn on 76 clean trials; full numbers in
+docs/research/2026-12-17/odometry.md. MEASURED: clean at rest (p95 0.12-0.15 deg per pair), but its gain is set by how near
+the scenery is (0.38-0.94 per trial; r 0.20 with the `mouse_yaw` closures; two trials of one map with the same closure 17 %
+apart), it reads 1.3 deg/s of false turn while running without the mouse and misses three of four flicks. No speed-dependent
+turn gain (whole turn episodes, fast / slow 1.02-1.04), no left / right asymmetry. Across 11 pinned carries it predicts the
+heading jump at chance level (r 0.20, shuffled control p 0.25); inside a piece r 0.07. A fused heading (picture inside carries,
+at rest, or a per-pair filter) raised the leave-one-out hidden-point error on held-out trials by 9 % / 31 % (stop rule: -20 %).
+Do not feed the band yaw to the localizer or the solver as a heading; a gain-free comparison (two views of one place) is the
+only picture heading that has worked here (heading audit above). No new constant.
+
 ## Known limitations / roadmap
 - Outline alone is weak on real maps (no structures yet): NO_FIX / SEARCHING, never LOCKED. Main
   building / shack footprints as solids are used immediately (occupancy) when the map lane adds them.

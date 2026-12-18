@@ -30,6 +30,7 @@ only reads ``FrameStore``.
 
 from __future__ import annotations
 
+import itertools
 import json
 import logging
 import math
@@ -44,6 +45,7 @@ from typing import Any
 import numpy as np
 
 from ..localization.exit_tail import EXIT_TAIL_M, exit_from_ticks, trailing_exit
+from ..recording.events_file import has_events, open_events
 
 log = logging.getLogger(__name__)
 
@@ -343,7 +345,7 @@ def recorded_hud_scales(session_dir: Path) -> tuple[float, ...]:
 
     try:
         own = scale_in(session_dir)
-        with (session_dir / "events.jsonl").open("r", encoding="utf-8", errors="replace") as fh:
+        with open_events(session_dir, errors="replace") as fh:
             for line in fh:  # (tens of MB: only lines that name the event are parsed)
                 if '"GameSettingsObserved"' in line:
                     rec = json.loads(line)
@@ -477,13 +479,12 @@ def _read_session_events(
     a pallet dropped, a vault, out of the basement) inside the trial, from the session's events. One cheap
     pass: only lines that name one of the two event types are parsed (a session's events file is tens of
     MB). A session recorded before places were detected simply has none."""
-    path = session_dir / "events.jsonl"
     marks: list[tuple[int, str]] = []
     places: list[dict[str, Any]] = []
-    if not path.exists():
+    if not has_events(session_dir):
         return marks, places
     try:
-        with path.open("r", encoding="utf-8", errors="replace") as fh:
+        with open_events(session_dir, errors="replace") as fh:
             for line in fh:
                 is_mark, is_place = '"UserMark"' in line, '"PlaceObserved"' in line
                 if not (is_mark or is_place):
@@ -579,36 +580,108 @@ def places_from_acts(
     return places, ticks
 
 
+def _mmss(t: float) -> str:
+    s = max(0, int(t))
+    return f"{s // 60}:{s % 60:02d}"
+
+
+HIDDEN_LINES = {
+    "pruned": "Picture deleted to stay within the footage budget, {until}",
+    "missing": "No picture was recorded {until}",
+    "menu": "Picture hidden {until}: a menu was on screen, which can show other players' names",
+    "results": "Picture hidden {until}: the results screen shows other players' names",
+    "dead": "Picture hidden {until}: after your death the screen shows other players",
+    "escaped": "Picture hidden {until}: after your escape the screen shows other players",
+    "unknown": "Picture hidden {until}: where your own trial picture ends is not certain",
+}
+
+
+def _closed_by(items: list[dict[str, Any]], a: int, b: int, start_ns: int, end_ns: int) -> str:
+    """Why the safe windows are closed over (a, b): the player's own death / escape, the Esc menu, the results screen
+    (``safe_video_windows`` closes on each of them), or nothing that says ("unknown": closed because unproven)."""
+    mid, edge = (a + b) // 2, int(EDGE_BEFORE_S * 1e9)
+    for i in sorted((i for i in items if i.get("kind") == "status"), key=lambda i: int(i.get("t_ns", 0) or 0)):
+        ts = int(i.get("t_ns", -1) or -1)
+        if i.get("status") in OWN_TRIAL_OVER and start_ns <= ts <= end_ns and ts - edge <= mid:
+            return str(i["status"])
+    after = sorted(
+        (int(i["t_ns"]), str(i.get("state", "")))
+        for i in items
+        if i.get("kind") == "state" and i.get("t_ns") is not None and int(i["t_ns"]) > a
+    )
+    st = next((st for ts, st in after if st not in TRIAL_PICTURE_STATES and ts - edge <= b + edge), "")
+    if st == "menu":
+        return "menu"
+    return "results" if st else "unknown"
+
+
 def hidden_spans(
-    frames: list[tuple[int, int, int]], windows: list[tuple[int, int]], start_ns: int, end_ns: int
+    frames: list[tuple[int, int, int]],
+    windows: list[tuple[int, int]],
+    start_ns: int,
+    end_ns: int,
+    *,
+    recorded: list[tuple[int, int, int]] | None = None,
+    timeline: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
-    """Stretches of the trial (seconds) with no picture to show. ``why``: "private" = the safe windows are closed there
-    (a menu or a results screen was read, and those can show names), "missing" = nothing is stored. Until M19 the
-    player just left the last frame standing: 823 s of one trial looked like a recording that had frozen."""
+    """Stretches of the trial (seconds) with no picture to show, each with a ``line`` that says why, truthfully.
+    ``why``: "private" = the safe windows are closed there (``what``: the player's own death / escape, the Esc menu,
+    the results screen, or nothing proven - "unknown"); "pruned" = recorded, but the segment was deleted for the footage
+    budget (``recorded``: the index frames inside the windows, also those whose file is gone); "missing" = nothing was
+    ever stored. Until M19 the player just left the last frame standing: 823 s of one trial looked like a frozen
+    recording."""
     if not frames:
         return []
+    items = [i for i in (timeline or []) if isinstance(i, dict)]
+    rec = sorted(f[2] for f in (recorded or ()))
     ts = [start_ns, *(f[2] for f in frames), end_ns]
-    out = []
+    out: list[dict[str, Any]] = []
+
+    def add(a: int, b: int, why: str, what: str, *, first: bool) -> None:
+        t0, t1 = (a - start_ns) / 1e9, (b - start_ns) / 1e9
+        until = "to the end" if b >= end_ns - int(1e9) else f"until {_mmss(t1)}"
+        # (the frame at a gap's start is shown for a moment, like any other)
+        out.append(
+            {
+                "t0": round(t0 + (0.2 if first else 0.0), 2),
+                "t1": round(t1, 2),
+                "why": why,
+                "what": what,
+                "line": HIDDEN_LINES[what].format(until=until),
+            }
+        )
+
     for k in range(len(ts) - 1):
         a, b = ts[k], ts[k + 1]
         least = HIDDEN_TAIL_MIN_S if k == len(ts) - 2 else HIDDEN_MIN_S
         if b - a <= least * 1e9:
             continue
         mid = (a + b) // 2
-        shown = any(w0 <= mid <= w1 for w0, w1 in windows)
-        t0, t1 = (a - start_ns) / 1e9, (b - start_ns) / 1e9
-        # (the frame at its start is shown for a moment, like any other)
-        out.append({"t0": round(t0 + 0.2, 2), "t1": round(t1, 2), "why": "missing" if shown else "private"})
+        if not any(w0 <= mid <= w1 for w0, w1 in windows):
+            add(a, b, "private", _closed_by(items, a, b, start_ns, end_ns), first=True)
+            continue
+        # inside the windows: recorded frames whose file is gone are "pruned", the stretches between them "missing"
+        pts = [a, *(t for t in rec if a < t < b), b]
+        pieces: list[list[Any]] = []
+        for x, y in itertools.pairwise(pts):
+            kind = "missing" if y - x > HIDDEN_MIN_S * 1e9 else "pruned"
+            if pieces and pieces[-1][2] == kind:
+                pieces[-1][1] = y
+            else:
+                pieces.append([x, y, kind])
+        for n, (x, y, kind) in enumerate(pieces):
+            if y - x > (least if y == b else HIDDEN_MIN_S) * 1e9:
+                add(x, y, kind, kind, first=n == 0)
     return out
 
 
 def _video(
     session_dir: Path | None, start_ns: int, end_ns: int, windows: list[tuple[int, int]]
-) -> tuple[list[tuple[int, int, int]], str, int, int]:
-    """Showable frames (inside ``windows``) whose segment file is still on disk, a note in words, and the
-    frame size."""
+) -> tuple[list[tuple[int, int, int]], str, int, int, list[tuple[int, int, int]]]:
+    """Showable frames (inside ``windows``) whose segment file is still on disk, a note in words, the frame size, and
+    every recorded frame inside ``windows`` (also those whose segment was deleted: ``hidden_spans`` says "deleted")."""
     if session_dir is None or not session_dir.is_dir():
-        return [], "The recording of this trial is gone — only what was learned from it is kept.", 0, 0
+        return [], "The recording of this trial is gone — only what was learned from it is kept.", 0, 0, []
     from ..recording.media import read_frames_index
 
     try:
@@ -617,15 +690,15 @@ def _video(
         index = []
     if not in_span_frames(index, start_ns, end_ns):
         # pruning deletes the .mp4 files and keeps frames.idx: no index lines = never recorded
-        return [], "No video was recorded for this trial.", 0, 0
+        return [], "No video was recorded for this trial.", 0, 0, []
     frames = frames_in_windows(index, windows)
     if not frames:
-        return [], "The video of this trial cannot be shown: where the trial's own picture ends is not known.", 0, 0
+        return [], "The video of this trial cannot be shown: where the trial's own picture ends is not known.", 0, 0, []
     segs = {f[0] for f in frames}
     present = {s for s in segs if (session_dir / f"frames_{s:03d}.mp4").exists()}
     kept = [f for f in frames if f[0] in present]
     if not kept:
-        return [], "The video of this trial was deleted to stay within the footage budget.", 0, 0
+        return [], "The video of this trial was deleted to stay within the footage budget.", 0, 0, frames
     note = "" if len(present) == len(segs) else "Part of this trial's video is missing."
     w = h = 0
     try:
@@ -638,8 +711,8 @@ def _video(
             cap.release()
     except Exception:  # no decoder: placement still works from the events
         log.warning("could not open the video of %s", session_dir.name, exc_info=True)
-        return [], "The video of this trial cannot be opened on this PC.", 0, 0
-    return kept, note, w, h
+        return [], "The video of this trial cannot be opened on this PC.", 0, 0, frames
+    return kept, note, w, h, frames
 
 
 def load_playback(store: Any, recordings_root: Path, session: str, trial: int) -> PlaybackData:
@@ -777,7 +850,7 @@ def load_playback(store: Any, recordings_root: Path, session: str, trial: int) -
 
     items = [i for i in tl.get("items", []) if isinstance(i, dict)]
     windows = safe_video_windows(items, start_ns, end_ns, td.samples)
-    frames, note, fw, fh = _video(session_dir, start_ns, end_ns, windows)
+    frames, note, fw, fh, recorded = _video(session_dir, start_ns, end_ns, windows)
     mask = name_mask_rects(fw, fh, recorded_hud_scales(session_dir)) if frames else ()
     if frames and not mask:
         frames, note = [], "The video of this trial cannot be shown on this PC."
@@ -806,7 +879,7 @@ def load_playback(store: Any, recordings_root: Path, session: str, trial: int) -
         name_mask=mask,
         dpc=dpc,
         video_note=note,
-        hidden=hidden_spans(frames, windows, start_ns, end_ns),
+        hidden=hidden_spans(frames, windows, start_ns, end_ns, recorded=recorded, timeline=items),
         frame_w=fw,
         frame_h=fh,
         length=np.asarray(r.length, dtype=np.float64),
