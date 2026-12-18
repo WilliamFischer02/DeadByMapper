@@ -70,9 +70,20 @@ def _slashes(img: np.ndarray, cx: int, cy: int) -> None:
 
 
 def _glyph(img: np.ndarray, slot: int, state: str) -> None:
-    """Status glyphs are drawn over the game scene, without the portrait's backdrop (shapes: tests/hud_icons.py)."""
+    """Status glyphs are drawn over the game scene, without the portrait's backdrop."""
     cx, cy = _centre(slot)
-    hud_icons.ICONS[state](img, cx, cy)
+    white = (235, 235, 235)
+    if state == "downed":
+        cv2.rectangle(img, (cx - 14, cy - 3), (cx + 14, cy + 4), white, -1)
+    elif state == "carried":
+        cv2.circle(img, (cx, cy), 8, white, -1)
+    elif state == "hooked":
+        cv2.line(img, (cx, cy - 14), (cx, cy + 9), white, 2)
+        cv2.ellipse(img, (cx - 5, cy + 9), (5, 4), 0, 0, 180, white, 1)
+    elif state == "dead":
+        cv2.circle(img, (cx, cy), 9, white, -1)
+        cv2.circle(img, (cx - 3, cy - 2), 2, (20, 20, 20), -1)
+        cv2.circle(img, (cx + 3, cy - 2), 2, (20, 20, 20), -1)
 
 
 def _frame(seed: int, slot1) -> np.ndarray:
@@ -100,14 +111,12 @@ def _hooks(out: list, slot: int = 1) -> list[TrialCueObserved]:
 
 
 def test_pale_white_haired_portrait_is_a_glyph_to_the_colour_test():
-    """The confusion itself (reproduced): colours alone cannot tell this portrait from a glyph - the v6 reader
-    names SOME glyph; the m21 reader names a glyph only when the shape fits one, so this is "unknown"."""
+    """The confusion itself (reproduced): colours alone cannot tell this portrait from a glyph."""
     img = _noise(1)
     _pale_face(img, 1)
-    r = classify_slot(slot_crop(img, 1), legacy=True)
+    r = classify_slot(slot_crop(img, 1))
     assert r.skin < 0.035
     assert r.state in hr.GLYPH_STATES
-    assert classify_slot(slot_crop(img, 1)).state == "unknown"
 
 
 def _white_haired_start() -> list:
@@ -132,8 +141,7 @@ def test_the_drawn_white_haired_teammate_flips_between_face_and_glyph_for_colour
     assert classify_slot(slot_crop(img, 1)).state == "injured"
     img = _noise(3)
     _pale_face(img, 1, injured=True)
-    assert classify_slot(slot_crop(img, 1), legacy=True).state == "hooked"
-    assert classify_slot(slot_crop(img, 1)).state == "unknown"  # m21: light that fits no icon is no icon
+    assert classify_slot(slot_crop(img, 1)).state == "hooked"
 
 
 def test_white_haired_teammate_is_never_hooked_by_its_hair():
@@ -225,15 +233,10 @@ def test_an_icon_over_a_warm_scene_passes_the_colour_test_as_a_face():
     """The reviewer's reproduction: why a reference must never be learned mid-trial."""
     img = _warm_scene(7)
     _glyph(img, 1, "hooked")
-    assert classify_slot(slot_crop(img, 1), legacy=True).state == "healthy"
-    pt = PortraitTracker(learn_refs=True, legacy=True)  # what a mid-trial start USED to do
+    assert classify_slot(slot_crop(img, 1)).state == "healthy"
+    pt = PortraitTracker(learn_refs=True)  # what a mid-trial start USED to do
     out = _hooked_over_warm_then_rehooked(pt)
     assert pt.refs[1] is not None and _hooks(out) == []  # the icon became "the portrait": hook lost
-    # m21: the icon's shape is read before the colours, so it is no face and never "the portrait"
-    assert classify_slot(slot_crop(img, 1)).state == "hooked"
-    pt = PortraitTracker(learn_refs=True)
-    out = _hooked_over_warm_then_rehooked(pt)
-    assert len(_hooks(out)) == 1  # (its reference comes from the face that follows the icon)
 
 
 def test_a_tracker_reset_mid_trial_learns_no_reference_and_keeps_the_hook():
@@ -248,10 +251,8 @@ def test_a_teammate_first_seen_carried_then_hooked_is_a_hook(monkeypatch):
     """The down / carry mark is set BEFORE the first-sighting check (fair-play review 7, NOTE 1)."""
     out = _scripted_run(monkeypatch, ["carried", "hooked"], step_s=11.0)
     assert len(_hooks(out)) == 1
-    out = _scripted_run(monkeypatch, ["downed", "hooked"], step_s=11.0, legacy=True)
-    assert len(_hooks(out)) == 1
     out = _scripted_run(monkeypatch, ["downed", "hooked"], step_s=11.0)
-    assert _hooks(out) == []  # m21: a hook comes straight from the carry (tests/test_hud_portraits_m21.py)
+    assert len(_hooks(out)) == 1
     out = _scripted_run(monkeypatch, ["hooked", "injured", "hooked"], step_s=11.0)
     assert _hooks(out) == []  # first seen hooked: no down / carry seen, the re-hook is not believed
 
@@ -262,10 +263,10 @@ def test_a_skull_needs_a_much_closer_match_before_the_portrait_overrules_it(monk
     img = np.zeros((H, W, 3), np.uint8)
     monkeypatch.setattr(pt, "_face_score", lambda *_a: 0.5)
     for st, expect in (("dead", "dead"), ("hooked", "healthy"), ("carried", "healthy")):
-        monkeypatch.setattr(hr, "classify_slot", lambda _c, st=st: hr.SlotReading(st, 0, 0, 0, 0))
+        monkeypatch.setattr(hr, "classify_slot", lambda _c, st=st, **_kw: hr.SlotReading(st, 0, 0, 0, 0))
         assert pt.read_slot(img, 1, 0).state == expect
     monkeypatch.setattr(pt, "_face_score", lambda *_a: 0.3)
-    monkeypatch.setattr(hr, "classify_slot", lambda _c: hr.SlotReading("hooked", 0, 0, 0, 0))
+    monkeypatch.setattr(hr, "classify_slot", lambda _c, **_kw: hr.SlotReading("hooked", 0, 0, 0, 0))
     assert pt.read_slot(img, 1, 0).state == "hooked"
 
 
@@ -273,7 +274,7 @@ def _scripted(states_by_read: list[str]):
     """Patch classify_slot to return slot 1's scripted state (slot 0 / 2 / 3 healthy)."""
     calls = {"n": 0}
 
-    def fake(_crop, **_kw):
+    def fake(_crop, **_kw):  # the tracker passes legacy=...
         k = calls["n"]
         calls["n"] += 1
         slot = k % 4
@@ -283,9 +284,9 @@ def _scripted(states_by_read: list[str]):
     return fake
 
 
-def _scripted_run(monkeypatch, seq: list[str], agree: int = 1, step_s: float = 3.0, legacy: bool = False) -> list:
+def _scripted_run(monkeypatch, seq: list[str], agree: int = 1, step_s: float = 3.0, legacy: bool | None = None) -> list:
     monkeypatch.setattr(hr, "classify_slot", _scripted(seq))
-    pt = PortraitTracker(agree=agree, legacy=legacy)
+    pt = PortraitTracker(agree=agree, legacy=legacy)  # None: the reader that ships
     out = []
     for i in range(len(seq)):
         out += pt.update(np.zeros((H, W, 3), np.uint8), int(i * step_s * S))
@@ -300,7 +301,7 @@ def test_a_teammate_hook_needs_a_downed_or_carried_portrait_before_it(monkeypatc
 
 def test_a_teammate_is_hooked_at_most_three_times_and_never_after_its_skull(monkeypatch):
     cycle = ["injured", "downed", "carried", "hooked"]
-    seq = ["healthy"] + cycle * 5 + ["dead"] * hr.DEAD_AGREE + cycle  # m21: the skull needs DEAD_AGREE reads
+    seq = ["healthy"] + cycle * 5 + ["dead"] + cycle
     out = _scripted_run(monkeypatch, seq, step_s=11.0)
     assert len(_hooks(out)) == 3
     dead = [e for e in out if isinstance(e, TrialCueObserved) and e.cue == TrialCue.SURVIVOR_SACRIFICED]
@@ -334,3 +335,73 @@ def test_gate_status_line_does_not_promise_a_model_it_cannot_build():
     line = lr.describe({"harvests": 6, "sessions": 2, "model_points": 0})[0]
     assert "one more trial" not in line and "do not agree" in line
     assert "Recognises" in lr.describe({"harvests": 6, "sessions": 2, "model_points": 40})[0]
+
+
+# --------------------------------------------------------------------------- the m21 reader, chosen explicitly
+# The tests above run the reader that SHIPS (``legacy=None``: hud_reader.PORTRAITS_M21_LIVE, today the v6 reader) on
+# the drawings they always had. The m21 reader is OFF; its behaviour on the same confusions is pinned here with
+# ``legacy=False`` and the realistic icons of tests/hud_icons.py (more: tests/test_hud_portraits_m21.py).
+def test_the_older_tests_run_the_reader_that_ships():
+    assert PortraitTracker().legacy is hr.portraits_legacy() is (not hr.PORTRAITS_M21_LIVE)
+
+
+def test_m21_the_pale_portrait_and_its_injured_form_are_no_glyph():
+    img = _noise(1)
+    _pale_face(img, 1)
+    assert classify_slot(slot_crop(img, 1), legacy=False).state == "unknown"
+    img = _noise(3)
+    _pale_face(img, 1, injured=True)
+    assert classify_slot(slot_crop(img, 1), legacy=False).state == "unknown"  # light that fits no icon is no icon
+
+
+def _m21_hooked_over_warm_then_rehooked(pt: PortraitTracker) -> list:
+    out, t = [], 0
+    for _ in range(20):
+        img = _warm_scene(7)
+        for s in (0, 2, 3):
+            _face(img, s)
+        hud_icons.ICONS["hooked"](img, *_centre(1))
+        out += pt.update(img, t)
+        t += HALF
+    for st, n in (("face", 20), ("downed", 8), ("carried", 8), ("hooked", 20)):
+        for k in range(n):
+            img = _noise(900 + k)
+            for s in (0, 2, 3):
+                _face(img, s)
+            if st == "face":
+                _face(img, 1, injured=True)
+            else:
+                hud_icons.ICONS[st](img, *_centre(1))
+            out += pt.update(img, t)
+            t += HALF
+    return out
+
+
+def test_m21_reads_the_icon_over_a_warm_scene_by_its_shape():
+    img = _warm_scene(7)
+    hud_icons.ICONS["hooked"](img, *_centre(1))
+    assert classify_slot(slot_crop(img, 1), legacy=False).state == "hooked"
+    pt = PortraitTracker(learn_refs=True, legacy=False)
+    out = _m21_hooked_over_warm_then_rehooked(pt)
+    assert len(_hooks(out)) == 1  # (its reference comes from the face that follows the icon)
+
+
+def test_m21_a_teammate_hook_comes_straight_from_the_carry(monkeypatch):
+    out = _scripted_run(monkeypatch, ["carried", "hooked"], step_s=11.0, legacy=False)
+    assert len(_hooks(out)) == 1
+    out = _scripted_run(monkeypatch, ["downed", "hooked"], step_s=11.0, legacy=False)
+    assert _hooks(out) == []
+
+
+def test_m21_a_teammate_skull_needs_dead_agree_reads(monkeypatch):
+    cycle = ["injured", "downed", "carried", "hooked"]
+    seq = ["healthy"] + cycle * 5 + ["dead"] * hr.DEAD_AGREE + cycle
+    out = _scripted_run(monkeypatch, seq, step_s=11.0, legacy=False)
+    assert len(_hooks(out)) == 3
+    dead = [e for e in out if isinstance(e, TrialCueObserved) and e.cue == TrialCue.SURVIVOR_SACRIFICED]
+    assert len(dead) == 1
+    # C2 (docs/research/2026-12-18/hud.md, "Before it is switched on"): a skull replaced by an empty slot before
+    # DEAD_AGREE reads is LOST today - 2 of 36 held-out teammate deaths. Pinned so that a fix changes it knowingly.
+    seq = ["healthy"] + cycle + ["dead"] * (hr.DEAD_AGREE - 1) + ["empty"] * 4
+    out = _scripted_run(monkeypatch, seq, step_s=11.0, legacy=False)
+    assert not [e for e in out if isinstance(e, TrialCueObserved) and e.cue == TrialCue.SURVIVOR_SACRIFICED]
