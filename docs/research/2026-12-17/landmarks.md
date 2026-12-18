@@ -8,10 +8,28 @@ the lane's scratch; the owner's folder was only read). Nothing is wired into the
 Labels: MEASURED = counted by a script; EYE = I looked at contact sheets (scratch only, never in git); READ = a document / repository
 file; GUESS = inference. No picture, descriptor or weight is in git.
 
-STATUS: in progress (this file is written as the lane goes; if it stops, the last section filled says where it was).
+STATUS: finished 2026-12-17 night. Verdict: NO-GO on every step; no learner was built (step 5 was conditional).
 
 ## 0. The answer
-(filled at the end)
+| step | what | result at 0 false, held out | bar (written before) | verdict |
+|---|---|---|---|---|
+| 1 | shared-asset filter from same-realm negatives (m18's RootSIFT / LoMa matches, MegaLoc bank of all 25 422 kept pictures) | 1-2 of 15 (one fold); the other fold never reaches 0 false; in-sample ceiling 3/31 RootSIFT, 6/31 LoMa | >= 6 of 31 held out | **NO-GO**, road closed |
+| 2 | per-realm "which map" classifier on MegaLoc, nested split by trial; clusters seen in >= 2 trials = landmarks | classifier mostly learns LIGHT / ground cover: colour statistics alone name the map for 27 of 42 held-out trials, MegaLoc 30 of 42; confident pictures are grass, fog, red vegetation (EYE) | landmarks of structures, not light | **NO-GO** |
+| 2b | distinctiveness from free negatives (no classifier) | 0 of 22 | - | **NO-GO** |
+| 3 | sighting in a held-out trial of a map with >= 2 other trials | **3 of 22** (Disturbed Ward 2/6, Pale Rose 1/3; first at 24-31 s) at 0 of 49 same-realm (trial, map) and 0 of 78 cross-realm controls; EYE: 3 of the 4 sighting pictures are generic grass / reeds / forest, one a stone wall with a sign (repeated asset or the same wall: unsure). Shuffled labels: 0/22, 0/22, 0/22 | >= 11 of 22 at <= 1 false in 30 | **NO-GO** |
+| 4 | metres | the only sighting between two placed trials is 75 m from its landmark picture's place; over 13 placed same-map trial pairs a higher MegaLoc cosine does NOT bring the two positions closer (cos 0.45-0.55: median 39-45 m, random pairing 44-45 m) | a region narrower than the control | **NO-GO** (nothing to measure; the basis does not hold) |
+| 5 | learner `landmark_sightings` | not built | steps 2-4 hold | not started |
+
+In one sentence: with 2-6 trials per map, nothing in the kept pictures lets a global descriptor - or a classifier on it - tell "this
+map's own building" from "this realm's look"; the maps of a realm differ mostly in light and ground cover, and the true cross-trial returns
+(MegaLoc cosine 0.4-0.55) sit BELOW the realm's shared assets (same-realm false pairs up to 0.73).
+
+How many maps could be scored at all: 10 maps have >= 3 trials; 6 of them have a recorded sibling map in their realm (the same-realm control
+needs one). Four maps (Underground Complex, Treatment Theatre, Mother's Dwelling, Trickster's Delusion) are the only recorded map of their realm:
+nothing to tell them from, so no landmark by construction (the brief's control) - and no same-realm control for anything found there.
+More matches per map: NOT estimable from these data. Disturbed Ward, with 5 other trials for every held-out one, is found in 2 of 6;
+Father Campbell's (3 others) in 0 of 4; the trade-off (every second extra hit costs one false same-realm trial) did not improve with
+more trials. The Learning page's forecast should NOT quote a landmark number.
 
 ## 1. Material (MEASURED unless said)
 - Kept pictures: 78 trials, 25 422 pictures, 38 maps (inventory of the copied evidence, 2026-12-17 evening). Desktop trials (1920x1080,
@@ -131,8 +149,75 @@ Hits against false trials over the whole grid (in-sample per fold, method A, `fr
 10 of 10 only at 17 false (8 of 16 same-realm pairs); fold B 1 at 0, 3 at 1, 5 at 5, 9 at 14 false. Method B: fold A 1 / 2 / 4 / 6 at
 0 / 1 / 3 / 5 false, fold B 0 / 2 / 4 / 5 at 0 / 1 / 3 / 4 false. There is no threshold region where sightings are common and
 same-realm sightings rare: every second hit costs about one false same-realm trial.
-## 4. Step 3 - held-out score
-## 5. Step 4 - what a sighting is worth in metres
+
+Controls (MEASURED): shuffled labels (map names permuted among the trials of each realm, the whole tune-then-test procedure re-run, 3
+seeds): held out 0/22, 0/22, 0/22; in-sample at 0 false fold A 1, 4 and 0 of 10 against 3 of 10 with the true labels - the true labels
+are not better than shuffled ones inside the tuning fold. Realms with one recorded map: no landmark (by construction; no negatives).
+
+## 4. Step 3 - held-out score (MEASURED, once per fold, `step2_eval.py`)
+- Sighting in a held-out trial: **3 of 22** (fold B 1/12: Pale Rose `2026-12-16_113834` at 30 s; fold A 2/10: Disturbed Ward
+  `2026-11-11_180136` at 24 s and `2026-12-16_124845` at 31 s). False: 0 of 49 same-realm (trial, map) controls (38 trials), 0 of 78 trials
+  of other realms against each fold's tables (counted per trial). The bar was a sighting in at least 11 of 22 at no more than 1 false in 30.
+- EYE (scratch `sheets/hits_masked.jpg`, sighting next to the landmark picture it matched): Pale Rose = reeds against reeds; Disturbed Ward
+  t 102 = tall grass against tall grass by a brick ruin; `124845` t 31 = forest against a generator; `180136` t 24 = a low stone wall with a
+  yellow sign against a similar wall (Disturbed Ward has many such walls: the same wall or a repeated asset, unsure). None is a main building.
+- The only sighting between two trials the owner placed (`180136` t 102 against `2026-12-14_201801` t 12, both old rigid placements):
+  the two positions are 75 m apart.
+
+## 5. Step 4 - what a picture match is worth in metres (MEASURED, `step4_positions.py`, `step4_pairs.py`)
+With 3 sightings there is no landmark to place. The question underneath it - does a stronger cross-trial picture match mean the player
+stood closer to the same spot? - can be asked of every picture: for 13 pairs of placed trials of one map (32 placed trials; positions from
+`route_solve` with the owner's keyframes where there are any, else the old rigid hand placement), each picture of trial A against its best
+MegaLoc match in trial B, the distance between the two placed positions; control: the same pictures paired with a random picture of B.
+
+| best cosine | pictures | median distance | share < 10 m | random pairing: median, share < 10 m |
+|---|---|---|---|---|
+| < 0.30 | 2430 | 38 m | 0.05 | 44 m, 0.03 |
+| 0.30-0.40 | 1652 | 45 m | 0.05 | 50 m, 0.04 |
+| 0.40-0.45 | 385 | 43 m | 0.07 | 49 m, 0.05 |
+| 0.45-0.50 | 101 | 39 m | 0.03 | 44 m, 0.04 |
+| 0.50-0.55 | 20 | 45 m | 0.00 | 45 m, 0.05 |
+| 0.55-0.60 | 7 | 9 m | 0.57 | 39 m, 0.14 |
+| >= 0.60 | 6 | 46 m | 0.33 | 52 m, 0.00 |
+
+Up to a cosine of 0.55 the best match is barely nearer than a random picture (38-45 m against 44-50 m); 13 pictures in 4 601 lie above.
+The one pair placed with keyframes on both sides (Freddy Fazbear's `2026-12-15_212701` x `2026-12-16_103224`): the top 5 % of matches are
+58 m apart in the median, all matches 32 m, random 54 m. Caveat: 11 of the 13 pairs rest on rigid hand placements that the M14 note found
+agreeing at chance on 3 of 5 maps, and the keyframes were set with the program's route in view; a wrong placement blurs a true effect,
+it cannot make one. The maps' `main building` boxes were not used (nothing to compare).
+
 ## 6. Step 5 - the learner
+Not built: its condition (steps 2-4 hold) failed. Nothing was added to `src/`. What a later attempt would need, so it is written down:
+- A learner `learning/learners/landmark_sightings.py`, `LEARNERS = []` pinned by a test, the descriptor net through `nets.open_net`
+  (MegaLoc exported to ONNX: MIT code and weights tag, card with sha256 `d4f9f2bc...` of the source file; the export is not made).
+- Before any sighting may steer the localizer, a false-LOCKED bench row: sightings fed as a soft region constraint into the solver on the
+  placed trials AND on the same-realm sibling maps' trials (a sighting there must not lock anything), counted in wrong RUNS on sessions
+  not used to choose the thresholds, against a control of the same number of sightings at random times.
+
 ## 7. Not verified / limits
+- Sample: 22 eligible held-out trials on 6 maps, two realm folds of very different make-up (fold A is Crotus Prenn's 10 trials). A
+  method that finds 3 of 22 could be a method that finds 20 % - or chance; the shuffled controls found 0 held out, 0-4 of 10 in-sample.
+- One descriptor family (MegaLoc, DINOv2-based, 322x322 square resize of a 16:9 picture: the picture is squeezed). DINOv2 tokens with
+  patch-level matching, or a model fine-tuned on our own same-map / same-realm pairs, were not tried: the measured cosines say global
+  similarity is dominated by light and ground cover, which a fine-tune on 2-6 trials per map would learn first (GUESS).
+- The kept pictures are 1 a second while walking, 1 per 4 s standing; the slowest-camera frame of each second. A building passed quickly
+  may be in no picture of a trial (not measured).
+- Positions (step 4) rest mostly on rigid hand placements of unknown quality; no blind keyframes exist.
+- Grids were widened downward once after the first grid (s, s2 >= 0.5) gave 0 for both methods held out; the widened grid's thresholds
+  were still chosen on the other fold only.
+
 ## 8. What the owner would have to do
+Nothing for this road: more trials of the same maps would not change the measured picture (the light separates the maps, the returns
+are weaker than the realm's shared assets). The next road that the data allows is the outlook's proposal 6: the PLAYER says "this still
+shows the main building" (yes / no on stills the program picks, after the trial, on the Routes page). Each yes is a positive example of a
+building no model could find alone, placed in metres by the route at that time; with 3-5 such answers on one map, a same-realm-controlled
+detector of THAT building can be trained and tested. Maps to start with, because they have the most trials and a recorded sibling for
+the control: Disturbed Ward (6) and Father Campbell's Chapel (4), then Freddy Fazbear's (3; its pizzeria inside is the one structure the
+classifier picked out by eye).
+
+## 9. Scripts (research only, `docs/research/2026-12-17/landmarks/`; not shipped, not wired)
+Set `DBM_SCRATCH` to the lanes' scratchpad; a venv with torch, safetensors, scikit-learn, opencv; the MegaLoc clone of m18 and the weights
+under `models/megaloc`. Every script runs below normal priority with two threads and stops when the game starts. Order: `inventory` ->
+`extract` (GPU, 15 min) -> `step1_frames`, `step1_mega` (step 1) -> `step2_cache masked|bands|colour [seed]` -> `gram masked` ->
+`diag`, `step2_eval`, `step2_knn`, `frontier`, `hits`, `sheet_conf` / `sheets` (EYE, scratch) -> `step4_positions` (repository
+interpreter, on a COPY of the knowledge folder) -> `step4_pairs`.
