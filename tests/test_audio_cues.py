@@ -867,3 +867,20 @@ def test_a_replay_counts_as_the_games_own_sound_only_when_its_recording_says_so(
     meta["media"] = {"audio_source": "device"}
     (d / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
     assert ReplayAudioSource(d, tb).game_audio is False
+
+
+def test_a_judgement_applies_only_to_setups_that_recorded_the_machine():
+    """N4: a key that recorded the volume alone agrees with every machine at that volume - it publishes nowhere."""
+    judged = {"published": True, "threshold": 1.0}
+    poor = {"setups": {cuelib.setup_key({"MainVolume": "60"}): judged}}
+    assert cuelib.setup_entry(poor, LAPTOP) is None
+    assert cuelib.setup_entry(poor, {"MainVolume": "60"}) is None
+    no_res = {"setups": {cuelib.setup_key({"MainVolume": "60", "UseHeadphones": "true"}): judged}}
+    assert cuelib.setup_entry(no_res, LAPTOP) is None
+    machine = {k: LAPTOP[k] for k in ("ResolutionSizeX", "ResolutionSizeY", "MainVolume")}
+    full = {"setups": {cuelib.setup_key(machine): judged, **poor["setups"]}}
+    assert cuelib.setup_entry(full, LAPTOP) == (cuelib.setup_key(machine), judged)  # pools into the live key
+    assert cuelib.setup_entry({"setups": {cuelib.setup_key(LAPTOP): judged}}, LAPTOP) == (
+        cuelib.setup_key(LAPTOP),
+        judged,
+    )

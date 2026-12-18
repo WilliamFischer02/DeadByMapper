@@ -753,16 +753,25 @@ def setup_label(fields: dict[str, str]) -> str:
     return ", ".join(parts) or "unknown setup"
 
 
+# A judged key applies to a machine only if it recorded WHICH machine (review of m20, N4): a key with the volume alone
+# agrees with every machine at that volume, and a cue is published per setup it was measured on.
+MACHINE_FIELDS = ("ResolutionSizeX", "ResolutionSizeY")
+
+
 def setup_entry(cue_meta: dict[str, Any], live: dict[str, str]) -> tuple[str, dict[str, Any]] | None:
     """The judgement of one cue that holds for the live setup: its own key, else the fullest judged key that pools
-    INTO it (recorded less, agrees on all it recorded). None: this setup was never judged - nothing is published."""
+    INTO it (recorded less, agrees on all it recorded) - only keys that recorded the machine (``MACHINE_FIELDS``).
+    None: this setup was never judged - nothing is published."""
     setups = cue_meta.get("setups")
     if not isinstance(setups, dict) or not live:
         return None
+    usable = {
+        k: v for k, v in setups.items() if isinstance(v, dict) and all(f in setup_fields(k) for f in MACHINE_FIELDS)
+    }
     key = setup_key(live)
-    if isinstance(setups.get(key), dict):
-        return key, setups[key]
-    poorer = [k for k in setups if isinstance(setups[k], dict) and pools_into(setup_fields(k), live)]
+    if key in usable:
+        return key, usable[key]
+    poorer = [k for k in usable if pools_into(setup_fields(k), live)]
     if not poorer:
         return None
     best = max(poorer, key=lambda k: (len(setup_fields(k)), k))
