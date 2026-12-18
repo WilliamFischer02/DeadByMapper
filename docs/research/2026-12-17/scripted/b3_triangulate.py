@@ -1,4 +1,5 @@
-"""B3: from accepted switch icons to points (MEASURED). Research only.
+"""B3: from accepted switch icons to points (MEASURED). Research only. Parameters FROZEN 2026-12-17 after the development
+trials, before any held-out scan was read.
 
     uv run python b3_triangulate.py <scan dir> [--json out.json] [--shuffle N]
 
@@ -117,6 +118,9 @@ def two_gates(R: np.ndarray) -> list[dict]:
         p, med = refine(R[mine], (X[i], Y[i]))
         Rm = R[mine]
         mine2 = free & (np.abs(ray_err(p[0], p[1], R)) < TOL_DEG)
+        if mine2.sum() < 2:
+            free &= ~mine
+            continue
         Rm = R[mine2]
         org = Rm[:, :2]
         base = float(np.max(np.hypot(org[:, 0, None] - org[None, :, 0], org[:, 1, None] - org[None, :, 1])))
@@ -162,12 +166,15 @@ def analyse(d: dict, shuffle: int = 0, rng=None) -> dict:
     res["points"] = pts
     stops = [s for s in it.get("stops", []) if s.get("what") == "exit_gate" and P is not None and s["t0_s"] >= P]
     res["stops"] = [(s["t0_s"], s["x"], s["y"]) for s in stops]
+    def dmin(ps: list[dict]) -> float:
+        return min(math.hypot(p["x"] - s0["x"], p["y"] - s0["y"]) for p in ps for s0 in stops)
+
     if stops and pts:
         s0 = stops[0]
         rep = [p for p in pts if p["reported"]]
-        res["d_stop_all"] = min(math.hypot(p["x"] - s0["x"], p["y"] - s0["y"]) for p in pts)
+        res["d_stop_all"] = dmin(pts)
         if rep:
-            res["d_stop"] = min(math.hypot(p["x"] - s0["x"], p["y"] - s0["y"]) for p in rep)
+            res["d_stop"] = dmin(rep)
         if shuffle and P is not None:
             R = rays_from(icons_in_gate(d, P, P + GATE_S), t, x, y, h, d["hfov"])
             ds = []
@@ -178,15 +185,38 @@ def analyse(d: dict, shuffle: int = 0, rng=None) -> dict:
                 Rs[:, 2] += rng.permutation(az)
                 q = [p for p in two_gates(Rs) if p["reported"]]
                 if q:
-                    ds.append(min(math.hypot(p["x"] - s0["x"], p["y"] - s0["y"]) for p in q))
+                    ds.append(dmin(q))
             res["shuffled"] = {"n_with_point": len(ds), "runs": shuffle, "median": float(np.median(ds)) if ds else None}
+    if P is not None and PLACED and res["key"] in PLACED:
+        pl = PLACED[res["key"]]
+        if pl.heading is not None and len(pl.anchors) >= MIN_PLAYER_POINTS:
+            R = rays_from(icons_in_gate(d, P, P + GATE_S), pl.t, pl.x, pl.y, pl.heading, d["hfov"])
+            mp = two_gates(R)
+            from deadbymapper.localization.truth_ledger import distance_to_outline
+
+            gates = [(a[2], a[3]) for a in pl.anchors if a[1] == "exit_gate"]
+            res["map_points"] = [
+                {**q, "d_wall": distance_to_outline(q["x"], q["y"], pl.outline) if len(pl.outline) else None,
+                 "d_pin": min((math.hypot(q["x"] - gx, q["y"] - gy) for gx, gy in gates), default=None)}
+                for q in mp
+            ]  # fmt: skip
+            res["player_points"] = len(pl.anchors)
+            res["gate_pins"] = len(gates)
     return res
+
+
+PLACED: dict = {}
+MIN_PLAYER_POINTS = 3  # older whole-route placements (no keyframes) were made at other turn rates: not used
 
 
 def main() -> int:
     src = Path(sys.argv[1])
     shuffle = int(sys.argv[sys.argv.index("--shuffle") + 1]) if "--shuffle" in sys.argv else 0
     rng = np.random.default_rng(0)
+    if "--placed" in sys.argv:
+        import placed
+
+        PLACED.update(placed.placed_trials())
     out = []
     for p in sorted(src.glob("*.json")):
         d = json.loads(p.read_text(encoding="utf-8"))
@@ -203,6 +233,16 @@ def main() -> int:
                      f"{(r.get('shuffled') or {}).get('n_with_point', '-')}/{(r.get('shuffled') or {}).get('runs', '-')}"])
     print(common.md_table(["trial", "map", "icons in gate", "points (R = reported)", "gate stop t", "d stop (reported)",
                            "d stop (any)", "shuffled median", "shuffled runs w/ point"], rows))  # fmt: skip
+    mrows = []
+    for r in out:
+        for q in r.get("map_points", []):
+            mrows.append([r["key"], (r["map_id"] or "")[:22], r.get("player_points"), r.get("gate_pins"),
+                          "R" if q["reported"] else "-", q["n"], round(q["range"]), q["d_wall"] if q["d_wall"] is not None
+                          else float("nan"), q["d_pin"] if q["d_pin"] is not None else float("nan")])  # fmt: skip
+    if mrows:
+        print()
+        print(common.md_table(["trial", "map", "player points", "gate pins", "reported", "rays", "range m",
+                               "point to outline m", "point to nearest gate pin m"], mrows))  # fmt: skip
     if "--json" in sys.argv:
         Path(sys.argv[sys.argv.index("--json") + 1]).write_text(json.dumps(out, indent=1), encoding="utf-8")
     return 0
