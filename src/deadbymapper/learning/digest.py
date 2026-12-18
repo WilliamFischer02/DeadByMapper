@@ -751,10 +751,11 @@ def _sweep_thinned(store: KnowledgeStore, learner: str) -> None:
 
 def thin_pictures(store: KnowledgeStore, keep_gb: float, root: Path | None = None) -> list[str]:
     """Bring the extracted data under ``keep_gb`` by dropping picture sets - the only large part that repeats itself:
-    those of rejected trials first, then always the oldest set of the map that has most of them, never below
-    ``MIN_PICTURE_SETS`` per map. Numbers, routes, labels and knowledge are never touched, so with few trials per map
-    the total may stay above the limit (logged).
+    those of rejected trials first, then always the oldest set of the map that has most of them (a set with a picture
+    the player named as a building last), never below ``MIN_PICTURE_SETS`` per map. Numbers, routes, labels and
+    knowledge are never touched, so with few trials per map the total may stay above the limit (logged).
     Returns the files dropped (``<session>/<file>``)."""
+    from . import sights
     from .learners.trial_pictures import NAME
 
     _sweep_thinned(store, NAME)
@@ -764,15 +765,20 @@ def thin_pictures(store: KnowledgeStore, keep_gb: float, root: Path | None = Non
     sets: dict[str, list[tuple[str, str, int]]] = {}
     unwanted: list[tuple[str, str, int]] = []
     sieve = rejected.Sieve(store)
+    # sets with a picture the player said shows the main building or the shack (learning/sights.py) go last
+    worth = sights.building_trials(store)
+    named: set[tuple[str, str]] = set()
     for e in store.evidence(NAME, rejected=True):
         if e.get("file"):
             entry = (str(e["_session"]), str(e["file"]), int(e.get("bytes", 0)))
             if sieve.drops(entry[0], e):
                 unwanted.append(entry)
                 continue
+            if (entry[0], int(e.get("trial", -1))) in worth:
+                named.add(entry[:2])
             sets.setdefault(str(e.get("map_id") or ""), []).append(entry)
     for s in sets.values():
-        s.sort()
+        s.sort(key=lambda entry: (entry[:2] in named, entry))
     dropped: list[str] = []
     while over > 0 and (unwanted or sets):
         if unwanted:
