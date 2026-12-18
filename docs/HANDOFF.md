@@ -41,7 +41,11 @@ what's next, what we need from the user. Details go in DECISIONS.md, ROADMAP.md 
 and five sections. Removed 2026-12-18 01:36 with the owner's OK and the app closed (`scratchpad/lead/remove_test_session.py`: backup, ledger first, then disk; the five sections were owed and rebuilt by the app's next start). Rules since: test files only inside `tests/`; the game check is a GATE at the start of a command, never a line printed next to it.
 **Next (in order):**
 1. Owner's eyes on M20: Sights card, the Learning card's sound line ("in use on <setup>"), a quit with an unsaved route. (ui / lead)
-2. `m21/hud` (running at hand-over): a carried teammate's icon read as hooked (19 of 174 spans), the player's own hook missed (3 of 30 control frames) - fix forward, no `trial_timeline` bump without the bill. (vision)
+2. `m21/hud` is merged OFF (after the install: the exe `645ff0f` does not contain it): a portrait reader that tells carried from hooked and sees the own hook. Held-out half (39 trials, eye truth, one rater),
+   hook RUNS on the laptop: teammates 15 false / 15 missed -> 0 / 1, own 10 missed of 67 -> 0 (cause: the portrait's pie edge joins the carried figure; the own red ring passes the skin test). OFF because one rule
+   written first fails under its strict reading (a teammate's "carried" per read 17/17 -> 16/17) and 2 of 36 teammate deaths are missed (v6: 0). Next: fix the death rule on the development half, then score ONCE on
+   matches recorded after 2026-12-18 (the held-out half is used up) and switch on `pipeline.PORTRAITS_M21_LIVE` + `trial_timeline.PORTRAITS_M21_FROM` (no version bump: old digests are bit-identical; a full re-read
+   would cost about 2.8 h). The fair-play reviewer has not read this diff: before it is switched on. Latent in `match_model`: the HUD cue de-duplication key has no slot (two teammates hooked within 4 s count once). (vision / lead)
 3. Score gate-aura reader v2 ONCE when a power window with the player healthy / injured exists (`docs/research/2026-12-17/scripted/b5_v2_score.py`; session copies in `scratchpad/m20/scripted/recs`). (vision)
 4. A field of view that does not depend on scene distance: a mouse-counted turn that CLOSES in an open place gives degrees; pixel shift of far points per count gives the focal length. Both homography and flow read WIDER
    for near scenery (gain D / (D + r)) - so the laptop's true value may be nearer its ini 87 than 96 (a GUESS; nobody measured). (vision / localization)
