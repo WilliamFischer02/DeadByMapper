@@ -426,6 +426,8 @@ quit, tell me the folder name." Recordings land in `%LOCALAPPDATA%\DeadByMapper\
 - A learner that reads something the player edits has an `input_stamp` (only it, only that session, becomes due). Taking it off the
   record must mark its section owed in the same ledger write: with the input gone the session is never pending again.
 - A check that finds a third of the losses may say what it saw, never that all is well.
+- Maps of one realm differ mostly in LIGHT and ground cover: a classifier "which map is this picture from" is right 30 of 42 times, and colour statistics
+  alone 27 of 42. Anything that recognises a place needs a control that sees only colour, besides the same-realm one (docs/research/2026-12-17/landmarks.md).
 - The picture's turn (`camera_motion`) is no second compass: its gain follows the distance of the scenery (0.38-0.94), it misses three flicks of four and
   running without the mouse reads as turning. Good for "the camera stood still" and ratios inside ONE trial; not for a rate, a heading or a distance
   (docs/research/2026-12-17/odometry.md). Across 11 carries pinned on both sides the heading jumped by a median of 84 deg: after a carry the heading is unknown.
