@@ -114,6 +114,29 @@ def test_a_failing_aggregate_stays_owed_a_bounded_number_of_times_and_never_coun
     assert "bright" not in dg.aggregates_owed(store) and dg.aggregate_failures(store) == {}
 
 
+def test_the_learning_card_says_which_section_failed_and_owed_only_passes_do_not_retry_it(tmp_path):
+    """The service: the health line names the section and its tries; a pass with no new session does not run the
+    failing section again every few seconds (only a session's digest retries it)."""
+    from deadbymapper.core.bus import EventBus
+    from deadbymapper.core.clock import ManualClock
+    from deadbymapper.learning.service import LearnService
+
+    store, root, ln = KnowledgeStore(tmp_path / "know"), tmp_path / "rec", CountingLearner()
+    ln.aggregate = lambda *_a: (_ for _ in ()).throw(ValueError("no"))  # type: ignore[method-assign]
+    make_session(root, "2026-01-01_000000")
+    svc = LearnService(EventBus(synchronous=True), ManualClock(), store=store, learners=[ln], root=root)
+    assert svc.step() is True
+    assert svc.health == "degraded"
+    assert svc._section_trouble(dg.DigestReport(session="", failed_aggregates={"bright": "x"})) == (
+        f"bright could not be rebuilt (1 of {dg.MAX_AGGREGATE_TRIES} tries, tried again after the next trial)"
+    )
+    assert "bright" in dg.aggregates_owed(store) and svc._owed() == []  # owed, but not retried without a session
+    assert svc.step() is False and dg.aggregate_failures(store)["bright"]["tries"] == 1
+    make_session(root, "2026-01-02_000000")
+    # a new session tries it again; its new evidence restarts the count (the section may be fixable now)
+    assert svc.step() is True and dg.aggregate_failures(store)["bright"]["tries"] == 1 and svc.health == "degraded"
+
+
 @pytest.mark.parametrize("how", ["stopped", "ended"])
 def test_a_digest_stopped_or_ended_after_a_failing_aggregate_is_finished_by_the_next_one(tmp_path, how):
     """The new branch (a failed aggregate stays owed): stopped after it, or ended in the next aggregate. A clean digest

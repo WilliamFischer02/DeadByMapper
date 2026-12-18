@@ -117,3 +117,73 @@ cProfile of single extracts on 2026-12-15_192747 (`profile_one.py`; cProfile inf
    owner's 80 session names (a mirror folder of empty files) + a copy of their knowledge: `pending_sessions` 180-250 ms
    with 81 ledger + 79 `rejected.json` reads -> 50-65 ms with 1 + 1 (the rest: `leg_review`'s input stamp reads two label
    files per session, and ~1000 `stat` calls). `prune_media`, `compress_pruned_events` and `empty_sessions` use it too.
+
+### Where the rest goes, and what would change outputs (NOT done; for the lead)
+- **audio_cues aggregate, 219 s wall / 206 s CPU** (cProfile, copy, 3081 evidence items): `fit_cue_model` x 390 = 145 s
+  of it, inside five leave-one-session-out `evaluate_cue` runs (139 s); `_load` 58 s (2983 file opens = 29 s: one
+  `np.fromfile` per snippet sidecar, then `band_power` FFT 19 s - the log-band features of every snippet are computed
+  again at every aggregate); `_lda_from_stats` 37 s; `np.median` 1.27 M calls 34 s. Identical-output candidates for
+  the audio lane (its files, not touched here): cache each snippet's `log_bands` by (sidecar, mtime) in the evidence
+  folder (about 45 s of 219, MEASURED share); fold-wise sufficient statistics instead of refitting per fold (needs
+  the lane to check that the float sums are bit-identical - summation order changes the last bits, so probably NOT
+  bit-identical; an output-changing speed-up then: no re-digest bill, the section is rebuilt on the next aggregate
+  anyway). GUESS: 3-4x on this aggregate with both.
+- **One decode for several learners**: trial_timeline, mouse_yaw, camera_motion and trial_pictures decode the same
+  trial four times (MEASURED decode share 9-13 s each on a 7-minute laptop trial). Sharing frames needs the learners
+  to run together (a frame fan-out in the digest, or one learner that writes three evidence files), which changes the
+  learner contract (`requires` / `uses`, checkpoints, versions per learner) - not an identical-output change I could
+  make safely in the time. Gain GUESS: 25-35 s a session on the laptop.
+- **`analysis_gray` resize** (trial_timeline, 10 s of 77): an INTER_AREA shrink of the whole 1280-wide frame to
+  `ANALYSIS_H` per frame. A cheaper interpolation changes pixels -> screen states could differ: output-changing, a
+  `trial_timeline` re-digest bill of 5-10 min per session (CLAUDE.md) - not worth it for ~10 %.
+- **Parsing events** (`from_record`, 3.6-4.1 s per learner per session, typed coercion via `typing.get_args`): each
+  of trial_timeline / mouse_yaw / ... parses the whole `events.jsonl` again. A per-session cache of the parsed list in
+  the digest would save ~3 s x 4 learners; identical output, but held in memory (65 k events ~ 100 MB of objects
+  GUESS) - left for later.
+- Thinning PoseEstimate when compressing (section 1, proposal b) would also cut parsing for every reader.
+
+### Comparison: identical output (MEASURED)
+- Per learner, one session (2026-12-15_192747), `extract` with `READ_THROUGH = 0` (old behaviour) vs 12: items JSON
+  (without the two timing fields `seconds`, `ms_per_frame` of trial_timeline's evaluation item) and every sidecar
+  (npz arrays, zip members, other files by hash) byte-identical for trial_timeline, mouse_yaw, camera_motion,
+  gate_appearance (`scripts/one_items.py`). CPU: trial_timeline 96.9 -> 69.1 s, mouse_yaw 48.5 -> 42.8 s,
+  camera_motion 33.6 -> 33.0 s (the last reads every frame: no seeks to save). Wall changed less (machine shared with
+  the owner's running app).
+- Whole digest of the three sessions on a fresh copy: see the run B row below.
+- Test: `test_thinned_and_skipping_reads_give_the_same_frames_as_reading_every_frame` (both settings, thinned at two
+  rates, backwards / forwards / long jumps).
+
+## 3. Loose ends of the rejection feature (review of M19), commit `2b85d4c` (+ the service test after it)
+**(a) The app's rebuild of one map now counts, and the app still never writes the ledger.** Each section carries
+`_meta.rejected`: the rejections its build left out. The worker writes it with every aggregate; the app's
+`relearn_map` (after `reject_trial`) computes the map entry first, then re-reads `map_layout.json` STRICTLY and
+claims the new rejection list only if the section's own list equals the one before the toggle (compare-and-set in the
+same document it writes: the claim and the content can never disagree). `rejected.owed()` reads each section's
+`_meta.rejected` (cached by mtime and size) instead of only `rejected_applied.json`; the note is still written for
+older builds. So after a rejection the worker no longer rebuilds all of map_layout (~9-11 s MEASURED above).
+*Race left, said plainly:* (1) the worker aggregate of map_layout that read its inputs before the rejection and writes
+after the app: its `_meta.rejected` is the old list, so the rejection is owed again and rebuilt - correct, just not
+saved. (2) PRE-EXISTING and the same for placing a route: a worker map_layout aggregate that read the labels before
+a placement and writes after the app's `relearn_map` overwrites the app's rebuilt map with one made without the new
+placement, and NOTHING marks it owed (the placement has no stamp in the section). It heals at the next map_layout
+aggregate (next digested session). Window: the length of one map_layout aggregate (~9 s) at the moment the player
+clicks. Fix proposal for the lead: a placement / rejection counter in `labels` that the section's `_meta` echoes,
+owed when they differ (the same CAS). Not built.
+(3) The app's write itself can lose another map's update by the worker only in the milliseconds between its strict
+read and its replace (both sides replace whole documents).
+
+**(b) An aggregate that raises stays owed, a bounded number of times.** `MAX_AGGREGATE_TRIES = 3` per section and per
+evidence state: ledger `aggregate_failed: {name: {tries, error}}`; failures are not noted as applied and stay in
+`aggregate_pending`; new evidence of that learner restarts the count at 1; a successful build clears it. The service
+does not retry a failed section in owed-only passes (no new session), so a broken learner costs one try per new
+session at most. Learning card: health "degraded: <section> could not be rebuilt (n of 3 tries, tried again after
+the next trial / waits for new trials) (logs/digest.log)". The test that pinned the old behaviour was replaced;
+new: bounded tries, stopped / ended after a failing aggregate then a clean digest, the service wording.
+
+**(c) `kept_entry` trials count**: the map entry kept after a failed rebuild now counts the trials the build used
+(the rejected trial left out). Test.
+
+**(d) Numbering of `trial` items**: `sessions` numbered trials by their position, `Sieve.drops` by the timeline's
+`index`. MEASURED on a copy of the owner's evidence: 79 sessions with trials, 78 agree, 1 differs
+(2026-11-10_155540: no timeline trial at all, the learner's fallback; no tracks, nothing to reject there). Fixed
+forward: `sessions` now uses the timeline's `index` (no version bump: the owner's evidence already agrees). Test.
