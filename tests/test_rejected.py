@@ -372,6 +372,45 @@ from test_ui_routes_playback import (  # noqa: E402
 )
 
 
+def test_a_refresh_that_began_before_a_click_never_puts_the_old_list_back(tmp_path, monkeypatch):
+    """Seen once in a full run: the page test clicked Reject while a refresh was reading the list; the refresh finished
+    last and the page showed the trial as not rejected, with nothing left to correct it."""
+    import threading
+    from types import SimpleNamespace
+
+    from deadbymapper.learning import placement
+    from deadbymapper.ui.views import routes as rv
+
+    job = rv.RoutesJob(KnowledgeStore(tmp_path / "know"), None)
+    state, slow, reading = {"rejected": False}, threading.Event(), threading.Event()
+
+    def listing(*_a: Any, **_kw: Any) -> list[Any]:
+        seen = state["rejected"]
+        if threading.current_thread().name == "refresh":
+            reading.set()
+            assert slow.wait(10)  # the refresh read the old state and is held up
+        return [SimpleNamespace(map_id="", rejected=seen)]
+
+    monkeypatch.setattr(placement, "trial_routes", listing)
+    monkeypatch.setattr(rv, "route_view", lambda r, _m: {"state": "waiting", "rejected": r.rejected})
+    monkeypatch.setattr(rv.RoutesJob, "_reviews", lambda self, r: {})
+    monkeypatch.setattr(rv.RoutesJob, "_map", lambda self, _id: None)
+    monkeypatch.setattr(rv, "map_progress", lambda _section: [])
+    assert job.begin(is_action=False)
+    refresh = threading.Thread(target=job.run, args=(None,), name="refresh")
+    refresh.start()
+    assert reading.wait(10)
+    assert job.begin(is_action=True)
+    job.run(lambda: state.update(rejected=True))  # the click: written, then read
+    assert job.take()["items"][0]["rejected"] is True
+    slow.set()
+    refresh.join(10)
+    assert job.take() is None and job.saving is False  # the old reading is dropped, nothing is left busy
+    assert job.begin(is_action=False)  # and a later refresh is shown again
+    job.run(None)
+    assert job.take()["items"][0]["rejected"] is True
+
+
 @pytest.mark.gui
 def test_rejecting_on_the_page_and_taking_it_back(qt, live, monkeypatch):  # noqa: F811
     from PySide6.QtCore import Q_ARG, QMetaObject, QObject, QUrl

@@ -64,6 +64,8 @@ class RoutesJob:
         self._saves: list[tuple[str, bool]] = []  # (route key, written) of finished saves, for the bridge to take
         self._seq = 0  # saves in the order they were asked for ...
         self._written: dict[str, int] = {}  # ... and the newest written per route: an older one never lands after it
+        self._reads = 0  # every reading of the list takes a number ...
+        self._shown = 0  # ... and an older reading never replaces a newer one (see ``run``)
 
     def next_seq(self) -> int:
         self._seq += 1
@@ -135,6 +137,12 @@ class RoutesJob:
             if key:
                 with self._lock:
                     self._saves.append((key, written))
+        # A plain refresh that began BEFORE an action wrote can finish AFTER the action's own reading: it would put the
+        # old list back ("Reject" clicked, saved, and the page says it is not rejected). Readings are numbered when
+        # they begin - after this job's own write - and only a newer one is handed to the page.
+        with self._lock:
+            self._reads += 1
+            reading = self._reads
         try:
             from ...learning import placement
 
@@ -155,7 +163,8 @@ class RoutesJob:
             log.exception("could not list the trial routes")
             result = {"state": "error", "items": [], "waiting": 0, "detail": "Could not read the recorded trials."}
         with self._lock:
-            self._result = result
+            if reading > self._shown:
+                self._result, self._shown = result, reading
             self._busy = False
             if action is not None:
                 self._acting = max(0, self._acting - 1)
