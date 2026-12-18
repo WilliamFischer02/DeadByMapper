@@ -15,6 +15,46 @@ what's next, what we need from the user. Details go in DECISIONS.md, ROADMAP.md 
 
 ---
 
+## 2026-12-18 (night) - M20 + M21 - sound cues go live on the laptop, smaller data, a quit that cannot hang; five research roads closed honestly
+**State:** tests 2268 passed / 2 skipped on `645ff0f` · ruff clean · bench unchanged (nothing in `localization/` moved) · installed on the laptop: `645ff0f` (app and background recorder, 2026-12-18 01:37; settings unchanged).
+**Changed:**
+- **Sound** (`audio/cue_folds.py` new, `learners/audio_cues.py` v4, `audio/cues.py`, `audio/learned.py`, `audio/pipeline.py`, `audio/heartbeat.py`): every cue is judged per SETUP (resolution, volume, headphones) on whole held-out
+  trials. Laptop: **gates powered 32/32 (0.09 false per trial-hour), gate opened 23/31 (0), hook 61 % (2.9) are PUBLISHED**; generator (13 %) and sacrifice (30 %) withheld; the desktop publishes nothing (hook needs about one
+  more trial-hour); an unknown setup gets nothing. Live `CueDetector` on 8 held-out sessions: gates 4/4, gate opened 3/4, 0 false; hook 21/49 with 9 false (would not pass alone - its margin is thin: 84.0 % against 80 %).
+  What a published cue changes TODAY: gates powered sets the model's gates powered / generators 0 only while the HUD counter is unread; gate opened and hook add a `CueView` that no QML draws. Review fixes: cues and the
+  presence model only from blocks that are the game's own sound (`pipeline.game_taps`; a replay only when its meta says process loopback); the aggregate judges the newest 15 trial-hours per setup, one trial in memory
+  (709 -> 438 MB today); the published threshold is never below a fold's; only keys with a resolution publish. Bill: 6.7 min re-extraction for 79 sessions, aggregate 32-58 s.
+- **Core** (`recording/`, `learning/digest.py`, `service.py`, `worker.py`, `lock.py` new, `labels.py`, `rejected.py`): events of digested sessions are gzip-compressed (189 -> 20.7 MB on 9 sessions; ONE WAY: builds before M20
+  cannot read them), sequential read-through for dense frame reads, `PassView` (one ledger + listing read per pass). `forget_session` + `tools/learn.py forget <session> [--apply]` (plain id only, every delete checked,
+  ledger first); ONE lock `run/digest.running` held by the worker, forget, the tool's digest / rebuild / prune / tidy and the service's housekeeping; a placement made while map_layout rebuilds is owed again
+  (`placed_rev.json`).
+- **Quit** (`ui/`, `core/hang_watch.py`): no window may refuse a close once `bridge.quitting`; a quit that hangs leaves every thread's stack in `logs/faulthandler*.log` and is ended after a bound.
+- **Sights** ("Help it learn this map": main building / shack / neither / can't tell on kept pictures; `learning/sights.py`, `ui/views/sights.py`, `SightsCard.qml`): answers are stored, nothing learns from them yet.
+- **Model contract** `deadbymapper.nets` (ONNX, licence + SHA-256 gate, never downloads; `tools/install_net.py`). Nothing is shipped: `onnxruntime` is not in the exe.
+- **Tests never get the player's folder**: `config.paths.user_dir()` raises under pytest without `DBM_USER_DIR`; two tests that undid ALL patches mid-test (and with them the isolation) are fixed.
+- **UNREGISTERED learners merged for later:** `object_sightings` (generator detector), `picture_fov`.
+- **Research, all with stop rules written first** (`docs/research/2026-12-17/`, `2026-12-18/`): image matchers NO-GO (MegaLoc as a ranking at most), picture odometry NO-GO, landmarks NO-GO, generator detector right about
+  WHAT (89-94 % of boxes) and useless for WHERE (rays hit pins 39 % against 41 % for another trial's), the picture's field of view known to about +-4 deg only ("96.1" withdrawn), gate-switch auras v2 unscored (no held-out
+  power window with the player on their feet), a hooked teammate's aura as a compass NO-GO at step 0, decode-once NO-GO (9-18 %).
+**Verified on hardware:** none of M20 in a real match. Packaged checks on the built exe (throw-away folders): smoke test exit 0, 277 MB; recorder hand-over 3 of 3; a rejected trial's sections rebuilt in 21 s, once; the packaged worker re-extracted a copied match's sound as v4 (`trial_000.npy`) and rebuilt the section; quit through `quit.request` exit 0 each time, no error in any log.
+**Incident (2026-12-17 20:50):** a lane ran a debugging test file from its scratch folder -> no conftest -> `App("live")` on the owner's REAL folder: a drawn "Test Arena" session `2026-12-01_120000` in recordings, evidence, ledger
+and five sections. Removed 2026-12-18 01:36 with the owner's OK and the app closed (`scratchpad/lead/remove_test_session.py`: backup, ledger first, then disk; the five sections were owed and rebuilt by the app's next start). Rules since: test files only inside `tests/`; the game check is a GATE at the start of a command, never a line printed next to it.
+**Next (in order):**
+1. Owner's eyes on M20: Sights card, the Learning card's sound line ("in use on <setup>"), a quit with an unsaved route. (ui / lead)
+2. `m21/hud` (running at hand-over): a carried teammate's icon read as hooked (19 of 174 spans), the player's own hook missed (3 of 30 control frames) - fix forward, no `trial_timeline` bump without the bill. (vision)
+3. Score gate-aura reader v2 ONCE when a power window with the player healthy / injured exists (`docs/research/2026-12-17/scripted/b5_v2_score.py`; session copies in `scratchpad/m20/scripted/recs`). (vision)
+4. A field of view that does not depend on scene distance: a mouse-counted turn that CLOSES in an open place gives degrees; pixel shift of far points per count gives the focal length. Both homography and flow read WIDER
+   for near scenery (gain D / (D + r)) - so the laptop's true value may be nearer its ini 87 than 96 (a GUESS; nobody measured). (vision / localization)
+5. Reviewer's open notes: N9 (time `sights.pick()` in the app process), N10 (an end-to-end test of a digest replacing evidence under an open editor), N5 (a corrupt answers file read as `{}`); the one access violation
+   (Qt thread, video showing + resize) seen once in a failing run, not reproduced in 24 probes. (lead / ui)
+**Needs from the user:** (a) matches with Learn mode on where they are still standing when the last generator is done; (b) "when a teammate is hooked, do you see them through walls the whole time without a perk?
+which aura perks do you run?"; (c) still open: a friend as killer in custom games? the recorder at Windows start? an in-game key for "I am at the main building / shack" (a new observed key needs their explicit OK).
+**Open questions / risks:**
+- The hook cue is published on a thin margin and nothing reads it: re-check before the first consumer.
+- The reviewer's own probe of `forget` with links named like sessions was stopped by the permission check; covered by the lane's tests and by reading only.
+- The fair-play reviewer's conditions for ANY feature that reads another player's aura (owner's dated yes; R1-R6 research, A1-A10 app) are in `docs/research/2026-12-18/compass.md` and the DECISIONS row of 2026-12-18.
+- `pipeline.taps` is ungated and has no listener: a learned consumer must use `game_taps` (pinned by a test).
+
 ## 2026-12-17 (16:00) - M19 - reject a recording; the "frozen" recordings were the player's own privacy rule
 **Asked:** "add the ability to reject a recording as some are errors or the footage freezes halfway through".
 **Found:** no recording is frozen (61 trials: no hole over 1 s in the frame times, no minute with still-picture file size). The Routes page kept the last
