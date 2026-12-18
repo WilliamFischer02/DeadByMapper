@@ -99,6 +99,10 @@ sessions of BOTH machines.
 - (b) a pretrained embedding: only if, after (a) and (c), the best cue is still under 80 % whole-trial precision AND a model with a
   licence I read (MIT / Apache-2.0 / BSD) costs <= 10 ms of CPU per second of sound at 2 threads. GO if precision gains >= 10 points
   for >= 2 cues on held-out sessions of both machines.
+- (d) added after (a) and (c) were measured, rule written before running it: the threshold per cue chosen by an inner 5-fold
+  whole-trial cross-validation on the TRAINING sessions only (lowest threshold whose inner prec-est >= 85 % with detection >= 50 %,
+  else the learned one). GO if the generator and the hook reach prec-est >= 80 % on the laptop's held-out trials with detection
+  >= 50 %, and no cue that passed falls below the bar.
 - Control for every variant: labels shifted by U(20, 60) s (random sign), positives re-extracted from the full sound at the shifted
   times, scored against the shifted labels: detection must fall to the chance level (false-alarm rate x match window).
 
