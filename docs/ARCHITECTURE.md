@@ -90,3 +90,10 @@ never shows an error dialog; it shows one line of guidance.
 | Raw input handling at 8000 Hz | <= 3 % of one core (else native helper) |
 | UI | 60 fps, <= 2 % CPU |
 | Event -> pane latency | <= 100 ms (pose), <= 400 ms (terror ring) |
+
+## Model files (`nets/`, 2026-12-17)
+A lane that wants a neural model exports it to ONNX and loads it through `deadbymapper.nets.open_net(name)`: the file lives in
+`<user folder>/models/<name>/` beside a `card.json` (name, version, file, sha256, licence, source, inputs), put there by
+`tools/install_net.py`. Only MIT / Apache-2.0 / BSD / ISC licences load, only the bytes the card names, never a download; no file or no
+`onnxruntime` (extra `ml`) means `None` and the caller degrades. Models run in the digest worker, not in the live app during a trial, and see
+the pictures `trial_pictures` keeps. torch and training code stay in the lanes' research folders, outside the app's dependencies.
