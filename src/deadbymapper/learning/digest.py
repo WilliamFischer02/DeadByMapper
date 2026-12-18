@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from ..config.paths import recordings_dir
+from ..recording.events_file import has_events, open_events
 from . import rejected
 from .labels import manual_labels
 from .learner import DigestInterrupted, Learner, LearnerContext, ordered, pausing
@@ -199,7 +200,7 @@ def pending_sessions(
     root = root or recordings_dir()
     out = []
     for d in sorted(p for p in root.iterdir() if p.is_dir()):
-        if not (d / "events.jsonl").exists():
+        if not has_events(d):
             continue
         if needs_digest(d, store, learners) and not being_written(d):
             out.append(d)
@@ -793,6 +794,56 @@ def prune_media(
     return pruned
 
 
+COMPRESS_BUDGET_S = 5.0  # one pass compresses for at most this long (0.2-0.6 s a session); the rest at the next one
+
+
+def compress_pruned_events(
+    store: KnowledgeStore,
+    learners: list[Learner] | None = None,
+    root: Path | None = None,
+    *,
+    protect: tuple[str, ...] = (),
+    should_stop: Callable[[], bool] | None = None,
+    budget_s: float = COMPRESS_BUDGET_S,
+) -> tuple[list[str], bool]:
+    """Compress the events file of every FINISHED learn session (``recording/events_file.py``): its video and sound are
+    gone (pruned), nothing is left to digest, nobody writes it, it is not kept (``keep``) and not recorded on purpose
+    (``--record``). Leftovers of a pass that was ended are tidied in every session. Returns (sessions compressed now,
+    whether some are left for the next pass: the time budget ran out, or a file was in use)."""
+    from ..recording import events_file as ev
+
+    learners = learners if learners is not None else default_learners()
+    root = root or recordings_dir()
+    t0 = time.perf_counter()
+    done: list[str] = []
+    more = False
+    ledger = None
+    for d in sorted(p for p in root.iterdir() if p.is_dir()):
+        if (d / ev.TEMP).exists() or ((d / ev.PLAIN).exists() and (d / ev.COMPRESSED).exists()):
+            more |= ev.tidy(d) == "busy"  # an ended pass (only ever a finished session's files)
+        if not (d / ev.PLAIN).exists() or d.name in protect or _kept(d):
+            continue
+        if _has_media(d) or any(d.glob("*" + PRUNING_SUFFIX)):
+            continue  # (cheap tests first: most sessions still have their video)
+        if ledger is None:
+            ledger = store.ledger()["sessions"]
+        entry = ledger.get(d.name)
+        if entry is None or not entry.get("learn") or _explicit_record(d):
+            continue
+        if being_written(d) or needs_digest(d, store, learners):
+            continue
+        if (should_stop is not None and should_stop()) or time.perf_counter() - t0 > budget_s:
+            more = True
+            break
+        res = ev.compress_events(d)
+        if res.done:
+            done.append(d.name)
+            log.info("events of %s compressed: %.1f -> %.1f MB", d.name, res.before / 1e6, res.after / 1e6)
+        else:
+            more |= res.why == "busy"
+    return done, more
+
+
 @dataclass(frozen=True, slots=True)
 class EmptySession:
     session: str
@@ -820,7 +871,7 @@ def _played(session_dir: Path, store: KnowledgeStore) -> bool | None:
         return True  # a person labelled it
     keys = 0
     try:
-        with (session_dir / "events.jsonl").open("rb") as f:
+        with open_events(session_dir, "b") as f:
             for line in f:
                 if b'"type":"User' in line or b'"type": "User' in line:
                     return True  # a mark, a manual Start, a placed fix: the player did something
@@ -855,7 +906,7 @@ def empty_sessions(
             continue
         if _explicit_record(d):
             continue  # --record with learn mode on: still recorded on purpose
-        if not (d / "events.jsonl").exists() or needs_digest(d, store, learners) or being_written(d):
+        if not has_events(d) or needs_digest(d, store, learners) or being_written(d):
             continue
         if _played(d, store) is not False:
             continue

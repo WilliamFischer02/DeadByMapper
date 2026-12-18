@@ -27,6 +27,7 @@ from ..core.events import (
     PlayerStatus,
     PlayerStatusObserved,
 )
+from ..recording.events_file import has_events
 from ..recording.media import read_audio_index, read_frames_index
 from ..recording.replayer import read_events
 
@@ -72,7 +73,7 @@ class SessionData:
     @cached_property
     def events(self) -> list[Event]:
         """Every recorded event in publish order (including derived ones such as PoseEstimate)."""
-        if not (self.dir / "events.jsonl").exists():
+        if not has_events(self.dir):
             return []
         out: list[Event] = []
         with contextlib.suppress(ValueError, KeyError):  # a torn last line after a crash: keep the rest

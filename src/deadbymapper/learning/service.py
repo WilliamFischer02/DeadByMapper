@@ -128,6 +128,7 @@ class LearnService(Service):
         self._owed_failed = False  # rebuilding owed sections raised: not retried until restart
         self._gave_up: dict[str, int] = {}  # session -> workers that stopped early without being told to
         self._tidied = False  # empty sessions left by an earlier run are looked for once
+        self._compress_due = True  # finished sessions' events to compress: at the start, after a prune, left over
 
     # ------------------------------------------------------------------ lifecycle
     def start(self) -> None:
@@ -187,6 +188,8 @@ class LearnService(Service):
             if not self._tidied and not self.busy():
                 self._tidied = True
                 self._discard_empty()
+            if self._compress_due and not self.busy():
+                self._compress_events()
             self._refresh("idle", "")
             return False
         if self.busy():
@@ -239,6 +242,8 @@ class LearnService(Service):
         if pruned:
             log.info("pruned raw media of %d digested session(s)", len(pruned))
         self._discard_empty()
+        self._compress_due = True
+        self._compress_events()
         self._thin_extracted()
         self._refresh("idle", "")
         done = f"Learned from {name}" if name else "Knowledge rebuilt"
@@ -357,6 +362,23 @@ class LearnService(Service):
             dg.discard_empty_sessions(self.store, self.learners, self.root, protect=protect)
         except OSError:
             log.warning("could not tidy the recordings folder", exc_info=True)
+
+    def _compress_events(self) -> None:
+        """Events of finished sessions (video gone, nothing to digest) -> gzip, a few seconds at a time, never in a
+        trial (``digest.compress_pruned_events``)."""
+        protect = (self.active_session,) if self.active_session else ()
+        try:
+            done, more = dg.compress_pruned_events(
+                self.store, self.learners, self.root, protect=protect,
+                should_stop=lambda: self._stop.is_set() or self.busy(),
+            )  # fmt: skip
+        except OSError:
+            log.warning("could not compress events this time", exc_info=True)
+            return
+        if done:
+            log.info("compressed the events of %d finished session(s)", len(done))
+            self._kept_bytes = None  # measured again
+        self._compress_due = more
 
     def _measure_kept(self) -> int:
         """Bytes of extracted data; measured once per digest (a walk of the evidence folder)."""

@@ -1,0 +1,56 @@
+# M20 lane `core` - events compression, where the digest's time goes, loose ends of M19 (2026-12-17 evening)
+
+Labels: MEASURED (a script on copies of the owner's recordings), EYE, READ, GUESS. Everything ran on COPIES under the lane's
+scratch folder with `DBM_USER_DIR` set there; the owner's folder was only read. The owner's app and its digest worker were
+running on the same laptop the whole time (wall times include that contention).
+
+## 1. `events.jsonl` once the video is gone
+
+### Format, on numbers (MEASURED, 9 copied sessions, one trial each, 2026-11-09 .. 2026-12-17, both PCs)
+Script: `scratchpad/m20/core/scripts/bench_compress.py` (sizes in MB / seconds for the whole file in memory).
+
+| session | MB | gz1 | gz3 | gz6 | gz9 | xz (lzma 6) | bz2 9 | helper gz6 incl. read-back + fsync (s) | replay read plain / gz (s) | raw line loop plain / gz (s) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 2026-11-09_225642 | 17.4 | 2.44 / 0.08 | 2.35 / 0.09 | 2.09 / 0.20 | 2.00 / 0.71 | 1.27 / 5.11 | 1.70 / 1.05 | 0.49 | 1.65 / 1.50 | 0.042 / 0.078 |
+| 2026-11-10_165507 | 25.0 | 4.40 / 0.14 | 4.16 / 0.17 | 3.69 / 0.39 | 3.60 / 0.72 | 2.74 / 8.82 | 2.91 / 2.00 | 0.58 | 2.04 / 2.23 | 0.046 / 0.104 |
+| 2026-11-12_222953 | 13.8 | 1.82 / 0.07 | 1.70 / 0.08 | 1.46 / 0.17 | 1.41 / 0.36 | 1.07 / 3.58 | 1.12 / 1.20 | 0.29 | 1.06 / 1.06 | 0.025 / 0.056 |
+| 2026-12-14_164517 | 36.4 | 4.56 / 0.17 | 4.31 / 0.19 | 3.67 / 0.43 | 3.54 / 0.92 | 2.60 / 9.13 | 2.92 / 3.00 | 0.64 | 4.84 / 3.34 | 0.067 / 0.158 |
+| 2026-12-15_195329 | 24.0 | 3.36 / 0.12 | 3.17 / 0.15 | 2.66 / 0.32 | 2.58 / 0.60 | 1.93 / 6.91 | 2.13 / 1.97 | 0.53 | 2.24 / 2.15 | 0.045 / 0.081 |
+| 2026-12-16_130138 | 30.7 | 3.71 / 0.13 | 3.61 / 0.14 | 3.22 / 0.30 | 3.12 / 0.75 | 2.00 / 9.10 | 2.71 / 1.77 | 0.55 | 3.69 / 3.19 | 0.062 / 0.263 |
+| 2026-12-16_211619 | 11.6 | 1.29 / 0.05 | 1.21 / 0.06 | 1.01 / 0.12 | 0.98 / 0.22 | 0.73 / 2.11 | 0.78 / 0.98 | 0.21 | 1.06 / 1.03 | 0.020 / 0.039 |
+| 2026-12-17_115841 | 21.6 | 2.54 / 0.10 | 2.38 / 0.11 | 2.01 / 0.23 | 1.94 / 0.40 | 1.44 / 4.79 | 1.59 / 2.11 | 0.44 | 1.94 / 2.16 | 0.039 / 0.104 |
+| 2026-12-17_184331 | 8.8 | 1.08 / 0.04 | 1.01 / 0.05 | 0.86 / 0.11 | 0.83 / 0.21 | 0.60 / 1.95 | 0.66 / 0.77 | 0.18 | 1.20 / 0.97 | 0.016 / 0.034 |
+| **all 9** | **189.2** | 25.19 | 23.90 | **20.67** | 19.98 | 14.37 | 16.53 | | | |
+
+- gzip 6: 10.9 % of the plain size (2.3 MB a match on average, not 1.2: the earlier single file was a short one), 0.2-0.6 s
+  per session with the read-back check and the fsync. Level 9: 3 % smaller for 2-3.5x the time. lzma (stdlib) is 30 % smaller
+  but 5-9 s of CPU per session in the app's process and slower to read; at about 2 MB a match neither matters against
+  15 GB (100 matches: 230 MB gz6 vs 160 MB xz), so **gzip 6**. zstd is not in Python 3.12's standard library.
+- Reading back costs nothing that shows: the replay reader (JSON + event objects) takes the same 1-5 s from either form
+  (parsing dominates); a raw line loop over the compressed file is 2x slower but stays under 0.3 s.
+- The 480-match point of the HANDOFF (events crowding out the pictures) moves to roughly 480 x 14 / 2.3 = about 2900 matches.
+
+### What is IN the events (MEASURED, the same 9 files, 189 MB)
+| kind | lines | MB plain | share | B / line | MB gz6 alone | share of compressed |
+|---|---|---|---|---|---|---|
+| PoseEstimate | 183 788 | 87.4 | 46.2 % | 475 | 8.06 | 42.2 % |
+| Tick | 1 171 270 | 58.3 | 30.8 % | 50 | 6.67 | 34.9 % |
+| MouseDelta | 305 776 | 20.8 | 11.0 % | 68 | 2.35 | 12.3 % |
+| ScreenObserved | 81 585 | 9.4 | 5.0 % | 115 | 0.58 | 3.0 % |
+| MotionObserved | 50 943 | 6.2 | 3.3 % | 122 | 1.00 | 5.2 % |
+| KeyEvent | 35 498 | 2.3 | 1.2 % | 64 | 0.24 | 1.2 % |
+| everything else | | 4.8 | 2.5 % | | 0.2 | 1 % |
+
+Proposals (NOT done - `core/events.py` and the recorder's contract are the lead's):
+- **PoseEstimate is 42 % of what stays.** It is a derived output: the replayer skips it by default and regenerates it, no
+  learner reads it (READ: `events_of(...)` and `InputTrace.from_events` in every learner; `sessions` only counts
+  `len(session.events)`). What it is still good for: the only record of what the LIVE pane showed (diagnosing "the dot
+  jumped" in an old trial). Options for the lead: (a) drop PoseEstimate lines when compressing (2.3 -> about 1.3 MB a match;
+  loses that record and changes the `sessions` learner's `events` count on a re-extract), (b) keep only status changes +
+  1 Hz (keeps the record at about 3 % of the bytes), (c) leave it. My recommendation: (b), behind a test that a replay of
+  the thinned file is identical. 
+- **Tick is 35 %**: 60 lines a second that carry only a time (`{"type":"Tick","ts_ns":...,"hz":60.0}`). They drive the
+  localizer's prediction step in a replay, so their exact times matter for a bit-identical replay. A lossless compact form
+  (delta-coded times in a side column) would need a new record shape: a contract change. Not proposed now; gzip already
+  takes it from 58 to 6.7 MB.
+- MouseDelta (12 %) is the turn-rate learner's raw input: keep as is.

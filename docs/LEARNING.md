@@ -39,6 +39,15 @@ knowledge/ledger.json, metrics.json                                 provenance +
   budget is for video and sound ALONE (the owner, 2026-12-17: 50 GB of video, 15 GB of extracted data, 5 GB for training).
 - **Extracted data has its own limit** (`learn.keep_extracted_gb`, 15 GB; `digest.kept_bytes`): above it picture sets are
   thinned, the oldest of the map that has most, never below 6 per map (`digest.thin_pictures`). Numbers are never dropped.
+- **A finished session's events are compressed** (`recording/events_file.py`, `digest.compress_pruned_events`, run by the app
+  after each prune and once at its start, at most 5 s per pass, never in a trial): once its video and sound are gone, nothing
+  is left to digest, nobody writes it, and it is neither kept (`keep`) nor recorded on purpose (`--record`), `events.jsonl`
+  becomes `events.jsonl.gz` (gzip level 6; measured on 9 of the owner's sessions: 189 MB -> 20.7 MB, 0.2-0.6 s a session;
+  docs/research/2026-12-17/core.md). Every reader (replay, playback, `SessionData`, the digest, the worker, tools) opens
+  it through `open_events` / `has_events`, plain first. Order of writes: a temporary `.gz.tmp`, flushed and read back
+  (same SHA-256 and line count), put in place, only then the plain file removed; a reader that holds the plain file open
+  keeps it (both stay, read once) until the next pass. A leftover (temporary file, or both files) is cleaned at the next
+  pass: both files are compared once more before the plain one goes. `kept_bytes` counts the compressed size.
 - **Motion seen by the camera stays too** (`learners/camera_motion.py`): turn, speed signs and picture quality for every
   stored frame pair, about 15 a second. It needs the full-rate video, so it cannot be made from the small pictures later.
 - **Small pictures of every trial stay for good** (`learners/trial_pictures.py`): about one 640 px WebP a second of the
