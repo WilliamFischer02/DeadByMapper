@@ -164,7 +164,8 @@ def dense(group: str, ids: list[int], tag: str) -> None:
         ts, crops = sheet.trial_crops(k["trial"])
         safe = np.load(common.OUT / "crops" / f"{k['trial']}.npz")["safe"]
         idx = np.flatnonzero((ts >= k["t0"] - 2e9) & (ts <= k["t1"] + 2e9) & safe)
-        idx = idx[np.linspace(0, len(idx) - 1, min(40, len(idx))).round().astype(int)]
+        n_tiles = max(40, int((k["t1"] - k["t0"]) / 2.5e9))  # m22: one tile per ~2.5 s, at least 40
+        idx = idx[np.linspace(0, len(idx) - 1, min(n_tiles, len(idx))).round().astype(int)]
         tiles = [sheet.label(sheet.tile(crops[k["slot"]][i], 64), f"{rid}:{(ts[i] - k['t0']) / 1e9:.0f}") for i in idx]
         while len(tiles) % 20:
             tiles.append(np.zeros_like(tiles[0]))

@@ -62,6 +62,24 @@ def load_labels(p) -> dict[int, str]:
     return out
 
 
+def run_truth(half: str) -> list[dict]:
+    """Labelled runs: ``seq`` (one code per tile) and ``tile_ts``. A run with a DENSE strip (``runs_<half>_labels.json``
+    {"dense": {id: [[seconds after t0, code], ...]}}, one tile per ~2.5 s) is read from its transitions instead: the 16
+    sparse tiles of a run several minutes long can step over a whole carry-and-hook (m22: two runs did)."""
+    keys = common.read_json(common.OUT / f"runs_{half}_keys.json")
+    labels = load_labels(common.OUT / f"runs_{half}_labels.txt")
+    pj = common.OUT / f"runs_{half}_labels.json"
+    dense = {int(k): v for k, v in common.read_json(pj).get("dense", {}).items()} if pj.exists() else {}
+    out = []
+    for k in keys:
+        if k["id"] in dense:
+            tr = dense[k["id"]]
+            out.append(dict(k, seq="".join(c for _, c in tr), tile_ts=[int(k["t0"] + o * 1e9) for o, _ in tr]))
+        elif k["id"] in labels:
+            out.append(dict(k, seq=labels[k["id"]]))
+    return out
+
+
 _rep: dict = {}
 
 
@@ -188,8 +206,8 @@ def episodes(runs: list[dict]) -> list[dict]:
 
 def score_runs(half: str, variants: list[str]) -> None:
     keys = common.read_json(common.OUT / f"runs_{half}_keys.json")
-    labels = load_labels(common.OUT / f"runs_{half}_labels.txt")
-    runs = [dict(k, seq=labels[k["id"]]) for k in keys if k["id"] in labels]
+    runs = run_truth(half)
+    labels = {r["id"]: r["seq"] for r in runs}
     print(f"\nruns labelled: {len(runs)} of {len(keys)}")
     trials = sorted({k["trial"] for k in keys})
     by_trial = defaultdict(list)
@@ -298,10 +316,9 @@ def score_deaths(half: str, variants: list[str]) -> None:
     (unless no safe read of the trial comes after it: "not judged"), a second cue, or one more than 2 s before the
     first skull."""
     keys = common.read_json(common.OUT / f"runs_{half}_keys.json")
-    labels = load_labels(common.OUT / f"runs_{half}_labels.txt")
     first: dict[tuple[str, int], int] = {}
-    for k in keys:
-        seq = labels.get(k["id"], "")
+    for k in run_truth(half):
+        seq = k["seq"]
         if not k["slot"] or "x" not in seq:
             continue
         tt = k.get("tile_ts") or [k["t0"]] * len(seq)
