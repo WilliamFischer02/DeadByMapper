@@ -38,8 +38,7 @@ tolerance written down, then a fresh set for m21 - vision lane; (3) a floor stat
 at 1024 and the pane's quiet text at 40 % opacity over bright scenes - UI lane; (5) Forgotten Ruins' floors (about half a day; Trickster's Delusion and Hartshorne Mall have no usable source).
 **Needs from the user:** in a trial on the RPD west wing, the Underground Complex or Midwich: run straight along one long outside wall and press F9 at both ends (stand at the corner each time). Whether "v4.6.0"
 is readable at the foot of the rail on the side screen. Whether the desktop (2.3.1 by the notes) should be brought to this version.
-**Open questions / risks:** every new outline's size is a guess with a cap on what it may show; the laptop's turn rate is now 0.1334 deg/count +- 1.4 % from 76 trials (the Localization row above still tells the
-story from 2 trials on).
+**Open questions / risks:** every new outline's size is a guess with a cap on what it may show; the laptop's turn rate is now 0.1334 deg/count +- 1.4 % from 76 trials.
 
 ## 2026-12-19 (night) - 4.5.3 - version numbers, a changelog, the first live look at the sound cues; three lanes running
 **State:** tests 2329 passed / 2 skipped on `9d050a2` · ruff clean · installed on the laptop: **4.5.3, `9d050a2`** (app and background recorder, 2026-12-19 05:05; tag `v4.5.3`; settings unchanged).
