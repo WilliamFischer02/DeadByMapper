@@ -27,10 +27,13 @@ Item {
     Item {
         id: head
         width: parent.width
-        // a stretch's or an issue's words are a sentence with advice: the full width, wrapped, the chips below it
+        // a stretch's or an issue's words are a sentence with advice: the full width, wrapped, the chips below it - and so
+        // is any line that does not fit beside the chips (at 1024 px the first hint read "... or a piece nu...")
         readonly property bool sentence: ins.what === "stretch" || ins.what === "issue"
                                          || (ins.what === "anchor" && ins.p.selAnchor.draft === true)
+                                         || headFit.advanceWidth > width - chips.width - 8
         height: sentence ? chips.y + 28 : 28
+        TextMetrics { id: headFit; font: headTxt.font; text: headTxt.text }
         Text {
             id: headTxt
             width: head.sentence ? parent.width : parent.width - chips.width - 8

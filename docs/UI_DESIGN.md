@@ -330,6 +330,11 @@ Maps = a folded map, Minimap = the pane window (crossed out when hidden).
   learn mode records, a blue pill with the count on Routes while trials wait to be placed, an amber
   dot on Calibrate while the turn rate is still rough. A badge is a hint, never the only carrier:
   every tooltip and accessible name says the same in words.
+- **The version** stands at the foot of the rail on every page, under the Minimap button (m22, the owner runs two PCs
+  and must read which build each has at a glance): "v4.5.3" in 10 px `textMute`, and in an exe the commit it was built
+  from on a second line ("1a2b3c4", "+" when the build had uncommitted changes; `buildinfo.commit()` ->
+  `AppSnapshot.build` -> `bridge.link.build`). From source: the version only. One place, one spelling - the Live
+  subtitle no longer repeats it. Its accessible name says it in words ("DeadByMapper 4.5.3 · build 1a2b3c4").
 - Tooltip to the right of the rail after 450 ms of hover, or at once on keyboard focus.
   Keyboard: Tab enters the rail, Up / Down move, Enter / Space opens the page (or cycles the
   Minimap button).
@@ -591,7 +596,8 @@ per count, live conversion, typos refused) and "Use learned value"; then the fal
 ### Maps
 The live pool grouped by realm, with status badges, on the left; the selected map's diagram on the right
 (click a row; the current map first) with the same detail the pane draws (MAP / TILES), the reference
-legend inside the map. A map without a layout says so ("the pane shows your route as a breadcrumb").
+legend inside the map, the map's name in the panel's top-left corner (the selected row is often scrolled out of the
+list). A map without a layout says so ("in a trial the pane shows only your own trail").
 
 **Map training** (`TrainingBar`, learning/readiness.py, docs/LEARNING.md "Map training"): every list row
 carries a 120 x 6 px bar (the owner's "accuracy bar on each map", 2026-12-15) - fill = the score 0..1, two
@@ -650,8 +656,11 @@ come from breakpoints in `ui/theme.py`, read by every page:
   `tests/test_ui_small_windows.py` runs it on every page at 640 x 400, 480 x 800, 800 x 600, 1080 x 720
   and 1366 x 768, at every screenful of a scrolling page, plus the pane at size S, and proves the audit
   catches each fault on a probe. `uv run python -m deadbymapper.ui.qa_sizes --out <dir> --knowledge <a
-  copy>` renders and audits every page at 480 x 400 ... 1366 x 768 (run it with `QT_SCALE_FACTOR` 1.5 / 2
-  too) - then LOOK at the images.
+  copy>` renders and audits every page at 480 x 400 ... 1600 x 1000, the owner's 1024 x 697 included (run it with
+  `QT_SCALE_FACTOR` 1.5 / 2 too) - then LOOK at the images. `--settings <a copy of settings.json>` renders in the
+  player's configuration (pane size, opacity, 2-D / 3-D, centre); `--pane-states loading stub_you stub_map area`
+  adds the minimap in those trial states at every size step S - XXL (a fault seen right after a size change is
+  audited again 3 s later: the canvas eases over 250 ms, and a loaded software render can lag behind it).
 - Software-renderer caveat: the software scene graph (offscreen QA, tests) does not clip a Shape to a
   Flickable. At 100 % a scrolling page is drawn through one layer there; at 150 / 200 % (where a software
   layer comes out empty) software renders can show stray glyphs of a scrolled page. The GPU backend the
@@ -794,7 +803,11 @@ LOCKED, the pane centres on the player (`AroundView.qml`, `ui/around.py`, `bridg
   10 m below 100 m, then 50 m; never finer than 5 m).
 - The published map (with its soft area, or its outline and nothing when there is no position) is a small inset in
   the bottom-right corner, captioned "rough area" / "estimate" / "no position yet" under it; pointers slide out of
-  its box. No inset without map geometry. While it says "no position yet" it is ~60 % as wide (never narrower than
+  its box. No inset without map geometry - so on a map without a layout (status stub) the status row says it after
+  the status word ("AROUND YOU · no map layout", 10 px `textMute`; it stays when the hint line is taken by a
+  generator's distance or the heartbeat) and the quiet hint is "No layout for this map yet — your own trail"
+  (m22: three of the owner's six trials of 2026-12-18 were on such maps and the pane showed a trail on an empty
+  grid without a word why). While it says "no position yet" it is ~60 % as wide (never narrower than
   its caption). The quality bars are not shown here: they rate the map position, which this view does not claim.
 - The player is the strongest mark: a 16 px dot in a 2.5 px dark ring, a 44 px cone at `playerConeStrong` (x k);
   3-D find models at 3/4 size. Finds carry no soft base or dashed rim: one calm fade by length walked.

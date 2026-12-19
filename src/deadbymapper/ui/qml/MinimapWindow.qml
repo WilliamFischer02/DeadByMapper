@@ -180,6 +180,9 @@ Window {
         var since = { carry: " since the carry", hook: " since the hook", unhook: " since the hook" }[(bridge.around || {}).cause || ""] || ""
         // the distance only while the find's own error is under half of it (ui/around.py arrows_view "sure")
         if (first && first.sure === true) return "Generator ~" + first.label + " — your own trail" + since
+        // a map without a layout (status stub): there is no map inset, so the view would only show a trail on an empty
+        // grid without saying why (three of the owner's six trials of 2026-12-18 were on such maps)
+        if (bridge.map.id && bridge.map.status === "stub") return "No layout for this map yet — your own trail" + since
         // the turn rate is still a guess or wide: the trail's shape is rough - one quiet line (the urgent lines
         // come before this function is asked)
         var cal = bridge.calibration || ({})
@@ -300,6 +303,22 @@ Window {
                 verticalAlignment: Text.AlignVCenter
                 elide: Text.ElideRight
                 text: pane.qualityLine()
+                color: theme.textMute
+                font.family: theme.font
+                font.pixelSize: pane.tu(10)
+            }
+            // "around you" on a map without a layout: no inset can say "no position yet", so the status row says why
+            // there is no map - it stays when the hint line is taken by a generator's distance or the heartbeat
+            Text {
+                objectName: "paneNoLayout"
+                visible: pane.aroundOn && !!bridge.map.id && bridge.map.status === "stub" && width >= pane.u(40)
+                x: Math.ceil(statusWord.x + statusWord.contentWidth) + pane.u(8)
+                y: pane.u(22)
+                width: (survivorRow.visible ? survivorRow.x - pane.u(8) : header.width - counter.width - pane.u(12)) - x
+                height: pane.u(16)
+                verticalAlignment: Text.AlignVCenter
+                elide: Text.ElideRight
+                text: "· no map layout"
                 color: theme.textMute
                 font.family: theme.font
                 font.pixelSize: pane.tu(10)
@@ -635,7 +654,9 @@ Window {
             readonly property int g: pane.u(8)
             readonly property real avail: pane.width - 2 * pane.u(16)
             function widthAt(pad, gap) {
-                var w = keys.length + 1  // 1 px separators, one before each cell and one at the end
+                // keyFm.height is read so that a new text size (the SIZE switch) re-measures: advanceWidth() alone is a
+                // call, not a property, and left the cells measured at the old size (text wider than its cell from L up)
+                var w = keys.length + 1 + 0 * keyFm.height  // 1 px separators, one before each cell and one at the end
                 for (var i = 0; i < keys.length; ++i)
                     w += 2 * pad + g + gap + Math.ceil(keyFm.advanceWidth(keys[i].key))
                 return w
@@ -678,7 +699,7 @@ Window {
                         Text {
                             id: keyText
                             x: 1 + keyStrip.pad + keyStrip.g + keyStrip.gap
-                            width: Math.ceil(keyFm.advanceWidth(text))
+                            width: Math.ceil(implicitWidth)
                             height: parent.height
                             verticalAlignment: Text.AlignVCenter
                             text: modelData.key

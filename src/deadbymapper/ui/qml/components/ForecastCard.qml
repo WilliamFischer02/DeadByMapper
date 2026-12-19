@@ -168,7 +168,8 @@ Card {
             id: basis
             objectName: "forecastBasis"
             width: parent.width
-            height: 15
+            wrapMode: Text.WordWrap
+            maximumLineCount: 2  // the basis is what the forecast rests on: one line cut it off mid-sentence at 1024 px
             visible: text !== ""
             verticalAlignment: Text.AlignVCenter
             elide: Text.ElideRight

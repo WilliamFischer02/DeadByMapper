@@ -160,14 +160,54 @@ Window {
             objectName: "navPane"
             compact: dash.railCompact
             x: dash.railCompact ? 6 : 8
-            anchors.bottom: parent.bottom
-            anchors.bottomMargin: dash.railCompact ? 8 : 16
+            anchors.bottom: railVersion.top
+            anchors.bottomMargin: dash.railCompact ? 4 : 8
             kind: "pane"; label: "Minimap"
             caption: (bridge.paneMode || "auto").toUpperCase()
             off: !bridge.paneVisible
             tip: dash.paneTip()
             onActivated: bridge.cyclePaneMode()
             KeyNavigation.up: navMaps
+        }
+        // which build is this: the version on every page, quiet, at the foot of the rail - so it can be read off either
+        // PC at a glance. An exe adds the commit it was built from on a second line; a run from source says the
+        // version only. The accessible name says the same in words.
+        Column {
+            id: railVersion
+            objectName: "railVersion"
+            readonly property string version: dash.link.version || ""
+            readonly property string build: dash.link.build || ""
+            readonly property string words: "DeadByMapper " + version + (build !== "" ? " · build " + build : " · run from source")
+            width: parent.width - 1
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: dash.railCompact ? 6 : 10
+            Accessible.role: Accessible.StaticText
+            Accessible.name: words
+            Text {
+                objectName: "railVersionText"
+                width: parent.width
+                height: 14
+                horizontalAlignment: Text.AlignHCenter
+                verticalAlignment: Text.AlignVCenter
+                elide: Text.ElideRight
+                text: railVersion.version !== "" ? "v" + railVersion.version : ""
+                color: theme.textMute
+                font.family: theme.font
+                font.pixelSize: 10
+            }
+            Text {
+                objectName: "railBuildText"
+                visible: railVersion.build !== ""
+                width: parent.width
+                height: 13
+                horizontalAlignment: Text.AlignHCenter
+                verticalAlignment: Text.AlignVCenter
+                elide: Text.ElideRight
+                text: railVersion.build
+                color: theme.textMute
+                font.family: theme.font
+                font.pixelSize: 10
+            }
         }
     }
 
@@ -206,7 +246,7 @@ Window {
                         : dash.page === "calibrate" ? "How your mouse turns the camera — learned as you play, no wizard"
                         : dash.page === "routes" ? "Put a trial's route on its map — optional, and only ever outside a trial"
                         : dash.page === "learning" ? "What DeadByMapper learns from your own trials"
-                        : "Glanceable minimap companion for Dead by Daylight" + (dash.link.version ? " · v" + dash.link.version : "")
+                        : "Glanceable minimap companion for Dead by Daylight"  // the version: the foot of the rail
                     color: theme.textMute
                     font.family: theme.font
                     font.pixelSize: 13

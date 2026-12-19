@@ -147,6 +147,7 @@ class AppSnapshot:
     learn: LearnView = field(default_factory=LearnView)
     calibration: CalibrationView = field(default_factory=CalibrationView)
     pane_toggles: int = 0  # presses of the in-game minimap key so far (the UI bridge acts on the change)
+    build: str = ""  # short commit the running exe was built from ("" from source; "+" = uncommitted changes)
 
 
 def _fov(game_settings: dict[str, str]) -> float:
@@ -747,6 +748,7 @@ class App:
             learn=self.learn_view(),
             calibration=self._calibration,
             pane_toggles=self._pane_toggles,
+            build=buildinfo.commit(),
         )
 
     def request_pane_toggle(self) -> None:

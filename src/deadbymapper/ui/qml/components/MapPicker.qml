@@ -137,7 +137,7 @@ Column {
         verticalAlignment: Text.AlignVCenter
         elide: Text.ElideRight
         text: !picker.hasMap ? "Pick one only if detection gets it wrong"
-            : picker.current.status === "stub" ? "No layout yet — breadcrumb only"
+            : picker.current.status === "stub" ? "No layout yet — the pane shows your own trail"
             : picker.current.status === "partial" ? "Partial layout — some structures missing"
             : picker.current.status === "synthetic" ? "Test map — full layout"
             : "Full layout"
@@ -328,7 +328,7 @@ Column {
                 width: pop.width
                 y: Math.round(pop.height - height)
                 wrapMode: Text.WordWrap
-                text: "Stub maps have no layout yet: on them the pane shows your breadcrumb trail only."
+                text: "Stub maps have no layout yet: on them the pane shows only your own trail."
                 color: theme.textMute
                 font.family: theme.font
                 font.pixelSize: 11
