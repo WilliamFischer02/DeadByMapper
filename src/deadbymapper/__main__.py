@@ -11,7 +11,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import __version__
+from . import buildinfo
 
 # BEFORE anything imports numpy: OpenBLAS otherwise starts one thread per core and reserves a buffer for each of
 # them - 757 MB of commit for ``import numpy`` on the 24-core laptop, in the app AND in the waiting recorder (50 MB
@@ -156,7 +156,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--screenshot", type=Path, metavar="DIR", help="render UI offscreen after a delay, save PNGs, exit")
     ap.add_argument("--screenshot-delay", type=float, default=7.0, metavar="SECONDS")
     ap.add_argument("--log-level", default="INFO")
-    ap.add_argument("--version", action="version", version=f"DeadByMapper {__version__}")
+    ap.add_argument("--version", action="version", version=f"DeadByMapper {buildinfo.label()}")
     args = ap.parse_args(argv)
 
     if args.recorder or not args.headless:

@@ -16,6 +16,7 @@ from pathlib import Path
 import numpy as np
 
 import deadbymapper.app as app_mod
+from deadbymapper import __version__
 from deadbymapper.app import App
 from deadbymapper.capture.base import FrameMailbox
 from deadbymapper.capture.frame import Frame
@@ -240,7 +241,8 @@ EXPECTED_FULL_DRIVE = [
         "files": ["audio.idx", "events.jsonl", "frames.idx", "meta.json"],
         "events": [],
         "meta": {
-            "app_version": "0.1.0",
+            "app_version": __version__,
+            "app_build": "",
             "learn": True,
             "media": {
                 "video_fps": 15.0,
@@ -273,7 +275,8 @@ EXPECTED_RECORDER = [
             "MatchStateChanged:menu",
         ],
         "meta": {
-            "app_version": "0.1.0",
+            "app_version": __version__,
+            "app_build": "",
             "learn": True,
             "media": {
                 "video_fps": 15.0,
@@ -307,7 +310,8 @@ EXPECTED_TWO_TRIALS = [
             "MatchStateChanged:menu",
         ],
         "meta": {
-            "app_version": "0.1.0",
+            "app_version": __version__,
+            "app_build": "",
             "learn": True,
             "media": {
                 "video_fps": 15.0,
@@ -332,7 +336,8 @@ EXPECTED_TWO_TRIALS = [
             "MatchStateChanged:menu",
         ],
         "meta": {
-            "app_version": "0.1.0",
+            "app_version": __version__,
+            "app_build": "",
             "learn": True,
             "media": {
                 "video_fps": 15.0,
@@ -349,7 +354,8 @@ EXPECTED_TWO_TRIALS = [
         "files": ["audio.idx", "events.jsonl", "frames.idx", "meta.json"],
         "events": ["GameProcessChanged", "GameWindowChanged", "MatchStateChanged:menu"],
         "meta": {
-            "app_version": "0.1.0",
+            "app_version": __version__,
+            "app_build": "",
             "learn": True,
             "media": {
                 "video_fps": 15.0,
@@ -372,7 +378,8 @@ EXPECTED_TWO_TRIALS = [
             "MatchStateChanged:in_match:manual",
         ],
         "meta": {
-            "app_version": "0.1.0",
+            "app_version": __version__,
+            "app_build": "",
             "learn": True,
             "media": {
                 "video_fps": 15.0,

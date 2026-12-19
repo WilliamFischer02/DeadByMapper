@@ -21,7 +21,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from .. import __version__
+from .. import __version__, buildinfo
 from ..config.paths import recordings_dir
 from ..core.bus import EventBus
 from ..core.events import (
@@ -60,6 +60,7 @@ class SessionRecorder:
             json.dumps(
                 {
                     "app_version": __version__,
+                    "app_build": buildinfo.commit(),
                     "record_schema": RECORD_SCHEMA_VERSION,
                     "started_unix": time.time(),
                     "notes": notes,

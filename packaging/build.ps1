@@ -34,6 +34,12 @@ if (-not $SkipTests) {
     if ($LASTEXITCODE -ne 0) { throw "tests failed - not building" }
 }
 
+# One number per build that gets installed: refuses a number that disagrees between the code, pyproject.toml and
+# CHANGELOG.md, or one already tagged on a commit whose built files differ from these (tools/release.py).
+Write-Host "==> version check" -ForegroundColor Cyan
+uv run python tools/release.py check
+if ($LASTEXITCODE -ne 0) { throw "version check failed - not building" }
+
 Write-Host "==> pyinstaller" -ForegroundColor Cyan
 $piArgs = @("packaging/deadbymapper.spec", "--noconfirm")
 if ($Clean) { $piArgs += "--clean" }

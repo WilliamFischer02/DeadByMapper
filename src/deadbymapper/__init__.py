@@ -6,6 +6,6 @@ and the log/config files the game writes to disk. It never reads or writes game 
 injects code, hooks the renderer, sniffs packets, modifies game files, or sends input.
 """
 
-__version__ = "0.1.0"
+__version__ = "4.5.3"  # x.y.z: overhaul . feature round . fix - CHANGELOG.md has every number
 APP_NAME = "DeadByMapper"
 APP_ORG = "Goob Entertainment Co."

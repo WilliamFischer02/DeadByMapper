@@ -40,7 +40,9 @@ def _logs_dir() -> Path:
 
 def _write_crash_report(exc: BaseException) -> Path | None:
     try:
-        from deadbymapper import __version__
+        from deadbymapper import buildinfo
+
+        __version__ = buildinfo.label()
     except Exception:
         __version__ = "?"
     try:
@@ -48,7 +50,7 @@ def _write_crash_report(exc: BaseException) -> Path | None:
         body = [
             "DeadByMapper crash report",
             f"time:     {datetime.now().isoformat(timespec='seconds')}",
-            f"version:  {__version__} ({'frozen' if FROZEN else 'source'})",
+            f"version:  {__version__}",
             f"args:     {sys.argv[1:]}",
             f"python:   {sys.version.split()[0]}  windows: {platform.platform()}",
             f"exe:      {sys.executable}",

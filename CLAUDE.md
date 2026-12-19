@@ -65,6 +65,7 @@ uv run python tools/gen_schemas.py           # after any change to world/map_mod
 uv run python tools/log_probe.py <DeadByDaylight.log>
 uv run python tools/recording_info.py <session dir> --marks   # first look at a user's recording
 powershell -ExecutionPolicy Bypass -File packaging\build.ps1   # exe + install + Desktop shortcut
+uv run python tools/release.py check        # version numbers agree; `tag` after an install; `list` = every number and its tag
 ```
 
 ## 3. Repo map and ownership (parallel agents stay inside their lane)
@@ -121,6 +122,11 @@ Everything is replayable: record events -> replay -> same outputs.
 5. **fair-play-reviewer** reviews the merged diff; BLOCK findings are fixed before the milestone closes.
 6. Lead appends to `docs/HANDOFF.md` (state, next steps, open questions) and `docs/DECISIONS.md`
    (decision, reason, alternatives) at the end of every session. Commit with a clear message.
+7. **Versions (the owner's rule, 2026-12-19; `CHANGELOG.md`):** `x.y.z` = overhaul . feature round . fix. Every build that is
+   installed on a machine has its own number: raise `__version__` (and `pyproject.toml`), add the `CHANGELOG.md` entry in plain
+   words, build, install, then `tools/release.py tag` and update the "Installed where" table (laptop AND desktop rows; a row says
+   how it is known). `build.ps1` refuses a number that disagrees or was already used for other code. Say the number, not only the
+   commit, in reports to the owner.
 
 ## 7. Hardware-in-the-loop (you cannot run DBD - the user can)
 Things only the user can do: run the game, play custom games/KYF, enable in-game options, look at the

@@ -16,7 +16,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import __version__
+from . import __version__, buildinfo
 from .config.paths import user_dir
 from .config.settings import Settings
 from .core.bus import EventBus
@@ -584,7 +584,7 @@ class App:
         if self.mode == "replay":
             self._replay_stop = threading.Event()
             threading.Thread(target=self._replay, name="replay", daemon=True).start()
-        log.info("DeadByMapper %s started in %s mode", __version__, self.mode)
+        log.info("DeadByMapper %s started in %s mode", buildinfo.label(), self.mode)
 
     def _replay(self) -> None:
         import dataclasses

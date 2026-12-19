@@ -6,7 +6,10 @@
 # One-folder (not one-file) on purpose: instant startup (no temp unpacking), fewer AV false
 # positives, and Qt's QML plugins load from disk normally.
 # ruff: noqa
+import json
 import re
+import subprocess
+from datetime import datetime
 from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_submodules
@@ -29,6 +32,33 @@ if not ICON.exists():
 _init = (ROOT / "src" / "deadbymapper" / "__init__.py").read_text(encoding="utf-8")
 VERSION = re.search(r'^__version__\s*=\s*"([^"]+)"', _init, re.M).group(1)
 _nums = tuple(int(n) for n in re.findall(r"\d+", VERSION)[:4])
+
+
+# ---------------------------------------------------------------- build stamp (deadbymapper/buildinfo.py reads it)
+def _git(*args):
+    try:
+        done = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, timeout=30)
+    except Exception:
+        return None
+    return done.stdout.strip() if done.returncode == 0 else None
+
+
+_commit = _git("rev-parse", "--short=7", "HEAD") or ""
+_changes = _git("status", "--porcelain", "--untracked-files=no")
+BUILD_INFO = ROOT / "packaging" / "build" / "build_info.json"
+BUILD_INFO.write_text(
+    json.dumps(
+        {
+            "version": VERSION,
+            "commit": _commit,
+            "dirty": bool(_changes) or _changes is None,  # "cannot tell" is not "clean"
+            "built": datetime.now().astimezone().isoformat(timespec="seconds"),
+        },
+        indent=1,
+    ),
+    encoding="utf-8",
+)
+print(f"deadbymapper.spec: build stamp {VERSION} {_commit}{'+' if _changes or _changes is None else ''}")
 _nums = _nums + (0,) * (4 - len(_nums))
 VERSION_INFO = VSVersionInfo(
     ffi=FixedFileInfo(filevers=_nums, prodvers=_nums),
@@ -78,6 +108,7 @@ a = Analysis(  # noqa: F821
         (str(ROOT / "data" / "maps"), "data/maps"),
         (str(ROOT / "data" / "game"), "data/game"),
         (str(ROOT / "data" / "schemas"), "data/schemas"),
+        (str(BUILD_INFO), "data"),
         (str(ROOT / "src" / "deadbymapper" / "ui" / "qml"), "deadbymapper/ui/qml"),
     ],
     hiddenimports=collect_submodules("deadbymapper", filter=lambda name: name not in NOT_SHIPPED)

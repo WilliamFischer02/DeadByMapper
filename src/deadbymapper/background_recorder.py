@@ -44,7 +44,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Protocol
 
-from . import __version__
+from . import __version__, buildinfo
 from .core.single_instance import (
     RECORDER_STATUS,
     RECORDER_STOP,
@@ -385,6 +385,7 @@ class BackgroundRecorder:
         doc = {
             "pid": os.getpid(),
             "version": __version__,
+            "build": buildinfo.commit(),
             "exe": sys.executable,
             "frozen": bool(getattr(sys, "frozen", False)),
             "state": self.state,
@@ -430,7 +431,7 @@ class BackgroundRecorder:
             (self.user_dir / RECORDER_STOP).unlink()  # an old request must not stop the copy being started
         log.info(
             "DeadByMapper %s background recorder started (pid %d, user folder %s)",
-            __version__,
+            buildinfo.label(),
             os.getpid(),
             self.user_dir,
         )
