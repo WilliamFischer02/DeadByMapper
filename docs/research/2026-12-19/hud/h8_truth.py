@@ -67,7 +67,9 @@ def moments(group: str) -> None:
     picks = [(n, t, "U") for n, t in rng.sample(allreads, min(QUOTA["U"], len(allreads)))]
     for key in sorted(strata):
         pool = strata[key]
-        picks += [(n, t, f"S:{key[0]}:{'own' if key[1] else 'mate'}") for n, t in rng.sample(pool, min(QUOTA["S"], len(pool)))]
+        picks += [
+            (n, t, f"S:{key[0]}:{'own' if key[1] else 'mate'}") for n, t in rng.sample(pool, min(QUOTA["S"], len(pool)))
+        ]
     picks += [(n, t, "C") for n, t in rng.sample(changes, min(QUOTA["C"], len(changes)))]
     picks += [(n, t, "F") for n, t in rng.sample(forces, min(QUOTA["F"], len(forces)))]
     picks += [(n, t, "X") for n, t in rng.sample(own_x, min(QUOTA["X"], len(own_x)))]
@@ -89,7 +91,14 @@ def moments(group: str) -> None:
     out.mkdir(exist_ok=True)
     for j in range(0, len(blocks), 12):
         cv2.imwrite(str(out / f"truth_{group}_{j // 12:02d}.png"), sheet.grid(blocks[j : j + 12], 6, pad=12))
-    print(group, len(keys), "moments,", (len(blocks) + 11) // 12, "sheets", dict(Counter(k["src"].split(":")[0] for k in keys)))
+    print(
+        group,
+        len(keys),
+        "moments,",
+        (len(blocks) + 11) // 12,
+        "sheets",
+        dict(Counter(k["src"].split(":")[0] for k in keys)),
+    )
 
 
 def column_safe(name: str, t_ns: int, size: int) -> np.ndarray:
@@ -146,14 +155,28 @@ def runs(group: str) -> None:
         tiles = [sheet.tile(crops[k["slot"]][before], 72)] + [sheet.tile(crops[k["slot"]][i], 72) for i in pick]
         tiles += [sheet.tile(crops[k["slot"]][after], 72)]
         sep = np.full((72, 4, 3), (0, 200, 255), np.uint8)
-        rows.append(sheet.label(np.hstack([tiles[0], sep, *tiles[1:-1], sep, tiles[-1]]), f"#{k['id']}  {(k['t1'] - k['t0']) / 1e9:.0f}s"))
+        rows.append(
+            sheet.label(
+                np.hstack([tiles[0], sep, *tiles[1:-1], sep, tiles[-1]]),
+                f"#{k['id']}  {(k['t1'] - k['t0']) / 1e9:.0f}s",
+            )
+        )
     common.write_json(common.OUT / f"runs_{group}_keys.json", keys)
     out = common.SCRATCH / "sheets"
     out.mkdir(exist_ok=True)
     for j in range(0, len(rows), 16):
         cv2.imwrite(str(out / f"runs_{group}_{j // 16:02d}.png"), sheet.grid(rows[j : j + 16], 1, pad=6))
     long = [k["id"] for k in keys if k["t1"] - k["t0"] > 60e9]
-    print(group, len(keys), "runs,", (len(rows) + 15) // 16, "sheets; own", sum(k["slot"] == 0 for k in keys), "; longer than 60 s:", long)
+    print(
+        group,
+        len(keys),
+        "runs,",
+        (len(rows) + 15) // 16,
+        "sheets; own",
+        sum(k["slot"] == 0 for k in keys),
+        "; longer than 60 s:",
+        long,
+    )
 
 
 def dense(group: str, ids: list[int], tag: str) -> None:

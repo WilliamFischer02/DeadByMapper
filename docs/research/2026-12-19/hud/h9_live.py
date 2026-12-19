@@ -31,8 +31,14 @@ def live_events(session: str, a: int, b: int) -> list[dict]:
             t = int(e["ts_ns"])
             if not (a <= t <= b + 30e9):
                 continue
-            if e["type"] == "TrialCueObserved" and e.get("source") == "hud" and e.get("cue") in ("survivor_hooked", "survivor_sacrificed"):
-                out.append({"t": t, "kind": "cue", "value": e["cue"], "slot": int(str(e.get("detail", "")).split()[-1])})
+            if (
+                e["type"] == "TrialCueObserved"
+                and e.get("source") == "hud"
+                and e.get("cue") in ("survivor_hooked", "survivor_sacrificed")
+            ):
+                out.append(
+                    {"t": t, "kind": "cue", "value": e["cue"], "slot": int(str(e.get("detail", "")).split()[-1])}
+                )
             elif e["type"] == "PlayerStatusObserved" and abs(float(e.get("confidence", 0)) - 0.7) < 1e-6:
                 out.append({"t": t, "kind": "status", "value": e["status"], "slot": 0})
     return out
@@ -88,7 +94,9 @@ def main() -> int:
         tot["timeline"] += len(tl)
         tot["lr"] += len(pr)
         tot["lt"] += len(pt)
-        print(f"\n{name}: live {len(live)}  replay(v6) {len(rep)} matched {len(pr)}  timeline {len(tl)} matched {len(pt)}")
+        print(
+            f"\n{name}: live {len(live)}  replay(v6) {len(rep)} matched {len(pr)}  timeline {len(tl)} matched {len(pt)}"
+        )
         for e in lo:
             print("   live only (not in replay):  ", fmt(e, a))
         for e in ro:

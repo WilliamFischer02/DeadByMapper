@@ -54,7 +54,17 @@ def main() -> int:
                 t0 = rd[0]["t"]
                 safe_t = [x["t"] for x in rd if x["safe"]]
                 seq = "".join(
-                    {"dead": "x", "empty": "-", "unknown": "?", "healthy": "h", "injured": "i", "carried": "c", "hooked": "k", "downed": "d", "escaped": "e"}.get(x["read"][s], "*")
+                    {
+                        "dead": "x",
+                        "empty": "-",
+                        "unknown": "?",
+                        "healthy": "h",
+                        "injured": "i",
+                        "carried": "c",
+                        "hooked": "k",
+                        "downed": "d",
+                        "escaped": "e",
+                    }.get(x["read"][s], "*")
                     + ("" if x["safe"] else "'")
                     for x in rd
                     if a.get(s, b.get(s, 0)) - 20e9 <= x["t"] <= a.get(s, b.get(s, 0)) + 10e9

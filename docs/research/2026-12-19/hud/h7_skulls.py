@@ -66,7 +66,11 @@ def main() -> int:
         safe = d["safe"] if "safe" in d else np.ones(len(r["reads"]), bool)
         ts = [rd["t"] for rd in r["reads"]]
         for s in (1, 2, 3):
-            cues = [e["t"] for e in r["events"] if e["kind"] == "cue" and e["value"] == "survivor_sacrificed" and e["slot"] == s]
+            cues = [
+                e["t"]
+                for e in r["events"]
+                if e["kind"] == "cue" and e["value"] == "survivor_sacrificed" and e["slot"] == s
+            ]
             for k in streaks(r["reads"], s):
                 rows.append(
                     {

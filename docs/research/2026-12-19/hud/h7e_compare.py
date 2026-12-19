@@ -2,8 +2,9 @@
 # Research script of lane m22/hud (2026-12-19). NOT app code.
 """Every event that differs between two replay variants (development data: m21 before / after the C2 rule).
 
-    uv run python h7e_compare.py <variant a> <variant b> [dev|new]
+uv run python h7e_compare.py <variant a> <variant b> [dev|new]
 """
+
 from __future__ import annotations
 
 import sys

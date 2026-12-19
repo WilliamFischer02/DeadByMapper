@@ -34,7 +34,6 @@ def make_tracker(mod, variant: str, layout):
     kw = {"legacy": True} if variant == "legacy" else {"legacy": False} if variant in ("new", "m21pre") else {}
     if variant == "m21pre":  # the m21 reader WITHOUT the C2 rules (development comparison only)
         mod.DEAD_THEN_EMPTY = 10**9
-        mod.DEAD_OF_RECENT = (10**9, mod.DEAD_OF_RECENT[1])
     tr = mod.PortraitTracker(hud_scale=layout, **kw)
     return tr
 
@@ -110,7 +109,9 @@ def replay(name: str, variant: str) -> dict:
     # m22: the pipeline's end of trial (``_end_trial``) settles the portraits: ``finish`` (m21 only; v6 returns nothing)
     if len(ts) and hasattr(tr, "finish"):
         for e in tr.finish(int(ts[-1])):
-            events.append({"t": int(e.ts_ns), "kind": "cue", "value": e.cue.value, "slot": int(str(e.detail).split()[-1])})
+            events.append(
+                {"t": int(e.ts_ns), "kind": "cue", "value": e.cue.value, "slot": int(str(e.detail).split()[-1])}
+            )
     assert variant not in ("legacy", "new", "m21pre") or tr.legacy is (variant == "legacy"), "wrong reader replayed"
     res = {"name": name, "variant": variant, "reads": reads, "events": events, "machine": meta["machine"]}
     common.write_json(common.OUT / f"replay_{variant}" / f"{name}.json", res)

@@ -9,6 +9,7 @@ an empty read (the HUD / the slot went away); F(k): the trial's reads END on a s
 end of the trial); W(m/w): >= m skulls among the slot's last w non-empty reads with no escape-door read among them.
 Prints every slot where a candidate gives a cue the m21 rule does not (or earlier by > 2 s), with the reads.
 """
+
 from __future__ import annotations
 
 import sys
@@ -17,7 +18,17 @@ import common
 
 VAR = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--var=")), "m21pre")  # the m21 replay WITHOUT C2
 
-CODE = {"dead": "x", "empty": "-", "unknown": "?", "healthy": "h", "injured": "i", "carried": "c", "hooked": "k", "downed": "d", "escaped": "e"}
+CODE = {
+    "dead": "x",
+    "empty": "-",
+    "unknown": "?",
+    "healthy": "h",
+    "injured": "i",
+    "carried": "c",
+    "hooked": "k",
+    "downed": "d",
+    "escaped": "e",
+}
 
 
 def first_cue(reads, s, rule, k=0, m=0, w=0):
@@ -34,7 +45,13 @@ def first_cue(reads, s, rule, k=0, m=0, w=0):
         if w:
             del last[:-w]
         n = n + 1 if c == "dead" else 0
-        if rule == "W" and len(last) == w and sum(x == "dead" for x in last) >= m and "escaped" not in last and c == "dead":
+        if (
+            rule == "W"
+            and len(last) == w
+            and sum(x == "dead" for x in last) >= m
+            and "escaped" not in last
+            and c == "dead"
+        ):
             return rd["t"]
     if rule == "F" and n >= k:
         return reads[-1]["t"]
@@ -44,7 +61,10 @@ def first_cue(reads, s, rule, k=0, m=0, w=0):
 def main() -> int:
     group = sys.argv[1] if len(sys.argv) > 1 and not sys.argv[1].startswith("--") else "dev"
     ks = [int(x) for x in (sys.argv[sys.argv.index("--k") + 1] if "--k" in sys.argv else "1,2,3,4").split(",")]
-    mws = [tuple(int(y) for y in x.split("/")) for x in (sys.argv[sys.argv.index("--mw") + 1] if "--mw" in sys.argv else "5/7,5/9,4/7,4/6").split(",")]
+    mws = [
+        tuple(int(y) for y in x.split("/"))
+        for x in (sys.argv[sys.argv.index("--mw") + 1] if "--mw" in sys.argv else "5/7,5/9,4/7,4/6").split(",")
+    ]
     want = common.group_sessions(group)
     cands = [("E", k, 0, 0) for k in ks] + [("F", k, 0, 0) for k in ks] + [("W", 0, m, w) for m, w in mws]
     added = {c: [] for c in cands}
@@ -66,8 +86,14 @@ def main() -> int:
                 if t is None:
                     continue
                 if s not in base or t < base[s] - 2e9:
-                    seq = "".join(CODE.get(rd["read"][s], "*") + ("" if rd["safe"] else "'") for rd in r["reads"] if t - 12e9 <= rd["t"] <= t + 6e9)
-                    added[c].append(f"{p.stem} slot {s} at {(t - t0) / 1e9:.1f}s (m21 cue {'none' if s not in base else f'{(base[s] - t0) / 1e9:.1f}s'}): {seq}")
+                    seq = "".join(
+                        CODE.get(rd["read"][s], "*") + ("" if rd["safe"] else "'")
+                        for rd in r["reads"]
+                        if t - 12e9 <= rd["t"] <= t + 6e9
+                    )
+                    added[c].append(
+                        f"{p.stem} slot {s} at {(t - t0) / 1e9:.1f}s (m21 cue {'none' if s not in base else f'{(base[s] - t0) / 1e9:.1f}s'}): {seq}"
+                    )
     print(f"{group}: {n_slots} teammate slots, {n_dead} with an m21 death cue")
     for c in cands:
         name = f"{c[0]}({c[1]})" if c[0] != "W" else f"W({c[2]}/{c[3]})"

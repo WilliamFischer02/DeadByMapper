@@ -90,3 +90,65 @@ All MEASURED on the 80 development trials (every read of the trial span), EYE wh
 - **Choosing k** (adds over `m21pre`, all trials): k = 1 adds 4 (the three above + the unchecked single read), k = 2
   adds the three, k = 3 and 4 add only 2026-12-15_213836. Rejected: "m of the last w reads are skulls" - (5, 7) and
   (4, 7) each add 2026-12-16_121600 slot 1, an escape door (EYE): a false death.
+
+## Results on the fresh set (scored ONCE, 2026-12-19)
+
+Scored code: C2 as frozen in `db18b76`; the scorer as frozen in `e1c5409` (it reads the dense strips; committed after
+the last label and before the one run of `h5_score.py new legacy new`). Six laptop trials, all 2560x1600, HUD 100, en.
+
+**Truth (EYE, one rater).** 183 moments x 4 slots = 732 slot-labels, labelled twice from enlarged tiles, both passes
+blind and in different orders: they disagree on 4 labels, each a "?" in one pass, and one label was "?" in both; all
+five were settled by a third look at every read within +-1.6 s (pass 1 and the final table differ on 3 labels).
+42 hook runs (16 tiles each); the 21 runs longer than 60 s also as dense strips (one tile per ~2.5 s): they found
+what the 16 tiles had stepped over - a second hook in one run and the only hook of another. Each dead teammate's first skull was read from every safe read at its edge.
+Every hooked or carried slot-label of the moments lies inside a labelled run (172 of 172). Truth per state (own /
+teammates): healthy 60 / 196, injured 40 / 97, downed 37 / 50, carried 11 / 23, hooked 33 / 105, dead 1 / 66,
+escaped 0 / 9, no portrait 1 / 3.
+
+**Hook runs** (MEASURED against EYE truth; +-2 s, episodes as in 2026-12-18):
+
+| | true | v6 events | v6 FALSE | v6 MISSED | m21 events | m21 FALSE | m21 MISSED | random control FALSE / MISSED |
+|---|---|---|---|---|---|---|---|---|
+| teammates | 22 | 21 | 1 | 2 | 22 | 0 | 0 | 15.2 / 16.1 |
+| own | 8 | 5 | 0 | 3 | 6 | 0 | 2 | 4.0 / 7.0 |
+
+MatchModel teammate-hook count minus the EYE count, trials per difference: v6 {-2: 1, 0: 4, +1: 1}, m21 {0: 6}.
+
+**Teammate deaths** (rule 6): 6 dead slots. v6 and m21 each 10 cues: 6 hits, 0 FALSE, 0 MISSED, 4 not judged (the
+same four slots for both readers, cues after the last safe read of their trial). m21's hits come at most 2.7 s after
+the first skull, v6's at most 1.7 s. C2 changed no death cue on this set (m21 with and without C2 give the same 10).
+
+**Per-read "hooked"** (precision; recall in brackets), debounced state / the read's own class:
+
+| | v6 state | m21 state | v6 read | m21 read |
+|---|---|---|---|---|
+| own | 18/18 (18/33) | **31/32** (31/33) | 11/11 (11/33) | 31/31 (31/33) |
+| teammates | 74/75 (74/105) | 104/104 (104/105) | 74/76 (74/105) | 104/104 (104/105) |
+
+No other true state with n >= 10 loses recall (own or teammates, either table): m21 is equal or higher everywhere.
+Small n, reported only: teammate "escaped" (n = 9) read 0/9 by v6, 9/9 by m21 (the debounced state of both has no
+"escaped"); own "dead" (n = 1).
+
+**The rules.** 1 pass (FALSE 0; v6 had 1, so m21 had to be 0). 2 pass (MISSED 0 <= 3). 3 pass (own MISSED 2 < 3,
+FALSE 0 <= 0). **4 FAIL**: own "hooked" precision in the state table, 31/32 < 18/18. 5 pass. 6 pass.
+
+The failing read: 2026-12-19_022714, 493.4 s into the trial, the player's own sacrifice. The own slot shows the skull
+for exactly one read, then the row is empty and the picture leaves the safe windows. m21's debounced state at that
+read is still "hooked" (a state changes on agreement, one read later); v6's is "injured" - v6 had read the hook as
+"carried" for the 13 s before and never reached "hooked", so its wrong state lands in another column. The moment is
+the only own "dead" label of the set (drawn by stratum S:dead:own).
+
+**Verdict: m21 does not pass the written rules; it stays OFF, and this set is used up.** Read without the letter of
+rule 4 it was right on every teammate hook and death of these six trials and missed one own hook fewer than v6 - but
+the rules were written to be read strictly, and 2026-12-18 failed the same way (one read).
+
+**C4, first look (not a criterion).** The live v6 events in the sessions' events.jsonl against the v6 replay of the
+stored video: 91 live, 90 replayed, 82 matched within +-1.5 s; against the installed worker's timeline 83 of 89.
+Scored on the same truth, the LIVE v6 had teammates 22 events, 0 FALSE, 0 MISSED; own 5 events, 0 FALSE, 3 MISSED;
+deaths 10 cues, 0 / 0, 4 not judged. So the live v6 was better than both offline v6 paths on teammate hooks here: its
+four live-only teammate hook cues (024729: 3, 033908: 1) are true hooks the offline paths missed, and the replay's one
+FALSE did not happen live. An offline score of v6 understated the live v6 on this set; whether an offline m21 score
+over- or understates a live m21 is not known (C4 for m21 is still open).
+
+Not covered: the desktop (no fresh desktop trial), other HUD scales, languages, the killer side; one rater; per-read
+numbers rest on 183 sampled moments (own "carried" n = 11).
