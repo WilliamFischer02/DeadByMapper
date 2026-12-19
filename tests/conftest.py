@@ -33,6 +33,19 @@ def _roomy_drive(monkeypatch):
     yield
 
 
+@pytest.fixture(autouse=True)
+def _no_quit_watch_left_behind():
+    """The quit watch (core/hang_watch.py) ends its PROCESS 120 s after a quit began that never finished. A test that
+    calls the entry point in-process switches it on for good (``entry.main([])``), the next test with a real quit arms
+    it, nobody disarms - and pytest itself is ended with code 5 two minutes later, without a summary: every full run
+    since the watch exists finished inside those two minutes, until one ran on a busy machine (2026-12-19)."""
+    yield
+    from deadbymapper.core import hang_watch
+
+    hang_watch.disarm()
+    hang_watch.enable(False)
+
+
 @pytest.fixture(scope="session")
 def registry():
     from deadbymapper.world.map_registry import MapRegistry

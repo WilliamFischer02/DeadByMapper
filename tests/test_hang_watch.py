@@ -128,3 +128,19 @@ def test_each_process_writes_into_its_own_faulthandler_log(argv, name):
     from deadbymapper.core.hang_watch import log_name
 
     assert log_name(argv) == name
+
+
+def test_a_test_that_leaves_the_watch_on_cannot_end_the_test_run(tmp_path):
+    """conftest's ``_no_quit_watch_left_behind`` undoes exactly this after every test: in-process, enabled and armed."""
+    from deadbymapper.core import hang_watch as hw
+
+    assert not hw._W.enabled and not hw.is_armed()  # whatever ran before this test left nothing behind
+    hw.enable()
+    assert hw.arm("a test's quit", dump_after_s=600.0, hard_exit_s=600.0, folder=tmp_path, name="fh.log")
+    assert hw.is_armed()  # left armed on purpose: the fixture's teardown is what the next test checks
+
+
+def test_the_watch_left_on_by_the_test_before_is_off():
+    from deadbymapper.core import hang_watch as hw
+
+    assert not hw._W.enabled and not hw.is_armed()
