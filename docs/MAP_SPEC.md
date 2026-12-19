@@ -229,7 +229,8 @@ not known to match anything in game. Nothing here is verified or used by the loc
 
 ## Multi-floor maps from the wiki's per-floor drawings (Dec 2026)
 `tools/import_floors.py` (local files only: `<map_id>.outline_lower.png` / `.outline_upper.png` from the overlays
-folder) writes, for each map in its `SPECS` table (today Midwich Elementary School and The Game):
+folder) writes, for each map in its `SPECS` table (Midwich Elementary School and The Game; since m22 also the three
+RPD maps and The Underground Complex, see "Scale from Hens' raster" below):
 - `floors[i].bounds_polygon_m` (wall centre line), `holes_m` (background-coloured areas inside a floor - Midwich's
   courtyard seen from upstairs), `size_tiles_reported`, `source`, `verified: false`;
 - the FOOTPRINT as the map-level bounds (union of the floors, origin at its bbox top-left);
@@ -251,11 +252,48 @@ verified / synthetic maps and calibrated overlays are never touched; idempotent.
     uv run python tools/import_floors.py --report [--only <id>] --preview <scratch dir>   # dry run + PNG per floor
     uv run python tools/import_floors.py --write
 
-Not imported (no honest scale or no registered second floor - see `docs/research/2026-12-14/6_floors.md`): the three
-RPD maps and The Underground Complex (no usable published area), Forgotten Ruins (dungeon not registered),
-Trickster's Delusion and Hartshorne Mall (no wiki drawing). **What a picture cannot tell**: whether the wiki-area
-scale is right (the owner's Midwich trial dead-reckons wider than 64 m - check in game), where a drop really lands,
-and whether the stairs drawn are all the stairs.
+### Scale from Hens' raster, closed parts, legends (m22, 2026-12-19)
+For maps whose wiki publishes NO usable area (`Module:Datatable` says 0 for all three RPD maps; The Underground
+Complex's 138 sqT counts catwalks the drawing does not separate) the spec's `scale` can be:
+- `hens_raster`: the lowest drawing's floor is fitted (IoU, the 8 dihedral turns, isotropic + a free x/y check) to
+  Hens' "no numbers" raster of the same map (`<map_id>.tiles.webp`, the manifest's `tiles` entry). The raster is read
+  at Hens' drawing convention, 100 px per 8 m tile, and only if its outer frame measures 20 px black + 20 px light
+  (+-3): any other stroke width (Trickster's Delusion: 15 px) REFUSES. Accepted when IoU >= `hens_min_iou` (0.85),
+  the x and y scales agree within `hens_xy_tol` (4 %), and any other turn within `hens_min_margin` of the best gives
+  the same scale within that tolerance (recorded in the notes). The convention was checked on 2026-12-19: exact on
+  all 38 outdoor maps that have a wiki area (raster width = 100 px x tiles + 80); The Game's diamond measures 64.0 m a
+  side 40 px inside its edge against the wiki's 64 m; on Midwich Hens' plan is 101 x 94 m against the wiki-area
+  64 x 64 m (see below). It is still a CONVENTION read off a drawing: every such map's notes start with
+  "SCALE UNVERIFIED", its floors have `size_tiles_reported: null`, and a timed straight run in game decides.
+- `canvas_of`: the mean scale of other specs whose lowest drawings show the same building at the same pixels
+  (stair hatches IoU >= 0.9): the full RPD (2v8) has no Hens raster and sits on the wings' 650 x 550 canvas.
+Further spec options (all default off): `FloorSrc.colours` (only these colours are floor - the RPD drawings paint
+the parts CLOSED on a map red), `FloorSrc.fill_px` (legend boxes drawn over a floor are painted as floor, only
+where floor surrounds them), registrations `same_canvas_stairs` (same canvas size and >= 2 staircases at the same
+pixels) and `one_drawing` (both floors are colour classes of one picture - The Underground Complex's green upper
+level; a staircase is then one point with sigma 3 m), `purple_basement` (purple stairs go to a level no drawing
+shows: listed, never a connector), `green_stairs` / `red_drops` off where green / red mean doorways, `drop_colours`,
+`hatch_colours`, `hatch_open`, `min_stair_px`, `stair_pad_m`. A yellow gate hint must be a bar (long side >= 3x the
+short side, so legend swatches are not gates) within 3 m of its floor's outline. Floor outlines lose hair-thin
+spikes (a one-pixel door gap after snapping).
+
+| Map (m22) | Footprint | Scale | Check | Floors | Connectors |
+|---|---|---|---|---|---|
+| RPD West Wing | 190 x 143 m | 0.3261 m/px (Hens) | IoU 0.975, next turn 0.709 | ground 219.7 sqT, upper 132.1 | 4 stairs, 1 basement stair listed |
+| RPD East Wing | 152.5 x 113 m | 0.3209 m/px (Hens) | IoU 0.942, next 0.763 | ground 198.5, upper 109.7 | 4 stairs, 2 basement stairs listed |
+| RPD (2v8) | 189 x 126 m | 0.3235 m/px (mean of the wings) | hatches IoU 0.95 / 0.95 | ground 214.8, upper 153.0 (incl. the library walkway) | 5 stairs, 2 basement stairs listed |
+| The Underground Complex | 113 x 87 m | 0.2480 m/px (Hens) | IoU 0.907 at 90 deg, a mirrored tie 2.6 % apart | ground 97.5 (whole drawing), upper 9.2 (green) | 2 stairs, 1 drop |
+
+The two wings share one canvas and were fitted to their own rasters independently: 1.6 % apart. All four are
+`partial`, multi-floor, hence an AREA at most (`MULTI_FLOOR_AREA_ONLY`, pinned per map by `tests/test_map_floors.py`).
+
+Not imported (see `docs/research/2026-12-14/6_floors.md`): Forgotten Ruins (surface outline has a wiki area, the
+dungeon drawing is not registered to it), Trickster's Delusion (single-floor file, Hens' raster drawn at another
+stroke width - scale ambiguous, and flipping a single-floor map switches the whole 2-D runtime on), Hartshorne Mall
+(no wiki drawing, no Hens raster). **What a picture cannot tell**: whether the wiki-area or Hens scale is right
+(Midwich: the owner's routes - pieces 78 x 75, 92 x 74, 70 x 55 m between carries, three trials - exceed the 64 m
+wiki footprint and fit Hens' 101 x 94 m; a rescale is the lead's call), where a drop really lands, and whether the
+stairs drawn are all the stairs.
 
 ## Expected (published) spots: `expected` block (m14, Dec 2026)
 Where the PUBLIC map knowledge says generators, gates, the main building and the shack should be. Kept apart from
@@ -305,7 +343,8 @@ placed) confirms them.
 - New chapter map? Add it to `tools/gen_map_stubs.py` MAPS and run the tool.
 - Multi-floor map reworked or newly drawn per floor on the wiki? Check `Module:Datatable` for the per-floor sizes,
   fetch the drawings, add / update its `SPECS` entry in `tools/import_floors.py`, `--report --preview`, look at every
-  floor, `--write`.
+  floor, `--write`. A map without a published area: Hens' "no numbers" raster (`fetch_overlays.py`, variant `tiles`)
+  and `scale="hens_raster"`; check its frame is still 20 + 20 px.
 - Map reworked (BHVR patch notes "map update")? Drop status to `partial`, re-verify.
 - Map removed from the pool? `available: false` (keep the file for old recordings).
 - Renamed map or intro text changes? Update `aliases`.

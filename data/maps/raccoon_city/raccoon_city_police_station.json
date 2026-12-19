@@ -3,7 +3,7 @@
   "id": "raccoon_city.raccoon_city_police_station",
   "name": "Raccoon City Police Station",
   "realm": "Raccoon City",
-  "status": "stub",
+  "status": "partial",
   "available": true,
   "kind": "indoor",
   "modes": [
@@ -15,19 +15,1148 @@
   "log_ids": [],
   "size_tiles_reported": null,
   "size_tiles_2v8": null,
-  "width_m": null,
-  "height_m": null,
-  "bounds_polygon_m": null,
+  "width_m": 189.0,
+  "height_m": 126.0,
+  "bounds_polygon_m": [
+    [
+      5.0,
+      18.0
+    ],
+    [
+      5.0,
+      62.0
+    ],
+    [
+      4.0,
+      63.0
+    ],
+    [
+      0.0,
+      63.0
+    ],
+    [
+      0.0,
+      87.0
+    ],
+    [
+      5.0,
+      87.0
+    ],
+    [
+      5.0,
+      95.0
+    ],
+    [
+      54.5,
+      95.0
+    ],
+    [
+      55.0,
+      94.0
+    ],
+    [
+      68.0,
+      94.0
+    ],
+    [
+      68.0,
+      101.0
+    ],
+    [
+      73.0,
+      101.0
+    ],
+    [
+      73.0,
+      98.0
+    ],
+    [
+      74.5,
+      97.0
+    ],
+    [
+      74.5,
+      88.5
+    ],
+    [
+      77.0,
+      88.0
+    ],
+    [
+      77.0,
+      100.5
+    ],
+    [
+      84.0,
+      100.5
+    ],
+    [
+      84.0,
+      103.0
+    ],
+    [
+      83.5,
+      104.0
+    ],
+    [
+      83.5,
+      126.0
+    ],
+    [
+      103.0,
+      126.0
+    ],
+    [
+      103.0,
+      100.5
+    ],
+    [
+      106.5,
+      100.5
+    ],
+    [
+      107.0,
+      101.0
+    ],
+    [
+      112.5,
+      101.0
+    ],
+    [
+      112.5,
+      98.0
+    ],
+    [
+      113.0,
+      99.0
+    ],
+    [
+      120.0,
+      99.0
+    ],
+    [
+      120.0,
+      93.0
+    ],
+    [
+      180.0,
+      93.0
+    ],
+    [
+      180.5,
+      92.0
+    ],
+    [
+      183.0,
+      92.0
+    ],
+    [
+      183.0,
+      93.0
+    ],
+    [
+      189.0,
+      93.0
+    ],
+    [
+      189.0,
+      89.0
+    ],
+    [
+      187.0,
+      88.5
+    ],
+    [
+      187.0,
+      79.5
+    ],
+    [
+      173.0,
+      79.5
+    ],
+    [
+      173.0,
+      75.0
+    ],
+    [
+      186.0,
+      75.0
+    ],
+    [
+      186.0,
+      73.0
+    ],
+    [
+      189.0,
+      73.0
+    ],
+    [
+      189.0,
+      13.0
+    ],
+    [
+      150.5,
+      13.0
+    ],
+    [
+      150.5,
+      26.0
+    ],
+    [
+      108.0,
+      26.0
+    ],
+    [
+      107.0,
+      28.0
+    ],
+    [
+      84.0,
+      28.0
+    ],
+    [
+      84.0,
+      14.5
+    ],
+    [
+      86.5,
+      11.5
+    ],
+    [
+      86.5,
+      3.0
+    ],
+    [
+      84.5,
+      1.5
+    ],
+    [
+      84.0,
+      0.0
+    ],
+    [
+      38.5,
+      0.0
+    ],
+    [
+      38.0,
+      2.0
+    ],
+    [
+      35.0,
+      3.0
+    ],
+    [
+      35.0,
+      17.0
+    ],
+    [
+      8.5,
+      17.0
+    ],
+    [
+      8.0,
+      18.0
+    ]
+  ],
   "floors": [
     {
       "id": "ground",
       "name": "Ground",
-      "z_m": null
+      "z_m": null,
+      "bounds_polygon_m": [
+        [
+          8.5,
+          17.0
+        ],
+        [
+          8.5,
+          62.5
+        ],
+        [
+          4.5,
+          62.5
+        ],
+        [
+          4.5,
+          86.0
+        ],
+        [
+          9.5,
+          86.0
+        ],
+        [
+          9.5,
+          94.0
+        ],
+        [
+          74.5,
+          94.0
+        ],
+        [
+          74.5,
+          88.0
+        ],
+        [
+          77.0,
+          87.5
+        ],
+        [
+          77.0,
+          100.0
+        ],
+        [
+          84.0,
+          100.0
+        ],
+        [
+          84.0,
+          103.0
+        ],
+        [
+          83.5,
+          103.5
+        ],
+        [
+          83.5,
+          125.5
+        ],
+        [
+          86.5,
+          125.5
+        ],
+        [
+          87.0,
+          126.0
+        ],
+        [
+          99.5,
+          126.0
+        ],
+        [
+          100.0,
+          125.5
+        ],
+        [
+          103.0,
+          125.5
+        ],
+        [
+          103.0,
+          103.5
+        ],
+        [
+          102.5,
+          103.0
+        ],
+        [
+          102.5,
+          100.0
+        ],
+        [
+          109.5,
+          100.0
+        ],
+        [
+          109.5,
+          97.0
+        ],
+        [
+          112.0,
+          97.0
+        ],
+        [
+          112.5,
+          98.5
+        ],
+        [
+          119.5,
+          98.5
+        ],
+        [
+          119.5,
+          92.5
+        ],
+        [
+          180.0,
+          92.5
+        ],
+        [
+          180.0,
+          91.5
+        ],
+        [
+          183.0,
+          91.5
+        ],
+        [
+          183.0,
+          92.5
+        ],
+        [
+          188.5,
+          92.5
+        ],
+        [
+          188.5,
+          89.0
+        ],
+        [
+          186.5,
+          88.5
+        ],
+        [
+          186.5,
+          79.5
+        ],
+        [
+          172.5,
+          79.5
+        ],
+        [
+          172.5,
+          73.0
+        ],
+        [
+          188.5,
+          73.0
+        ],
+        [
+          188.5,
+          13.0
+        ],
+        [
+          150.5,
+          13.0
+        ],
+        [
+          150.5,
+          26.0
+        ],
+        [
+          107.5,
+          26.0
+        ],
+        [
+          107.0,
+          28.0
+        ],
+        [
+          84.0,
+          28.0
+        ],
+        [
+          84.0,
+          14.5
+        ],
+        [
+          86.5,
+          11.5
+        ],
+        [
+          86.5,
+          3.0
+        ],
+        [
+          84.5,
+          1.5
+        ],
+        [
+          84.0,
+          0.0
+        ],
+        [
+          38.5,
+          0.0
+        ],
+        [
+          38.0,
+          1.5
+        ],
+        [
+          35.0,
+          3.0
+        ],
+        [
+          35.0,
+          17.0
+        ]
+      ],
+      "holes_m": [
+        [
+          [
+            109.5,
+            68.0
+          ],
+          [
+            109.5,
+            91.5
+          ],
+          [
+            112.5,
+            92.0
+          ],
+          [
+            112.5,
+            68.5
+          ]
+        ],
+        [
+          [
+            75.0,
+            66.5
+          ],
+          [
+            75.0,
+            80.5
+          ],
+          [
+            77.0,
+            81.0
+          ],
+          [
+            77.0,
+            67.0
+          ]
+        ],
+        [
+          [
+            157.5,
+            50.5
+          ],
+          [
+            157.0,
+            52.5
+          ],
+          [
+            157.0,
+            61.5
+          ],
+          [
+            163.5,
+            61.5
+          ],
+          [
+            164.5,
+            67.0
+          ],
+          [
+            173.0,
+            67.0
+          ],
+          [
+            173.0,
+            63.5
+          ],
+          [
+            172.0,
+            63.0
+          ],
+          [
+            172.0,
+            50.5
+          ]
+        ],
+        [
+          [
+            123.5,
+            50.0
+          ],
+          [
+            123.5,
+            60.0
+          ],
+          [
+            124.0,
+            61.5
+          ],
+          [
+            131.5,
+            61.5
+          ],
+          [
+            131.5,
+            50.0
+          ]
+        ],
+        [
+          [
+            109.5,
+            50.0
+          ],
+          [
+            109.5,
+            61.0
+          ],
+          [
+            112.5,
+            61.5
+          ],
+          [
+            112.5,
+            50.0
+          ]
+        ],
+        [
+          [
+            31.5,
+            42.0
+          ],
+          [
+            31.5,
+            44.5
+          ],
+          [
+            29.5,
+            45.5
+          ],
+          [
+            29.5,
+            48.0
+          ],
+          [
+            32.0,
+            48.0
+          ],
+          [
+            32.5,
+            51.0
+          ],
+          [
+            35.0,
+            51.0
+          ],
+          [
+            35.0,
+            42.0
+          ]
+        ],
+        [
+          [
+            77.0,
+            27.5
+          ],
+          [
+            70.5,
+            27.5
+          ],
+          [
+            70.5,
+            51.5
+          ],
+          [
+            58.0,
+            51.5
+          ],
+          [
+            58.0,
+            61.5
+          ],
+          [
+            75.0,
+            61.5
+          ],
+          [
+            75.5,
+            60.0
+          ],
+          [
+            77.0,
+            60.0
+          ]
+        ],
+        [
+          [
+            165.0,
+            24.0
+          ],
+          [
+            165.0,
+            40.0
+          ],
+          [
+            161.5,
+            40.0
+          ],
+          [
+            161.0,
+            43.0
+          ],
+          [
+            171.5,
+            43.0
+          ],
+          [
+            171.5,
+            24.0
+          ]
+        ],
+        [
+          [
+            52.0,
+            13.0
+          ],
+          [
+            52.0,
+            17.0
+          ],
+          [
+            70.0,
+            17.0
+          ],
+          [
+            71.0,
+            21.5
+          ],
+          [
+            79.5,
+            21.5
+          ],
+          [
+            79.5,
+            17.5
+          ],
+          [
+            75.0,
+            17.0
+          ],
+          [
+            75.0,
+            13.0
+          ]
+        ]
+      ],
+      "size_tiles_reported": null,
+      "source": "DBD Wiki Map Layout drawing 'Lower Floor' (no area published, 214.8 sqT measured at Hens' raster scale (UNVERIFIED)); tools/import_floors.py 2026-12-19",
+      "verified": false
     },
     {
       "id": "upper",
       "name": "Upper",
-      "z_m": null
+      "z_m": null,
+      "bounds_polygon_m": [
+        [
+          5.0,
+          18.0
+        ],
+        [
+          5.0,
+          63.0
+        ],
+        [
+          0.0,
+          63.0
+        ],
+        [
+          0.0,
+          86.5
+        ],
+        [
+          5.0,
+          86.5
+        ],
+        [
+          5.0,
+          95.0
+        ],
+        [
+          54.5,
+          95.0
+        ],
+        [
+          54.5,
+          79.5
+        ],
+        [
+          68.0,
+          79.5
+        ],
+        [
+          68.0,
+          100.5
+        ],
+        [
+          73.0,
+          100.5
+        ],
+        [
+          73.0,
+          97.5
+        ],
+        [
+          74.5,
+          96.5
+        ],
+        [
+          74.5,
+          93.0
+        ],
+        [
+          73.0,
+          92.0
+        ],
+        [
+          73.0,
+          77.5
+        ],
+        [
+          74.5,
+          76.0
+        ],
+        [
+          74.5,
+          73.0
+        ],
+        [
+          73.0,
+          71.5
+        ],
+        [
+          73.0,
+          57.0
+        ],
+        [
+          74.5,
+          55.5
+        ],
+        [
+          80.5,
+          55.5
+        ],
+        [
+          80.5,
+          39.0
+        ],
+        [
+          87.5,
+          42.5
+        ],
+        [
+          92.0,
+          42.5
+        ],
+        [
+          98.5,
+          39.0
+        ],
+        [
+          99.5,
+          39.5
+        ],
+        [
+          99.5,
+          55.5
+        ],
+        [
+          105.5,
+          55.5
+        ],
+        [
+          106.5,
+          57.0
+        ],
+        [
+          106.5,
+          71.5
+        ],
+        [
+          105.5,
+          73.0
+        ],
+        [
+          105.5,
+          76.0
+        ],
+        [
+          106.5,
+          77.5
+        ],
+        [
+          106.5,
+          92.0
+        ],
+        [
+          105.5,
+          93.0
+        ],
+        [
+          105.5,
+          96.5
+        ],
+        [
+          106.5,
+          97.5
+        ],
+        [
+          106.5,
+          100.5
+        ],
+        [
+          112.0,
+          100.5
+        ],
+        [
+          112.0,
+          89.5
+        ],
+        [
+          131.5,
+          89.5
+        ],
+        [
+          131.5,
+          93.0
+        ],
+        [
+          168.5,
+          93.0
+        ],
+        [
+          168.5,
+          84.0
+        ],
+        [
+          179.5,
+          84.0
+        ],
+        [
+          179.5,
+          88.5
+        ],
+        [
+          183.0,
+          88.5
+        ],
+        [
+          183.0,
+          80.0
+        ],
+        [
+          163.0,
+          80.0
+        ],
+        [
+          163.0,
+          75.0
+        ],
+        [
+          185.5,
+          75.0
+        ],
+        [
+          185.5,
+          20.5
+        ],
+        [
+          165.5,
+          20.5
+        ],
+        [
+          165.5,
+          25.0
+        ],
+        [
+          162.5,
+          25.0
+        ],
+        [
+          162.5,
+          29.0
+        ],
+        [
+          159.0,
+          29.0
+        ],
+        [
+          159.0,
+          38.5
+        ],
+        [
+          154.0,
+          38.5
+        ],
+        [
+          154.0,
+          26.5
+        ],
+        [
+          145.5,
+          26.5
+        ],
+        [
+          145.0,
+          28.5
+        ],
+        [
+          119.0,
+          28.5
+        ],
+        [
+          119.0,
+          35.5
+        ],
+        [
+          112.0,
+          35.5
+        ],
+        [
+          112.0,
+          28.5
+        ],
+        [
+          67.5,
+          28.5
+        ],
+        [
+          67.5,
+          23.0
+        ],
+        [
+          63.0,
+          23.0
+        ],
+        [
+          63.0,
+          29.0
+        ],
+        [
+          49.0,
+          29.0
+        ],
+        [
+          49.0,
+          18.0
+        ]
+      ],
+      "holes_m": [
+        [
+          [
+            26.5,
+            79.0
+          ],
+          [
+            26.5,
+            88.5
+          ],
+          [
+            35.0,
+            88.5
+          ],
+          [
+            35.0,
+            79.0
+          ]
+        ],
+        [
+          [
+            12.0,
+            67.5
+          ],
+          [
+            12.0,
+            77.0
+          ],
+          [
+            21.0,
+            77.0
+          ],
+          [
+            21.0,
+            67.5
+          ]
+        ],
+        [
+          [
+            164.0,
+            56.0
+          ],
+          [
+            152.5,
+            56.0
+          ],
+          [
+            152.5,
+            88.0
+          ],
+          [
+            158.5,
+            88.0
+          ],
+          [
+            158.5,
+            70.0
+          ],
+          [
+            164.0,
+            69.5
+          ]
+        ],
+        [
+          [
+            46.5,
+            55.0
+          ],
+          [
+            46.5,
+            58.5
+          ],
+          [
+            57.5,
+            58.5
+          ],
+          [
+            57.5,
+            55.0
+          ]
+        ],
+        [
+          [
+            119.0,
+            38.5
+          ],
+          [
+            112.0,
+            38.5
+          ],
+          [
+            112.0,
+            75.5
+          ],
+          [
+            115.0,
+            75.5
+          ],
+          [
+            115.0,
+            47.0
+          ],
+          [
+            119.0,
+            46.5
+          ]
+        ],
+        [
+          [
+            35.0,
+            37.0
+          ],
+          [
+            35.0,
+            51.0
+          ],
+          [
+            40.0,
+            51.0
+          ],
+          [
+            40.0,
+            37.0
+          ]
+        ]
+      ],
+      "size_tiles_reported": null,
+      "source": "DBD Wiki Map Layout drawing 'Upper Floors' (no area published, 153.0 sqT measured at Hens' raster scale (UNVERIFIED)); tools/import_floors.py 2026-12-19",
+      "verified": false
     }
   ],
   "structures": [],
@@ -36,7 +1165,20 @@
   "exit_gates": [],
   "hatches": [],
   "survivor_spawns": [],
-  "overlay": null,
+  "overlay": {
+    "image": "raccoon_city.raccoon_city_police_station.outline_lower.png",
+    "px_to_m": [
+      0.323483,
+      0.0,
+      -11.321918,
+      0.0,
+      0.323483,
+      -29.76047
+    ],
+    "opacity": 0.85,
+    "calibrated": false,
+    "source": "Dead by Daylight Wiki contributors; scale: Callout map images by Lethia and diesermerlin; callouts page for Hens; scale: Callout map images by Lethia and diesermerlin; callouts page for Hens"
+  },
   "sources": [
     {
       "title": "DBD Maps List 2026 (timesaver.gg) - sizes per DBD wiki",
@@ -47,8 +1189,363 @@
       "title": "Dead by Daylight Wiki - Maps/Realms",
       "url": "https://deadbydaylight.wiki.gg/wiki/Map",
       "accessed": "2026-11-08"
+    },
+    {
+      "title": "Raccoon City Police Station - Map Layout outline (RaccoonCityPoliceStationOutline_LowerFloor.png)",
+      "url": "https://deadbydaylight.wiki.gg/wiki/Raccoon_City_Police_Station",
+      "accessed": "2026-11-09"
+    },
+    {
+      "title": "Hens' Callouts - Raccoon City Police Station West Wing (empty) - scale only (100 px per 8 m tile)",
+      "url": "https://hens333.com/callouts/rpd-west-wing/",
+      "accessed": "2026-12-14"
+    },
+    {
+      "title": "Hens' Callouts - Raccoon City Police Station East Wing (empty) - scale only (100 px per 8 m tile)",
+      "url": "https://hens333.com/callouts/rpd-east-wing/",
+      "accessed": "2026-12-14"
+    },
+    {
+      "title": "Dead by Daylight Wiki - Module:Datatable (per-floor map sizes); none usable for this map",
+      "url": "https://deadbydaylight.wiki.gg/wiki/Module:Datatable",
+      "accessed": "2026-12-19"
     }
   ],
   "verified_patch": null,
-  "notes": "Full RPD is 2v8-only. Not measured (multi-floor)."
+  "notes": "Full RPD is 2v8-only. SCALE UNVERIFIED (2026-12-19): the wiki publishes no usable size for this map; the scale is Hens' drawing convention (see [floor import] SOURCED: one DBD Wiki Map Layout drawing per floor (shape, stairs, exit-gate bars) - the wiki publishes NO usable area for this map; the SCALE is borrowed from the maps drawn on the same wiki canvas, whose scales come from Hens' 'no numbers' rasters (hens333.com, personal reference, no licence; only the scale is taken from them). Hens' drawing convention (100 px per 8 m tile, 20 px wall strokes) was checked on 2026-12-19: exact on all 38 outdoor maps that also have a wiki area (raster width = 100 px x tiles + 80); on The Game, the one indoor map whose wiki area and Hens plan agree in shape, Hens' diamond measured 40 px inside its outer edge (the rule used here) is 64.0 m on a side, the wiki's lower floor 8 x 8 tiles = 64 m; on Midwich Elementary School Hens' plan is 101 x 94 m against the wiki-area 64 x 64 m, and the owner's dead-reckoned routes (pieces 78 x 75, 92 x 74, 70 x 55 m between carries, three trials) support Hens, not the wiki. So the scale is a convention read off a drawing, not a published measurement: SCALE UNVERIFIED until a timed run in game (docs/research/2026-12-14/6_floors.md 4.4). DERIVED by image processing (tools/import_floors.py, 2026-12-19): each floor's outline (wall centre line) and holes, scale = 24.73 px per 8 m tile (0.3235 m per px): the mean scale of raccoon_city_police_station_west_wing (0.3261), raccoon_city_police_station_east_wing (0.3209), drawn on the same canvas (stair hatches at the same pixels, IoU 0.95, 0.95; the two scales differ by 1.6 %); registration 'same_canvas_stairs'; upper: same canvas (650 x 550 px) - 5 staircases drawn at the same pixels on both floors; ground: measured 214.8 sqT (no published area to check it against); upper: measured 153.0 sqT (no published area to check it against); stair symbols per floor [5, 6]; 5 drawn on both floors; 2 purple 'basement stairs' symbol(s) (ground [62.0, 19.0], ground [176.5, 24.5]): they lead to a level the drawings do not show - no connector. The wiki draws both floors on one 650 x 550 canvas (the title and the staircases at the same pixels) and colours the parts that are CLOSED on this map red; only the blue / periwinkle parts are floor here. Green marks are doorways added in DbD (not stairs), red marks blocked doorways (not drops); purple stairs go to the basement, which no drawing shows. Hens' raster depicts the lower floor only. The doorway legend box is drawn over the lower floor's south-east street (px 354-561 x 380-437): that area is taken as floor (what it hides is unknown; Hens' raster shows street and a solid block there). Cross-check: the two wings share the canvas and were fitted to their own Hens rasters independently - 0.3261 and 0.3209 m per px, 1.6 % apart (2026-12-19). The full station (2v8) has no Hens raster: its drawings sit on the wings' canvas, so it takes their scale. The wiki calls its upper drawing 'Upper Floors' (plural); levels above it have no drawing and no floor entry. Here the doorway legend box sits between floor (west, north) and the CLOSED red street (east, south): what it hides is unknown, so it is NOT taken as floor (unlike the wings, where floor surrounds it). The map-level bounds are the FOOTPRINT (union of the floors, 189 x 126 m): what the localizer reads; it does not know floors yet. Connectors only where the drawings show them; exit gates are hints, not candidates. UNVERIFIED: nothing here was checked in game; orientation is the drawing's as published. No generator / hook / hatch spots (learned from play).",
+  "connectors": [
+    {
+      "kind": "stairs",
+      "lower": {
+        "floor": "ground",
+        "pos_m": [
+          161.5,
+          33.0
+        ],
+        "polygon_m": [
+          [
+            158.0,
+            28.0
+          ],
+          [
+            165.5,
+            28.0
+          ],
+          [
+            165.5,
+            38.0
+          ],
+          [
+            158.0,
+            38.0
+          ]
+        ]
+      },
+      "upper": {
+        "floor": "upper",
+        "pos_m": [
+          158.5,
+          33.5
+        ],
+        "polygon_m": [
+          [
+            154.5,
+            28.5
+          ],
+          [
+            162.5,
+            28.5
+          ],
+          [
+            162.5,
+            38.5
+          ],
+          [
+            154.5,
+            38.5
+          ]
+        ]
+      },
+      "direction": "both",
+      "sigma_m": 2.0,
+      "note": "drawn on both floors at the same place (hatch / hatch symbol)",
+      "id": "floorplan_stairs_1",
+      "source": "DBD Wiki per-floor Map Layout drawings (Dead by Daylight Wiki contributors; scale: Callout map images by Lethia and diesermerlin; callouts page for Hens; scale: Callout map images by Lethia and diesermerlin; callouts page for Hens)",
+      "verified": false
+    },
+    {
+      "kind": "stairs",
+      "lower": {
+        "floor": "ground",
+        "pos_m": [
+          80.5,
+          48.0
+        ],
+        "polygon_m": [
+          [
+            77.5,
+            41.5
+          ],
+          [
+            84.0,
+            41.5
+          ],
+          [
+            84.0,
+            54.5
+          ],
+          [
+            77.5,
+            54.5
+          ]
+        ]
+      },
+      "upper": {
+        "floor": "upper",
+        "pos_m": [
+          77.0,
+          48.0
+        ],
+        "polygon_m": [
+          [
+            74.0,
+            39.5
+          ],
+          [
+            80.5,
+            39.5
+          ],
+          [
+            80.5,
+            56.5
+          ],
+          [
+            74.0,
+            56.5
+          ]
+        ]
+      },
+      "direction": "both",
+      "sigma_m": 2.0,
+      "note": "drawn on both floors at the same place (hatch / hatch symbol)",
+      "id": "floorplan_stairs_2",
+      "source": "DBD Wiki per-floor Map Layout drawings (Dead by Daylight Wiki contributors; scale: Callout map images by Lethia and diesermerlin; callouts page for Hens; scale: Callout map images by Lethia and diesermerlin; callouts page for Hens)",
+      "verified": false
+    },
+    {
+      "kind": "stairs",
+      "lower": {
+        "floor": "ground",
+        "pos_m": [
+          106.5,
+          48.0
+        ],
+        "polygon_m": [
+          [
+            103.0,
+            41.5
+          ],
+          [
+            109.5,
+            41.5
+          ],
+          [
+            109.5,
+            54.5
+          ],
+          [
+            103.0,
+            54.5
+          ]
+        ]
+      },
+      "upper": {
+        "floor": "upper",
+        "pos_m": [
+          103.0,
+          48.0
+        ],
+        "polygon_m": [
+          [
+            99.5,
+            39.5
+          ],
+          [
+            106.5,
+            39.5
+          ],
+          [
+            106.5,
+            56.5
+          ],
+          [
+            99.5,
+            56.5
+          ]
+        ]
+      },
+      "direction": "both",
+      "sigma_m": 2.0,
+      "note": "drawn on both floors at the same place (hatch / hatch symbol)",
+      "id": "floorplan_stairs_3",
+      "source": "DBD Wiki per-floor Map Layout drawings (Dead by Daylight Wiki contributors; scale: Callout map images by Lethia and diesermerlin; callouts page for Hens; scale: Callout map images by Lethia and diesermerlin; callouts page for Hens)",
+      "verified": false
+    },
+    {
+      "kind": "stairs",
+      "lower": {
+        "floor": "ground",
+        "pos_m": [
+          7.0,
+          74.0
+        ],
+        "polygon_m": [
+          [
+            4.5,
+            66.5
+          ],
+          [
+            9.0,
+            66.5
+          ],
+          [
+            9.0,
+            82.0
+          ],
+          [
+            4.5,
+            82.0
+          ]
+        ]
+      },
+      "upper": {
+        "floor": "upper",
+        "pos_m": [
+          2.5,
+          75.0
+        ],
+        "polygon_m": [
+          [
+            0.0,
+            67.0
+          ],
+          [
+            5.0,
+            67.0
+          ],
+          [
+            5.0,
+            83.0
+          ],
+          [
+            0.0,
+            83.0
+          ]
+        ]
+      },
+      "direction": "both",
+      "sigma_m": 2.0,
+      "note": "drawn on both floors at the same place (hatch / hatch symbol)",
+      "id": "floorplan_stairs_4",
+      "source": "DBD Wiki per-floor Map Layout drawings (Dead by Daylight Wiki contributors; scale: Callout map images by Lethia and diesermerlin; callouts page for Hens; scale: Callout map images by Lethia and diesermerlin; callouts page for Hens)",
+      "verified": false
+    },
+    {
+      "kind": "stairs",
+      "lower": {
+        "floor": "ground",
+        "pos_m": [
+          179.5,
+          84.5
+        ],
+        "polygon_m": [
+          [
+            172.5,
+            80.0
+          ],
+          [
+            186.5,
+            80.0
+          ],
+          [
+            186.5,
+            89.0
+          ],
+          [
+            172.5,
+            89.0
+          ]
+        ]
+      },
+      "upper": {
+        "floor": "upper",
+        "pos_m": [
+          174.0,
+          82.0
+        ],
+        "polygon_m": [
+          [
+            169.0,
+            80.0
+          ],
+          [
+            179.0,
+            80.0
+          ],
+          [
+            179.0,
+            84.0
+          ],
+          [
+            169.0,
+            84.0
+          ]
+        ]
+      },
+      "direction": "both",
+      "sigma_m": 2.0,
+      "note": "drawn on both floors at the same place (hatch / hatch symbol)",
+      "id": "floorplan_stairs_5",
+      "source": "DBD Wiki per-floor Map Layout drawings (Dead by Daylight Wiki contributors; scale: Callout map images by Lethia and diesermerlin; callouts page for Hens; scale: Callout map images by Lethia and diesermerlin; callouts page for Hens)",
+      "verified": false
+    }
+  ],
+  "exit_gate_hints": [
+    {
+      "id": "floorplan_gate_1",
+      "pos_m": [
+        63.0,
+        0.0
+      ],
+      "floor": "ground",
+      "sigma_m": 3.0,
+      "facing_deg": 0.0,
+      "edge": "north",
+      "note": "yellow exit-gate bar on the wiki drawing (Lower Floor); not verified in game"
+    },
+    {
+      "id": "floorplan_gate_2",
+      "pos_m": [
+        162.5,
+        13.0
+      ],
+      "floor": "ground",
+      "sigma_m": 3.0,
+      "facing_deg": 0.0,
+      "edge": "north",
+      "note": "yellow exit-gate bar on the wiki drawing (Lower Floor); not verified in game"
+    },
+    {
+      "id": "floorplan_gate_3",
+      "pos_m": [
+        93.5,
+        126.0
+      ],
+      "floor": "ground",
+      "sigma_m": 3.0,
+      "facing_deg": 180.0,
+      "edge": "south",
+      "note": "yellow exit-gate bar on the wiki drawing (Lower Floor); not verified in game"
+    }
+  ]
 }

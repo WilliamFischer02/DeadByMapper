@@ -2758,7 +2758,7 @@
         "title": "The Underground Complex - Map Layout outline (TheUndergroundComplexOutline.png)",
         "author": "Dead by Daylight Wiki contributors",
         "licence": "Wiki page text CC BY-NC-SA 3.0 unless otherwise noted; outline images are community-made map diagrams of BHVR's game (see the File: page for the uploader). Personal reference only.",
-        "primary": false,
+        "primary": true,
         "sha256": "0cc374dfbe9698ce7793007d8aed490889b8b02230ea6246126c28199c3fd243",
         "fetched": "2026-11-09",
         "size_px": [
@@ -3735,7 +3735,7 @@
         "title": "Raccoon City Police Station - Map Layout outline (RaccoonCityPoliceStationOutline_LowerFloor.png)",
         "author": "Dead by Daylight Wiki contributors",
         "licence": "Wiki page text CC BY-NC-SA 3.0 unless otherwise noted; outline images are community-made map diagrams of BHVR's game (see the File: page for the uploader). Personal reference only.",
-        "primary": false,
+        "primary": true,
         "sha256": "f1e1a26b12722e50a8459d67867ae81c7a707103ebce589a34350b7376ac973e",
         "fetched": "2026-11-09",
         "size_px": [
@@ -3825,7 +3825,7 @@
         "title": "Raccoon City Police Station East Wing - Map Layout outline (RaccoonCityPoliceStationEastWingOutline_LowerFloor.png)",
         "author": "Dead by Daylight Wiki contributors",
         "licence": "Wiki page text CC BY-NC-SA 3.0 unless otherwise noted; outline images are community-made map diagrams of BHVR's game (see the File: page for the uploader). Personal reference only.",
-        "primary": false,
+        "primary": true,
         "sha256": "4c69c653107269793e5eabc12ddff6e16a060ad1437a6180d6b7f5f1b9a84be8",
         "fetched": "2026-11-09",
         "size_px": [
@@ -3983,7 +3983,7 @@
         "title": "Raccoon City Police Station West Wing - Map Layout outline (RaccoonCityPoliceStationWestWingOutline_LowerFloor.png)",
         "author": "Dead by Daylight Wiki contributors",
         "licence": "Wiki page text CC BY-NC-SA 3.0 unless otherwise noted; outline images are community-made map diagrams of BHVR's game (see the File: page for the uploader). Personal reference only.",
-        "primary": false,
+        "primary": true,
         "sha256": "65ebfacb8535a2a042d8adc80ce23847cf04814f984c89637b20d4ba2edc30cb",
         "fetched": "2026-11-09",
         "size_px": [
