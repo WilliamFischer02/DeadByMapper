@@ -231,3 +231,38 @@ def test_a_test_never_gets_the_players_real_folder(monkeypatch):
         paths.user_dir()
     with pytest.raises(RuntimeError, match="DBM_USER_DIR"):
         paths.recordings_dir()
+
+
+def test_the_grid_point_in_polygon_is_bit_identical_to_the_general_one(registry):
+    """``grid_in_polygon`` replaced ``points_in_polygon`` in the occupancy grid for speed only: every real outline, at
+    sample points like the grid's own, and odd polygons (a vertex on a sample row, a horizontal edge, a closed ring)."""
+    import numpy as np
+
+    from deadbymapper.core.geometry import grid_in_polygon, points_in_polygon
+
+    def same(poly, xs, ys):
+        mesh_x, mesh_y = np.meshgrid(xs, ys)
+        return np.array_equal(grid_in_polygon(xs, ys, poly), points_in_polygon(mesh_x, mesh_y, poly))
+
+    checked = 0
+    for m in registry.all():
+        if not m.has_geometry:
+            continue
+        polys = [m.bounds_polygon_m, *(s.polygon_m for s in m.structures)]
+        for ox, oy in ((0.25, 0.25), (0.75, 0.25), (0.25, 0.75)):
+            xs = (np.arange(int(m.width_m)) + ox) * 1.0  # 1 m: every edge is crossed, the test stays quick
+            ys = (np.arange(int(m.height_m)) + oy) * 1.0
+            assert all(same(p, xs, ys) for p in polys), m.id
+        checked += 1
+    assert checked >= 40
+    xs = np.arange(0.0, 12.0, 0.5)
+    ys = np.arange(0.0, 9.0, 0.5)
+    odd = [
+        [(1.0, 1.0), (10.0, 1.0), (10.0, 8.0), (1.0, 8.0)],  # vertices and horizontal edges ON sample rows
+        [(1.0, 1.0), (10.0, 1.0), (10.0, 8.0), (1.0, 8.0), (1.0, 1.0)],  # a closed ring
+        [(0.3, 0.2), (11.2, 3.5), (6.0, 4.0), (10.7, 8.4), (2.2, 7.9), (5.5, 4.0)],  # concave, a vertex on a row
+        [(3.0, 3.0), (3.0, 3.0), (7.0, 3.0), (7.0, 6.0)],  # a doubled point
+    ]
+    rng = np.random.default_rng(7)
+    odd += [[tuple(p) for p in rng.uniform(-1, 13, (k, 2)).round(2)] for k in (3, 5, 9, 17, 40)]  # self-crossing too
+    assert all(same(p, xs, ys) for p in odd)

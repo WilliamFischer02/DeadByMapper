@@ -29,6 +29,15 @@ def test_all_map_files_validate(registry):
         assert required in names
 
 
+def test_a_stub_has_no_outline_and_everything_else_has_one(registry):
+    """The pane's "no map layout" line (MinimapWindow.qml) and the Maps page read the STATUS. That is only true
+    while status and geometry agree both ways; the model itself forces one direction only (review of m22)."""
+    maps = registry.all()
+    assert len(maps) >= 48 and any(m.status == "stub" for m in maps)
+    for m in maps:
+        assert m.has_geometry == (m.status != "stub"), f"{m.id}: status {m.status!r}, outline {m.has_geometry}"
+
+
 def test_index_matches_files(registry):
     index = json.loads((ROOT / "data/maps/_index.json").read_text(encoding="utf-8"))
     ids = {m["id"] for m in index["maps"]}

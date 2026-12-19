@@ -7,7 +7,7 @@ import math
 import numpy as np
 from numpy.typing import NDArray
 
-from ..core.geometry import points_in_polygon
+from ..core.geometry import grid_in_polygon
 from ..world.map_model import MapData
 
 
@@ -34,15 +34,14 @@ class Occupancy:
         offs = (np.arange(supersample) + 0.5) / supersample
         inside_bounds = np.ones((rows, cols), dtype=bool)
         blocked = np.zeros((rows, cols), dtype=bool)
-        jj, ii = np.meshgrid(np.arange(cols), np.arange(rows))
         solids = [s for s in m.structures if s.solid and s.floor == floor]
         for oy in offs:
             for ox in offs:
-                xs = (jj + ox) * res_m
-                ys = (ii + oy) * res_m
-                inside_bounds &= points_in_polygon(xs, ys, m.bounds_polygon_m)
+                xs = (np.arange(cols) + ox) * res_m  # one x per column, one y per row: the grid is regular
+                ys = (np.arange(rows) + oy) * res_m
+                inside_bounds &= grid_in_polygon(xs, ys, m.bounds_polygon_m)
                 for s in solids:
-                    blocked |= points_in_polygon(xs, ys, s.polygon_m)
+                    blocked |= grid_in_polygon(xs, ys, s.polygon_m)
         return cls(inside_bounds & ~blocked, res_m)
 
     # ------------------------------------------------------------------ queries

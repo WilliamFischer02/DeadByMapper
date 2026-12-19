@@ -170,8 +170,9 @@ def test_an_exe_shows_the_commit_it_was_built_from_under_the_version(ui, monkeyp
     assert warnings == []
 
 
-def _stub_trial(app: Any) -> None:
-    """A trial on a map without a layout, as the live localizer reports it: NO_MAP poses in the route frame."""
+def _stub_trial(app: Any, map_id: str = STUB) -> None:
+    """A trial on a map without a layout, as the live localizer reports it: NO_MAP poses in the route frame.
+    With another ``map_id``: the same trial on a map that has one (the pane's inset speaks for itself there)."""
     from deadbymapper.core.events import (
         MatchState,
         MatchStateChanged,
@@ -186,8 +187,9 @@ def _stub_trial(app: Any) -> None:
         t += 1_000_000
         app.bus.publish(MatchStateChanged(ts_ns=t, state=st))
     app.bus.publish(MatchStateChanged(ts_ns=t + 1_000_000, state=MatchState.IN_MATCH, role=Role.SURVIVOR))
-    assert app.registry.get(STUB).status == "stub", f"{STUB} has an outline now: pick another map without one"
-    app.bus.publish(UserMapOverride(ts_ns=t + 2_000_000, map_id=STUB))
+    if map_id == STUB:
+        assert app.registry.get(STUB).status == "stub", f"{STUB} has an outline now: pick another map without one"
+    app.bus.publish(UserMapOverride(ts_ns=t + 2_000_000, map_id=map_id))
     for i in range(30):
         app.bus.publish(
             PoseEstimate(
@@ -218,6 +220,32 @@ def test_the_pane_says_why_there_is_no_map_on_a_map_without_a_layout(ui):
     bridge.setPaneCenter("map")
     assert _wait(qapp, bridge, lambda: bridge.aroundOn is False)
     assert _wait(qapp, bridge, lambda: note.property("visible") is False)
+    assert warnings == []
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize(
+    "map_id",
+    ["raccoon_city.raccoon_city_police_station_west_wing", "coldwind_farm.thompson_house"],
+)
+def test_the_pane_never_says_no_layout_on_a_map_that_has_one(ui, map_id):
+    """The other half (review of m22): the two lanes of that round met on the RPD west wing - one gave it an outline,
+    the other used it as "the map without a layout". Around you, on a map with an outline, neither line may show."""
+    from PySide6.QtCore import QObject
+
+    qapp, app, bridge, _dash, warnings = ui
+    assert app.registry.get(map_id).has_geometry
+    bridge.setPaneCenter("you")
+    bridge.setPaneSize(270)
+    _stub_trial(app, map_id)
+    pane = _pane(qapp)
+    hint = pane.findChild(QObject, "paneHint")
+    note = pane.findChild(QObject, "paneNoLayout")
+    assert _wait(qapp, bridge, lambda: bridge.map.get("id") == map_id and bridge.aroundOn is True)
+    for _ in range(10):
+        qapp.processEvents()
+    assert note.property("visible") is False
+    assert "No layout" not in str(hint.property("text"))
     assert warnings == []
 
 

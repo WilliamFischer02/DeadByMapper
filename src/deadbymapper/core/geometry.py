@@ -92,6 +92,30 @@ def points_in_polygon(xs: NDArray[np.float64], ys: NDArray[np.float64], poly: Po
     return inside
 
 
+def grid_in_polygon(xs: NDArray[np.float64], ys: NDArray[np.float64], poly: Polygon) -> NDArray[np.bool_]:
+    """``points_in_polygon`` for a regular grid: ``xs[j]`` is the x of column j, ``ys[i]`` the y of row i; the result
+    has one row per y. The arithmetic per edge is the same, so the answer is bit-identical to the general routine on
+    the full mesh (pinned by tests/test_core.py) - but an edge only touches the rows it crosses. The general routine
+    tested every cell against every edge: 1.6 s on the bus for a 190 x 143 m outline of 61 points (2026-12-19)."""
+    pts = np.asarray(poly, dtype=np.float64)
+    if len(pts) >= 2 and np.allclose(pts[0], pts[-1]):
+        pts = pts[:-1]
+    xs = np.asarray(xs, dtype=np.float64)
+    ys = np.asarray(ys, dtype=np.float64)
+    inside = np.zeros((ys.size, xs.size), dtype=bool)
+    n = len(pts)
+    j = n - 1
+    for i in range(n):
+        xi, yi = pts[i]
+        xj, yj = pts[j]
+        rows = np.flatnonzero((yi > ys) != (yj > ys))
+        if rows.size:
+            x_cross = (xj - xi) * (ys[rows] - yi) / (yj - yi + 1e-300) + xi
+            inside[rows] ^= xs[None, :] < x_cross[:, None]
+        j = i
+    return inside
+
+
 def polygon_area(poly: Polygon) -> float:
     pts = np.asarray(poly, dtype=np.float64)
     x, y = pts[:, 0], pts[:, 1]
