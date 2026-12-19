@@ -54,6 +54,11 @@ downloaded copy of the "no numbers" tile sheets to classify tile-grid cells (mai
 shaded squares) on maps whose shape agrees with the wiki outline. The site publishes no licence or terms:
 the images stay in the user's private folder and are never committed or redistributed.
 
+`tools/import_floors.py` (m22) also reads the same "no numbers" rasters of the RPD West / East Wing and The
+Underground Complex for their SCALE only (the floor's size in Hens' 100 px per 8 m tile convention, fitted to the
+wiki drawing); the full RPD borrows the wings' scale. No pixel, shape or label of Hens' images is stored: one number
+per map, named in its notes and `sources` ("scale only").
+
 ## Dead by Daylight Wiki (deadbydaylight.wiki.gg)
 
 Map outlines, tile areas and dimensions were derived (as numbers) from the wiki's "Map Layout" diagrams -
@@ -61,10 +66,12 @@ IMAGES uploaded by wiki contributors; the wiki states CC BY-NC-SA for its conten
 and the licence of an individual image is on its file page (see `docs/MAP_SPEC.md` and each map's
 `sources`). No wiki image is in this repository. Note the NC term: this project is non-commercial.
 
-Multi-floor maps (Midwich Elementary School, The Game; `tools/import_floors.py`): each floor's outline, holes,
-stair / drop positions and exit-gate hints were derived as NUMBERS from the wiki's per-floor "Map Layout"
-drawings (e.g. `MidwichElementarySchoolOutline_LowerFloor.png`, `TheGameOutline_UpperFloor.png`), and the
-per-floor areas from the wiki's `Module:Datatable` (CC BY-NC-SA 3.0). Each map names them in `sources`, in
+Multi-floor maps (Midwich Elementary School, The Game; since m22 also Raccoon City Police Station, its East and
+West Wing and The Underground Complex; `tools/import_floors.py`): each floor's outline, holes, stair / drop
+positions and exit-gate hints were derived as NUMBERS from the wiki's per-floor "Map Layout" drawings (e.g.
+`MidwichElementarySchoolOutline_LowerFloor.png`, `TheGameOutline_UpperFloor.png`,
+`RaccoonCityPoliceStationWestWingOutline_LowerFloor.png` / `_UpperFloor.png`, `TheUndergroundComplexOutline.png`),
+and the per-floor areas, where published, from the wiki's `Module:Datatable` (CC BY-NC-SA 3.0). Each map names them in `sources`, in
 `floors[].source` and in its `notes` paragraph after `[floor import]`.
 
 Expected spots (`tools/import_spots.py`; `data/maps/_published_spots.json`, `_spawn_rules.json`, the `expected` block of the

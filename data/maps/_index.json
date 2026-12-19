@@ -174,7 +174,7 @@
       "id": "hawkins_national_laboratory.underground_complex",
       "name": "The Underground Complex",
       "realm": "Hawkins National Laboratory",
-      "status": "stub",
+      "status": "partial",
       "available": true,
       "path": "hawkins_national_laboratory/underground_complex.json"
     },
@@ -206,7 +206,7 @@
       "id": "raccoon_city.raccoon_city_police_station",
       "name": "Raccoon City Police Station",
       "realm": "Raccoon City",
-      "status": "stub",
+      "status": "partial",
       "available": true,
       "path": "raccoon_city/raccoon_city_police_station.json"
     },
@@ -214,7 +214,7 @@
       "id": "raccoon_city.raccoon_city_police_station_east_wing",
       "name": "Raccoon City Police Station East Wing",
       "realm": "Raccoon City",
-      "status": "stub",
+      "status": "partial",
       "available": true,
       "path": "raccoon_city/raccoon_city_police_station_east_wing.json"
     },
@@ -222,7 +222,7 @@
       "id": "raccoon_city.raccoon_city_police_station_west_wing",
       "name": "Raccoon City Police Station West Wing",
       "realm": "Raccoon City",
-      "status": "stub",
+      "status": "partial",
       "available": true,
       "path": "raccoon_city/raccoon_city_police_station_west_wing.json"
     },

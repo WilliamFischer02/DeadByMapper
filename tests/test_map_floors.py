@@ -175,7 +175,7 @@ def test_committed_floor_outlines_lie_inside_the_footprint_and_connectors_on_the
                 poly = floors[end.floor].bounds_polygon_m
                 if poly:
                     assert _inside(end.pos_m, poly, tol=2.0), (m.id, c.id, end.floor, end.pos_m)
-    assert seen >= 2, "Midwich and The Game carry per-floor outlines (tools/import_floors.py)"
+    assert seen >= 6, "Midwich, The Game, the three RPD maps and The Underground Complex carry per-floor outlines"
 
 
 def _area(poly) -> float:
@@ -204,6 +204,50 @@ def test_committed_floor_areas_match_the_published_ones(registry):
 
 
 # ------------------------------------------------------------------ runtime guard (review 10)
+# every map that has a 2-D outline AND more than one floor (m22 added the RPD maps and The Underground Complex): the
+# localizer gives each an area at most - a new one is added here on purpose, after reading what `partial` switches on
+MULTI_FLOOR_PARTIAL = (
+    "silent_hill.midwich_elementary_school",
+    "gideon_meat_plant.game",
+    "raccoon_city.raccoon_city_police_station",
+    "raccoon_city.raccoon_city_police_station_east_wing",
+    "raccoon_city.raccoon_city_police_station_west_wing",
+    "hawkins_national_laboratory.underground_complex",
+)
+HENS_SCALED = MULTI_FLOOR_PARTIAL[
+    2:
+]  # no published size: the scale is Hens' drawing convention (tools/import_floors.py)
+
+
+def test_the_list_of_multi_floor_maps_with_an_outline_is_complete(registry):
+    found = {m.id for m in registry.all() if m.is_multi_floor and m.has_geometry}
+    assert found == set(MULTI_FLOOR_PARTIAL)
+
+
+@pytest.mark.parametrize("map_id", MULTI_FLOOR_PARTIAL)
+def test_every_multi_floor_map_with_an_outline_is_held_to_an_area_by_the_localizer(registry, map_id):
+    from deadbymapper.core.clock import ManualClock
+    from deadbymapper.localization.localizer import Localizer
+
+    loc = Localizer(ManualClock(), registry, deg_per_count=0.05, n_particles=200, seed=1)
+    loc.set_map(map_id)
+    assert loc.map is not None and loc.map.id == map_id
+    assert loc._floors_unknown()  # REASON_FLOORS caps the display at "area", never LOCKED (test below)
+
+
+@pytest.mark.parametrize("map_id", HENS_SCALED)
+def test_maps_scaled_from_a_drawing_convention_say_so_and_claim_nothing(registry, map_id):
+    m = registry.get(map_id)
+    assert m.status == "partial" and m.verified_patch is None
+    assert m.notes and m.notes.startswith(("SCALE UNVERIFIED", "Full RPD is 2v8-only. SCALE UNVERIFIED"))
+    assert "Hens" in m.notes and "[floor import]" in m.notes
+    assert m.generators == [] and m.exit_gates == [] and m.hatches == []  # gate bars are hints, never candidates
+    assert all(not f.verified and f.size_tiles_reported is None for f in m.floors)
+    assert all(not c.verified for c in m.connectors)
+    assert m.overlay is not None and not m.overlay.calibrated
+    assert all(f.bounds_polygon_m for f in m.floors)
+
+
 class _TwoFloorRegistry:
     """The test arena as if it had a second floor: same outline, same spots, two entries in ``floors``."""
 
@@ -266,7 +310,7 @@ def test_two_floor_maps_are_not_aligned_or_learned_by_themselves(registry):
 
     from deadbymapper.learning.learners import map_layout
 
-    for map_id in ("silent_hill.midwich_elementary_school", "gideon_meat_plant.game"):
+    for map_id in MULTI_FLOOR_PARTIAL:
         m = registry.get(map_id)
         assert m.is_multi_floor and m.has_geometry
     src = inspect.getsource(map_layout.MapLayoutLearner)
