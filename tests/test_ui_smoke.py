@@ -122,7 +122,7 @@ def test_confirm_map_through_the_bridge_changes_the_current_map(qt, monkeypatch)
         _pump(qapp, bridge)
         assert bridge.map["id"] == stub["id"] and bridge.map["status"] == "stub"
         chip = next(c for c in bridge.chips if c["key"] == "map")
-        assert chip["status"] == "degraded" and "no layout yet" in chip["detail"]
+        assert chip["status"] == "degraded" and chip["detail"].startswith("No layout yet")  # the status first
         bridge.confirmMap(bridge.pickableMaps[0]["id"])
         _pump(qapp, bridge)
         assert bridge.map["id"] == bridge.pickableMaps[0]["id"]

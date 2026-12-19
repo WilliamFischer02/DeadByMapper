@@ -445,7 +445,7 @@ Item {
                 color: theme.text
                 style: Text.Outline; styleColor: theme.bg
                 font.family: theme.font
-                font.pixelSize: Math.max(9, Math.round(9 * av.k))
+                font.pixelSize: Math.max(10, Math.round(10 * av.k))  // the pane's minimum text size
                 font.bold: true
             }
         }

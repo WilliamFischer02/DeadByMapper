@@ -59,6 +59,7 @@ def link_view(snap: Any) -> dict[str, Any]:
         "display": snap.display_mode,
         "displayLabel": DISPLAY_LABEL.get(snap.display_mode, ""),
         "version": snap.version,
+        "build": getattr(snap, "build", ""),  # the exe's commit ("" from source)
     }
 
 
@@ -86,7 +87,9 @@ def chips_view(snap: Any) -> list[dict[str, str]]:
         status, detail = "off", "No map picked yet"
     else:
         status = "ok" if mp.status in ("verified", "synthetic") else "degraded"
-        detail = f"{mp.name} · {MAP_STATUS_DETAIL.get(mp.status, mp.status)}"
+        # the status first: the chip is narrow (205 px at 1024) and "no layout yet" after a long name was elided away
+        word = MAP_STATUS_DETAIL.get(mp.status, mp.status)
+        detail = f"{word[:1].upper()}{word[1:]} · {mp.name}"
     out.append({"key": "map", "label": "Map data", "status": status, "detail": detail})
     return out
 

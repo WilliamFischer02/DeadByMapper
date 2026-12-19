@@ -148,12 +148,18 @@ Card {
             boundsBehavior: Flickable.StopAtBounds
             model: lc.topics
             ScrollBar.vertical: bar
+            // a narrow card (the Learning page beside the forecast at 1024 px) gives the words the whole row and puts
+            // the meter under them: beside a 96 px meter the titles were cut to "Movement seen b..." and the details to
+            // nothing
+            readonly property bool narrow: width < 360
             delegate: Item {
+                id: row
+                readonly property bool narrow: list.narrow
                 width: ListView.view.width
-                height: 44
+                height: narrow ? 78 : 44
                 Text {
                     y: 6
-                    width: parent.width - meter.width - 12
+                    width: row.narrow ? parent.width : parent.width - meter.width - 12
                     height: 18
                     verticalAlignment: Text.AlignVCenter
                     elide: Text.ElideRight
@@ -165,7 +171,7 @@ Card {
                 }
                 Text {
                     y: 24
-                    width: parent.width - meter.width - 12
+                    width: row.narrow ? parent.width : parent.width - meter.width - 12
                     height: 16
                     verticalAlignment: Text.AlignVCenter
                     elide: Text.ElideRight
@@ -177,7 +183,7 @@ Card {
                 LevelMeter {
                     id: meter
                     x: parent.width - width
-                    y: 6
+                    y: row.narrow ? 42 : 6
                     level: modelData.level
                     trend: modelData.trend
                 }

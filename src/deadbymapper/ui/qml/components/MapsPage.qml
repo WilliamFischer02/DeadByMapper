@@ -73,7 +73,7 @@ Item {
             width: mp.boxW
             height: ps.box.height
             eyebrow: "Live map pool"
-            title: (mp.counts.total || 0) + " maps · " + (mp.counts.verified || 0) + " mapped · " + (mp.counts.partial || 0) + " partial"
+            title: (mp.counts.total || 0) + " maps · " + (mp.counts.verified || 0) + " verified · " + (mp.counts.partial || 0) + " partial"
             bodyNatural: 0  // sized by the page, never by its content
             actions: [
                 SegmentedSwitch {
@@ -303,9 +303,25 @@ Item {
                             font.pixelSize: 11
                         }
                     }
+                    // which map this is: the selected row is often scrolled out of the list (at 1024 x 697 the
+                    // diagram stood there without a name)
+                    Text {
+                        objectName: "mapPreviewName"
+                        x: 14; y: 8
+                        width: (viewCtl.visible ? viewCtl.x - 8 : parent.width - 14) - x
+                        height: 24
+                        verticalAlignment: Text.AlignVCenter
+                        elide: Text.ElideRight
+                        text: mp.entryOf(mp.mapShown).name || ""
+                        color: theme.text
+                        font.family: theme.font
+                        font.pixelSize: 13
+                        font.weight: Font.DemiBold
+                    }
                     // 2D | 3D (the same setting as the Minimap card's VIEW) and, in 3-D on a two-floor map, the
                     // floor shown
                     Row {
+                        id: viewCtl
                         objectName: "mapViewControls"
                         visible: libCanvas.hasMap
                         anchors { top: parent.top; right: parent.right; margins: 8 }
@@ -336,7 +352,7 @@ Item {
                         width: parent.width - 48
                         horizontalAlignment: Text.AlignHCenter
                         wrapMode: Text.WordWrap
-                        text: "No layout for this map yet: the pane shows your route as a breadcrumb."
+                        text: "No layout for this map yet: in a trial the pane shows only your own trail."
                         color: theme.textMute
                         font.family: theme.font
                         font.pixelSize: 13
