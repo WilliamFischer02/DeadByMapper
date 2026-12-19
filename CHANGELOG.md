@@ -22,18 +22,21 @@ Rules:
 
 | Machine | Version | Commit | Installed | Source of this row |
 |---|---|---|---|---|
-| Laptop (2560x1600) | 4.5.2 | `4e64f9f` | 2026-12-18 03:59 | checked 2026-12-19: installed files identical to the build |
+| Laptop (2560x1600) | 4.5.3 | `9d050a2` | 2026-12-19 05:05 | the app's own log and the recorder's status after the install |
 | Desktop (1920x1080) | 2.3.1 | `ec01b38` | 2026-11-11 01:35 | the hand-over notes; not checked since 2026-11-11 |
 
 Recorded sessions say which version made them (`meta.json`); sessions made before 4.5.3 all say 0.1.0.
 
 ## 4.5.3 - 2026-12-19
 
+Commit `9d050a2`. Installed on the laptop 05:05.
+
 - Version numbers: this file, the number raised from 0.1.0 to what the project's history adds up to, one number per
   installed build, git tags.
 - A build carries its commit (build stamp), shown by `--version`, the app log, the recorder's status and crash reports;
   recorded sessions store it as `app_build`.
 - `tools/release.py`: `check` (numbers agree, no second build under a number already used), `tag`, `list`.
+- Tests only: the app's "quit hung" watchdog can no longer end a test run (it did, once, on a busy machine).
 
 ## 4.5.2 - 2026-12-18
 

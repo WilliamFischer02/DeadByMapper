@@ -15,6 +15,24 @@ what's next, what we need from the user. Details go in DECISIONS.md, ROADMAP.md 
 
 ---
 
+## 2026-12-19 (night) - 4.5.3 - version numbers, a changelog, the first live look at the sound cues; three lanes running
+**State:** tests 2329 passed / 2 skipped on `9d050a2` · ruff clean · installed on the laptop: **4.5.3, `9d050a2`** (app and background recorder, 2026-12-19 05:05; tag `v4.5.3`; settings unchanged).
+**Changed:**
+- **Versions (the owner's rule):** `x.y.z` = overhaul . feature round . fix; `CHANGELOG.md` back to 1.0.0 with an "Installed where" table (laptop 4.5.3; desktop 2.3.1 = `ec01b38` by the notes of 2026-11-11, not
+  checked since); 24 earlier builds and rounds numbered afterwards and tagged locally (`v1.0.0` .. `v4.5.2`); `buildinfo.py` + `packaging/deadbymapper.spec` put the commit into every exe (`--version`, app log, recorder
+  status, crash report) and into every session's meta (`app_build`); `tools/release.py check | tag | list`; `build.ps1` refuses a number that disagrees or was used for other code. CLAUDE.md section 6 step 7.
+- **Tests:** a full run next to the owner's digest ended with exit code 5 and no summary: `test_single_instance` enables the quit watch in-process, `test_ui_quit` arms it, 120 s later it ends pytest. conftest now
+  disarms and disables it after every test. `test_view_cost_is_small` took the mean of ten renders (22-25 ms alone, bound 30 ms): now the quickest.
+**Verified on hardware (the owner's six matches of 2026-12-19 02:38-03:49 on 4.5.2, read from the recorded events; no video looked at yet):** capture median 29.9 fps in all six; 6 of 6 maps identified; 0 errors in the
+app log. **Live sound cues, first time:** hook 17 cues, all 17 within 3 s of a teammate hook on the HUD (0 false), 17 of the 28 the HUD showed (61 %, the published rate); gates powered 2 of 2, 0 false; gate opened /
+endgame 1 of 2 (the one heard was a closed hatch: collapse timer and gates powered in the same second). Turn rate after the digest: 0.13339 deg/count +- 1.4 % from 76 trials, tonight's one closure 0.1356 (+1.6 %).
+**Positioning: no dot in any match.** Three matches were on `stub` maps (RPD west wing twice, Hawkins: `no_map` all trial); Nostromo, Lery's and Midwich stayed `searching` (max mass 0.01 / 0.12 / 0.18).
+The exit-gate aura reader could not be scored: the player was downed before the last generator in both matches that reached it.
+**Next (in order):** merge the three lanes started 04:35 when they report - `m22/hud` (C2 death rule, one score of v6 and m21 on these six matches, verdict on the switch), `m22/ui` (pass at 1024x697, version on
+every page, the pane on a map without an outline), `m22/maps` (the seven stub maps, RPD and Hawkins first); fair-play review of what is merged; then the next numbered build.
+**Needs from the user:** a look at the dashboard header for "v4.5.3"; whether the desktop should be brought to the current version (a built folder carried over and `packaging/install.ps1 -Source`).
+**Open questions / risks:** the desktop row of the version table is from notes, not from the machine.
+
 ## 2026-12-18 (night) - M20 + M21 - sound cues go live on the laptop, smaller data, a quit that cannot hang; five research roads closed honestly
 **State:** tests 2315 passed / 2 skipped on `4e64f9f` · ruff clean · bench unchanged (nothing in `localization/` moved) · installed on the laptop: **`4e64f9f`** (app and background recorder, 2026-12-18 03:59, the third
 install of the night after `645ff0f` 01:37 and `171e0a5` 03:19; settings unchanged each time).
