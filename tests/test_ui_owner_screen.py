@@ -15,7 +15,9 @@ from typing import Any
 
 import pytest
 
-STUB = "raccoon_city.raccoon_city_police_station_west_wing"  # status stub: no outline
+# A map with status stub (no outline). The first choice, the RPD west wing, got its outline in the same round
+# (m22/maps): ``_stub_trial`` checks the status, so the next map to get one fails with a reason.
+STUB = "subdivisions.hartshorne_mall"
 
 
 # ------------------------------------------------------------------------------------------ pure
@@ -184,6 +186,7 @@ def _stub_trial(app: Any) -> None:
         t += 1_000_000
         app.bus.publish(MatchStateChanged(ts_ns=t, state=st))
     app.bus.publish(MatchStateChanged(ts_ns=t + 1_000_000, state=MatchState.IN_MATCH, role=Role.SURVIVOR))
+    assert app.registry.get(STUB).status == "stub", f"{STUB} has an outline now: pick another map without one"
     app.bus.publish(UserMapOverride(ts_ns=t + 2_000_000, map_id=STUB))
     for i in range(30):
         app.bus.publish(

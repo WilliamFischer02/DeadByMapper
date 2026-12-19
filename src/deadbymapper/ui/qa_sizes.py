@@ -41,7 +41,7 @@ SIZES = (
     (1600, 1000),
 )
 PANE_STATES = ("loading", "stub_you", "stub_map", "area")
-STUB_MAP = "raccoon_city.raccoon_city_police_station_west_wing"  # no outline (status stub)
+STUB_MAP = "subdivisions.hartshorne_mall"  # no outline (status stub); the RPD west wing has one since m22/maps
 OUTLINE_MAP = "coldwind_farm.thompson_house"  # outline only: an area at most
 PAGES = ("live", "routes", "learning", "calibrate", "maps")
 PAGE_OBJECTS = {p: f"{p}Page" for p in PAGES}
