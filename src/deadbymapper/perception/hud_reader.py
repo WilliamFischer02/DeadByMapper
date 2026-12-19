@@ -235,9 +235,10 @@ DEAD_FACE_NCC = 0.6
 # THE switch for the portrait column's m21 reader (glyphs by shape, the own hook; docs/research/2026-12-18/hud.md).
 # OFF: on the held-out half it removed 15 of 15 false and 14 of 15 missed teammate hooks and all 10 missed own
 # hooks, but one pre-registered criterion read strictly (per-read recall of a teammate's "carried" read, 17/17 ->
-# 16/17, n = 17) fails and it misses 2 of 36 teammate deaths. Every caller that does not choose (``legacy=None``:
-# the live app, --replay, tools/hud_probe.py) follows it; pipeline.py re-exports the name. trial_timeline digests
-# follow ``PORTRAITS_M21_FROM`` instead (old sessions keep the v6 reader under version 6).
+# 16/17, n = 17) fails and it missed 2 of 36 teammate deaths (C2: ``DEAD_THEN_EMPTY``, lane m22/hud). Every caller
+# that does not choose (``legacy=None``: the live app, --replay, tools/hud_probe.py) follows it; pipeline.py re-exports
+# the name. trial_timeline digests follow ``PORTRAITS_M21_FROM`` instead (old sessions keep the v6 reader under
+# version 6).
 PORTRAITS_M21_LIVE = False
 REF_WINDOW_S = 45.0  # the reference is taken in the first seconds of the trial only
 REF_READS = 6  # consecutive reads that must agree with their median (3 s at the pipeline's 2 Hz)
@@ -328,6 +329,15 @@ GLYPH_RED = 0.012  # red fraction: hook and skull carry blood, the escape door n
 FACE_UNKNOWN = 0.25  # with a reference: a colour "face" this unlike the slot's portrait is no face
 OWN_HOOK_AGREE = 6  # own hooked without a carry before it (the carry was missed): 3 s of hooked reads
 DEAD_AGREE = 5  # a teammate's skull is for good: 2.5 s of skull reads, no escape-door read between them
+# C2 (lane m22/hud, docs/research/2026-12-19/hud.md; chosen on development data - the 80 survivor trials recorded
+# before 2026-12-18, every read of the trial span replayed): the skull shows for a few reads only and then the slot
+# goes EMPTY - the HUD drops the dead survivor's row (2026-12-15_213836 slot 3: hooked, 4 skull reads, gone; EYE), or
+# the trial ends seconds after a downed / hooked teammate dies (2 skull reads, then the HUD is gone). DEAD_THEN_EMPTY
+# skulls followed by an empty slot, or by the end of the trial (``PortraitTracker.finish``), are the death.
+# Development: 2 adds 3 deaths (two seen by eye, the third outside the safe windows) and nothing else; 1 also adds a
+# single skull read at the very end of a trial (not checkable); 3 finds one of the three. Rejected: "m skulls among
+# the last w reads" - (5, 7) took an escape door over a red scene for a death (2026-12-16_121600 slot 1, EYE).
+DEAD_THEN_EMPTY = 2
 _TEMPLATES: tuple[
     tuple[str, tuple[float, float], tuple[float, float], tuple[float, float], tuple[float, float], int], ...
 ] = (
@@ -533,6 +543,7 @@ class PortraitTracker:
         self.refs: list[np.ndarray | None] = [None] * n  # each slot's own portrait (start of trial)
         self._ref_buf: list[list[np.ndarray]] = [[] for _ in range(n)]
         self._first_ns: int | None = None
+        self._skull_ns: list[int | None] = [None] * n  # m21: the slot's last skull read
 
     def _face_score(self, slot: int, crop: np.ndarray, ts_ns: int, raw: str) -> float | None:
         """Correlation of this read with the slot's start-of-trial portrait (None: no reference yet).
@@ -581,6 +592,33 @@ class PortraitTracker:
         self.states[0] = state
         self._cand[0] = (state, self.agree)
 
+    def _skull_pending(self, slot: int) -> bool:
+        """m21: a teammate whose last DEAD_THEN_EMPTY+ reads were skulls and who has no death yet (C2)."""
+        cand, n = self._cand[slot]
+        return (
+            not self.legacy
+            and slot > 0
+            and cand == "dead"
+            and n >= DEAD_THEN_EMPTY
+            and self.states[slot] not in (None, "dead")
+        )
+
+    def _death(self, slot: int, ts_ns: int) -> TrialCueObserved:
+        self.states[slot] = "dead"
+        return TrialCueObserved(
+            ts_ns=ts_ns, cue=TrialCue.SURVIVOR_SACRIFICED, confidence=0.6, source="hud", detail=f"slot {slot}"
+        )
+
+    def finish(self, ts_ns: int) -> list[TrialCueObserved]:
+        """The trial ended (the pipeline's end of trial: scoreboard, or the player left). The last word for a
+        teammate whose skull was showing when the HUD went away (m21 only; v6: nothing). Stamped at the slot's last
+        skull read, inside the trial."""
+        out: list[TrialCueObserved] = []
+        for slot in range(1, len(SLOT_YS)):
+            if self._skull_pending(slot):
+                out.append(self._death(slot, self._skull_ns[slot] or ts_ns))
+        return out
+
     def update(self, image_bgr: np.ndarray, ts_ns: int) -> list[PlayerStatusObserved | TrialCueObserved]:
         out: list[PlayerStatusObserved | TrialCueObserved] = []
         if self._first_ns is None:
@@ -588,7 +626,11 @@ class PortraitTracker:
         for slot in range(len(SLOT_YS)):
             r = self.read_slot(image_bgr, slot, ts_ns)
             if r.state == "empty":
+                if self._skull_pending(slot):
+                    out.append(self._death(slot, ts_ns))  # the skull, then the slot / the HUD went away
                 continue
+            if not self.legacy and slot and r.state == "dead":
+                self._skull_ns[slot] = ts_ns
             if r.state == "unknown":
                 self._cand[slot] = (None, 0)  # no vote, and it breaks the streak (v6 never returns it)
                 continue
