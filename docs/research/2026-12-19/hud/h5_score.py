@@ -2,7 +2,11 @@
 # Research script of lane m22/hud (2026-12-19), from lane m21/hud (docs/research/2026-12-18/hud/). NOT app code.
 """Score replay variants against the EYE truth (scratch label files) of one half.
 
-    uv run python h5_score.py dev|held <variant> [<variant> ...]
+    uv run python h5_score.py <group> <variant> [<variant> ...]
+
+m22 (2026-12-19): truth tables are JSON in scratch ``out/``: ``truth_<group>_labels.json`` {"final": {id: codes}} and
+``runs_<group>_labels.json`` {id: codes} (the .txt form is still read); the replay variants of the fresh set are
+``legacy`` (v6) and ``new`` (m21); deaths follow rule 6 of docs/research/2026-12-19/hud.md.
 
 Truth files (scratch ``out/``): ``truth_<half>_labels.txt`` lines ``<moment id> <4 codes>`` (slots 0-3 at t) and
 ``runs_<half>_labels.txt`` lines ``<run id> <code sequence>``. Codes: h healthy, i injured, d downed, c carried,
@@ -42,6 +46,11 @@ READER = ["healthy", "injured", "downed", "carried", "hooked", "dead", "escaped"
 
 def load_labels(p) -> dict[int, str]:
     out = {}
+    pj = p.with_suffix(".json")
+    if pj.exists():
+        d = common.read_json(pj)
+        d = d.get("final", d)
+        return {int(k): v for k, v in d.items()}
     if not p.exists():
         return out
     for line in p.read_text(encoding="utf-8").splitlines():
@@ -135,9 +144,17 @@ def hook_starts(seq: str) -> int:
     return n
 
 
+_win: dict = {}
+
+
 def hook_events(variant: str, name: str) -> list[tuple[int, int]]:
+    """Hook events INSIDE the safe windows only (m22: the tracker runs over every read; truth exists only there)."""
+    if name not in _win:
+        _win[name] = common.read_json(common.OUT / "crops" / f"{name}.json")["windows"]
     out = []
     for e in replay(variant, name)["events"]:
+        if not common.in_windows(_win[name], e["t"]):
+            continue
         if e["kind"] == "cue" and e["value"] == "survivor_hooked":
             out.append((e["t"], e["slot"]))
         elif e["kind"] == "status" and e["value"] == "hooked":
@@ -275,38 +292,73 @@ def score_runs(half: str, variants: list[str]) -> None:
 
 
 def score_deaths(half: str, variants: list[str]) -> None:
-    """Teammate SURVIVOR_SACRIFICED cues against EYE: a slot is dead when any labelled run of it shows the skull (x).
-    FALSE: a cue for a slot that never shows a skull, or a second cue; MISSED: a dead slot without a cue; LATE: the cue
-    comes more than 10 s after the first run window that shows the skull begins (its skull may begin anywhere inside)."""
+    """Rule 6 (docs/research/2026-12-19/hud.md): a teammate slot is dead when a labelled run tile or truth moment of it
+    shows the skull (x); first skull = the earliest such tile / moment. Per slot and reader: MISSED = dead slot without a
+    survivor_sacrificed at or after (first skull - 2 s), anywhere in the trial; FALSE = a cue for a slot never seen dead
+    (unless no safe read of the trial comes after it: "not judged"), a second cue, or one more than 2 s before the
+    first skull."""
     keys = common.read_json(common.OUT / f"runs_{half}_keys.json")
     labels = load_labels(common.OUT / f"runs_{half}_labels.txt")
-    dead: dict[tuple[str, int], int] = {}
+    first: dict[tuple[str, int], int] = {}
     for k in keys:
-        if k["slot"] and "x" in labels.get(k["id"], ""):
-            key = (k["trial"], k["slot"])
-            dead[key] = min(dead.get(key, k["t0"]), k["t0"])
-    trials = sorted({k["trial"] for k in keys})
-    print("\n[teammate deaths] true dead slots:", len(dead))
+        seq = labels.get(k["id"], "")
+        if not k["slot"] or "x" not in seq:
+            continue
+        tt = k.get("tile_ts") or [k["t0"]] * len(seq)
+        for c, t in zip(seq, tt):
+            if c == "x":
+                key = (k["trial"], k["slot"])
+                first[key] = min(first.get(key, t), t)
+                break
+    tk = {m["id"]: m for m in common.read_json(common.OUT / f"truth_{half}_keys.json")}
+    for i, codes in load_labels(common.OUT / f"truth_{half}_labels.txt").items():
+        m = tk[i]
+        for s_, c in enumerate(codes):
+            if s_ and c == "x":
+                key = (m["trial"], s_)
+                first[key] = min(first.get(key, m["t"]), m["t"])
+    trials = sorted({k["trial"] for k in keys} | {m["trial"] for m in tk.values()})
+    print("\n[teammate deaths] true dead slots:", len(first), "in", len(trials), "trials")
     for v in variants:
         c = Counter()
+        lines = []
         for n in trials:
+            r = replay(v, n)
+            last_safe = max((rd["t"] for rd in r["reads"] if rd.get("safe", True)), default=0)
             ev = defaultdict(list)
-            for e in replay(v, n)["events"]:
+            for e in r["events"]:
                 if e["kind"] == "cue" and e["value"] == "survivor_sacrificed":
                     ev[e["slot"]].append(e["t"])
-            for s in (1, 2, 3):
-                t_true = dead.get((n, s))
-                got = ev.get(s, [])
+            t0 = r["reads"][0]["t"] if r["reads"] else 0
+            for s_ in (1, 2, 3):
+                t_true = first.get((n, s_))
+                got = sorted(ev.get(s_, []))
                 c["events"] += len(got)
                 if t_true is None:
-                    c["FALSE"] += len(got)
+                    for t in got:
+                        if t > last_safe:
+                            c["not judged"] += 1
+                        else:
+                            c["FALSE"] += 1
+                            lines.append(f"     FALSE  {n} slot {s_} cue at {(t - t0) / 1e9:.1f}s, never seen dead")
+                    continue
+                ok = [t for t in got if t >= t_true - 2e9]
+                early = [t for t in got if t < t_true - 2e9]
+                c["EARLY"] += len(early)
+                c["FALSE"] += len(early) + max(0, len(ok) - 1)
+                if not ok:
+                    c["MISSED"] += 1
+                    lines.append(f"     MISSED {n} slot {s_} first skull at {(t_true - t0) / 1e9:.1f}s")
                 else:
-                    c["MISSED"] += 0 if got else 1
-                    c["FALSE"] += max(0, len(got) - 1)
-                    c["EARLY"] += sum(1 for t in got[:1] if t < t_true - 2_000_000_000)
+                    c["late_s"] = max(c["late_s"], (ok[0] - t_true) / 1e9)
+                for t in early:
+                    lines.append(f"     EARLY  {n} slot {s_} cue {(t_true - t) / 1e9:.1f}s before the first skull")
         print(
-            f"  [{v}] events {c['events']} FALSE {c['FALSE']} (of which before any skull run: {c['EARLY']}) MISSED {c['MISSED']}"
+            f"  [{v}] events {c['events']} FALSE {c['FALSE']} (of which early: {c['EARLY']}) MISSED {c['MISSED']} "
+            f"not judged {c['not judged']}; latest hit {c['late_s']:.1f} s after the first skull"
         )
+        for line in lines:
+            print(line)
 
 
 def main() -> int:

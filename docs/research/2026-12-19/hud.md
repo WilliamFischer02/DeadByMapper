@@ -57,3 +57,36 @@ lead decides. A pass does not cover C4 (the reader has never run live on the own
 the recordings. Not judged, reported: the live v6 events of each session against the v6 replay of its video (the first
 look at C4 for the shipped reader), the MatchModel hook count per trial, own-status recall, per machine (the fresh set
 is laptop only: nothing here says anything new about the desktop).
+
+## C2 on development data (after the stop rules were committed, before the fresh set was replayed)
+
+All MEASURED on the 80 development trials (every read of the trial span), EYE where a strip is named; scripts
+`h7_skulls.py`, `h7b_safeonly.py`, `h7c_deathdiff.py`, `h7d_rules.py`, `h7e_compare.py`.
+
+- **A bug of this lane's replay, found and fixed before the C2 rule was frozen.** `h2_replay.py new` built the tracker
+  without `legacy=False`; since 2026-12-18 the switch is OFF, so "new" silently replayed v6. The first C2 analysis was
+  done on that (it suggested a second rule, "5 skulls among the last 7 reads"). The replay now asks for each reader
+  explicitly and asserts which one ran; everything below is on the real m21 reader (`m21pre` = m21 without C2).
+- **Where the 2026-12-18 losses came from.** Part of them is the old replay itself: it fed the tracker only the safe-
+  window reads: on development the m21 tracker (with C2) gives 14 death cues with every read that it does not give on
+  the safe reads alone (`h7b_safeonly.py`) - 11 whose skull came after the player's own death or escape, 3 whose skull
+  began within ~2 s of the last safe read (the "skull in the last read of the trial window" of 2026-12-18). The live
+  pipeline and the learner read every frame; this lane's scores do too.
+  What remains with every read: m21 has 76 teammate death cues on 240 slots; v6 and m21 differ on 9 slots
+  (`h7c_deathdiff.py`). Three are real deaths m21 misses, all the same shape - the skull for 2-4 reads, then the slot
+  is EMPTY: 2026-12-15_213836 slot 3 (hooked, 4 skulls, then the row is gone; EYE - the HUD drops a dead survivor's
+  row; v6 caught it), 2026-12-15_194043 slot 1 (downed, 2 skulls at the trial's end; EYE on the one safe tile; v6 missed
+  it too), 2026-12-16_104238 slot 1 (hooked, 2 skulls at the end, outside the safe windows: not checkable; v6 missed it
+  too). One more (2026-12-16_202241 slot 1: one skull read before the end) is not checkable. The others: two v6 deaths
+  on slots m21 reads as a healthy face throughout (GUESS: v6's false deaths, not checked), m21's one death v6 lost
+  (2026-12-16_222106 slot 2, EYE: real, a skull over a yellow scene that v6 read as injured), and slots with a few skull
+  reads that are escape doors (EYE on 2026-12-16_121600 slot 1: the door over a red scene) or single reads.
+- **The rule (frozen in the commit that adds this section).** `DEAD_THEN_EMPTY = 2`: a teammate whose last >= 2 reads
+  were skulls (empty reads do not break the streak, anything else does) and who has no death yet is dead at the first
+  empty read, or - when the trial ends first - at the trial's end (`PortraitTracker.finish`, called by the pipeline's
+  `_end_trial`; stamped at the last skull read). m21 only; v6 is untouched (`finish` returns nothing; the legacy pin
+  passes unchanged). The "result screen" of the brief is used as the END of the trial, not read for teammates: the
+  scoreboard's per-player rows sit next to the players' names and nothing reads them.
+- **Choosing k** (adds over `m21pre`, all trials): k = 1 adds 4 (the three above + the unchecked single read), k = 2
+  adds the three, k = 3 and 4 add only 2026-12-15_213836. Rejected: "m of the last w reads are skulls" - (5, 7) and
+  (4, 7) each add 2026-12-16_121600 slot 1, an escape door (EYE): a false death.

@@ -244,6 +244,8 @@ class PerceptionPipeline:
         self.in_trial = False
         self.trial_end_ns = ts_ns
         self.menu_since_ns = None
+        # the last word for a teammate whose skull showed when the HUD went away (m21 reader only; v6: nothing)
+        out.extend(self.portraits.finish(ts_ns))
         self.portraits.reset()  # the trial's portraits (references) do not sit in memory through menus
         self.checkpoints.flush(ts_ns)
         self._cp_open = False

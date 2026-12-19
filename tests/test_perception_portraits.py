@@ -400,8 +400,72 @@ def test_m21_a_teammate_skull_needs_dead_agree_reads(monkeypatch):
     assert len(_hooks(out)) == 3
     dead = [e for e in out if isinstance(e, TrialCueObserved) and e.cue == TrialCue.SURVIVOR_SACRIFICED]
     assert len(dead) == 1
-    # C2 (docs/research/2026-12-18/hud.md, "Before it is switched on"): a skull replaced by an empty slot before
-    # DEAD_AGREE reads is LOST today - 2 of 36 held-out teammate deaths. Pinned so that a fix changes it knowingly.
+    # C2 (docs/research/2026-12-18/hud.md, "Before it is switched on"; fixed by lane m22/hud,
+    # docs/research/2026-12-19/hud.md): a skull replaced by an empty slot before DEAD_AGREE reads was LOST - the
+    # trial ends seconds after a downed / hooked teammate dies, the HUD goes away. DEAD_THEN_EMPTY skulls and then an
+    # empty slot are the death now.
     seq = ["healthy"] + cycle + ["dead"] * (hr.DEAD_AGREE - 1) + ["empty"] * 4
     out = _scripted_run(monkeypatch, seq, step_s=11.0, legacy=False)
+    dead = [e for e in out if isinstance(e, TrialCueObserved) and e.cue == TrialCue.SURVIVOR_SACRIFICED]
+    assert [e.detail for e in dead] == ["slot 1"]
+    assert dead[0].ts_ns == int((1 + len(cycle) + hr.DEAD_AGREE - 1) * 11.0 * S)  # at the first empty read
+    seq = ["healthy"] + cycle + ["dead"] * hr.DEAD_THEN_EMPTY + ["empty"] * 4
+    out = _scripted_run(monkeypatch, seq, step_s=11.0, legacy=False)
+    assert len([e for e in out if isinstance(e, TrialCueObserved) and e.cue == TrialCue.SURVIVOR_SACRIFICED]) == 1
+    # ONE skull read before the slot goes dark is no death: on development data a single skull read in the last read
+    # of the trial (the HUD fading into the scoreboard) came in 10 trials whose slot was never dead
+    seq = ["healthy"] + cycle + ["dead"] * (hr.DEAD_THEN_EMPTY - 1) + ["empty"] * 4
+    out = _scripted_run(monkeypatch, seq, step_s=11.0, legacy=False)
     assert not [e for e in out if isinstance(e, TrialCueObserved) and e.cue == TrialCue.SURVIVOR_SACRIFICED]
+    # (the shipped v6 reader is pinned bit for bit by tests/test_hud_legacy_pin.py)
+
+
+def _sacrificed(out: list) -> list[TrialCueObserved]:
+    return [e for e in out if isinstance(e, TrialCueObserved) and e.cue == TrialCue.SURVIVOR_SACRIFICED]
+
+
+_TO_HOOK = ["healthy", "injured", "downed", "carried", "hooked"]
+
+
+def test_m21_a_skull_at_the_end_of_the_trial_is_the_last_word(monkeypatch):
+    """The trial ends (scoreboard) while a teammate's skull shows: no empty read comes, the streak is short of
+    DEAD_AGREE. ``finish`` - called by the pipeline when the trial ends - settles it."""
+    seq = _TO_HOOK + ["dead"] * hr.DEAD_THEN_EMPTY
+    monkeypatch.setattr(hr, "classify_slot", _scripted(seq))
+    pt = PortraitTracker(agree=1, legacy=False)
+    out = []
+    for i in range(len(seq)):
+        out += pt.update(np.zeros((H, W, 3), np.uint8), int(i * 11.0 * S))
+    assert not _sacrificed(out)
+    end = pt.finish(int(len(seq) * 11.0 * S))
+    assert [(e.detail, e.ts_ns, e.source) for e in _sacrificed(end)] == [
+        ("slot 1", int((len(seq) - 1) * 11.0 * S), "hud")
+    ]
+    assert pt.finish(int((len(seq) + 1) * 11.0 * S)) == []  # once
+    # a single skull read at the end is no death; a slot that is dead already gets nothing twice; v6 never adds
+    for seq, legacy in (
+        ([*_TO_HOOK, "dead"], False),
+        (_TO_HOOK + ["dead"] * hr.DEAD_AGREE, False),
+        (_TO_HOOK + ["dead"] * hr.DEAD_THEN_EMPTY, True),
+    ):
+        monkeypatch.setattr(hr, "classify_slot", _scripted(seq))
+        pt = PortraitTracker(agree=1, legacy=legacy)
+        for i in range(len(seq)):
+            pt.update(np.zeros((H, W, 3), np.uint8), int(i * 11.0 * S))
+        assert pt.finish(int(len(seq) * 11.0 * S)) == [], seq
+
+
+def test_m21_the_pipeline_settles_the_portraits_when_the_trial_ends(monkeypatch):
+    from deadbymapper.perception import pipeline as pl
+    from deadbymapper.world.map_registry import MapRegistry
+
+    reg = MapRegistry.load()
+    for legacy in (False, True):
+        pipe = pl.PerceptionPipeline(reg, None, flow_enabled=False, heart_enabled=False, portraits_legacy=legacy)
+        calls = []
+        monkeypatch.setattr(pipe.portraits, "finish", lambda ts, _c=calls: _c.append(ts) or ["settled"])
+        out: list = []
+        pipe._start_trial(5, real_start=True)
+        pipe._end_trial(7, out)
+        assert calls == [7] and "settled" in out  # before the tracker forgets the trial
+    assert PortraitTracker(legacy=True).finish(0) == []

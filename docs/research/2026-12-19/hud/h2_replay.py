@@ -29,7 +29,12 @@ def tracker_module(variant: str):
 
 
 def make_tracker(mod, variant: str, layout):
-    kw = {"legacy": True} if variant == "legacy" else {}
+    # m22: the switch (PORTRAITS_M21_LIVE) is OFF since 2026-12-18, so "new" must ask for the m21 reader explicitly -
+    # without it the tracker follows the switch and "new" silently replays v6
+    kw = {"legacy": True} if variant == "legacy" else {"legacy": False} if variant in ("new", "m21pre") else {}
+    if variant == "m21pre":  # the m21 reader WITHOUT the C2 rules (development comparison only)
+        mod.DEAD_THEN_EMPTY = 10**9
+        mod.DEAD_OF_RECENT = (10**9, mod.DEAD_OF_RECENT[1])
     tr = mod.PortraitTracker(hud_scale=layout, **kw)
     return tr
 
@@ -38,6 +43,7 @@ def load_trial(name: str):
     d = np.load(common.OUT / "crops" / f"{name}.npz")
     meta = common.read_json(common.OUT / "crops" / f"{name}.json")
     crops = [d[f"slot{s}"] for s in range(4)]
+    meta["_safe"] = d["safe"].tolist() if "safe" in d else [True] * len(d["ts"])
     return d["ts"], crops, meta
 
 
@@ -61,7 +67,11 @@ def replay(name: str, variant: str) -> dict:
     def read_slot(image, slot, t):
         r = orig_read(image, slot, t)
         raw = (
-            mod.classify_slot(image[slot], legacy=True) if variant == "legacy" else mod.classify_slot(image[slot])
+            mod.classify_slot(image[slot], legacy=True)
+            if variant == "legacy"
+            else mod.classify_slot(image[slot], legacy=False)
+            if variant in ("new", "m21pre")
+            else mod.classify_slot(image[slot])
         ).state
         ref = tr.refs[slot]
         face = None
@@ -94,8 +104,14 @@ def replay(name: str, variant: str) -> dict:
                 "read": [cur.get(s, (None, None, None))[2] for s in range(4)],
                 "state": list(tr.states),
                 "ref": [r is not None for r in tr.refs],
+                "safe": bool(meta["_safe"][i]),
             }
         )
+    # m22: the pipeline's end of trial (``_end_trial``) settles the portraits: ``finish`` (m21 only; v6 returns nothing)
+    if len(ts) and hasattr(tr, "finish"):
+        for e in tr.finish(int(ts[-1])):
+            events.append({"t": int(e.ts_ns), "kind": "cue", "value": e.cue.value, "slot": int(str(e.detail).split()[-1])})
+    assert variant not in ("legacy", "new", "m21pre") or tr.legacy is (variant == "legacy"), "wrong reader replayed"
     res = {"name": name, "variant": variant, "reads": reads, "events": events, "machine": meta["machine"]}
     common.write_json(common.OUT / f"replay_{variant}" / f"{name}.json", res)
     return res
