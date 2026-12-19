@@ -15,6 +15,32 @@ what's next, what we need from the user. Details go in DECISIONS.md, ROADMAP.md 
 
 ---
 
+## 2026-12-19 (morning) - 4.6.0 - four more maps with an outline, the side-screen UI pass, the portrait reader scored and kept off
+**State:** tests 2362 passed / 2 skipped on `a9aa146` · ruff clean · localization bench unchanged (the maps lane: 96.0 % within 3 m, median 1.13 m, FALSE-LOCKED 0/29; all 86 walkable grids bit-identical after
+the speed fix) · installed on the laptop: **4.6.0, `a9aa146`** (app and background recorder, 2026-12-19 07:19; tag `v4.6.0`; settings unchanged).
+**Changed:**
+- **m22/maps:** the three Raccoon City Police Station variants and The Underground Complex are `partial` with two floors (44 of 47; `tools/import_floors.py`: scale modes `hens_raster` / `canvas_of`,
+  registrations `same_canvas_stairs` / `one_drawing`). Outlines from the wiki's per-floor drawings; the scale is one number per map from a community raster, UNVERIFIED (the west wing 190 x 143 m is larger than
+  the full station; the Underground Complex is 29 % under the wiki's area). Area at most (`MULTI_FLOOR_AREA_ONLY`, `tests/test_map_floors.py` lists all six two-floor maps).
+- **m22/ui:** version and build at the foot of the icon rail on every page; Learning / Maps / Routes fit 1024 x 697; the pane says "no map layout" on a map without one; `ui/qa_sizes.py --settings --pane-states`.
+- **Lead, from the review of m22:** `geometry.grid_in_polygon` - the walkable grid of a large outline took 1.6 s on the bus (west wing), now 0.02 s, bit-identical; the "no map layout" line is tested on maps
+  that HAVE an outline, and `tests/test_maps.py` pins that status `stub` and "no outline" agree (the QML reads the status).
+- **m22/hud:** C2 (`hud_reader.DEAD_THEN_EMPTY = 2`, `PortraitTracker.finish` at the end of a trial; m21 only, v6 bit-identical), merged OFF. One score on six new laptop trials against eye truth: m21 0 false /
+  0 missed teammate hooks of 22 (v6: 1 / 2), 2 of 8 own hooks missed (v6: 3), deaths 0 / 0 both; **rule 4 failed by one read** (own "hooked" precision 31/32 against 18/18, at the own sacrifice in `022714`).
+  It stays OFF and the set is used up. The live v6 of that night: 0 / 0 teammate hooks, 3 of 8 own hooks missed - its replay understates it (82 of 91 live events matched).
+**Verified on hardware:** nothing new by the owner. On their recordings: `022714` (RPD west wing) and `024729` (Underground Complex) replayed whole on `cd51ab3`: map identified at 1.00, an area for the whole
+trial (66 and 78 of the in-trial reports; the rest `none` right after the title), 0 dot, 0 LOCKED, 0 errors, no queue wait. Packaged: smoke test exit 0, hand-over 3 of 3, a rejected trial rebuilt once.
+**Fair-play review of m22: PASS WITH FIXES, both fixed** (F1 the cost of the new outlines, F2 the untested half of the "no map layout" line). No BLOCK. Notes kept: stairs are drawn as reference without the tiles
+switch (decision recorded); a wrongly identified RPD variant now shows an area on the wrong building instead of "no layout".
+**Unexplained:** one full run on the UI merge failed every GUI test from the first QML load on (Qt could not load `qtquick2plugin`); four later full runs were green. CLAUDE.md has the symptom.
+**Next (in order):** (1) the owner's timed wall run for the scale of the new maps and of Midwich (which looks too small: 64 m against a 101 x 94 m raster and route pieces of 92 m) - maps lane; (2) rule 4's
+tolerance written down, then a fresh set for m21 - vision lane; (3) a floor state in the localizer, the one thing that can turn "area" into a dot on six maps - localization lane; (4) the Live page on one screen
+at 1024 and the pane's quiet text at 40 % opacity over bright scenes - UI lane; (5) Forgotten Ruins' floors (about half a day; Trickster's Delusion and Hartshorne Mall have no usable source).
+**Needs from the user:** in a trial on the RPD west wing, the Underground Complex or Midwich: run straight along one long outside wall and press F9 at both ends (stand at the corner each time). Whether "v4.6.0"
+is readable at the foot of the rail on the side screen. Whether the desktop (2.3.1 by the notes) should be brought to this version.
+**Open questions / risks:** every new outline's size is a guess with a cap on what it may show; the laptop's turn rate is now 0.1334 deg/count +- 1.4 % from 76 trials (the Localization row above still tells the
+story from 2 trials on).
+
 ## 2026-12-19 (night) - 4.5.3 - version numbers, a changelog, the first live look at the sound cues; three lanes running
 **State:** tests 2329 passed / 2 skipped on `9d050a2` · ruff clean · installed on the laptop: **4.5.3, `9d050a2`** (app and background recorder, 2026-12-19 05:05; tag `v4.5.3`; settings unchanged).
 **Changed:**

@@ -23,19 +23,19 @@ Rules:
 
 | Machine | Version | Commit | Installed | Source of this row |
 |---|---|---|---|---|
-| Laptop (2560x1600) | 4.5.3 | `9d050a2` | 2026-12-19 05:05 | the app's own log and the recorder's status after the install |
+| Laptop (2560x1600) | 4.6.0 | `a9aa146` | 2026-12-19 07:19 | the app's own log and the recorder's status after the install |
 | Desktop (1920x1080) | 2.3.1 | `ec01b38` | 2026-11-11 01:35 | the hand-over notes; not checked since 2026-11-11 |
 
 Recorded sessions say which version made them (`meta.json`); sessions made before 4.5.3 all say 0.1.0.
 
 ## 4.6.0 - 2026-12-19
 
-Not built yet.
+Commit `a9aa146`. Installed on the laptop 07:19.
 
 - Maps: the Raccoon City Police Station (west wing, east wing and the full station) and The Underground Complex have
   an outline now, with two floors each - 44 of the 47 real maps have one. On a two-floor map the minimap shows an area,
-  never a dot. Their size in metres is unchecked: it comes from one community drawing, not from the game.
-- Three of the owner's six matches of the night before were on those maps and showed no map at all.
+  never a dot. Their size in metres is unchecked: it comes from one community drawing, not from the game. (Three of
+  the owner's six matches of the night before were on those maps and showed no map at all.)
 - A large map is set up in 0.02 s (the police station's outline took 1.6 s, during which the app answered nothing).
 - Dashboard: the version stands at the foot of the icon rail on every page. The Learning, Maps and Routes pages fit the
   1024 x 697 side-screen window (cards, long lines and the inspector wrap instead of being cut off). The map chip says
