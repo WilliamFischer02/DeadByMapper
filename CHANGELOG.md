@@ -14,7 +14,8 @@ Rules:
   Code changed after a tag needs a new number before the next build (`tools/release.py check`, run by `packaging/build.ps1`).
 - An exe also carries the commit it was built from: `DeadByMapper.exe --version`, the first line of the app log, the
   recorder's status file and every recorded session's `meta.json` (`app_version`, `app_build`).
-- The dashboard's Live page shows the number in its header: that is how to read a machine's version off its screen.
+- The dashboard shows the number at the foot of its icon rail, on every page (and under it the commit of an exe):
+  that is how to read a machine's version off its screen.
 - Numbers up to 4.5.2 were assigned afterwards, on 2026-12-19: until then every build called itself 0.1.0. They follow
   the hand-over notes (`docs/HANDOFF.md`) and are an estimate of how the project went, not a record made at the time.
 
@@ -26,6 +27,25 @@ Rules:
 | Desktop (1920x1080) | 2.3.1 | `ec01b38` | 2026-11-11 01:35 | the hand-over notes; not checked since 2026-11-11 |
 
 Recorded sessions say which version made them (`meta.json`); sessions made before 4.5.3 all say 0.1.0.
+
+## 4.6.0 - 2026-12-19
+
+Not built yet.
+
+- Maps: the Raccoon City Police Station (west wing, east wing and the full station) and The Underground Complex have
+  an outline now, with two floors each - 44 of the 47 real maps have one. On a two-floor map the minimap shows an area,
+  never a dot. Their size in metres is unchecked: it comes from one community drawing, not from the game.
+- Three of the owner's six matches of the night before were on those maps and showed no map at all.
+- A large map is set up in 0.02 s (the police station's outline took 1.6 s, during which the app answered nothing).
+- Dashboard: the version stands at the foot of the icon rail on every page. The Learning, Maps and Routes pages fit the
+  1024 x 697 side-screen window (cards, long lines and the inspector wrap instead of being cut off). The map chip says
+  the state first ("No layout yet - <map>").
+- Minimap: on a map without a layout it says so ("no map layout", "your own trail") instead of showing a trail on an
+  empty grid without a reason. The key strip is measured again at every size step.
+- The newer teammate-portrait reader (still switched OFF) counts a skull that shows briefly before the row disappears
+  as a death. Scored once on six new matches: no false and no missed teammate hook (the running reader: 1 and 2), but it
+  failed one of the rules written before the score, by a single picture - so it stays off.
+- Tests: the "no map layout" line is tested both ways; a map's status and "has an outline" must agree.
 
 ## 4.5.3 - 2026-12-19
 

@@ -83,7 +83,7 @@ wheels = [
 
 [[package]]
 name = "deadbymapper"
-version = "4.5.3"
+version = "4.6.0"
 source = { editable = "." }
 dependencies = [
     { name = "numpy" },

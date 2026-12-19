@@ -1,6 +1,6 @@
 [project]
 name = "deadbymapper"
-version = "4.5.3"
+version = "4.6.0"
 description = "Glanceable live minimap companion for Dead by Daylight. External and read-only: screen, audio, raw-input and log observation only."
 readme = "README.md"
 requires-python = ">=3.12,<3.14"
