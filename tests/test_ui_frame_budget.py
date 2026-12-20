@@ -185,7 +185,10 @@ def test_in_a_trial_the_pane_repaints_at_most_as_often_as_its_content_changes(qt
     # Counted against the bridge's own ticks, not against the clock: how often a 33 ms timer fires is the platform's
     # business (this loop on Windows: about 43 ticks and 57 frames in 2 s; Linux CI: 63 and 84, which a fixed "70"
     # called a failure although the pane did exactly the same per tick).
-    assert pane <= ticks[0] + beats[0] + 6, (pane, ticks[0], beats[0])
+    # Measured excess over ticks + beats: 2 frames here on Windows, 3 in WSL, 7 on GitHub's Linux machine (88 against
+    # 62 + 19) - a few one-off changes (the HUD line, the end of a pulse). The faults this test is for doubled or
+    # quadrupled the count (112 frames a second), so a tenth and a handful on top loses nothing.
+    assert pane <= 1.1 * (ticks[0] + beats[0]) + 8, (pane, ticks[0], beats[0])
     assert ticks[0] <= 70, ticks[0]  # the bridge refreshes at 30 Hz at most
     assert all(n < 20 for n in counted.values()), counted  # the dashboard behind it: next to nothing
     assert warnings == []
