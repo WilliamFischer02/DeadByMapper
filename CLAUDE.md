@@ -127,6 +127,10 @@ Everything is replayable: record events -> replay -> same outputs.
    words, build, install, then `tools/release.py tag` and update the "Installed where" table (laptop AND desktop rows; a row says
    how it is known). `build.ps1` refuses a number that disagrees or was already used for other code. Say the number, not only the
    commit, in reports to the owner.
+8. **The other machine (the owner's request, 2026-12-20; `docs/DESKTOP_SYNC.md`):** after an install, push `main` and the tags
+   (`git push origin main --tags`; never force) and add a row to the log in `docs/DESKTOP_SYNC.md`; when a process, a switch or
+   a check changes, change that file's steps too - it is what the other machine's agent reads first. Pull before building.
+   The GitHub repository is PUBLIC: nothing from the owner's folder, no picture, no sound and no name ever goes into a commit.
 
 ## 7. Hardware-in-the-loop (you cannot run DBD - the user can)
 Things only the user can do: run the game, play custom games/KYF, enable in-game options, look at the
