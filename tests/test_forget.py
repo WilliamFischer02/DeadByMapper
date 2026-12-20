@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -278,7 +279,7 @@ def test_the_tool_takes_the_full_path_of_a_session_folder(tmp_path, monkeypatch,
     assert dg.digest_session(a, store, [ln]).ok
     tool = _tool()
     monkeypatch.setattr(tool, "all_learners", lambda: [ln])
-    monkeypatch.setattr(sys, "argv", ["learn.py", "forget", str(a) + "\\", "--apply"])  # a trailing separator too
+    monkeypatch.setattr(sys, "argv", ["learn.py", "forget", str(a) + os.sep, "--apply"])  # a trailing separator too
     assert tool.main() == 0 and not a.exists() and recordings_dir().is_dir() and store.root.is_dir()
     assert f"forgot {REAL}" in capsys.readouterr().out
 
