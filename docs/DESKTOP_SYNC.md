@@ -94,4 +94,4 @@ folder (`%LOCALAPPDATA%\DeadByMapper`: settings, recordings, knowledge): that ne
 
 | Pushed | Version on `main` | Commit | What the desktop does |
 |---|---|---|---|
-| 2026-12-20 | 4.6.0 (`v4.6.0` = `a9aa146`) | this file's commit | Everything above: first sync since 2026-11-11 (591 commits, 26 tags). |
+| 2026-12-20 | 4.6.0 (`v4.6.0` = `a9aa146`) | `14c3c68` + 1 | Everything above: first sync since 2026-11-11 (591 commits, 26 tags). |
