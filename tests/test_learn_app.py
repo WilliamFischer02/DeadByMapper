@@ -155,6 +155,36 @@ def test_live_learn_mode_records_one_session_per_trial_and_digests_it(monkeypatc
         app.stop()
 
 
+def test_a_new_session_is_protected_from_the_digest_before_its_folder_exists(monkeypatch):
+    """The digest takes every session folder that is not the one being recorded. A new session was named as that one
+    only after its video had started: on Linux CI the worker digested it at once, empty, and it counted as learned
+    (Windows was saved by the open events file, ``digest.being_written``). The name is protected first."""
+    from deadbymapper.config.paths import recordings_dir
+
+    monkeypatch.setattr(app_mod.App, "_build_live", _fake_live)
+    app = App("live", Settings(), learn=True)
+    seen: list[tuple[str | None, str | None, bool]] = []
+    real = learn_capture.SessionRecorder
+
+    def spy(*args, **kwargs):
+        name = kwargs.get("name")
+        seen.append((name, app.digest.active_session, name is not None and (recordings_dir() / name).exists()))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(learn_capture, "SessionRecorder", spy)
+    app.start()
+    try:
+        first = app.recorder.dir.name
+        time.sleep(1.1)  # session folders are named by the second
+        app.learning._rotate()  # as after a trial: the next session
+        assert [name for name, _p, _e in seen] == [first, app.recorder.dir.name] and app.recorder.dir.name != first
+        for name, protected, existed in seen:
+            assert protected == name and not existed  # named as "being recorded" while there is no folder yet
+        assert app.digest.active_session == app.recorder.dir.name
+    finally:
+        app.stop()
+
+
 def test_the_event_trail_thins_out_while_the_game_sends_no_picture(monkeypatch):
     """The app left open with the game closed wrote 32 clock ticks a second (6 MB an hour, 2026-12-18): no screen
     was seen, so nothing counted as idle. No new frame for a while, no trial, nobody walking: the events thin out.

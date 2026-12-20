@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
@@ -231,7 +232,17 @@ class LearnCapture:
                 return
             opened_here = app.recorder is None
             if app.recorder is None:
-                app.recorder = SessionRecorder(notes="mode=live", meta=self.session_meta(learn=True))
+                # Protected from the digest BEFORE the folder exists, not once its video runs: in between, the
+                # folder is a finished-looking session with no events. On Windows the open events file covers that
+                # gap (``digest.being_written``); the order must not depend on it (Linux CI: the worker digested
+                # each new session at once, empty, and it then counted as learned). The name is the recorder's own.
+                stamp = time.strftime("%Y-%m-%d_%H%M%S")
+                app.digest.active_session = stamp
+                try:
+                    app.recorder = SessionRecorder(name=stamp, notes="mode=live", meta=self.session_meta(learn=True))
+                except BaseException:
+                    app.digest.active_session = None
+                    raise
                 self.write_session_context(app.recorder)
                 app.recorder.attach(app.bus)
                 self.owns_recorder = True
@@ -249,6 +260,7 @@ class LearnCapture:
                         log.exception("could not close the session after a failed start")
                     app.recorder = None
                     self.owns_recorder = False
+                    app.digest.active_session = None
                 raise
 
     def _start_media(self, recorder: SessionRecorder) -> None:

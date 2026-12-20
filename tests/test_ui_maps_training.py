@@ -123,12 +123,20 @@ def test_the_status_pill_gives_way_on_short_rows_and_stays_on_the_panel(maps_pag
     assert _visible_rows(page, "rowTraining") and not _visible_rows(page, "rowStatus")  # still, with the panel there
     dash.resize(800, 600)  # the list on its own, full width: the pill comes back
     _wait(qapp, bridge, lambda: _visible_rows(page, "rowStatus"))
-    # narrow rows keep a (shorter, thinner) bar and the percent
-    dash.resize(480, 600)
-    _wait(qapp, bridge, lambda: (r := _visible_rows(page, "rowTraining")) and all(b.property("barW") < 120 for b in r))
-    narrow = _visible_rows(page, "rowTraining")
-    for b in narrow:
-        assert _pct(b) == "0 %" and b.property("barW") < 120
+    # Narrow rows keep a (shorter, thinner) bar and the percent. 420 px, not the window's minimum of 480: there the
+    # bar is within a few px of full, and whether it is 116 or 120 follows the font's width for the percent (62 px on
+    # Windows, 43 on Linux CI, where "< 120 at 480" failed). The rule itself holds at any font: what is in the row fits.
+    dash.resize(420, 600)
+
+    def shortened() -> bool:
+        rows = _visible_rows(page, "rowTraining")
+        return bool(rows) and all(40 <= b.property("barW") < 120 for b in rows)
+
+    _wait(qapp, bridge, shortened)
+    for b in _visible_rows(page, "rowTraining"):
+        assert _pct(b) == "0 %" and 40 <= b.property("barW") < 120
+        # the name's minimum, the bar and the percent with their gaps (MapsPage.qml ``room``)
+        assert 12 + 130 + 8 + b.property("barW") + 8 + b.property("pctW") + 12 <= b.parentItem().width()
 
 
 @pytest.mark.gui

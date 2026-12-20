@@ -536,4 +536,10 @@ quit, tell me the folder name." Recordings land in `%LOCALAPPDATA%\DeadByMapper\
   later full runs; cause unknown. If it returns it is ONE failure (Qt could not load its own plugin in that process), not a hundred: look at what else ran on the machine, and run again before reading the list.
 - A pass rule written before a score is read strictly - so write its tolerance first: "precision not below the old reader's" compared 31/32 with 18/18 and failed on the one read a debounced state lags
   behind a change (the portrait reader, twice). Minimum n, and what counts at a change of state, belong in the rule BEFORE the fresh set is played; a set that was scored is used up.
+- GitHub runs the suite on Linux too, and for five weeks nothing was pushed: four tests had grown Windows assumptions (a literal backslash; "< 70 frames in 2 s" when a 33 ms timer ticks 43 times in that
+  loop on Windows and 63 on Linux; a bar width that hangs on the font's width for "100 %"; and a Windows-only guard, below). Count against the thing itself (frames per bridge tick, the layout's own sum),
+  not against the clock or a pixel. The laptop's WSL (Ubuntu-24.04) has a throw-away copy for this: `~/dbm-linux`, `~/.local/bin/uv run pytest -q -m "not needs_game"` with the offscreen Qt variables; fetch
+  `m20/lead-fix` there before a push (the owner's OK for WSL, 2026-12-20). From Git Bash a `/mnt/c/...` argument needs `MSYS_NO_PATHCONV=1`.
+- A guard that exists on one platform only (`digest.being_written`: Windows refuses a second opener) hides an ordering fault everywhere else - and there the fault is the only guard. A new session was named
+  as "being recorded" after its video had started; the worker took it empty in between. Protect first, then create (`LearnCapture.start`), and pin the order with a test that does not need the race.
 

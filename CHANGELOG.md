@@ -28,6 +28,16 @@ Rules:
 
 Recorded sessions say which version made them (`meta.json`); sessions made before 4.5.3 all say 0.1.0.
 
+## 4.6.1 - 2026-12-20
+
+Not built yet.
+
+- A new recording session is marked "being recorded" before its folder exists. Until now it was marked only once
+  its video had started; in that gap the learning worker could take the empty session and count it as learned. On
+  Windows a second guard (the open events file) covered the gap, so no session of the owner's is known to be lost.
+- Tests pass on Linux again (GitHub runs them on Linux and Windows): four tests assumed Windows' timer, font or
+  path separator. First push to GitHub since 2026-11-11; `docs/DESKTOP_SYNC.md` tells the desktop what to do.
+
 ## 4.6.0 - 2026-12-19
 
 Commit `a9aa146`. Installed on the laptop 07:19.

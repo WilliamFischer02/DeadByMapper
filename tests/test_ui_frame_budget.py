@@ -174,9 +174,19 @@ def test_in_a_trial_the_pane_repaints_at_most_as_often_as_its_content_changes(qt
     QQmlProperty(pane.findChild(QObject, "aroundView"), "layer.enabled").write(False)
     _spin(qt, 0.3, walk)
     frames = _counters(qt)
+    ticks, beats = [0], [0]
+    bridge._timer.timeout.connect(lambda: ticks.__setitem__(0, ticks[0] + 1))
+    bridge.heartBeatChanged.connect(lambda: beats.__setitem__(0, beats[0] + 1))
     _spin(qt, 2.0, walk)
     counted = {k: v[0] for k, v in frames.items()}
-    assert counted.get("DeadByMapper - Minimap", 0) > 10  # it does follow the player
-    assert all(n < 70 for n in counted.values()), counted  # < 35 per second, each window
+    pane = counted.pop("DeadByMapper - Minimap", 0)
+    assert pane > 10  # it does follow the player
+    # One frame per refresh of the bridge, one more per heartbeat beat (its pulse) - and none of its own in between.
+    # Counted against the bridge's own ticks, not against the clock: how often a 33 ms timer fires is the platform's
+    # business (this loop on Windows: about 43 ticks and 57 frames in 2 s; Linux CI: 63 and 84, which a fixed "70"
+    # called a failure although the pane did exactly the same per tick).
+    assert pane <= ticks[0] + beats[0] + 6, (pane, ticks[0], beats[0])
+    assert ticks[0] <= 70, ticks[0]  # the bridge refreshes at 30 Hz at most
+    assert all(n < 20 for n in counted.values()), counted  # the dashboard behind it: next to nothing
     assert warnings == []
     del engine
