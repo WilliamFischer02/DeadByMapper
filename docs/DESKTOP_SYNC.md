@@ -11,7 +11,8 @@ folder (`%LOCALAPPDATA%\DeadByMapper`: settings, recordings, knowledge): that ne
 ## What you are bringing over
 
 - The desktop's installed exe is 2.3.1 (`ec01b38`, 2026-11-11) by the notes; nobody has checked it since.
-- `main` is at 4.6.0 (tag `v4.6.0`, commit `a9aa146`) plus notes. `CHANGELOG.md` says in plain words what came with
+- `main` is at 4.6.1 (no tag yet: the laptop runs 4.6.0, tag `v4.6.0` = `a9aa146`; the log at the bottom says what
+  each push carried). `CHANGELOG.md` says in plain words what came with
   every number; `docs/HANDOFF.md` (newest first) says what was verified and how; `CLAUDE.md` is the manual and its
   state table describes the LAPTOP unless a line says "desktop".
 - New since 2.3.1, in the order it matters on the desktop: version numbers and a build stamp; the digest as a worker
@@ -34,10 +35,12 @@ folder (`%LOCALAPPDATA%\DeadByMapper`: settings, recordings, knowledge): that ne
 
 1. `git fetch --tags origin` then `git merge --ff-only origin/main`.
 2. `uv sync --extra windows --group dev`.
-3. `uv run python tools/release.py check` - must print `release check: <number> ok`. Do NOT run `release.py tag`
-   here: the tag came with the fetch and names the commit the laptop built.
+3. `uv run python tools/release.py check` - must print `release check: <number> ok`. If it adds "(tag v<number> at
+   ...)", the laptop has installed this number already: do NOT run `release.py tag`. If it names no tag, yours is the
+   first install of that number: after step 7 run `uv run python tools/release.py tag` and push it with step 10
+   (`git push origin main --tags`), so the laptop cannot build other code under the same number.
 4. `uv run ruff check .` and the full suite (`uv run pytest -q`; about 15 minutes; thread caps and `--basetemp` as
-   in CLAUDE.md section 2). On the laptop: 2362 passed, 2 skipped on `a9aa146`. A run that ends with exit code 5 and
+   in CLAUDE.md section 2). On the laptop: 2363 passed, 2 skipped on `f746d69` (Linux, in WSL: 2330 passed, 35 skipped). A run that ends with exit code 5 and
    no summary was ended by the quit watch, not passed (see the gotchas). Write down what the desktop prints.
 5. Back up before the first start of the new exe: copy `%LOCALAPPDATA%\DeadByMapper\settings.json` and the
    `knowledge` folder to a dated folder outside the repo. Say where.
@@ -94,4 +97,5 @@ folder (`%LOCALAPPDATA%\DeadByMapper`: settings, recordings, knowledge): that ne
 
 | Pushed | Version on `main` | Commit | What the desktop does |
 |---|---|---|---|
-| 2026-12-20 | 4.6.0 (`v4.6.0` = `a9aa146`) | `14c3c68` + 1 | Everything above: first sync since 2026-11-11 (591 commits, 26 tags). |
+| 2026-12-20 | 4.6.1 (not installed anywhere yet) | `f746d69` + notes | A session is protected from the digest before its folder exists (`learn_capture.py`); four tests no longer assume Windows; GitHub's Linux job passes again. Nothing extra to do: build what `main` says. |
+| 2026-12-20 | 4.6.0 (`v4.6.0` = `a9aa146`) | `d02994a` | Everything above: first sync since 2026-11-11 (591 commits, 26 tags). |

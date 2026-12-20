@@ -15,6 +15,23 @@ what's next, what we need from the user. Details go in DECISIONS.md, ROADMAP.md 
 
 ---
 
+## 2026-12-20 - 4.6.1 (not built) - first push since 2026-11-11, the desktop's instructions, the suite green on Linux again
+**State:** tests 2363 passed / 2 skipped on `f746d69` (Windows) and 2330 passed / 35 skipped in the laptop's WSL (Linux, the commands of `.github/workflows/ci.yml`) · ruff clean · installed on the laptop:
+still **4.6.0, `a9aa146`**; 4.6.1 is not built.
+**Changed:**
+- **Push (the owner's request):** `main` and the tags `v1.0.0`..`v4.6.0` are on `origin` (593 commits; the repository is PUBLIC; scanned first: no binary, nothing from the owner's folder). `docs/DESKTOP_SYNC.md`
+  is what the desktop's agent reads: gates, steps, what to check there, what not to touch, and a log the laptop's lead extends with every push. CLAUDE.md section 6 step 8 is the rule.
+- **CI on GitHub** (hosted, free on a public repo): Windows green, Linux 4 failures, all reproduced in WSL (`~/dbm-linux`, the owner's OK for WSL of 2026-12-20). One was a fault of the app's order:
+  `LearnCapture.start` named a new session as "being recorded" only after its video had started, and the worker took the empty folder in between - on Windows `digest.being_written` covered the gap. The name is
+  now protected before the folder exists (`tests/test_learn_app.py` pins the order; it fails on the old code). Three were tests: a literal backslash, frames per second instead of per bridge tick, a bar width
+  that follows the font.
+**Verified on hardware:** the owner read "v4.6.0" on the rail. Nothing else new.
+**Next (in order):** as in the entry below; the owner's choice of the next round is asked (proposal: same-place closures inside a trial for the route solver, the hook / gate-opened sounds drawn on the
+pane, the Live page on one screen at 1024).
+**Needs from the user:** the timed wall run (below); which round next.
+**Open questions / risks:** seen in passing, not followed up: in the frame-budget test's own event loop the bridge's 33 ms timer fires 43 times in 2 s on Windows (63 on Linux) - whether the INSTALLED app
+refreshes at 30 Hz or nearer 21 has not been measured.
+
 ## 2026-12-19 (morning) - 4.6.0 - four more maps with an outline, the side-screen UI pass, the portrait reader scored and kept off
 **State:** tests 2362 passed / 2 skipped on `a9aa146` · ruff clean · localization bench unchanged (the maps lane: 96.0 % within 3 m, median 1.13 m, FALSE-LOCKED 0/29; all 86 walkable grids bit-identical after
 the speed fix) · installed on the laptop: **4.6.0, `a9aa146`** (app and background recorder, 2026-12-19 07:19; tag `v4.6.0`; settings unchanged).
